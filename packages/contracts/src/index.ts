@@ -18,6 +18,7 @@ export const apiErrorSchema = z.object({
     message: z.string().min(1),
     requestId: z.string().min(1),
     timestamp: z.string().datetime({ offset: true }),
+    details: z.record(z.string(), z.unknown()).optional(),
   }),
 });
 
@@ -386,7 +387,7 @@ export const mvpProjectCreateSchema = z.object({
   name: z.string().trim().min(1).max(160),
   address: z.string().trim().min(1).max(300),
   installationScenario: installationScenarioSchema,
-});
+}).strict();
 
 export const productSpecSchema = z.object({
   capacityKg: z.number().int().positive().max(100_000).optional(),
@@ -504,6 +505,7 @@ export const salesHandoffCreateSchema = z.object({
 });
 
 export const salesFollowUpSchema = z.object({
+  projectId: z.string().trim().min(1).max(128),
   status: z.enum([
     "PENDING_FOLLOW_UP",
     "IN_FOLLOW_UP",

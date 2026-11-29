@@ -1,0 +1,98 @@
+# Formal Runtime Role And Permission Matrix
+
+## Connection Binding
+
+The PostgreSQL URL username is the approved LOGIN principal. Its default
+database role is bound with both `SET TRUE` membership and
+`ALTER ROLE ... SET role`. Therefore:
+
+| Process | `session_user` | `current_user` | URL username |
+|---|---|---|---|
+| Web | `elevator_web_login_v2` | `elevator_web_runtime_v2` | `elevator_web_login_v2` |
+| Worker | `elevator_worker_login_v2` | `elevator_worker_runtime_v2` | `elevator_worker_login_v2` |
+| Migration | `elevator_migration_login_v2` | `elevator_owner` | `elevator_migration_login_v2` |
+| Maintenance | `elevator_maintenance_login_v2` | `elevator_maintenance_runtime_v2` | `elevator_maintenance_login_v2` |
+| pg-boss installer | `elevator_pgboss_installer_login_v2` | `elevator_pgboss_owner` | `elevator_pgboss_installer_login_v2` |
+
+`session_user` remains the accountable LOGIN. `current_user` is the bounded
+runtime capability role. Runtime LOGIN roles do not inherit owner, migrator,
+sales-definer, or another runtime role.
+
+`elevator_migration_login_v2` starts `NOLOGIN` and is enabled only for the
+approved Expand/security window, then returned to `NOLOGIN`.
+
+The DBA must provision SCRAM passwords from the approved secret manager after
+running `03-login-role-bindings.sql`. Passwords are not in the patch.
+
+## Actual Access Paths
+
+| Table / object | Web | Worker | Maintenance |
+|---|---|---|---|
+| `user`, `role`, `role_permission`, `user_role` | SELECT | SELECT | none |
+| `session` | SELECT/INSERT/UPDATE/DELETE | none | none |
+| `account` | SELECT | none | none |
+| `customer` | SELECT/INSERT before Contract; SELECT after Contract; no UPDATE | none | none |
+| `project` | SELECT/INSERT/UPDATE (`id`) | none | none |
+| `building`, `installation_unit` | SELECT/INSERT | none | none |
+| advisor tables | SELECT/INSERT; conversation UPDATE (`updatedAt`) | none | none |
+| requirement/revision/selection tables | SELECT/INSERT | none | none |
+| product tables | SELECT/INSERT; product_model scoped UPDATE | none | none |
+| `audit_log` | SELECT/INSERT | INSERT | INSERT |
+| `system_metadata` | SELECT | SELECT | SELECT/INSERT/UPDATE |
+| file and upload lifecycle tables | Web upload/finalize path only | read/update processing fields | read/update recovery fields |
+| `file_security_event` | SELECT/INSERT | INSERT | INSERT |
+| `sales_handoff`, `sales_follow_up_note` | none | none | none |
+| `sales_security`, `sales_command` | no schema USAGE before Contract; after Contract only exact command EXECUTE | none | none |
+| `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
+
+The Worker process remains the pg-boss scheduler and consumer. It executes the
+maintenance job through a separate `MAINTENANCE_DATABASE_URL` Prisma
+connection. The Maintenance database role has no direct pg-boss schema, table,
+sequence or function privilege.
+
+Project creation is a Claim-protected definer command. It accepts no role
+identifier and creates exactly one project-scoped `CUSTOMER` assignment for
+the authenticated creator in the same database transaction. Web retains no
+direct `user_role` INSERT privilege.
+
+Customer ownership is resolved only by `customer.userId = actor.userId`.
+Project membership in `user_role` is not evidence of ownership and must never
+be used to adopt an unbound customer. Both the controlled command and the
+temporary compatibility path create a new customer for the authenticated
+actor when no exact `userId` binding exists. Neither path needs UPDATE
+privilege on `customer`.
+
+DEMO catalog initialization is an installation/test step executed by the
+temporary migration identity with `current_user=elevator_owner`; the Web
+runtime seed endpoint fails closed outside `NODE_ENV=test`.
+
+## pg-boss
+
+- `pgboss` is owned by NOLOGIN `elevator_pgboss_owner`.
+- `elevator_pgboss_installer_login_v2` is NOLOGIN outside the approved
+  install/upgrade window and maps only to `elevator_pgboss_owner`.
+- Runtime roles cannot create/alter/drop `pgboss` objects.
+- The bootstrap runs only as the installer LOGIN with
+  `PGBOSS_INSTALL_DATABASE_URL`; it installs/migrates the schema and creates
+  the three queues.
+- Web and Worker run with `PGBOSS_MANAGED_EXTERNALLY=true`; they set
+  `migrate=false`, `createSchema=false` and `supervise=false`.
+- Default privileges bind future pg-boss tables, sequences and functions to
+  the approved runtime roles.
+- Future pg-boss tables, sequences and functions revoke every `PUBLIC`
+  privilege. PostgreSQL's implicit `PUBLIC EXECUTE` on new functions is
+  explicitly removed globally for the dedicated pg-boss owner in addition to
+  revoking existing function ACLs.
+- Any v2 default privileges recorded under
+  `elevator_maintenance_runtime_v2` are also stripped of runtime and
+  `PUBLIC` grants so stale defaults cannot revive access after ownership
+  migration.
+- Existing v2 objects are explicitly transferred from Maintenance to
+  `elevator_pgboss_owner`; empty schemas start directly with that owner.
+
+## Not Verified
+
+No role, ACL, table grant or connection identity was changed in this batch.
+Actual `session_user`, `current_user`, pg-boss installation, role membership,
+SCRAM login, Worker startup and table-operation acceptance remain
+`NOT EXECUTED`.

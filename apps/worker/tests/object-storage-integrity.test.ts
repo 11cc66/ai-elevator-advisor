@@ -40,7 +40,8 @@ describe("Worker object storage integrity classification", () => {
       ),
       "utf8",
     );
-    expect(source).toContain(
+    const normalizedSource = source.replace(/\r\n/g, "\n");
+    expect(normalizedSource).toContain(
       "binding.operationId !==\n            extraction.fileVersion.creationOperationAttemptId",
     );
     expect(source).toContain("!binding.writeObservedAt");

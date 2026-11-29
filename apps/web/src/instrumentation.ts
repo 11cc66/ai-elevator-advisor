@@ -1,3 +1,4 @@
+// Run the production startup gate before application modules load.
 let startupGatePromise: Promise<unknown> | null = null;
 
 export async function register(): Promise<void> {

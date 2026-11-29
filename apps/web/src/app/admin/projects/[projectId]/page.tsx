@@ -6,6 +6,11 @@ import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
 import {
+  newSalesCommandRequestId,
+  readSalesCommandSigningConfig,
+} from "@/modules/mvp/sales-command-claim";
+import { loadControlledCurrentSalesHandoff } from "@/modules/mvp/sales-command-read";
+import {
   getLatestSalesHandoff,
   getLatestRequirement,
   listSelectionRuns,
@@ -17,9 +22,11 @@ import {
   getDataClassificationPresentation,
   getInstallationUnitStatusPresentation,
   getProjectRecordStatusLabel,
+  getSalesHandoffSelectionPresentation,
   getSalesStatusPresentation,
   getScenarioPresentation,
 } from "@/modules/workbench/presentation";
+import { resolveSalesHandoffSelection } from "@/modules/workbench/selection-consistency";
 import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility";
 import { AppError } from "@/server/http/errors";
 
@@ -78,12 +85,22 @@ export default async function ProjectDetailPage({
     projectId,
     PERMISSIONS.SALES_HANDOFF_CREATE,
   );
+  const commandConfig = readSalesCommandSigningConfig();
   const [requirement, selectionRuns, salesHandoff] = await Promise.all([
     getLatestRequirement(projectId),
     listSelectionRuns(projectId),
     loadVisibleWorkbenchSalesHandoff({
       allowed: canManageSales,
-      load: () => getLatestSalesHandoff(projectId),
+      load: () =>
+        commandConfig
+          ? loadControlledCurrentSalesHandoff({
+              actorUserId: session.user.id,
+              authSessionId: session.session.id,
+              requestId: newSalesCommandRequestId(),
+              projectId,
+              config: commandConfig,
+            })
+          : getLatestSalesHandoff(projectId),
     }),
   ]);
   const scenario = getScenarioPresentation(project.projectType);
@@ -99,6 +116,18 @@ export default async function ProjectDetailPage({
     salesVisible: canManageSales,
     canRequestSalesFollowUp: canCreateHandoff,
   });
+  const salesHandoffSelection = resolveSalesHandoffSelection(
+    requirement,
+    selectionRuns,
+    salesHandoff
+      ? {
+          boundRequirementId:
+            salesHandoff.boundRequirementId ?? null,
+          boundSelectionRunId:
+            salesHandoff.boundSelectionRunId ?? null,
+        }
+      : null,
+  );
   const actionHref =
     workbench.nextAction.target === "advisor" && canUseAdvisor
       ? `/projects/${project.id}/advisor`
@@ -194,6 +223,29 @@ export default async function ProjectDetailPage({
             ) : (
               <StatusBadge label="尚未提交" tone="neutral" />
             )}
+          </div>
+          <div className="mt-3">
+            <StatusBadge
+              label={
+                getSalesHandoffSelectionPresentation(
+                  salesHandoffSelection.state,
+                ).label
+              }
+              tone={
+                getSalesHandoffSelectionPresentation(
+                  salesHandoffSelection.state,
+                ).tone
+              }
+            />
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              {
+                salesHandoffSelection.handoffRequiresReview
+                  ? "当前需求的初步选型已更新，请重新提交销售交接后再继续跟进。"
+                  : getSalesHandoffSelectionPresentation(
+                      salesHandoffSelection.state,
+                    ).description
+              }
+            </p>
           </div>
           {salesHandoff ? (
             <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">

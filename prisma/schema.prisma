@@ -975,9 +975,12 @@ model BuildingRequirement {
   conversation  AdvisorConversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   createdBy     User                  @relation("RequirementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   updatedBy     User?                 @relation("RequirementUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  revisions     RequirementRevision[]
-  selectionRuns SelectionRun[]
+  revisions RequirementRevision[]
+  selectionRuns SelectionRun[] @relation("SelectionRunRequirement")
+  selectionRunsByProject SelectionRun[] @relation("SelectionRunRequirementProject")
+  salesHandoffs SalesHandoff[] @relation("SalesHandoffRequirementContext")
 
+  @@unique([id, projectId])
   @@unique([projectId, version])
   @@index([projectId, createdAt])
   @@map("building_requirement")
@@ -1098,6 +1101,7 @@ model SelectionRun {
   id             String             @id @default(cuid())
   projectId      String
   requirementId  String
+  requirementProjectId String
   createdById    String
   rulesVersion   String             @db.VarChar(50)
   status         SelectionRunStatus
@@ -1106,10 +1110,13 @@ model SelectionRun {
   createdAt      DateTime           @default(now()) @db.Timestamptz(6)
 
   project         Project                   @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  requirement     BuildingRequirement       @relation(fields: [requirementId], references: [id], onDelete: Restrict)
+  requirement     BuildingRequirement       @relation("SelectionRunRequirement", fields: [requirementId], references: [id], onDelete: Restrict)
+  requirementContext BuildingRequirement @relation("SelectionRunRequirementProject", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
   createdBy       User                      @relation(fields: [createdById], references: [id], onDelete: Restrict)
   recommendations SelectionRecommendation[]
+  salesHandoffs SalesHandoff[] @relation("SalesHandoffSelectionContext")
 
+  @@unique([id, projectId, requirementId])
   @@index([projectId, createdAt])
   @@map("selection_run")
 }
@@ -1138,6 +1145,12 @@ model SalesHandoff {
   projectId     String
   createdById   String
   assignedToId  String?
+  boundRequirementId String?
+  requirementProjectId String?
+  boundSelectionRunId String?
+  selectionRunProjectId String?
+  selectionRunRequirementId String?
+  createPayload Json?
   status        SalesHandoffStatus @default(PENDING_FOLLOW_UP)
   budgetConcern String?            @db.Text
   summary       String?            @db.Text
@@ -1146,9 +1159,11 @@ model SalesHandoff {
 
   project       Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
   createdBy     User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  boundRequirement BuildingRequirement? @relation("SalesHandoffRequirementContext", fields: [boundRequirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  boundSelectionRun SelectionRun? @relation("SalesHandoffSelectionContext", fields: [boundSelectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
   followUpNotes SalesFollowUpNote[]
 
-  @@unique([projectId])
+  @@unique([projectId, boundRequirementId, boundSelectionRunId])
   @@map("sales_handoff")
 }
 
@@ -1158,11 +1173,17 @@ model SalesFollowUpNote {
   authorUserId  String
   contactStatus String   @db.VarChar(80)
   note          String   @db.Text
+  requestKey String? @db.VarChar(100)
+  operationType String? @db.VarChar(64)
+  protocolVersion Int?
+  requestPayload Json?
+  statusAfter SalesHandoffStatus?
   createdAt     DateTime @default(now()) @db.Timestamptz(6)
 
   handoff SalesHandoff @relation(fields: [handoffId], references: [id], onDelete: Restrict)
   author  User         @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
 
+  @@unique([authorUserId, operationType, requestKey])
   @@index([handoffId, createdAt])
   @@map("sales_follow_up_note")
 }

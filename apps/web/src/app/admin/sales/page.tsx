@@ -4,10 +4,16 @@ import { loadActor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { hasGlobalPermission } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
+import {
+  newSalesCommandRequestId,
+  readSalesCommandSigningConfig,
+} from "@/modules/mvp/sales-command-claim";
+import { loadControlledSalesHandoffs } from "@/modules/mvp/sales-command-read";
 import { listSalesHandoffs } from "@/modules/mvp/store";
 import {
   getDataClassificationPresentation,
   getMissingFieldLabels,
+  getSalesHandoffSelectionPresentation,
   getSalesStatusPresentation,
   getScenarioPresentation,
   getSelectionStatusPresentation,
@@ -30,7 +36,15 @@ export default async function SalesPage() {
   ) {
     redirect("/admin/forbidden");
   }
-  const all = await listSalesHandoffs();
+  const commandConfig = readSalesCommandSigningConfig();
+  const all = commandConfig
+    ? await loadControlledSalesHandoffs({
+        actorUserId: session.user.id,
+        authSessionId: session.session.id,
+        requestId: newSalesCommandRequestId(),
+        config: commandConfig,
+      })
+    : await listSalesHandoffs();
   const handoffs = hasGlobalPermission(actor, PERMISSIONS.SALES_MANAGE)
     ? all
     : all.filter((handoff) =>
@@ -70,7 +84,19 @@ export default async function SalesPage() {
       {handoffs.length === 0 ? (
         <p className="rounded-xl border border-dashed border-slate-300 p-6 text-slate-500">暂无销售交接。</p>
       ) : (
-        handoffs.map((handoff) => (
+        handoffs.map((handoff) => {
+          const selectionPresentation =
+            getSalesHandoffSelectionPresentation(
+              handoff.selectionState,
+            );
+          const handoffClosed = handoff.status === "CLOSED";
+          const selectionBlockerReason =
+            handoffClosed
+              ? "销售交接已关闭，历史记录只读，不能继续更新状态或追加备注。"
+              : handoff.handoffRequiresReview
+              ? "当前需求的初步选型已更新，请重新提交销售交接后再继续跟进。"
+              : selectionPresentation.description;
+          return (
           <section className="rounded-2xl border border-slate-200 bg-white p-6" key={handoff.id}>
             <div className="flex flex-wrap justify-between gap-3">
               <div>
@@ -81,6 +107,10 @@ export default async function SalesPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge
+                  label={selectionPresentation.label}
+                  tone={selectionPresentation.tone}
+                />
+                <StatusBadge
                   label={getSalesStatusPresentation(handoff.status).label}
                   tone={getSalesStatusPresentation(handoff.status).tone}
                 />
@@ -89,6 +119,12 @@ export default async function SalesPage() {
                 </span>
               </div>
             </div>
+            {!handoff.selectionActionable || handoffClosed ? (
+              <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+                {selectionBlockerReason}
+                暂停本交接的销售状态推进，旧选型和交接记录仅用于历史展示。
+              </p>
+            ) : null}
             <p className="mt-3 text-sm text-slate-700">{handoff.summary}</p>
             {handoff.budgetConcern ? <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">预算事项：{handoff.budgetConcern}</p> : null}
             {handoff.requirement ? (
@@ -122,6 +158,14 @@ export default async function SalesPage() {
               <div className="mt-3 rounded-xl border border-slate-200 p-4 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-medium">初步选型</p>
+                  <span className="text-xs text-slate-500">
+                    当前状态：
+                    {handoff.currentSelectionStatus
+                      ? getSelectionStatusPresentation(
+                          handoff.currentSelectionStatus,
+                        ).label
+                      : "无当前选型"}
+                  </span>
                   <StatusBadge
                     label={
                       getSelectionStatusPresentation(
@@ -155,9 +199,27 @@ export default async function SalesPage() {
                 当前需求尚无有效初步选型记录。
               </p>
             )}
-            {handoff.followUpNotes.length > 0 ? (
+            {handoff.selectionRuns.length > 0 ? (
+              <details className="mt-3 rounded-xl bg-slate-50 p-3 text-sm">
+                <summary className="cursor-pointer font-medium">
+                  选型历史（{handoff.selectionRuns.length}）
+                </summary>
+                <ul className="mt-2 space-y-1 text-slate-600">
+                  {handoff.selectionRuns.map((run) => (
+                    <li key={run.id}>
+                      {run.createdAt.toLocaleString("zh-CN")} ·{" "}
+                      {getSelectionStatusPresentation(run.status).label}
+                      {run.id === handoff.selectionRun?.id
+                        ? " · 当前"
+                        : " · 历史"}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            {handoff.notes.length > 0 ? (
               <ul className="mt-4 space-y-2 text-sm text-slate-600">
-                {handoff.followUpNotes.map((note) => (
+                {handoff.notes.map((note) => (
                   <li
                     className="rounded-lg bg-slate-50 px-3 py-2"
                     key={note.id}
@@ -171,9 +233,18 @@ export default async function SalesPage() {
                 ))}
               </ul>
             ) : null}
-            <FollowUpForm handoffId={handoff.id} />
+            <FollowUpForm
+              disabledReason={
+                handoff.selectionActionable && !handoffClosed
+                  ? null
+                  : selectionBlockerReason
+              }
+              handoffId={handoff.id}
+              projectId={handoff.projectId}
+            />
           </section>
-        ))
+          );
+        })
       )}
     </div>
   );

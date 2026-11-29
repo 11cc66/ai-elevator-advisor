@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation";
 import { FormFeedback } from "@/components/form-feedback";
 
 export function CreateSalesHandoffForm({
+  disabledReason,
   projectId,
 }: {
+  disabledReason?: string | null;
   projectId: string;
 }) {
   const router = useRouter();
@@ -18,7 +20,7 @@ export function CreateSalesHandoffForm({
   >("success");
 
   async function submit(formData: FormData) {
-    if (pending) {
+    if (pending || disabledReason) {
       return;
     }
     const summary = String(formData.get("summary") ?? "").trim();
@@ -81,10 +83,16 @@ export function CreateSalesHandoffForm({
       <p className="text-sm text-slate-500">
         仅创建或更新内部跟进记录，不生成报价或合同。价格异议由负责销售人员继续确认。
       </p>
+      {disabledReason ? (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+          {disabledReason}
+        </p>
+      ) : null}
       <label className="block text-sm font-medium">
         需求与推荐摘要
         <textarea
           className="admin-input mt-1 min-h-24"
+          disabled={pending || Boolean(disabledReason)}
           maxLength={4_000}
           name="summary"
           placeholder="说明客户需求、意向方案和需要销售确认的事项"
@@ -95,13 +103,18 @@ export function CreateSalesHandoffForm({
         预算异议或待沟通事项（可选）
         <textarea
           className="admin-input mt-1 min-h-20"
+          disabled={pending || Boolean(disabledReason)}
           maxLength={2_000}
           name="budgetConcern"
           placeholder="例如：客户希望确认略超预算方案"
         />
       </label>
       <FormFeedback kind={feedbackKind} message={message} />
-      <button className="admin-button" disabled={pending} type="submit">
+      <button
+        className="admin-button"
+        disabled={pending || Boolean(disabledReason)}
+        type="submit"
+      >
         {pending ? "正在保存…" : "提交销售交接"}
       </button>
     </form>
