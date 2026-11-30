@@ -48,8 +48,8 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
 | `sales_security` | no schema USAGE | none | none |
-| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, and three quote-draft candidate EXECUTE grants | none | none |
-| `quotation_draft`, `quotation_draft_version`, `quotation_draft_line` | no direct table privileges; controlled quote commands only | none | none |
+| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, and five quote/review candidate EXECUTE grants | none | none |
+| `quotation_draft`, `quotation_draft_version`, `quotation_draft_line`, `quotation_draft_review` | no direct table privileges; controlled quote/review commands only | none | none |
 | `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
 
 The Worker process remains the pg-boss scheduler and consumer. It executes the
@@ -92,7 +92,7 @@ candidate SQL checks this boundary before its first mutation and rejects
 unexpected Web grants, direct sales-table privileges, or Worker/Maintenance
 EXECUTE.
 
-The three quote-draft candidate commands are:
+The five quote/review candidate commands are:
 
 ```text
 sales_command.app_sales_save_quote_draft_v1(
@@ -104,14 +104,23 @@ sales_command.app_sales_submit_quote_draft_v1(
 sales_command.app_sales_get_quote_draft_v1(
   jsonb,bytea,text,text,text
 )
+sales_command.app_sales_review_quote_draft_v1(
+  jsonb,bytea,text,text,text,text,text
+)
+sales_command.app_list_quote_reviews_v1(
+  jsonb,bytea,text
+)
 ```
 
-Only `elevator_web_runtime_v2` receives EXECUTE. The quote tables remain
-denied to Web, Worker, and Maintenance. The definer role receives only
-`SELECT`/`INSERT` plus the status and timestamp columns required by the
-reviewed transitions. Quote commands verify project-scoped `sales.manage`,
-the exact `assignedToId`, the current confirmed Requirement, and the exact
-current completed SelectionRun before reading or mutating a draft.
+Only `elevator_web_runtime_v2` receives EXECUTE. The quote and review tables
+remain denied to Web, Worker, and Maintenance. The definer role receives only
+`SELECT`/`INSERT` on the draft/review tables plus the status and timestamp
+columns required by the reviewed transitions. Quote commands verify
+project-scoped `sales.manage`, the exact `assignedToId`, the current confirmed
+Requirement, and the exact current completed SelectionRun before reading or
+mutating a draft. Review commands verify project-scoped `quote.review`, the
+same exact current context, and the creator-reviewer separation. The R2
+review row is append-only.
 
 ## pg-boss
 

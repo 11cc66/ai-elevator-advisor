@@ -16,8 +16,15 @@ vi.mock("../src/modules/auth/api-session", () => ({
   })),
 }));
 
+vi.mock("../src/server/env", () => ({
+  readWebEnv: () => ({
+    BETTER_AUTH_URL: "http://localhost",
+  }),
+}));
+
 import { GET as getCustomers } from "../src/app/api/admin/customers/route";
 import { GET as getProject } from "../src/app/api/admin/projects/[projectId]/route";
+import { POST as postQuoteReview } from "../src/app/api/admin/quote-reviews/[versionId]/route";
 
 describe("server route authorization", () => {
   beforeEach(() => {
@@ -43,6 +50,35 @@ describe("server route authorization", () => {
       ),
       {
         params: Promise.resolve({ projectId: "project-denied" }),
+      },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("rejects quote review before invoking the command without quote.review", async () => {
+    const response = await postQuoteReview(
+      new Request(
+        "http://localhost/api/admin/quote-reviews/version-1",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            projectId: "project-denied",
+            versionId: "version-1",
+            decision: "APPROVED",
+          }),
+        },
+      ),
+      {
+        params: Promise.resolve({ versionId: "version-1" }),
       },
     );
     const body = (await response.json()) as {

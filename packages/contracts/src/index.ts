@@ -570,6 +570,34 @@ export const quoteDraftSubmitSchema = z.object({
   draftVersionId: z.string().trim().min(1).max(128),
 }).strict();
 
+export const quoteReviewDecisionSchema = z.enum([
+  "APPROVED",
+  "REJECTED",
+]);
+
+export const quoteReviewInputSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    versionId: z.string().trim().min(1).max(128),
+    decision: quoteReviewDecisionSchema,
+    reason: z
+      .string()
+      .trim()
+      .max(4_000, "审核原因不能超过 4000 个字符")
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.decision === "REJECTED" && !value.reason) {
+      context.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "退回报价草稿时必须填写原因",
+      });
+    }
+  });
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -604,3 +632,7 @@ export type QuoteDraftLineCategory = z.infer<
 export type QuoteDraftLineInput = z.infer<typeof quoteDraftLineInputSchema>;
 export type QuoteDraftSaveInput = z.infer<typeof quoteDraftSaveSchema>;
 export type QuoteDraftSubmitInput = z.infer<typeof quoteDraftSubmitSchema>;
+export type QuoteReviewDecision = z.infer<
+  typeof quoteReviewDecisionSchema
+>;
+export type QuoteReviewInput = z.infer<typeof quoteReviewInputSchema>;

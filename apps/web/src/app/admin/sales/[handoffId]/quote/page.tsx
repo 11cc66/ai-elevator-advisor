@@ -12,8 +12,8 @@ import { requirePageSession } from "@/modules/auth/page-session";
 import {
   formatMinorAsYuan,
   getQuoteDraftStatusPresentation,
-  loadSalesQuoteDraft,
-} from "@/modules/mvp/quote-draft-service";
+} from "@/modules/mvp/quote-draft-presentation";
+import { loadSalesQuoteDraft } from "@/modules/mvp/quote-draft-service";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
@@ -140,13 +140,24 @@ export default async function QuoteDraftPage({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-4 py-3 text-sm"
                 key={version.id}
               >
-                <span>
-                  v{version.version} ·{" "}
-                  {getQuoteDraftStatusPresentation(version.status).label}
-                  {version.id === current?.id ? " · 当前" : " · 历史"}
-                </span>
+                <div>
+                  <span>
+                    v{version.version} ·{" "}
+                    {getQuoteDraftStatusPresentation(version.status).label}
+                    {version.id === current?.id ? " · 当前" : " · 历史"}
+                  </span>
+                  {version.review ? (
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      审核人：{version.review.reviewerName} ·{" "}
+                      {version.review.createdAt.toLocaleString("zh-CN")}
+                      {version.review.reason
+                        ? ` · 原因：${version.review.reason}`
+                        : ""}
+                    </p>
+                  ) : null}
+                </div>
                 <span className="text-slate-600">
-                  {formatMinorAsYuan(version.totalAmountMinor)} ·{" "}
+                  {formatMinorAsYuan(version.totalAmountMinor)} · 创建于{" "}
                   {version.createdAt.toLocaleString("zh-CN")}
                 </span>
               </li>
