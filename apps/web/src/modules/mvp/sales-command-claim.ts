@@ -72,12 +72,48 @@ export interface SalesFollowUpCommandResult {
   replayed: boolean;
 }
 
+export interface SalesAssignmentCommandResult {
+  outcome: "OK";
+  handoffId: string;
+  assignedUserId: string;
+  replayed: boolean;
+}
+
+export interface SalesQualificationCommandResult {
+  outcome: "OK";
+  salesUserId: string;
+  replayed: boolean;
+}
+
+export type CustomerSalesHandoffProgressState =
+  | "NONE"
+  | "WAITING_ASSIGNMENT"
+  | "WAITING_FOLLOW_UP"
+  | "IN_FOLLOW_UP"
+  | "CUSTOMER_RESPONDED"
+  | "CLOSED";
+
+export interface CustomerSalesHandoffProgress {
+  projectId: string;
+  handoffId: string | null;
+  progressState: CustomerSalesHandoffProgressState;
+  status:
+    | "PENDING_FOLLOW_UP"
+    | "IN_FOLLOW_UP"
+    | "CUSTOMER_RESPONDED"
+    | "CLOSED"
+    | null;
+  summary: string | null;
+  updatedAt: Date | null;
+}
+
 export interface SalesHandoffCommandReadRecord {
   id: string;
   projectId: string;
   projectName: string;
   boundRequirementId: string | null;
   boundSelectionRunId: string | null;
+  assignedToId: string | null;
   status:
     | "PENDING_FOLLOW_UP"
     | "IN_FOLLOW_UP"
@@ -119,6 +155,19 @@ interface SalesFollowUpCommandRow {
   outcome: string;
   noteId: string | null;
   statusAfter: string | null;
+  replayed: boolean;
+}
+
+interface SalesAssignmentCommandRow {
+  outcome: string;
+  handoffId: string | null;
+  assignedUserId: string | null;
+  replayed: boolean;
+}
+
+interface SalesQualificationCommandRow {
+  outcome: string;
+  salesUserId: string | null;
   replayed: boolean;
 }
 
@@ -316,6 +365,28 @@ export function buildSalesFollowUpPayload(input: {
   ].join("|");
 }
 
+export function buildSalesAssignmentPayload(input: {
+  projectId: string;
+  handoffId: string;
+  salesUserId: string;
+}): string {
+  return [
+    canonicalFieldV2("SALES_ASSIGN"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.salesUserId),
+  ].join("|");
+}
+
+export function buildSalesQualificationPayload(input: {
+  salesUserId: string;
+}): string {
+  return [
+    canonicalFieldV2("SALES_QUALIFY"),
+    canonicalFieldV2(input.salesUserId),
+  ].join("|");
+}
+
 export function buildSalesListPayload(input: {
   search: string;
   offset: number;
@@ -336,6 +407,9 @@ export function signSalesActorClaim(input: {
     | "PROJECT_CREATE"
     | "SALES_HANDOFF_CREATE"
     | "SALES_FOLLOW_UP_NOTE"
+    | "SALES_ASSIGN"
+    | "SALES_QUALIFY"
+    | "CUSTOMER_HANDOFF_PROGRESS"
     | "SALES_LIST"
     | "SALES_GET_CONTEXT";
   projectId: string | null;
@@ -529,6 +603,30 @@ function mapRejectedCommand(
       receipt,
     );
   }
+  if (outcome === "INVALID_SALES_USER") {
+    throw new AppError(
+      "SALES_ASSIGNMENT_TARGET_INVALID",
+      "所选账号不具备有效销售资格。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "ALREADY_ASSIGNED") {
+    throw new AppError(
+      "SALES_ASSIGNMENT_ALREADY_EXISTS",
+      "该交接已有有效的销售分配。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "ASSIGNMENT_CONFLICT") {
+    throw new AppError(
+      "SALES_ASSIGNMENT_CONFLICT",
+      "交接已被其他销售账号分配，本次请求未生效。",
+      409,
+      receipt,
+    );
+  }
   if (
     outcome === "INVALID_ARGUMENT" ||
     outcome === "INVALID_REQUEST" ||
@@ -697,6 +795,70 @@ export function mapSalesFollowUpRow(
   };
 }
 
+export function mapSalesAssignmentRow(
+  row: SalesAssignmentCommandRow | undefined,
+): SalesAssignmentCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SALES_COMMAND_RESULT_UNKNOWN",
+      "销售分配命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      handoffId: row.handoffId,
+      assignedUserId: row.assignedUserId,
+      replayed: row.replayed,
+    });
+  }
+  if (!row.handoffId || !row.assignedUserId) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "销售分配命令成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    handoffId: row.handoffId,
+    assignedUserId: row.assignedUserId,
+    replayed: row.replayed,
+  };
+}
+
+export function mapSalesQualificationRow(
+  row: SalesQualificationCommandRow | undefined,
+): SalesQualificationCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SALES_COMMAND_RESULT_UNKNOWN",
+      "销售资格命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      salesUserId: row.salesUserId,
+      replayed: row.replayed,
+    });
+  }
+  if (!row.salesUserId) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "销售资格命令成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    salesUserId: row.salesUserId,
+    replayed: row.replayed,
+  };
+}
+
 export async function executeSalesHandoffCreateCommand(input: {
   identity: SalesCommandIdentity;
   projectId: string;
@@ -793,6 +955,67 @@ export async function executeSalesFollowUpCommand(input: {
   return mapSalesFollowUpRow(rows[0]);
 }
 
+export async function executeSalesAssignmentCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  salesUserId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesAssignmentCommandResult> {
+  const payloadCanonical = buildSalesAssignmentPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SALES_ASSIGN",
+    projectId: input.projectId,
+    objectId: input.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<SalesAssignmentCommandRow[]>`
+    SELECT outcome,
+           handoff_id AS "handoffId",
+           assigned_user_id AS "assignedUserId",
+           replayed
+    FROM sales_command.app_assign_sales_handoff_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.handoffId},
+      ${input.salesUserId},
+      ${payloadCanonical}
+    )
+  `;
+  return mapSalesAssignmentRow(rows[0]);
+}
+
+export async function executeSalesQualificationCommand(input: {
+  identity: SalesCommandIdentity;
+  salesUserId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQualificationCommandResult> {
+  const payloadCanonical = buildSalesQualificationPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SALES_QUALIFY",
+    projectId: null,
+    objectId: "SALES_QUALIFY",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<SalesQualificationCommandRow[]>`
+    SELECT outcome,
+           sales_user_id AS "salesUserId",
+           replayed
+    FROM sales_command.app_grant_sales_qualification_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.salesUserId},
+      ${payloadCanonical}
+    )
+  `;
+  return mapSalesQualificationRow(rows[0]);
+}
+
 function parseSalesHandoffReadPayload(
   payload: unknown,
 ): SalesHandoffCommandReadRecord {
@@ -831,6 +1054,10 @@ function parseSalesHandoffReadPayload(
     boundSelectionRunId:
       typeof value.boundSelectionRunId === "string"
         ? value.boundSelectionRunId
+        : null,
+    assignedToId:
+      typeof value.assignedToId === "string"
+        ? value.assignedToId
         : null,
     status: value.status as SalesHandoffCommandReadRecord["status"],
     summary: typeof value.summary === "string" ? value.summary : null,
@@ -908,6 +1135,107 @@ function mapSalesReadRow(
     });
   }
   return parseSalesHandoffReadPayload(row.payload);
+}
+
+function parseCustomerSalesHandoffProgress(
+  payload: unknown,
+): CustomerSalesHandoffProgress {
+  if (!payload || typeof payload !== "object") {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "客户交接进度命令回执不完整。",
+      503,
+    );
+  }
+  const value = payload as Record<string, unknown>;
+  const validStates = new Set<CustomerSalesHandoffProgressState>([
+    "NONE",
+    "WAITING_ASSIGNMENT",
+    "WAITING_FOLLOW_UP",
+    "IN_FOLLOW_UP",
+    "CUSTOMER_RESPONDED",
+    "CLOSED",
+  ]);
+  if (
+    typeof value.projectId !== "string" ||
+    typeof value.progressState !== "string" ||
+    !validStates.has(value.progressState as CustomerSalesHandoffProgressState)
+  ) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "客户交接进度命令回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    projectId: value.projectId,
+    handoffId:
+      typeof value.handoffId === "string" ? value.handoffId : null,
+    progressState:
+      value.progressState as CustomerSalesHandoffProgressState,
+    status:
+      value.status === null || typeof value.status === "string"
+        ? (value.status as CustomerSalesHandoffProgress["status"])
+        : null,
+    summary:
+      typeof value.summary === "string" ? value.summary : null,
+    updatedAt:
+      typeof value.updatedAt === "string"
+        ? new Date(value.updatedAt)
+        : null,
+  };
+}
+
+export async function executeCustomerSalesHandoffProgressReadCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerSalesHandoffProgress> {
+  const payloadCanonical = [
+    canonicalFieldV2("CUSTOMER_HANDOFF_PROGRESS"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2("CURRENT"),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "CUSTOMER_HANDOFF_PROGRESS",
+    projectId: input.projectId,
+    objectId: "CURRENT",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+    SELECT outcome,payload
+    FROM sales_command.app_get_customer_sales_handoff_progress_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${payloadCanonical}
+    )
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SALES_COMMAND_RESULT_UNKNOWN",
+      "客户交接进度命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  return parseCustomerSalesHandoffProgress(row.payload);
 }
 
 export async function executeSalesCurrentHandoffReadCommand(input: {

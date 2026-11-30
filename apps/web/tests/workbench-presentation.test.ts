@@ -5,6 +5,7 @@ import {
   buildProjectWorkbench,
   getAdvisorConversationStatusPresentation,
   getAdvisorProviderPresentation,
+  getCustomerSalesProgressPresentation,
   getMissingFieldLabels,
   getProjectRecordStatusLabel,
   getProjectStatusPresentation,
@@ -388,6 +389,53 @@ describe("workbench presentation", () => {
     expect(result.nextAction.id).toBe("sales-in-progress");
     expect(result.steps[3]?.detail).toBe("销售跟进中");
     expect(result.professionalReviewNote).toContain("正式报价");
+  });
+
+  it("shows customer-safe assignment and follow-up states", () => {
+    const waitingAssignment = workbench({
+      customerSalesProgress: {
+        progressState: "WAITING_ASSIGNMENT",
+        status: "PENDING_FOLLOW_UP",
+      },
+      canRequestSalesFollowUp: true,
+    });
+    expect(waitingAssignment.steps[3]?.detail).toBe(
+      "等待管理员分配销售",
+    );
+    expect(waitingAssignment.nextAction.id).toBe(
+      "customer-sales-progress",
+    );
+    expect(waitingAssignment.nextAction.target).toBe("project");
+    expect(waitingAssignment.nextAction.actionLabel).toBeNull();
+
+    const inProgress = workbench({
+      customerSalesProgress: {
+        progressState: "IN_FOLLOW_UP",
+        status: "IN_FOLLOW_UP",
+      },
+      canRequestSalesFollowUp: true,
+    });
+    expect(inProgress.steps[3]?.detail).toBe("销售正在跟进");
+    expect(inProgress.nextAction.label).toBe("销售正在跟进");
+    expect(inProgress.pendingItems).not.toContain("按需提交销售交接");
+    expect(
+      getCustomerSalesProgressPresentation("WAITING_FOLLOW_UP").label,
+    ).toBe("等待销售联系");
+  });
+
+  it("uses the customer closed state without reopening the handoff", () => {
+    const result = workbench({
+      customerSalesProgress: {
+        progressState: "CLOSED",
+        status: "CLOSED",
+      },
+      canRequestSalesFollowUp: true,
+    });
+    expect(result.steps[3]?.state).toBe("COMPLETE");
+    expect(result.completedItems).toContain("已提交当前销售交接");
+    expect(result.nextAction.id).toBe("customer-sales-progress");
+    expect(result.nextAction.label).toBe("销售交接已关闭");
+    expect(result.nextAction.actionLabel).toBeNull();
   });
 
   it("does not invent workflow progress for archived projects", () => {

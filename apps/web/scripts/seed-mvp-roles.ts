@@ -43,6 +43,11 @@ const roles = [
     ],
   },
   {
+    code: "SALES_QUALIFIED",
+    name: "销售资格",
+    permissions: [],
+  },
+  {
     code: "PRODUCT_ADMIN",
     name: "产品管理员",
     permissions: [

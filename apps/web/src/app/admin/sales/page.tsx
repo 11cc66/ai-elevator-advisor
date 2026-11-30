@@ -9,6 +9,10 @@ import {
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { loadControlledSalesHandoffs } from "@/modules/mvp/sales-command-read";
+import {
+  loadSalesAssignmentInbox,
+  loadSalesQualificationInbox,
+} from "@/modules/mvp/sales-assignment";
 import { listSalesHandoffs } from "@/modules/mvp/store";
 import {
   getDataClassificationPresentation,
@@ -20,6 +24,8 @@ import {
 } from "@/modules/workbench/presentation";
 
 import { FollowUpForm } from "./follow-up-form";
+import { SalesAssignmentForm } from "./sales-assignment-form";
+import { SalesQualificationForm } from "./sales-qualification-form";
 import { StatusBadge } from "@/components/status-badge";
 
 export const dynamic = "force-dynamic";
@@ -37,6 +43,24 @@ export default async function SalesPage() {
     redirect("/admin/forbidden");
   }
   const commandConfig = readSalesCommandSigningConfig();
+  const canAssignSales = hasGlobalPermission(
+    actor,
+    PERMISSIONS.PROJECT_MANAGE,
+  );
+  const qualificationInbox = canAssignSales
+    ? await loadSalesQualificationInbox()
+    : null;
+  const assignmentInbox =
+    canAssignSales && commandConfig
+      ? await loadSalesAssignmentInbox({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          config: commandConfig,
+        })
+      : null;
   const all = commandConfig
     ? await loadControlledSalesHandoffs({
         actorUserId: session.user.id,
@@ -67,6 +91,104 @@ export default async function SalesPage() {
         <h1 className="mt-1 text-3xl font-semibold">销售跟进工作台</h1>
         <p className="mt-2 text-slate-600">仅记录内部跟进，不形成正式报价。</p>
       </header>
+      {canAssignSales ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-cyan-800">管理员操作</p>
+              <h2 className="mt-1 text-xl font-semibold">销售资格管理</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                销售资格仅用于候选池筛选，不会授予项目访问、销售列表或跟进权限。
+              </p>
+            </div>
+            <StatusBadge
+              label={`${qualificationInbox?.qualified.length ?? 0} 个合格账号`}
+              tone="info"
+            />
+          </div>
+          <SalesQualificationForm
+            available={qualificationInbox?.available ?? []}
+          />
+          {qualificationInbox?.qualified.length ? (
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              已具备销售资格：
+              {qualificationInbox.qualified
+                .map((user) => `${user.name}（${user.username}）`)
+                .join("、")}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+      {canAssignSales ? (
+        <section className="rounded-2xl border border-cyan-200 bg-cyan-50 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-cyan-900">管理员操作</p>
+              <h2 className="mt-1 text-xl font-semibold">销售归属待处理</h2>
+            </div>
+            <StatusBadge
+              label={`${assignmentInbox?.pending.length ?? 0} 条待处理`}
+              tone={
+                assignmentInbox?.pending.length ? "warning" : "success"
+              }
+            />
+          </div>
+          {!commandConfig ? (
+            <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+              销售分配命令未配置，当前不会开放分配操作。
+            </p>
+          ) : assignmentInbox?.pending.length ? (
+            <div className="mt-4 space-y-4">
+              {assignmentInbox.pending.map((pending) => (
+                <article
+                  className="rounded-xl border border-cyan-200 bg-white p-4"
+                  key={pending.handoffId}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-semibold">{pending.projectName}</h3>
+                      <p className="mt-1 text-sm text-slate-600">
+                        {pending.summary ?? "暂无交接摘要"}
+                      </p>
+                    </div>
+                    <StatusBadge
+                      label={getSalesStatusPresentation(pending.status).label}
+                      tone={getSalesStatusPresentation(pending.status).tone}
+                    />
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    需求版本已确认，关联当前完成的初步选型；
+                    {
+                      {
+                        NO_SALES_OWNER: "当前项目没有销售负责人，请管理员分配。",
+                        OWNER_NOT_APPLIED: "项目有唯一销售成员，但新交接尚未应用负责人。",
+                        MULTIPLE_SALES_MEMBERS: "项目存在多个销售成员，负责人归属不明确，请管理员显式选择。",
+                        MULTIPLE_HISTORICAL_OWNERS: "项目存在多个历史销售负责人，当前归属不明确，请管理员显式选择。",
+                        INVALID_SALES_OWNER: "当前交接尚未分配，但历史销售负责人或唯一销售成员已无效；管理员可为当前交接执行首次分配。",
+                        INVALID_ASSIGNED_OWNER: "当前交接已有负责人，但该负责人后来失效；首次分配不允许覆盖已有负责人。请保留历史记录并进行受控修复。",
+                      }[pending.assignmentState]
+                    }
+                  </p>
+                  {pending.assignmentActionable ? (
+                    <SalesAssignmentForm
+                      candidates={assignmentInbox.candidates}
+                      pending={pending}
+                    />
+                  ) : (
+                    <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                      已停止首次分配操作。当前负责人、交接绑定和备注保持不变。
+                    </p>
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-4 rounded-lg border border-dashed border-cyan-300 bg-white p-4 text-sm text-slate-600">
+              当前没有满足精确上下文且尚未分配销售的交接。
+            </p>
+          )}
+        </section>
+      ) : null}
       {handoffs.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {Object.entries(statusCounts).map(([status, count]) => {

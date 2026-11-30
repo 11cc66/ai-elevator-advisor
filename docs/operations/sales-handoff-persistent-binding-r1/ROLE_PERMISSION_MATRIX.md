@@ -47,7 +47,8 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | file and upload lifecycle tables | Web upload/finalize path only | read/update processing fields | read/update recovery fields |
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
-| `sales_security`, `sales_command` | no schema USAGE before Contract; after Contract only exact command EXECUTE | none | none |
+| `sales_security` | no schema USAGE | none | none |
+| `sales_command` | USAGE plus the ten V6 command EXECUTE grants and three reviewed assignment-candidate EXECUTE grants | none | none |
 | `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
 
 The Worker process remains the pg-boss scheduler and consumer. It executes the
@@ -60,6 +61,12 @@ identifier and creates exactly one project-scoped `CUSTOMER` assignment for
 the authenticated creator in the same database transaction. Web retains no
 direct `user_role` INSERT privilege.
 
+`SALES_QUALIFIED` is a global zero-permission role. Its only purpose is to make
+an otherwise valid account eligible for the administrator's assignment
+candidate pool. It grants no project read, global sales list, sales follow-up
+or administrative capability. Project access begins only after the controlled
+assignment command creates a project-scoped `SALES` membership.
+
 Customer ownership is resolved only by `customer.userId = actor.userId`.
 Project membership in `user_role` is not evidence of ownership and must never
 be used to adopt an unbound customer. Both the controlled command and the
@@ -70,6 +77,19 @@ privilege on `customer`.
 DEMO catalog initialization is an installation/test step executed by the
 temporary migration identity with `current_user=elevator_owner`; the Web
 runtime seed endpoint fails closed outside `NODE_ENV=test`.
+
+The three reviewed assignment-candidate commands are:
+
+```text
+sales_command.app_grant_sales_qualification_v1(jsonb,bytea,text,text)
+sales_command.app_assign_sales_handoff_v1(jsonb,bytea,text,text,text,text)
+sales_command.app_get_customer_sales_handoff_progress_v1(jsonb,bytea,text,text)
+```
+
+Only `elevator_web_runtime_v2` receives EXECUTE on these signatures. The
+candidate SQL checks this boundary before its first mutation and rejects
+unexpected Web grants, direct sales-table privileges, or Worker/Maintenance
+EXECUTE.
 
 ## pg-boss
 

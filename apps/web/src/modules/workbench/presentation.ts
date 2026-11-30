@@ -168,6 +168,51 @@ const SALES_STATUS: Record<string, Presentation> = {
   },
 };
 
+const CUSTOMER_SALES_PROGRESS: Record<string, Presentation> = {
+  NONE: {
+    label: "尚未提交销售交接",
+    description: "当前需求与选型尚未形成有效的销售交接。",
+    tone: "neutral",
+  },
+  WAITING_ASSIGNMENT: {
+    label: "等待管理员分配销售",
+    description: "交接已经提交，正在等待管理员安排销售负责人。",
+    tone: "info",
+  },
+  WAITING_FOLLOW_UP: {
+    label: "等待销售联系",
+    description: "销售负责人已分配，等待销售人员开始跟进。",
+    tone: "info",
+  },
+  IN_FOLLOW_UP: {
+    label: "销售正在跟进",
+    description: "销售人员正在核实需求、预算或后续条件。",
+    tone: "warning",
+  },
+  CUSTOMER_RESPONDED: {
+    label: "已记录客户反馈",
+    description: "客户反馈已经记录，等待销售人员继续处理。",
+    tone: "success",
+  },
+  CLOSED: {
+    label: "销售交接已关闭",
+    description: "本次销售交接已关闭，历史记录仍然保留。",
+    tone: "neutral",
+  },
+};
+
+export function getCustomerSalesProgressPresentation(
+  state: string,
+): Presentation {
+  return (
+    CUSTOMER_SALES_PROGRESS[state] ?? {
+      label: "销售进度待核实",
+      description: "当前销售进度无法可靠确认，请等待工作人员处理。",
+      tone: "warning",
+    }
+  );
+}
+
 const RECOMMENDATION_TYPE: Record<string, Presentation> = {
   PRIMARY: {
     label: "首选方案",
@@ -465,6 +510,11 @@ export function buildProjectWorkbench(input: {
   requirement: WorkbenchRequirement | null;
   selectionRuns: readonly WorkbenchSelection[];
   salesHandoff: WorkbenchSalesHandoff | null;
+  customerSalesProgress?: {
+    progressState: string;
+    status: string | null;
+    updatedAt?: Date | null;
+  } | null;
   salesVisible: boolean;
   canRequestSalesFollowUp: boolean;
 }): ProjectWorkbench {
@@ -503,6 +553,10 @@ export function buildProjectWorkbench(input: {
       selectionContext.hasSelectionHistory);
   const hasVisibleSalesHandoff =
     input.salesVisible && Boolean(input.salesHandoff);
+  const customerProgress =
+    !input.salesVisible && input.customerSalesProgress?.progressState !== "NONE"
+      ? input.customerSalesProgress
+      : null;
   const selectionCreatedAt = selectionRun?.createdAt;
   const salesUpdatedAt = input.salesHandoff?.updatedAt;
   const salesNeedsReview =
@@ -537,8 +591,12 @@ export function buildProjectWorkbench(input: {
             : requirementConfirmed
               ? "CURRENT"
               : "PENDING";
-  const salesState: WorkbenchStepState = !input.salesVisible
-    ? "RESTRICTED"
+  const salesState: WorkbenchStepState = customerProgress
+    ? customerProgress.progressState === "CLOSED"
+      ? "COMPLETE"
+      : "CURRENT"
+    : !input.salesVisible
+      ? "RESTRICTED"
     : salesNeedsReview
       ? "ATTENTION"
       : salesClosed
@@ -592,7 +650,11 @@ export function buildProjectWorkbench(input: {
       id: "sales",
       title: "销售跟进",
       state: salesState,
-      detail: !input.salesVisible
+      detail: customerProgress
+        ? getCustomerSalesProgressPresentation(
+            customerProgress.progressState,
+          ).label
+        : !input.salesVisible
         ? "销售进展仅向销售管理权限账号显示"
         : salesNeedsReview
           ? "方案已更新，销售跟进需复核"
@@ -643,7 +705,16 @@ export function buildProjectWorkbench(input: {
     pendingItems.push("生成初步方案");
   }
 
-  if (
+  if (customerProgress) {
+    completedItems.push("已提交当前销售交接");
+    if (customerProgress.progressState !== "CLOSED") {
+      pendingItems.push(
+        getCustomerSalesProgressPresentation(
+          customerProgress.progressState,
+        ).label,
+      );
+    }
+  } else if (
     hasVisibleSalesHandoff &&
     !salesNeedsReview &&
     selectionCompleted
@@ -731,6 +802,18 @@ export function buildProjectWorkbench(input: {
       description: "当前需求的选型结果未满足完成条件，不能进入销售后续。",
       target: "advisor",
       actionLabel: "重新生成初步方案",
+    };
+  } else if (customerProgress) {
+    nextAction = {
+      id: "customer-sales-progress",
+      label: getCustomerSalesProgressPresentation(
+        customerProgress.progressState,
+      ).label,
+      description: getCustomerSalesProgressPresentation(
+        customerProgress.progressState,
+      ).description,
+      target: "project",
+      actionLabel: null,
     };
   } else if (salesNeedsReview) {
     nextAction = {

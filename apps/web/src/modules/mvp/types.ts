@@ -70,6 +70,7 @@ export interface SalesHandoffRecord {
   budgetConcern: string | null;
   boundRequirementId: string | null;
   boundSelectionRunId: string | null;
+  assignedToId: string | null;
   createdAt: Date;
   requirement: RequirementRecord | null;
   selectionState: SalesHandoffSelectionState;
@@ -99,3 +100,15 @@ export interface SalesHandoffRecord {
     createdAt: Date;
   }>;
 }
+
+export type WorkbenchSalesHandoffView = Pick<
+  SalesHandoffRecord,
+  | "id"
+  | "status"
+  | "summary"
+  | "budgetConcern"
+  | "boundRequirementId"
+  | "boundSelectionRunId"
+> & {
+  updatedAt: Date;
+};

@@ -516,6 +516,16 @@ export const salesFollowUpSchema = z.object({
   note: z.string().trim().min(1).max(4_000),
 });
 
+export const salesAssignmentSchema = z.object({
+  projectId: z.string().trim().min(1).max(128),
+  handoffId: z.string().trim().min(1).max(128),
+  salesUserId: z.string().trim().min(1).max(128),
+});
+
+export const salesQualificationSchema = z.object({
+  salesUserId: z.string().trim().min(1).max(128),
+});
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -538,3 +548,9 @@ export type SalesHandoffCreateInput = z.infer<
   typeof salesHandoffCreateSchema
 >;
 export type SalesFollowUpInput = z.infer<typeof salesFollowUpSchema>;
+export type SalesAssignmentInput = z.infer<
+  typeof salesAssignmentSchema
+>;
+export type SalesQualificationInput = z.infer<
+  typeof salesQualificationSchema
+>;
