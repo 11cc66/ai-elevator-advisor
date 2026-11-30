@@ -294,10 +294,13 @@ BEGIN
        AND (v_project IS NOT NULL OR v_object IS DISTINCT FROM 'GLOBAL'))
      OR (p_expected_operation = 'PROJECT_CREATE'
        AND (v_project IS NOT NULL OR v_object IS DISTINCT FROM 'PROJECT_CREATE'))
+     OR (p_expected_operation = 'SALES_QUALIFY'
+       AND (v_project IS NOT NULL OR v_object IS DISTINCT FROM 'SALES_QUALIFY'))
      OR (p_expected_operation NOT IN (
          'SALES_LIST',
          'DOMAIN_AUDIT_APPEND_GLOBAL',
-         'PROJECT_CREATE'
+        'PROJECT_CREATE',
+        'SALES_QUALIFY'
        )
        AND (v_project IS NULL OR v_project !~ '^[A-Za-z0-9_-]{1,128}$'
          OR v_object IS NULL OR v_object !~ '^[A-Za-z0-9_-]{1,128}$')) THEN

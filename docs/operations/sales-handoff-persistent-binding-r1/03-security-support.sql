@@ -95,6 +95,9 @@ CREATE TABLE sales_security.actor_claim_consumption (
         'SELECTION_STATUS_UPDATE',
         'SALES_HANDOFF_CREATE',
         'SALES_FOLLOW_UP_NOTE',
+        'SALES_ASSIGN',
+        'SALES_QUALIFY',
+        'CUSTOMER_HANDOFF_PROGRESS',
         'SALES_LIST',
         'SALES_GET_CONTEXT',
         'PROJECT_CREATE',
@@ -123,10 +126,17 @@ CREATE TABLE sales_security.actor_claim_consumption (
       )
       OR
       (
+        operation = 'SALES_QUALIFY'
+        AND project_id IS NULL
+        AND object_id = 'SALES_QUALIFY'
+      )
+      OR
+      (
         operation NOT IN (
           'SALES_LIST',
           'DOMAIN_AUDIT_APPEND_GLOBAL',
-          'PROJECT_CREATE'
+          'PROJECT_CREATE',
+          'SALES_QUALIFY'
         )
         AND project_id IS NOT NULL
         AND object_id IS NOT NULL
@@ -196,7 +206,7 @@ CREATE TABLE sales_security.r2_audit_event (
   CONSTRAINT r2_audit_operation_check CHECK (operation IN (
     'REQUIREMENT_PATCH','REQUIREMENT_CONFIRM','ADVISOR_START',
     'ADVISOR_TURN','SELECTION_CREATE','SELECTION_STATUS_UPDATE',
-    'SALES_HANDOFF_CREATE','SALES_FOLLOW_UP_NOTE'
+    'SALES_HANDOFF_CREATE','SALES_FOLLOW_UP_NOTE','SALES_ASSIGN'
   )),
   CONSTRAINT r2_audit_digest_check
     CHECK (payload_digest ~ '^[0-9a-f]{64}$'),

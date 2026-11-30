@@ -1224,13 +1224,15 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
     budgetConcern: string | null;
     boundRequirementId: string | null;
     boundSelectionRunId: string | null;
+    assignedToId: string | null;
     createdAt: Date;
     updatedAt: Date;
   }>>`
     SELECT
       h."id", h."projectId", p."name" AS "projectName", h."status",
       h."summary", h."budgetConcern", h."boundRequirementId",
-      h."boundSelectionRunId", h."createdAt", h."updatedAt"
+      h."boundSelectionRunId", h."assignedToId",
+      h."createdAt", h."updatedAt"
     FROM "sales_handoff" h
     JOIN "project" p ON p."id" = h."projectId"
     ORDER BY h."updatedAt" DESC, h."id" DESC
@@ -1278,12 +1280,26 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
   );
 }
 
-export async function getLatestSalesHandoff(projectId: string) {
+export async function getLatestSalesHandoff(
+  projectId: string,
+): Promise<{
+  id: string;
+  status: SalesHandoffRecord["status"];
+  summary: string | null;
+  budgetConcern: string | null;
+  updatedAt: Date;
+  boundRequirementId: string | null;
+  boundSelectionRunId: string | null;
+  createdById?: string;
+  assignedToId?: string | null;
+} | null> {
   return prisma.salesHandoff.findFirst({
     where: { projectId },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     select: {
       id: true,
+      createdById: true,
+      assignedToId: true,
       status: true,
       summary: true,
       budgetConcern: true,
@@ -1292,6 +1308,24 @@ export async function getLatestSalesHandoff(projectId: string) {
       boundSelectionRunId: true,
     },
   });
+}
+
+export async function hasProjectSalesAssignment(
+  projectId: string,
+): Promise<boolean> {
+  const assignment = await prisma.userRole.findFirst({
+    where: {
+      scope: "PROJECT",
+      projectId,
+      role: {
+        code: "SALES",
+      },
+    },
+    select: {
+      id: true,
+    },
+  });
+  return assignment !== null;
 }
 
 export async function getSalesHandoffProjectId(

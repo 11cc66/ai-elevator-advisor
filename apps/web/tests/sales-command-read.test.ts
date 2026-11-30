@@ -9,10 +9,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../src/modules/mvp/sales-command-claim", () => ({
   executeSalesListCommand: mocks.executeSalesListCommand,
   executeSalesCurrentHandoffReadCommand: vi.fn(),
+  executeCustomerSalesHandoffProgressReadCommand: vi.fn(),
 }));
 
 vi.mock("../src/modules/mvp/store", () => ({
   getLatestRequirement: mocks.getLatestRequirement,
+  getLatestSalesHandoff: vi.fn(),
+  hasProjectSalesAssignment: vi.fn(),
   listSelectionRuns: mocks.listSelectionRuns,
 }));
 

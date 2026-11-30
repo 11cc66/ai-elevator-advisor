@@ -7,17 +7,25 @@ import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
+  type CustomerSalesHandoffProgress,
+  type CustomerSalesHandoffProgressState,
 } from "@/modules/mvp/sales-command-claim";
-import { loadControlledCurrentSalesHandoff } from "@/modules/mvp/sales-command-read";
+import {
+  loadControlledCurrentSalesHandoff,
+  loadCustomerSalesHandoffProgress,
+} from "@/modules/mvp/sales-command-read";
 import {
   getLatestSalesHandoff,
   getLatestRequirement,
+  hasProjectSalesAssignment,
   listSelectionRuns,
 } from "@/modules/mvp/store";
+import type { WorkbenchSalesHandoffView } from "@/modules/mvp/types";
 import { getProjectDetails } from "@/modules/projects/service";
 import {
   buildProjectWorkbench,
   getBudgetAssessmentPresentation,
+  getCustomerSalesProgressPresentation,
   getDataClassificationPresentation,
   getMissingFieldLabels,
   getProjectRecordStatusLabel,
@@ -37,6 +45,25 @@ import { StatusBadge } from "@/components/status-badge";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 
 export const dynamic = "force-dynamic";
+
+function mapCustomerProgressState(
+  status: CustomerSalesHandoffProgress["status"],
+  assigned: boolean,
+): CustomerSalesHandoffProgressState {
+  if (!status) {
+    return "NONE";
+  }
+  if (status === "CLOSED") {
+    return "CLOSED";
+  }
+  if (!assigned) {
+    return "WAITING_ASSIGNMENT";
+  }
+  if (status === "PENDING_FOLLOW_UP") {
+    return "WAITING_FOLLOW_UP";
+  }
+  return status;
+}
 
 export default async function CustomerProjectPage({
   params,
@@ -67,27 +94,70 @@ export default async function CustomerProjectPage({
   let project: Awaited<ReturnType<typeof getProjectDetails>>;
   let requirement: Awaited<ReturnType<typeof getLatestRequirement>>;
   let runs: Awaited<ReturnType<typeof listSelectionRuns>>;
-  let salesHandoff: Awaited<ReturnType<typeof getLatestSalesHandoff>>;
+  let salesHandoff: WorkbenchSalesHandoffView | null = null;
+  let customerSalesProgress: CustomerSalesHandoffProgress | null = null;
 
   try {
-    [project, requirement, runs, salesHandoff] = await Promise.all([
+    [project, requirement, runs] = await Promise.all([
       getProjectDetails(projectId),
       getLatestRequirement(projectId),
       listSelectionRuns(projectId),
-      loadVisibleWorkbenchSalesHandoff({
-        allowed: canManageSales || canCreateHandoff,
-        load: () =>
+    ]);
+    if (canManageSales) {
+      salesHandoff = await loadVisibleWorkbenchSalesHandoff({
+        allowed: true,
+        load: async (): Promise<WorkbenchSalesHandoffView | null> =>
           commandConfig
-            ? loadControlledCurrentSalesHandoff({
+            ? await loadControlledCurrentSalesHandoff({
                 actorUserId: session.user.id,
                 authSessionId: session.session.id,
                 requestId: newSalesCommandRequestId(),
                 projectId,
                 config: commandConfig,
               })
-            : getLatestSalesHandoff(projectId),
-      }),
-    ]);
+            : await getLatestSalesHandoff(projectId),
+      });
+    } else if (canCreateHandoff) {
+      if (commandConfig) {
+        customerSalesProgress = await loadCustomerSalesHandoffProgress({
+          actorUserId: session.user.id,
+          authSessionId: session.session.id,
+          requestId: newSalesCommandRequestId(),
+          projectId,
+          config: commandConfig,
+        });
+      } else {
+        const latestHandoff = await getLatestSalesHandoff(projectId);
+        const currentContext = resolveSalesHandoffSelection(
+          requirement,
+          runs,
+        );
+        const matchesCurrent =
+          currentContext.isActionable &&
+          latestHandoff?.boundRequirementId ===
+            currentContext.run?.requirementId &&
+          latestHandoff?.boundSelectionRunId === currentContext.run?.id;
+        if (matchesCurrent && latestHandoff) {
+          const assigned =
+            latestHandoff.assignedToId !== null ||
+            (await hasProjectSalesAssignment(projectId));
+          customerSalesProgress = {
+            projectId,
+            handoffId: latestHandoff.id,
+            progressState: mapCustomerProgressState(
+              latestHandoff.status,
+              assigned,
+            ),
+            status: latestHandoff.status,
+            summary:
+              latestHandoff.createdById === session.user.id
+                ? latestHandoff.summary
+                : null,
+            updatedAt: latestHandoff.updatedAt,
+          };
+        }
+      }
+    }
   } catch (error) {
     if (error instanceof AppError && error.code === "PROJECT_NOT_FOUND") {
       notFound();
@@ -104,6 +174,7 @@ export default async function CustomerProjectPage({
     requirement,
     selectionRuns: runs,
     salesHandoff,
+    customerSalesProgress,
     salesVisible: canManageSales,
     canRequestSalesFollowUp: canCreateHandoff,
   });
@@ -400,6 +471,46 @@ export default async function CustomerProjectPage({
         </section>
 
         <aside className="space-y-6">
+          {!canManageSales && canCreateHandoff && customerSalesProgress ? (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">销售交接进度</h2>
+                <StatusBadge
+                  label={
+                    getCustomerSalesProgressPresentation(
+                      customerSalesProgress.progressState,
+                    ).label
+                  }
+                  tone={
+                    getCustomerSalesProgressPresentation(
+                      customerSalesProgress.progressState,
+                    ).tone
+                  }
+                />
+              </div>
+              <p className="mt-3 text-sm leading-6 text-slate-700">
+                {
+                  getCustomerSalesProgressPresentation(
+                    customerSalesProgress.progressState,
+                  ).description
+                }
+              </p>
+              {customerSalesProgress.summary ? (
+                <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm leading-6 text-slate-700">
+                  已提交摘要：{customerSalesProgress.summary}
+                </p>
+              ) : null}
+              {customerSalesProgress.updatedAt ? (
+                <p className="mt-3 text-xs text-slate-500">
+                  最近更新：
+                  {customerSalesProgress.updatedAt.toLocaleString("zh-CN")}
+                </p>
+              ) : null}
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                此处不展示销售内部备注或未经发布的销售结论。
+              </p>
+            </section>
+          ) : null}
           {canManageSales ? (
             <section
               className="rounded-2xl border border-slate-200 bg-white p-5"
@@ -447,11 +558,17 @@ export default async function CustomerProjectPage({
                     ? getSalesHandoffSelectionPresentation(
                         currentSelectionContext.state,
                       ).description
+                    : !canManageSales &&
+                        customerSalesProgress &&
+                        customerSalesProgress.progressState !== "NONE"
+                      ? getCustomerSalesProgressPresentation(
+                          customerSalesProgress.progressState,
+                        ).description
                     : salesHandoffMatchesCurrentSelection &&
                         salesHandoff?.status === "CLOSED"
-                    ? "销售交接已关闭，历史记录只读，不能继续修改交接摘要。"
+                      ? "销售交接已关闭，历史记录只读，不能继续修改交接摘要。"
                     : salesHandoffMatchesCurrentSelection
-                      ? "当前需求与选型已有销售交接，请到销售工作台继续跟进。"
+                      ? "当前需求与选型已有销售交接，销售团队会按当前进度继续处理。"
                       : null
                 }
                 projectId={projectId}

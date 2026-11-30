@@ -1,8 +1,10 @@
 import {
   executeSalesCurrentHandoffReadCommand,
+  executeCustomerSalesHandoffProgressReadCommand,
   executeSalesListCommand,
   newSalesCommandRequestId,
   type SalesCommandSigningConfig,
+  type CustomerSalesHandoffProgress,
   type SalesHandoffCommandReadRecord,
 } from "./sales-command-claim";
 import {
@@ -20,6 +22,24 @@ export async function loadControlledCurrentSalesHandoff(input: {
   config: SalesCommandSigningConfig;
 }): Promise<SalesHandoffCommandReadRecord | null> {
   return executeSalesCurrentHandoffReadCommand({
+    identity: {
+      actorUserId: input.actorUserId,
+      authSessionId: input.authSessionId,
+      requestId: input.requestId,
+    },
+    projectId: input.projectId,
+    config: input.config,
+  });
+}
+
+export async function loadCustomerSalesHandoffProgress(input: {
+  actorUserId: string;
+  authSessionId: string;
+  requestId: string;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerSalesHandoffProgress> {
+  return executeCustomerSalesHandoffProgressReadCommand({
     identity: {
       actorUserId: input.actorUserId,
       authSessionId: input.authSessionId,
@@ -87,6 +107,7 @@ export async function loadControlledSalesHandoffs(input: {
         budgetConcern: handoff.budgetConcern,
         boundRequirementId: handoff.boundRequirementId,
         boundSelectionRunId: handoff.boundSelectionRunId,
+        assignedToId: handoff.assignedToId,
         createdAt: handoff.createdAt,
         requirement,
         selectionState: context.state,

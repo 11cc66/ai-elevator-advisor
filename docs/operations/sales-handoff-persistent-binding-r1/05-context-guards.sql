@@ -92,7 +92,6 @@ BEGIN
      OR NEW."projectId" IS DISTINCT FROM OLD."projectId"
      OR NEW."createdById" IS DISTINCT FROM OLD."createdById"
      OR NEW."createdAt" IS DISTINCT FROM OLD."createdAt"
-     OR NEW."assignedToId" IS DISTINCT FROM OLD."assignedToId"
      OR NEW."boundRequirementId" IS DISTINCT FROM OLD."boundRequirementId"
      OR NEW."requirementProjectId" IS DISTINCT FROM OLD."requirementProjectId"
      OR NEW."boundSelectionRunId" IS DISTINCT FROM OLD."boundSelectionRunId"
@@ -100,6 +99,14 @@ BEGIN
      OR NEW."selectionRunRequirementId" IS DISTINCT FROM OLD."selectionRunRequirementId"
      OR NEW."createPayload" IS DISTINCT FROM OLD."createPayload" THEN
     RAISE EXCEPTION 'sales handoff identity and binding are immutable'
+      USING ERRCODE = '23514';
+  END IF;
+  IF NEW."assignedToId" IS DISTINCT FROM OLD."assignedToId"
+     AND NOT (
+       OLD."assignedToId" IS NULL
+       AND NEW."assignedToId" IS NOT NULL
+     ) THEN
+    RAISE EXCEPTION 'sales handoff assignee is immutable after first assignment'
       USING ERRCODE = '23514';
   END IF;
 

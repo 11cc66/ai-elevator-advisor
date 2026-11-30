@@ -10,6 +10,7 @@ import {
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { loadControlledCurrentSalesHandoff } from "@/modules/mvp/sales-command-read";
+import type { WorkbenchSalesHandoffView } from "@/modules/mvp/types";
 import {
   getLatestSalesHandoff,
   getLatestRequirement,
@@ -86,23 +87,25 @@ export default async function ProjectDetailPage({
     PERMISSIONS.SALES_HANDOFF_CREATE,
   );
   const commandConfig = readSalesCommandSigningConfig();
-  const [requirement, selectionRuns, salesHandoff] = await Promise.all([
+  const [requirement, selectionRuns, salesHandoffResult] = await Promise.all([
     getLatestRequirement(projectId),
     listSelectionRuns(projectId),
     loadVisibleWorkbenchSalesHandoff({
       allowed: canManageSales,
-      load: () =>
+      load: async (): Promise<WorkbenchSalesHandoffView | null> =>
         commandConfig
-          ? loadControlledCurrentSalesHandoff({
+          ? await loadControlledCurrentSalesHandoff({
               actorUserId: session.user.id,
               authSessionId: session.session.id,
               requestId: newSalesCommandRequestId(),
               projectId,
               config: commandConfig,
             })
-          : getLatestSalesHandoff(projectId),
+          : await getLatestSalesHandoff(projectId),
     }),
   ]);
+  const salesHandoff: WorkbenchSalesHandoffView | null =
+    salesHandoffResult;
   const scenario = getScenarioPresentation(project.projectType);
   const projectRecordStatus = getProjectRecordStatusLabel(project.status);
   const classification = getDataClassificationPresentation(
