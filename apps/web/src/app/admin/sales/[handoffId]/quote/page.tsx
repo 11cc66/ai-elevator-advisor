@@ -14,7 +14,7 @@ import {
   getQuoteDraftStatusPresentation,
 } from "@/modules/mvp/quote-draft-presentation";
 import {
-  loadCustomerPublishedQuote,
+  loadCustomerPublishedQuoteState,
   loadSalesQuoteDraft,
 } from "@/modules/mvp/quote-draft-service";
 import {
@@ -72,7 +72,7 @@ export default async function QuoteDraftPage({
     config,
   });
   const current = draft?.currentVersion ?? null;
-  const publishedQuote = await loadCustomerPublishedQuote({
+  const publicationState = await loadCustomerPublishedQuoteState({
     identity: {
       ...identity,
       requestId: newSalesCommandRequestId(),
@@ -80,6 +80,10 @@ export default async function QuoteDraftPage({
     projectId,
     config,
   });
+  const publishedQuote =
+    publicationState.state === "PUBLISHED"
+      ? publicationState.quote
+      : null;
   const currentPublication =
     current &&
     publishedQuote &&
@@ -153,6 +157,7 @@ export default async function QuoteDraftPage({
 
       {current?.status === "INTERNAL_REVIEW_APPROVED" ? (
         <QuotePublishForm
+          commandAvailable={publicationState.state !== "UNAVAILABLE"}
           handoffId={handoffId}
           projectId={projectId}
           publication={currentPublication}

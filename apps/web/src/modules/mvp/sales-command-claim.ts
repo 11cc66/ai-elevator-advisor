@@ -11,6 +11,7 @@ import type {
   QuoteReviewInput,
   SalesFollowUpInput,
 } from "@elevator/contracts";
+import { Prisma } from "@prisma/client";
 
 import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
@@ -25,6 +26,10 @@ const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const REQUEST_PATTERN = /^[A-Za-z0-9_-]{16,100}$/;
 const KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const SESSION_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
+const QUOTE_PUBLICATION_COMMAND_NAMES = [
+  "app_sales_publish_quote_v1",
+  "app_get_customer_quote_publication_v1",
+] as const;
 
 export interface SalesCommandSigningConfig {
   keyId: string;
@@ -384,6 +389,48 @@ interface SalesReadCommandRow {
 
 function signingError(message: string): AppError {
   return new AppError("SALES_COMMAND_SIGNING_UNAVAILABLE", message, 503);
+}
+
+export function isQuotePublicationCommandUnavailable(
+  error: unknown,
+): boolean {
+  if (
+    error instanceof AppError &&
+    error.code === "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE"
+  ) {
+    return true;
+  }
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== "P2010"
+  ) {
+    return false;
+  }
+  const meta = error.meta;
+  if (!meta || typeof meta !== "object") {
+    return false;
+  }
+  const databaseCode = "code" in meta ? meta.code : null;
+  const databaseMessage = "message" in meta ? meta.message : null;
+  if (
+    String(databaseCode) !== "42883" ||
+    typeof databaseMessage !== "string"
+  ) {
+    return false;
+  }
+  return QUOTE_PUBLICATION_COMMAND_NAMES.some((commandName) =>
+    databaseMessage.includes(
+      `function sales_command.${commandName}(`,
+    ),
+  );
+}
+
+function quotePublicationCommandUnavailable(): never {
+  throw new AppError(
+    "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
+    "报价发布命令尚未就绪。其他项目数据仍可查看，请稍后重试报价功能。",
+    503,
+  );
 }
 
 function assertIdentifier(value: string, label: string): void {
@@ -1824,23 +1871,31 @@ export async function executeQuotePublishCommand(input: {
     payloadCanonical,
     config: input.config,
   });
-  const rows = await prisma.$queryRaw<QuotePublishCommandRow[]>`
-    SELECT outcome,
-           publication_id AS "publicationId",
-           version_id AS "versionId",
-           version,
-           valid_until AS "validUntil",
-           replayed
-    FROM sales_command.app_sales_publish_quote_v1(
-      ${JSON.stringify(signed.claim)}::jsonb,
-      ${signed.signature}::bytea,
-      ${input.data.projectId},
-      ${input.data.handoffId},
-      ${input.data.versionId},
-      ${input.data.validUntil},
-      ${payloadCanonical}
-    )
-  `;
+  let rows: QuotePublishCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<QuotePublishCommandRow[]>`
+      SELECT outcome,
+             publication_id AS "publicationId",
+             version_id AS "versionId",
+             version,
+             valid_until AS "validUntil",
+             replayed
+      FROM sales_command.app_sales_publish_quote_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.versionId},
+        ${input.data.validUntil},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuotePublicationCommandUnavailable(error)) {
+      quotePublicationCommandUnavailable();
+    }
+    throw error;
+  }
   return mapQuotePublishRow(rows[0]);
 }
 
@@ -1956,15 +2011,23 @@ export async function executeCustomerQuotePublicationReadCommand(input: {
     payloadCanonical,
     config: input.config,
   });
-  const rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
-    SELECT outcome,payload
-    FROM sales_command.app_get_customer_quote_publication_v1(
-      ${JSON.stringify(signed.claim)}::jsonb,
-      ${signed.signature}::bytea,
-      ${input.projectId},
-      ${payloadCanonical}
-    )
-  `;
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_get_customer_quote_publication_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuotePublicationCommandUnavailable(error)) {
+      quotePublicationCommandUnavailable();
+    }
+    throw error;
+  }
   const row = rows[0];
   if (!row) {
     throw new AppError(

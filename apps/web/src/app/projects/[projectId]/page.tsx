@@ -7,16 +7,16 @@ import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
-  type CustomerPublishedQuote,
   type CustomerSalesHandoffProgress,
   type CustomerSalesHandoffProgressState,
 } from "@/modules/mvp/sales-command-claim";
 import {
   loadControlledCurrentSalesHandoff,
-  loadCustomerQuotePublication,
+  loadCustomerQuotePublicationState,
   loadCustomerSalesHandoffProgress,
 } from "@/modules/mvp/sales-command-read";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
+import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
 import {
   getLatestSalesHandoff,
   getLatestRequirement,
@@ -99,7 +99,9 @@ export default async function CustomerProjectPage({
   let runs: Awaited<ReturnType<typeof listSelectionRuns>>;
   let salesHandoff: WorkbenchSalesHandoffView | null = null;
   let customerSalesProgress: CustomerSalesHandoffProgress | null = null;
-  let customerPublishedQuote: CustomerPublishedQuote | null = null;
+  let customerQuotePublication:
+    | CustomerQuotePublicationReadState
+    | null = null;
 
   try {
     [project, requirement, runs] = await Promise.all([
@@ -108,7 +110,7 @@ export default async function CustomerProjectPage({
       listSelectionRuns(projectId),
     ]);
     if (commandConfig) {
-      customerPublishedQuote = await loadCustomerQuotePublication({
+      customerQuotePublication = await loadCustomerQuotePublicationState({
         actorUserId: session.user.id,
         authSessionId: session.session.id,
         requestId: newSalesCommandRequestId(),
@@ -220,6 +222,12 @@ export default async function CustomerProjectPage({
         : workbench.nextAction.target === "sales" && canCreateHandoff
           ? "#sales-handoff"
           : null;
+  const customerPublishedQuote =
+    customerQuotePublication?.state === "PUBLISHED"
+      ? customerQuotePublication.quote
+      : null;
+  const customerQuoteUnavailable =
+    customerQuotePublication?.state === "UNAVAILABLE";
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
@@ -484,6 +492,19 @@ export default async function CustomerProjectPage({
         </section>
 
         <aside className="space-y-6">
+          {customerQuoteUnavailable ? (
+            <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold text-amber-950">
+                  报价暂不可用
+                </h2>
+                <StatusBadge label="暂不可用" tone="warning" />
+              </div>
+              <p className="mt-3 text-sm leading-6 text-amber-900">
+                当前项目需求、选型和销售交接进度仍可正常查看。报价发布功能尚未就绪，请稍后刷新页面重试。
+              </p>
+            </section>
+          ) : null}
           {customerPublishedQuote ? (
             <section className="rounded-2xl border border-emerald-200 bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">

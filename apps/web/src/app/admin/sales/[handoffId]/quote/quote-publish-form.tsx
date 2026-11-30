@@ -13,11 +13,13 @@ function tomorrowDate(): string {
 }
 
 export function QuotePublishForm({
+  commandAvailable,
   projectId,
   handoffId,
   versionId,
   publication,
 }: {
+  commandAvailable: boolean;
   projectId: string;
   handoffId: string;
   versionId: string;
@@ -29,7 +31,7 @@ export function QuotePublishForm({
   const [kind, setKind] = useState<"success" | "error" | "info">("info");
 
   async function submit(formData: FormData) {
-    if (pending || publication) {
+    if (pending || publication || !commandAvailable) {
       return;
     }
     const validUntilDate = String(formData.get("validUntil") ?? "").trim();
@@ -97,11 +99,20 @@ export function QuotePublishForm({
   }
 
   return (
-    <section className="rounded-2xl border border-cyan-200 bg-cyan-50 p-5">
-      <h2 className="text-lg font-semibold">发布给客户</h2>
+    <section
+      className={
+        commandAvailable
+          ? "rounded-2xl border border-cyan-200 bg-cyan-50 p-5"
+          : "rounded-2xl border border-amber-200 bg-amber-50 p-5"
+      }
+    >
+      <h2 className="text-lg font-semibold">
+        {commandAvailable ? "发布给客户" : "报价发布暂不可用"}
+      </h2>
       <p className="mt-2 text-sm leading-6 text-slate-700">
-        仅当前已通过内部审核的版本可以发布。发布后，客户将看到该版本的报价范围、
-        费用明细、总价和有效期；内部审核意见与销售备注不会公开。
+        {commandAvailable
+          ? "仅当前已通过内部审核的版本可以发布。发布后，客户将看到该版本的报价范围、费用明细、总价和有效期；内部审核意见与销售备注不会公开。"
+          : "当前草稿、费用明细和内部审核结果均已保留。报价发布命令尚未就绪，暂时不能向客户发布，请稍后刷新页面重试。"}
       </p>
       <form
         className="mt-4 flex flex-wrap items-end gap-3"
@@ -116,7 +127,7 @@ export function QuotePublishForm({
           </span>
           <input
             className="admin-input mt-1"
-            disabled={pending}
+            disabled={pending || !commandAvailable}
             min={tomorrowDate()}
             name="validUntil"
             required
@@ -125,10 +136,14 @@ export function QuotePublishForm({
         </label>
         <button
           className="admin-button"
-          disabled={pending}
+          disabled={pending || !commandAvailable}
           type="submit"
         >
-          {pending ? "正在发布…" : "确认发布给客户"}
+          {!commandAvailable
+            ? "发布暂不可用"
+            : pending
+              ? "正在发布…"
+              : "确认发布给客户"}
         </button>
       </form>
       <FormFeedback kind={kind} message={message} />
