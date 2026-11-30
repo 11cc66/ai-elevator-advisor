@@ -5,8 +5,12 @@ import {
   newSalesCommandRequestId,
   type SalesCommandSigningConfig,
   type CustomerSalesHandoffProgress,
+  type CustomerPublishedQuote,
   type SalesHandoffCommandReadRecord,
 } from "./sales-command-claim";
+import {
+  loadCustomerPublishedQuote,
+} from "./quote-draft-service";
 import {
   getLatestRequirement,
   listSelectionRuns,
@@ -40,6 +44,24 @@ export async function loadCustomerSalesHandoffProgress(input: {
   config: SalesCommandSigningConfig;
 }): Promise<CustomerSalesHandoffProgress> {
   return executeCustomerSalesHandoffProgressReadCommand({
+    identity: {
+      actorUserId: input.actorUserId,
+      authSessionId: input.authSessionId,
+      requestId: input.requestId,
+    },
+    projectId: input.projectId,
+    config: input.config,
+  });
+}
+
+export async function loadCustomerQuotePublication(input: {
+  actorUserId: string;
+  authSessionId: string;
+  requestId: string;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerPublishedQuote | null> {
+  return loadCustomerPublishedQuote({
     identity: {
       actorUserId: input.actorUserId,
       authSessionId: input.authSessionId,

@@ -7,13 +7,16 @@ import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
+  type CustomerPublishedQuote,
   type CustomerSalesHandoffProgress,
   type CustomerSalesHandoffProgressState,
 } from "@/modules/mvp/sales-command-claim";
 import {
   loadControlledCurrentSalesHandoff,
+  loadCustomerQuotePublication,
   loadCustomerSalesHandoffProgress,
 } from "@/modules/mvp/sales-command-read";
+import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import {
   getLatestSalesHandoff,
   getLatestRequirement,
@@ -96,6 +99,7 @@ export default async function CustomerProjectPage({
   let runs: Awaited<ReturnType<typeof listSelectionRuns>>;
   let salesHandoff: WorkbenchSalesHandoffView | null = null;
   let customerSalesProgress: CustomerSalesHandoffProgress | null = null;
+  let customerPublishedQuote: CustomerPublishedQuote | null = null;
 
   try {
     [project, requirement, runs] = await Promise.all([
@@ -103,6 +107,15 @@ export default async function CustomerProjectPage({
       getLatestRequirement(projectId),
       listSelectionRuns(projectId),
     ]);
+    if (commandConfig) {
+      customerPublishedQuote = await loadCustomerQuotePublication({
+        actorUserId: session.user.id,
+        authSessionId: session.session.id,
+        requestId: newSalesCommandRequestId(),
+        projectId,
+        config: commandConfig,
+      });
+    }
     if (canManageSales) {
       salesHandoff = await loadVisibleWorkbenchSalesHandoff({
         allowed: true,
@@ -471,6 +484,99 @@ export default async function CustomerProjectPage({
         </section>
 
         <aside className="space-y-6">
+          {customerPublishedQuote ? (
+            <section className="rounded-2xl border border-emerald-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">已发布报价</h2>
+                <StatusBadge
+                  label={
+                    customerPublishedQuote.validUntil.getTime() < Date.now()
+                      ? "已过期"
+                      : "当前有效"
+                  }
+                  tone={
+                    customerPublishedQuote.validUntil.getTime() < Date.now()
+                      ? "warning"
+                      : "success"
+                  }
+                />
+              </div>
+              <p className="mt-2 text-sm text-slate-500">
+                报价版本 v{customerPublishedQuote.version} ·{" "}
+                {customerPublishedQuote.dataClassification}
+              </p>
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                {customerPublishedQuote.scope}
+              </p>
+              <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">费用分类</th>
+                      <th className="px-3 py-2 font-medium">说明</th>
+                      <th className="px-3 py-2 text-right font-medium">
+                        金额
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {customerPublishedQuote.lines.map((line) => (
+                      <tr
+                        className="border-t border-slate-200"
+                        key={line.category}
+                      >
+                        <td className="px-3 py-2">
+                          {
+                            {
+                              EQUIPMENT: "设备费用",
+                              INSTALLATION: "安装费用",
+                              CIVIL_SHAFT: "土建或井道费用",
+                              TAX: "税费",
+                            }[line.category]
+                          }
+                        </td>
+                        <td className="px-3 py-2">{line.description}</td>
+                        <td className="px-3 py-2 text-right">
+                          {formatMinorAsYuan(line.amountMinor)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <dl className="mt-4 grid gap-2 rounded-xl bg-emerald-50 p-3 text-sm sm:grid-cols-3">
+                <div>
+                  <dt className="text-xs text-emerald-800">小计</dt>
+                  <dd className="font-semibold">
+                    {formatMinorAsYuan(
+                      customerPublishedQuote.subtotalAmountMinor,
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-emerald-800">税费</dt>
+                  <dd className="font-semibold">
+                    {formatMinorAsYuan(
+                      customerPublishedQuote.taxAmountMinor,
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-emerald-800">总价</dt>
+                  <dd className="font-semibold">
+                    {formatMinorAsYuan(
+                      customerPublishedQuote.totalAmountMinor,
+                    )}
+                  </dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                有效期至：
+                {customerPublishedQuote.validUntil.toLocaleString("zh-CN")}。
+                本页不展示内部备注、审核意见或未发布版本。
+              </p>
+            </section>
+          ) : null}
           {!canManageSales && canCreateHandoff && customerSalesProgress ? (
             <section className="rounded-2xl border border-slate-200 bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">

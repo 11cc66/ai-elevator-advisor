@@ -1,4 +1,5 @@
 import type {
+  QuotePublishInput,
   QuoteDraftSaveInput,
   QuoteReviewInput,
 } from "@elevator/contracts";
@@ -9,8 +10,11 @@ import {
   executeQuoteDraftReadCommand,
   executeQuoteDraftSaveCommand,
   executeQuoteDraftSubmitCommand,
+  executeQuotePublishCommand,
   executeQuoteReviewCommand,
   executeQuoteReviewListCommand,
+  executeCustomerQuotePublicationReadCommand,
+  type CustomerPublishedQuote,
   type QuoteDraftSaveCommandResult,
   type QuoteDraftSubmitCommandResult,
   type QuoteDraftView,
@@ -76,6 +80,22 @@ export async function loadPendingQuoteReviews(input: {
   config: SalesCommandSigningConfig;
 }): Promise<PendingQuoteReview[]> {
   return executeQuoteReviewListCommand(input);
+}
+
+export async function publishSalesQuote(input: {
+  identity: SalesCommandIdentity;
+  data: QuotePublishInput;
+  config: SalesCommandSigningConfig;
+}) {
+  return executeQuotePublishCommand(input);
+}
+
+export async function loadCustomerPublishedQuote(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerPublishedQuote | null> {
+  return executeCustomerQuotePublicationReadCommand(input);
 }
 
 export {

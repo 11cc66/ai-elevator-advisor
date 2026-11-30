@@ -598,6 +598,18 @@ export const quoteReviewInputSchema = z
     }
   });
 
+export const quotePublishSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    versionId: z.string().trim().min(1).max(128),
+    validUntil: z
+      .string()
+      .datetime({ offset: true, message: "报价有效期必须包含时区" })
+      .transform((value) => new Date(value).toISOString()),
+  })
+  .strict();
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -636,3 +648,4 @@ export type QuoteReviewDecision = z.infer<
   typeof quoteReviewDecisionSchema
 >;
 export type QuoteReviewInput = z.infer<typeof quoteReviewInputSchema>;
+export type QuotePublishInput = z.infer<typeof quotePublishSchema>;

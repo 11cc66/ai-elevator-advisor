@@ -55,6 +55,7 @@ model User {
   quotationDraftsCreated QuotationDraft[] @relation("QuotationDraftCreatedBy")
   quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
   quotationReviews QuotationDraftReview[]
+  quotationPublicationsCreated QuotationDraftPublication[] @relation("QuotationPublicationPublishedBy")
 
   @@map("user")
 }
@@ -220,6 +221,7 @@ model Project {
   selectionRuns        SelectionRun[]
   salesHandoffs        SalesHandoff[]
   quotationDrafts      QuotationDraft[]
+  quotationPublications QuotationDraftPublication[]
 
   @@unique([id, customerId])
   @@index([customerId])
@@ -984,6 +986,7 @@ model BuildingRequirement {
   selectionRunsByProject SelectionRun[] @relation("SelectionRunRequirementProject")
   salesHandoffs SalesHandoff[] @relation("SalesHandoffRequirementContext")
   quotationDrafts QuotationDraft[] @relation("QuotationDraftRequirementContext")
+  quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationRequirementContext")
 
   @@unique([id, projectId])
   @@unique([projectId, version])
@@ -1121,6 +1124,7 @@ model SelectionRun {
   recommendations SelectionRecommendation[]
   salesHandoffs SalesHandoff[] @relation("SalesHandoffSelectionContext")
   quotationDrafts QuotationDraft[] @relation("QuotationDraftSelectionContext")
+  quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationSelectionContext")
 
   @@unique([id, projectId, requirementId])
   @@index([projectId, createdAt])
@@ -1169,6 +1173,7 @@ model SalesHandoff {
   boundSelectionRun SelectionRun? @relation("SalesHandoffSelectionContext", fields: [boundSelectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
   followUpNotes SalesFollowUpNote[]
   quotationDrafts QuotationDraft[]
+  quotationPublications QuotationDraftPublication[]
 
   @@unique([projectId, boundRequirementId, boundSelectionRunId])
   @@unique([id, projectId])
@@ -1263,6 +1268,7 @@ model QuotationDraftVersion {
   createdBy  User                     @relation("QuotationDraftVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   lines      QuotationDraftLine[]
   review     QuotationDraftReview?
+  publication QuotationDraftPublication?
 
   @@unique([draftId, version])
   @@unique([createdById, saveRequestKey])
@@ -1302,4 +1308,34 @@ model QuotationDraftReview {
   @@unique([reviewerUserId, requestKey])
   @@index([reviewerUserId, createdAt])
   @@map("quotation_draft_review")
+}
+
+model QuotationDraftPublication {
+  id                        String               @id @default(cuid())
+  projectId                 String
+  handoffId                 String
+  requirementId             String
+  requirementProjectId      String
+  selectionRunId            String
+  selectionRunProjectId     String
+  selectionRunRequirementId String
+  versionId                 String               @unique
+  publishedById             String
+  validUntil                DateTime             @db.Timestamptz(6)
+  requestKey                String               @db.VarChar(100)
+  operationType             String               @default("QUOTE_PUBLISH") @db.VarChar(64)
+  protocolVersion           Int                  @default(2)
+  requestPayload            Json
+  publishedAt               DateTime             @default(now()) @db.Timestamptz(6)
+
+  project      Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff      SalesHandoff        @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  requirement  BuildingRequirement @relation("QuotationPublicationRequirementContext", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun SelectionRun        @relation("QuotationPublicationSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  version      QuotationDraftVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  publishedBy  User                @relation("QuotationPublicationPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict)
+
+  @@unique([publishedById, requestKey])
+  @@index([projectId, publishedAt])
+  @@map("quotation_draft_publication")
 }
