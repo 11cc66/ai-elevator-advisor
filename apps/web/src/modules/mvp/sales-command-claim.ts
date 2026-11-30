@@ -5,10 +5,19 @@ import {
   randomUUID,
 } from "node:crypto";
 
-import type { SalesFollowUpInput } from "@elevator/contracts";
+import type {
+  QuoteDraftSaveInput,
+  SalesFollowUpInput,
+} from "@elevator/contracts";
 
 import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
+
+import {
+  calculateQuoteDraftTotals,
+  normalizeQuoteDraftLines,
+  type NormalizedQuoteDraftLine,
+} from "./quote-draft";
 
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const REQUEST_PATTERN = /^[A-Za-z0-9_-]{16,100}$/;
@@ -83,6 +92,62 @@ export interface SalesQualificationCommandResult {
   outcome: "OK";
   salesUserId: string;
   replayed: boolean;
+}
+
+export interface QuoteDraftSaveCommandResult {
+  outcome: "OK";
+  draftId: string;
+  versionId: string;
+  version: number;
+  status: "DRAFT" | "INTERNAL_REVIEW_PENDING";
+  replayed: boolean;
+}
+
+export interface QuoteDraftSubmitCommandResult {
+  outcome: "OK";
+  draftId: string;
+  versionId: string;
+  version: number;
+  status: "INTERNAL_REVIEW_PENDING";
+  replayed: boolean;
+}
+
+export interface QuoteDraftView {
+  id: string;
+  projectId: string;
+  projectName: string;
+  handoffId: string;
+  requirementId: string;
+  requirementVersion: number;
+  selectionRunId: string;
+  selectionStatus: string;
+  summary: string | null;
+  currentVersion: {
+    id: string;
+    version: number;
+    status: "DRAFT" | "INTERNAL_REVIEW_PENDING" | "SUPERSEDED";
+    scope: string;
+    currency: string;
+    subtotalAmountMinor: number;
+    taxAmountMinor: number;
+    totalAmountMinor: number;
+    createdAt: Date;
+    submittedAt: Date | null;
+    lines: Array<{
+      category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
+      description: string;
+      amountMinor: number;
+      sortOrder: number;
+    }>;
+  } | null;
+  versions: Array<{
+    id: string;
+    version: number;
+    status: "DRAFT" | "INTERNAL_REVIEW_PENDING" | "SUPERSEDED";
+    totalAmountMinor: number;
+    createdAt: Date;
+    submittedAt: Date | null;
+  }>;
 }
 
 export type CustomerSalesHandoffProgressState =
@@ -168,6 +233,24 @@ interface SalesAssignmentCommandRow {
 interface SalesQualificationCommandRow {
   outcome: string;
   salesUserId: string | null;
+  replayed: boolean;
+}
+
+interface QuoteDraftSaveCommandRow {
+  outcome: string;
+  draftId: string | null;
+  versionId: string | null;
+  version: number | null;
+  status: string | null;
+  replayed: boolean;
+}
+
+interface QuoteDraftSubmitCommandRow {
+  outcome: string;
+  draftId: string | null;
+  versionId: string | null;
+  version: number | null;
+  status: string | null;
   replayed: boolean;
 }
 
@@ -402,6 +485,34 @@ export function buildSalesListPayload(input: {
   ].join("|");
 }
 
+export function buildQuoteDraftSavePayload(input: {
+  projectId: string;
+  handoffId: string;
+  scope: string;
+  lines: NormalizedQuoteDraftLine[];
+}): string {
+  return [
+    canonicalFieldV2("QUOTE_DRAFT_SAVE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.scope),
+    canonicalJsonV3(input.lines),
+  ].join("|");
+}
+
+export function buildQuoteDraftSubmitPayload(input: {
+  projectId: string;
+  handoffId: string;
+  versionId: string;
+}): string {
+  return [
+    canonicalFieldV2("QUOTE_DRAFT_SUBMIT"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.versionId),
+  ].join("|");
+}
+
 export function signSalesActorClaim(input: {
   operation:
     | "PROJECT_CREATE"
@@ -411,7 +522,10 @@ export function signSalesActorClaim(input: {
     | "SALES_QUALIFY"
     | "CUSTOMER_HANDOFF_PROGRESS"
     | "SALES_LIST"
-    | "SALES_GET_CONTEXT";
+    | "SALES_GET_CONTEXT"
+    | "QUOTE_DRAFT_SAVE"
+    | "QUOTE_DRAFT_SUBMIT"
+    | "QUOTE_DRAFT_READ";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -624,6 +738,30 @@ function mapRejectedCommand(
       "SALES_ASSIGNMENT_CONFLICT",
       "交接已被其他销售账号分配，本次请求未生效。",
       409,
+      receipt,
+    );
+  }
+  if (outcome === "ALREADY_SUBMITTED") {
+    throw new AppError(
+      "QUOTE_DRAFT_ALREADY_SUBMITTED",
+      "当前报价草稿已提交内部审核，不能继续覆盖；请创建新版本。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "STALE_VERSION") {
+    throw new AppError(
+      "QUOTE_DRAFT_STALE_VERSION",
+      "报价草稿版本已变化，请重新打开最新版本。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_NOT_FOUND") {
+    throw new AppError(
+      "QUOTE_DRAFT_NOT_FOUND",
+      "当前交接尚无可用报价草稿。",
+      404,
       receipt,
     );
   }
@@ -859,6 +997,91 @@ export function mapSalesQualificationRow(
   };
 }
 
+export function mapQuoteDraftSaveRow(
+  row: QuoteDraftSaveCommandRow | undefined,
+): QuoteDraftSaveCommandResult {
+  if (!row) {
+    throw new AppError(
+      "QUOTE_COMMAND_RESULT_UNKNOWN",
+      "报价草稿保存命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      draftId: row.draftId,
+      versionId: row.versionId,
+      version: row.version,
+      status: row.status,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    !row.draftId ||
+    !row.versionId ||
+    !row.version ||
+    (row.status !== "DRAFT" &&
+      row.status !== "INTERNAL_REVIEW_PENDING")
+  ) {
+    throw new AppError(
+      "QUOTE_COMMAND_RECEIPT_INVALID",
+      "报价草稿保存回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    draftId: row.draftId,
+    versionId: row.versionId,
+    version: row.version,
+    status: row.status,
+    replayed: row.replayed,
+  };
+}
+
+export function mapQuoteDraftSubmitRow(
+  row: QuoteDraftSubmitCommandRow | undefined,
+): QuoteDraftSubmitCommandResult {
+  if (!row) {
+    throw new AppError(
+      "QUOTE_COMMAND_RESULT_UNKNOWN",
+      "报价草稿提交命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      draftId: row.draftId,
+      versionId: row.versionId,
+      version: row.version,
+      status: row.status,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    !row.draftId ||
+    !row.versionId ||
+    !row.version ||
+    row.status !== "INTERNAL_REVIEW_PENDING"
+  ) {
+    throw new AppError(
+      "QUOTE_COMMAND_RECEIPT_INVALID",
+      "报价草稿提交回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    draftId: row.draftId,
+    versionId: row.versionId,
+    version: row.version,
+    status: "INTERNAL_REVIEW_PENDING",
+    replayed: row.replayed,
+  };
+}
+
 export async function executeSalesHandoffCreateCommand(input: {
   identity: SalesCommandIdentity;
   projectId: string;
@@ -1014,6 +1237,305 @@ export async function executeSalesQualificationCommand(input: {
     )
   `;
   return mapSalesQualificationRow(rows[0]);
+}
+
+export async function executeQuoteDraftSaveCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  data: QuoteDraftSaveInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteDraftSaveCommandResult> {
+  const lines = normalizeQuoteDraftLines(input.data.lines);
+  calculateQuoteDraftTotals(lines);
+  const payloadCanonical = buildQuoteDraftSavePayload({
+    projectId: input.projectId,
+    handoffId: input.handoffId,
+    scope: input.data.scope,
+    lines,
+  });
+  const signed = signSalesActorClaim({
+    operation: "QUOTE_DRAFT_SAVE",
+    projectId: input.projectId,
+    objectId: input.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<QuoteDraftSaveCommandRow[]>`
+    SELECT outcome,
+           draft_id AS "draftId",
+           version_id AS "versionId",
+           version,
+           status,
+           replayed
+    FROM sales_command.app_sales_save_quote_draft_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.handoffId},
+      ${input.data.scope},
+      ${JSON.stringify(lines)}::jsonb,
+      ${payloadCanonical}
+    )
+  `;
+  return mapQuoteDraftSaveRow(rows[0]);
+}
+
+export async function executeQuoteDraftSubmitCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  versionId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteDraftSubmitCommandResult> {
+  const payloadCanonical = buildQuoteDraftSubmitPayload({
+    projectId: input.projectId,
+    handoffId: input.handoffId,
+    versionId: input.versionId,
+  });
+  const signed = signSalesActorClaim({
+    operation: "QUOTE_DRAFT_SUBMIT",
+    projectId: input.projectId,
+    objectId: input.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<QuoteDraftSubmitCommandRow[]>`
+    SELECT outcome,
+           draft_id AS "draftId",
+           version_id AS "versionId",
+           version,
+           status,
+           replayed
+    FROM sales_command.app_sales_submit_quote_draft_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.handoffId},
+      ${input.versionId},
+      ${payloadCanonical}
+    )
+  `;
+  return mapQuoteDraftSubmitRow(rows[0]);
+}
+
+function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
+  if (payload === null) {
+    return null;
+  }
+  if (!payload || typeof payload !== "object") {
+    throw new AppError(
+      "QUOTE_COMMAND_RECEIPT_INVALID",
+      "报价草稿读取回执不完整。",
+      503,
+    );
+  }
+  const value = payload as Record<string, unknown>;
+  const validStatus = new Set([
+    "DRAFT",
+    "INTERNAL_REVIEW_PENDING",
+    "SUPERSEDED",
+  ]);
+  if (
+    typeof value.id !== "string" ||
+    typeof value.projectId !== "string" ||
+    typeof value.projectName !== "string" ||
+    typeof value.handoffId !== "string" ||
+    typeof value.requirementId !== "string" ||
+    typeof value.requirementVersion !== "number" ||
+    typeof value.selectionRunId !== "string" ||
+    typeof value.selectionStatus !== "string" ||
+    !Array.isArray(value.versions)
+  ) {
+    throw new AppError(
+      "QUOTE_COMMAND_RECEIPT_INVALID",
+      "报价草稿读取回执字段不完整。",
+      503,
+    );
+  }
+
+  function parseVersionStatus(input: unknown): QuoteDraftView["currentVersion"] extends infer T
+    ? T extends { status: infer S }
+      ? S
+      : never
+    : never {
+    if (typeof input !== "string" || !validStatus.has(input)) {
+      throw new AppError(
+        "QUOTE_COMMAND_RECEIPT_INVALID",
+        "报价草稿状态无效。",
+        503,
+      );
+    }
+    return input as "DRAFT" | "INTERNAL_REVIEW_PENDING" | "SUPERSEDED";
+  }
+
+  const currentVersion =
+    value.currentVersion && typeof value.currentVersion === "object"
+      ? (() => {
+          const current = value.currentVersion as Record<string, unknown>;
+          if (
+            typeof current.id !== "string" ||
+            typeof current.version !== "number" ||
+            typeof current.scope !== "string" ||
+            typeof current.currency !== "string" ||
+            typeof current.subtotalAmountMinor !== "number" ||
+            typeof current.taxAmountMinor !== "number" ||
+            typeof current.totalAmountMinor !== "number" ||
+            typeof current.createdAt !== "string" ||
+            !Array.isArray(current.lines)
+          ) {
+            throw new AppError(
+              "QUOTE_COMMAND_RECEIPT_INVALID",
+              "当前报价草稿版本回执不完整。",
+              503,
+            );
+          }
+          return {
+            id: current.id,
+            version: current.version,
+            status: parseVersionStatus(current.status),
+            scope: current.scope,
+            currency: current.currency,
+            subtotalAmountMinor: current.subtotalAmountMinor,
+            taxAmountMinor: current.taxAmountMinor,
+            totalAmountMinor: current.totalAmountMinor,
+            createdAt: new Date(current.createdAt),
+            submittedAt:
+              typeof current.submittedAt === "string"
+                ? new Date(current.submittedAt)
+                : null,
+            lines: current.lines.map((entry) => {
+              const line = entry as Record<string, unknown>;
+              if (
+                typeof line.category !== "string" ||
+                ![
+                  "EQUIPMENT",
+                  "INSTALLATION",
+                  "CIVIL_SHAFT",
+                  "TAX",
+                ].includes(line.category) ||
+                typeof line.description !== "string" ||
+                typeof line.amountMinor !== "number" ||
+                typeof line.sortOrder !== "number"
+              ) {
+                throw new AppError(
+                  "QUOTE_COMMAND_RECEIPT_INVALID",
+                  "报价草稿费用明细回执不完整。",
+                  503,
+                );
+              }
+              return {
+                category: line.category as
+                  | "EQUIPMENT"
+                  | "INSTALLATION"
+                  | "CIVIL_SHAFT"
+                  | "TAX",
+                description: line.description,
+                amountMinor: line.amountMinor,
+                sortOrder: line.sortOrder,
+              };
+            }),
+          };
+        })()
+      : null;
+
+  return {
+    id: value.id,
+    projectId: value.projectId,
+    projectName: value.projectName,
+    handoffId: value.handoffId,
+    requirementId: value.requirementId,
+    requirementVersion: value.requirementVersion,
+    selectionRunId: value.selectionRunId,
+    selectionStatus: value.selectionStatus,
+    summary: typeof value.summary === "string" ? value.summary : null,
+    currentVersion,
+    versions: value.versions.map((entry) => {
+      const version = entry as Record<string, unknown>;
+      if (
+        typeof version.id !== "string" ||
+        typeof version.version !== "number" ||
+        typeof version.totalAmountMinor !== "number" ||
+        typeof version.createdAt !== "string"
+      ) {
+        throw new AppError(
+          "QUOTE_COMMAND_RECEIPT_INVALID",
+          "报价草稿版本历史回执不完整。",
+          503,
+        );
+      }
+      return {
+        id: version.id,
+        version: version.version,
+        status: parseVersionStatus(version.status),
+        totalAmountMinor: version.totalAmountMinor,
+        createdAt: new Date(version.createdAt),
+        submittedAt:
+          typeof version.submittedAt === "string"
+            ? new Date(version.submittedAt)
+            : null,
+      };
+    }),
+  };
+}
+
+export async function executeQuoteDraftReadCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteDraftView | null> {
+  const payloadCanonical = [
+    canonicalFieldV2("QUOTE_DRAFT_READ"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "QUOTE_DRAFT_READ",
+    projectId: input.projectId,
+    objectId: input.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+    SELECT outcome,payload
+    FROM sales_command.app_sales_get_quote_draft_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.handoffId},
+      ${payloadCanonical}
+    )
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "QUOTE_COMMAND_RESULT_UNKNOWN",
+      "报价草稿读取命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome === "NOT_FOUND") {
+    return null;
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  return parseQuoteDraftView(row.payload);
 }
 
 function parseSalesHandoffReadPayload(

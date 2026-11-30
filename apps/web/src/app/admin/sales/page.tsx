@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { loadActor } from "@/modules/access/actor";
@@ -354,6 +355,21 @@ export default async function SalesPage() {
                   </li>
                 ))}
               </ul>
+            ) : null}
+            {handoff.assignedToId === session.user.id &&
+            handoff.selectionActionable &&
+            !handoffClosed ? (
+              <div className="mt-4">
+                <Link
+                  className="admin-button inline-flex"
+                  href={`/admin/sales/${encodeURIComponent(handoff.id)}/quote?projectId=${encodeURIComponent(handoff.projectId)}`}
+                >
+                  打开报价草稿
+                </Link>
+                <p className="mt-2 text-xs text-slate-500">
+                  DEMO_MOCK 内部草稿；提交后进入内部审核，客户不可见。
+                </p>
+              </div>
             ) : null}
             <FollowUpForm
               disabledReason={
