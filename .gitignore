@@ -10,6 +10,8 @@
 node_modules/
 .pnpm-store/
 .next/
+.p13-build/
+.p13-releases/
 out/
 dist/
 coverage/

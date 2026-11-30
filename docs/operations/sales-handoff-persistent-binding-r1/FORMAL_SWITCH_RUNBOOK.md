@@ -1,4 +1,4 @@
-# SalesHandoff R5 Formal Switch Runbook V5
+# SalesHandoff R5 Formal Switch Runbook V6-R1
 
 ## 1. Status And Authorization
 
@@ -9,7 +9,7 @@ APPLICATION DEPLOYMENT: NOT AUTHORIZED BY CANDIDATE PREPARATION
 CONTRACT: REQUIRES A SEPARATE CHANGE APPROVAL
 ```
 
-This runbook is derived from
+This R1 candidate runbook is derived from
 `sales-handoff-r5-final-acceptance-evidence-20261129.zip`
 (`ADF8D87816C9AACBD370F206B6DFF744CB57A7F04D94A7E93F736631C638401F`).
 It covers the exact accepted candidate. Do not substitute SQL from R4-R9 or
@@ -126,35 +126,100 @@ not in the expected pre-Expand state.
 The old application must not run against the expanded database as a fallback:
 its selection creation omits the new NOT NULL column.
 
-## 5. Roles And Ownership
+## 5. Roles, Ownership And Migration Order
 
-Using the approved DBA principal:
+### 5.0 Cluster-Wide Legacy Role Gate
+
+`elevator_app` is a PostgreSQL cluster role, not a target-database-only
+principal. `ALTER ROLE "elevator_app" NOLOGIN` changes login eligibility for
+every database in the same cluster. Before any role or ownership change:
+
+1. Take a `pg_dumpall --globals-only` snapshot of the approved cluster.
+2. Record `rolcanlogin`, role attributes, memberships, role settings,
+database ownership, database CONNECT ACLs, active sessions, prepared
+transactions and cross-database `pg_shdepend` entries.
+3. Run `00b-cluster-old-role-preflight.sql` with the exact target database,
+database OID, cluster identifier, port, legacy role and pre-existing target
+marker.
+4. STOP if another database in the same cluster depends on `elevator_app`.
+That includes ownership, object/default ACL dependencies, CONNECT grants,
+memberships, role settings or active sessions. A second database using the
+same account is a cluster change, not an isolated target change.
+5. Resolve the dependency through an approved application migration or a
+dedicated replacement role. Do not guess that an unrelated database is idle.
+
+The marker used by this check must already exist before the acceptance seed
+runs. The seed must not create or update the marker that authorized its own
+execution.
+
+Recovery evidence must include the exact pre-change state of:
+
+```text
+elevator_app LOGIN
+memberships involving elevator_app
+pg_db_role_setting rows for elevator_app
+databases owned by elevator_app
+database CONNECT grants to elevator_app
+cross-database object/default-ACL dependencies
+```
+
+If a pre-Contract stage fails after `ALTER ROLE ... NOLOGIN`, first verify
+whether the role change was inside a rolled-back transaction. If it committed,
+restore `LOGIN` only after rerunning the cluster-wide preflight and proving no
+non-target dependency. Restore memberships and settings only from the approved
+globals snapshot or deterministic SQL; never infer them. After Contract has
+committed, do not re-enable the legacy LOGIN as an application rollback.
+
+The Phase 3.5 target still owns its database and public objects as
+`elevator_app`. Ownership transfer must precede the first use of the migration
+LOGIN because that LOGIN must read and write `_prisma_migrations`.
+
+Using the approved controlled-window DBA principal:
 
 1. Execute `02-roles.sql` with `psql`, `ON_ERROR_STOP=1`.
-2. Execute `03-login-role-bindings.sql` as the approved DBA.
-3. Provision SCRAM passwords from the secret manager without writing them to
-   SQL, Git, terminal history, or logs.
-4. Confirm runtime principals cannot become owner, migration or sales-definer
-   identities.
+2. Execute `03-login-role-bindings.sql`.
+3. Provision SCRAM passwords from the secret manager.
+4. Run `00a-legacy-data-preflight.sql` with the exact target database name:
 
-Apply the repository Prisma migration
-`20261129180000_sales_handoff_persistent_binding_expand` through the approved
-Prisma migration identity. This adds the nullable column, derives exact
-project bindings, validates constraints, sets NOT NULL, adds the exact-context
-index and keeps the legacy project-only unique.
+   ```text
+   -v expected_database=<exact-current-database>
+   ```
 
-Immediately before this step, the DBA enables
-`elevator_migration_login_v2`; immediately after the Catalog checks, the DBA
-returns it to `NOLOGIN`. No Web, Worker or Maintenance process may use that
-credential.
+   If any file, FileVersion, upload-intent or extraction row exists, STOP.
+   `WP1-OD-07` has no approved historical backfill.
 
-After Expand commits, execute `02-database-ownership.sql` with the approved
-maintenance identity. This transfers the database, `public` schema,
-`_prisma_migrations`, authentication/RBAC tables, project/file tables,
-lifecycle tables, audit and sales tables to `elevator_owner`.
+5. Run the pre-migration ownership transfer:
+
+   ```text
+   psql ... -v expected_database=<exact-current-database> \
+            -v expected_legacy_owner=elevator_app \
+            -f 02-database-ownership.sql
+   ```
+
+   This transfers the database, `public` schema and every existing
+   non-extension public relation/function/type owned by the legacy owner. It
+   does not assume that post-Phase-3.5 tables already exist.
+
+6. Verify the database owner, `public` owner and `_prisma_migrations` owner are
+   `elevator_owner`.
+7. Enable `elevator_migration_login_v2`.
+8. Apply migrations 9-19 through the approved Prisma migration identity.
+9. Run `00-preflight.sql` requiring 19/19 migrations.
+10. Take and separately restore the pre-Expand backup.
+11. Apply
+    `20261129180000_sales_handoff_persistent_binding_expand`.
+12. Run
+    `02b-database-ownership-post-migration.sql` with
+    `-v expected_migration_count=20`.
+13. Run the post-migration Catalog checks.
+14. Return `elevator_migration_login_v2` to `NOLOGIN`.
+
+No Web, Worker or Maintenance process may use the migration credential.
 
 STOP if:
 
+- the legacy-data preflight rejects the target;
+- pre-migration ownership cannot be transferred or verified;
 - the cross-project precheck or exact derivation fails;
 - the old project-only unique disappears during Expand;
 - any constraint remains `NOT VALID`;
@@ -170,6 +235,7 @@ identity must have membership in both `elevator_owner` and
 `elevator_pgboss_owner`, or must be the controlled-window superuser:
 
 ```text
+09a-legacy-pgboss-ownership.sql
 03-security-support.sql
 03-security-functions.sql
 04-command-functions.sql
@@ -177,6 +243,17 @@ identity must have membership in both `elevator_owner` and
 06-acl-signature-closure.sql
 09-formal-runtime-acl.sql
 ```
+
+Run `09a-legacy-pgboss-ownership.sql` with:
+
+```text
+-v expected_database=<exact-current-database>
+-v expected_pgboss_schema=pgboss
+-v expected_legacy_owner=elevator_app
+```
+
+It transfers only the `pgboss` schema and objects owned by the exact legacy
+owner to `elevator_pgboss_owner`, preserving queue, job and schedule history.
 
 Every file must use `psql`, `ON_ERROR_STOP=1`, a fresh connection, and the exact
 target identity record. Preserve the first error and SQLSTATE if any file
@@ -210,10 +287,10 @@ owner, while retaining the pgboss Schema grants for Web and Worker.
 Legacy Maintenance defaults are removed only after the script proves that
 every surviving default-ACL entry belongs to the pgboss Schema.
 
-Before enabling the installer, run `11-pgboss-installation-verification.sql`
-and expect `pgboss_state=EMPTY` or `POPULATED`. The script checks ownership,
-effective Web/Worker/Maintenance ACLs and, when populated, the maintenance
-schedule row.
+Before enabling the installer, run
+`11a-pgboss-pre-bootstrap-verification.sql`. It accepts `EMPTY` or an existing
+`POPULATED` queue installation and checks ownership and effective ACLs without
+requiring the schedule that bootstrap has not created yet.
 
 Enable `elevator_pgboss_installer_login_v2`, set
 `PGBOSS_INSTALL_DATABASE_URL` to that LOGIN, then run:
@@ -226,7 +303,8 @@ The bootstrap installs/migrates pg-boss, creates `system-jobs`,
 `file-recognition`, `file-maintenance`, and registers the 15-minute
 maintenance schedule. It must run without Web or Worker traffic. Disable the
 installer LOGIN immediately after the bootstrap, rerun `09` to normalize ACLs,
-then rerun `11` and require `pgboss_state=POPULATED`.
+then run `11b-pgboss-post-bootstrap-verification.sql` and require
+`pgboss_state=POPULATED` and the schedule row.
 
 STOP if pg-boss installs under any owner other than
 `elevator_pgboss_owner`, if Maintenance becomes schema owner or member, if a
@@ -251,6 +329,12 @@ pnpm --filter @elevator/worker pgboss:acceptance:enqueue
 Record the returned `jobId`, wait for Worker consumption, then run
 `12-pgboss-schedule-consumption-check.sql` with that job ID. The job must be
 `completed`; enqueue alone is not a pass.
+
+Separately observe a job created by the registered cron schedule. The job
+created by the schedule must have an empty/default schedule payload rather than
+the explicit `R5_PGBOSS_ACCEPTANCE` payload, and must also reach `completed`.
+The Worker owns scheduling supervision; `PGBOSS_MANAGED_EXTERNALLY=true`
+disables runtime schema DDL only.
 
 Run `13-global-default-acl-probe.sql` as the DBA. Its harmless non-pgboss and
 pgboss functions are created and rolled back in one transaction. The first
@@ -302,6 +386,10 @@ the final fail-closed control for a misconfigured fallback.
 
 ## 8. Contract Gate
 
+The cluster-wide role preflight from section 5.0 must be rerun immediately
+before Contract. Contract's `ALTER ROLE "elevator_app" NOLOGIN` is a
+transactional Catalog change but remains cluster-wide when committed.
+
 Before Contract, capture an immutable acceptance-evidence digest. It must bind
 the candidate ZIP hash, reviewed patch hash, isolated HTTP/Catalog/ACL results
 and the target identity record.
@@ -346,6 +434,14 @@ If Contract returns an error before `COMMIT`, the transaction rolls back. The
 pre-Contract database state, including the old project-only unique and
 historical sentinel rows, must still be present.
 
+The same rollback must restore the prior cluster role login state because
+`ALTER ROLE ... NOLOGIN` is executed inside the Contract transaction. Verify
+`elevator_app.rolcanlogin=true`, the old project-only index, the old function
+overloads and the pre-Contract grants after the failed transaction. Then use a
+new connection with the old application identity against a separately restored
+8/8 legacy database to prove the rollback result; the failed session is not
+evidence.
+
 That rollback is not a full release rollback. Expand remains committed, and the
 old application cannot safely create SelectionRuns against it. Unless a
 separately accepted application build can tolerate both schema states, restore
@@ -372,6 +468,20 @@ SALES_HANDOFF_CLAIM_KEY_ID=<matching approved key ID>
 SALES_HANDOFF_CLAIM_SECRET_HEX=<injected secret, never logged>
 PGBOSS_MANAGED_EXTERNALLY=true
 ```
+
+Before deployment, use a clean candidate checkout and run:
+
+```text
+pnpm install --frozen-lockfile
+pnpm db:generate
+pnpm build:packages
+pnpm --filter @elevator/web build
+pnpm --filter @elevator/worker build
+```
+
+The Web and Worker production builds must resolve workspace packages through
+their generated `package.json` exports and `dist` declarations. START/DEV
+servers are diagnostic only and do not satisfy this gate.
 
 Keep `SALES_HANDOFF_MULTI_CONTEXT_WRITE` irrelevant to the command-mode path;
 the database exact-context unique is authoritative.

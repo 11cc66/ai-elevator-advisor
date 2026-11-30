@@ -10,6 +10,22 @@ import {
 } from "../../src/modules/access/permissions.js";
 import type { TestEnvironment } from "./env.js";
 
+export type TestDatabaseSeedEnvironment = Pick<
+  TestEnvironment,
+  | "TEST_DATABASE_URL"
+  | "TEST_DATABASE_MARKER"
+  | "TEST_ADMIN_USERNAME"
+  | "TEST_ADMIN_NAME"
+  | "TEST_ADMIN_PASSWORD"
+  | "TEST_CUSTOMER_USERNAME"
+  | "TEST_CUSTOMER_NAME"
+  | "TEST_CUSTOMER_PASSWORD"
+  | "TEST_CUSTOMER_2_USERNAME"
+  | "TEST_CUSTOMER_2_NAME"
+  | "TEST_SALES_USERNAME"
+  | "TEST_SALES_NAME"
+>;
+
 const CUSTOMER_ROLE = "CUSTOMER";
 const CUSTOMER_ACCOUNT_ROLE = "CUSTOMER_ACCOUNT";
 const SALES_ROLE = "SALES";
@@ -58,7 +74,10 @@ async function ensureCredentialAccount(
 }
 
 export async function seedTestDatabase(
-  env: TestEnvironment,
+  env: TestDatabaseSeedEnvironment,
+  options: {
+    requireExistingMarker?: boolean;
+  } = {},
 ): Promise<void> {
   const prisma = new PrismaClient({
     datasources: {
@@ -74,16 +93,36 @@ export async function seedTestDatabase(
     env.TEST_CUSTOMER_2_USERNAME.toLowerCase();
 
   try {
-    await prisma.systemMetadata.upsert({
-      where: { key: "test_database_marker" },
-      create: {
-        key: "test_database_marker",
-        value: env.TEST_DATABASE_MARKER,
-      },
-      update: {
-        value: env.TEST_DATABASE_MARKER,
-      },
-    });
+    if (options.requireExistingMarker) {
+      const markerRows = await prisma.$queryRaw<
+        Array<{ value: unknown }>
+      >`
+        SELECT "value"
+        FROM "system_metadata"
+        WHERE "key" = 'test_database_marker'
+        LIMIT 2
+      `;
+
+      if (
+        markerRows.length !== 1 ||
+        markerRows[0]?.value !== env.TEST_DATABASE_MARKER
+      ) {
+        throw new Error(
+          "TEST_DATABASE_MARKER_MISSING_OR_INVALID",
+        );
+      }
+    } else {
+      await prisma.systemMetadata.upsert({
+        where: { key: "test_database_marker" },
+        create: {
+          key: "test_database_marker",
+          value: env.TEST_DATABASE_MARKER,
+        },
+        update: {
+          value: env.TEST_DATABASE_MARKER,
+        },
+      });
+    }
 
     await prisma.$transaction(async (tx) => {
       for (const [code, description] of Object.entries(

@@ -4,7 +4,7 @@
 
 ```text
 FORMAL SWITCH CANDIDATE V6 PROJECT OWNERSHIP PREPARED
-BASELINE: REMOTE HEAD 0bb628dbbc88629c7d76991b0cfa1d9e6442d935
+BASELINE: REMOTE HEAD a882445e89876bbceedffc239c8934abbf26534c
 SOURCE: sales-handoff-r5-final-acceptance-evidence-20261129.zip
 SOURCE SHA-256:
 ADF8D87816C9AACBD370F206B6DFF744CB57A7F04D94A7E93F736631C638401F
@@ -18,6 +18,11 @@ This directory contains only deployment inputs derived from the accepted R5
 evidence package. It does not contain the isolated acceptance SQL, synthetic
 Claim vectors, test keys, fixture grants, real credentials or customer data.
 
+R1 remediation adds the Phase 3.5 legacy-data gate, executable pre/post
+ownership stages, the exact legacy `elevator_app` pg-boss ownership transfer,
+and separate pre/post bootstrap pg-boss verification. It remains a candidate
+until the independent acceptance is repeated.
+
 ## Repository Targets
 
 | Candidate input | Repository target | Deployment class |
@@ -26,6 +31,8 @@ Claim vectors, test keys, fixture grants, real credentials or customer data.
 | `02-roles.sql` | `docs/operations/sales-handoff-persistent-binding-r1/02-roles.sql` | DBA, NOLOGIN groups |
 | `03-login-role-bindings.sql` | `docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql` | DBA, LOGIN/default-role binding |
 | `02-database-ownership.sql` | `docs/operations/sales-handoff-persistent-binding-r1/02-database-ownership.sql` | DBA, maintenance owner |
+| `02b-database-ownership-post-migration.sql` | `docs/operations/sales-handoff-persistent-binding-r1/02b-database-ownership-post-migration.sql` | Post-migration ownership/Catalog check |
+| `00a-legacy-data-preflight.sql` | `docs/operations/sales-handoff-persistent-binding-r1/00a-legacy-data-preflight.sql` | Read-only Phase 3.5 file-history gate |
 | `03-security-support.sql` | `docs/operations/sales-handoff-persistent-binding-r1/03-security-support.sql` | Controlled database stage |
 | `03-security-functions.sql` | `docs/operations/sales-handoff-persistent-binding-r1/03-security-functions.sql` | Controlled database stage |
 | `04-command-functions.sql` | `docs/operations/sales-handoff-persistent-binding-r1/04-command-functions.sql` | Controlled database stage |
@@ -34,8 +41,11 @@ Claim vectors, test keys, fixture grants, real credentials or customer data.
 | `07-contract.sql` | `docs/operations/sales-handoff-persistent-binding-r1/07-contract.sql` | Separately authorized Contract |
 | `08-forward-fix-template.sql` | `docs/operations/sales-handoff-persistent-binding-r1/08-forward-fix-template.sql` | Incident-only template |
 | `09-formal-runtime-acl.sql` | `docs/operations/sales-handoff-persistent-binding-r1/09-formal-runtime-acl.sql` | Web/Worker/Maintenance and pg-boss ACL |
+| `09a-legacy-pgboss-ownership.sql` | `docs/operations/sales-handoff-persistent-binding-r1/09a-legacy-pgboss-ownership.sql` | Exact legacy pg-boss owner transfer |
 | `10-runtime-identity-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/10-runtime-identity-verification.sql` | Read-only identity/ACL proof |
 | `11-pgboss-installation-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/11-pgboss-installation-verification.sql` | Empty/populated pg-boss ownership and ACL proof |
+| `11a-pgboss-pre-bootstrap-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/11a-pgboss-pre-bootstrap-verification.sql` | Pre-bootstrap verification |
+| `11b-pgboss-post-bootstrap-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/11b-pgboss-post-bootstrap-verification.sql` | Post-bootstrap schedule/ACL verification |
 | `12-pgboss-schedule-consumption-check.sql` | `docs/operations/sales-handoff-persistent-binding-r1/12-pgboss-schedule-consumption-check.sql` | Worker-consumed schedule job proof |
 | `13-global-default-acl-probe.sql` | `docs/operations/sales-handoff-persistent-binding-r1/13-global-default-acl-probe.sql` | Transactional global/schema function default ACL proof |
 | `15-project-ownership-acl-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/15-project-ownership-acl-verification.sql` | Read-only customer ownership UPDATE denial proof |

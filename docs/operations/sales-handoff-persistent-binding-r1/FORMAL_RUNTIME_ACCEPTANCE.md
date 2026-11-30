@@ -2,11 +2,19 @@
 
 Status: `PREPARED / NOT EXECUTED`
 
+R1 order: run `00a` before migrations 9-19, transfer ownership before enabling
+the migration LOGIN, run `02b` after Expand, migrate legacy pg-boss ownership
+with `09a`, and use `11a`/`11b` for pre/post bootstrap verification.
+
 This procedure requires a separately authorized disposable PostgreSQL 18.7
 instance and test-only SCRAM credentials. It must not connect to the existing
 development, test, or P1-3 validation databases.
 
 ## Identity Assertions
+
+Before changing any role attribute, run the cluster-wide legacy-role preflight
+from the formal runbook. `elevator_app` is shared by every database in the
+cluster; a dependency in any second database is a stop condition.
 
 Run `10-runtime-identity-verification.sql` separately through each LOGIN:
 
@@ -75,6 +83,10 @@ Using synthetic roles/data only, require:
 
 Use `DEMO_MOCK` fixtures and the candidate application:
 
+The isolated fixture runner must first verify the actual port, cluster system
+identifier, database name/OID and a marker that was provisioned before the
+seed. The seed must require that existing marker and must not create it.
+
 1. Verify the Web session reports `current_user=elevator_web_runtime_v2`.
 2. Login with a synthetic user; inspect `user/account/session` access and
    create/delete one Session.
@@ -100,10 +112,12 @@ Use `DEMO_MOCK` fixtures and the candidate application:
 
 ## Worker Startup
 
-1. Run `11-pgboss-installation-verification.sql` against the empty schema.
+1. Run `11a-pgboss-pre-bootstrap-verification.sql` against the empty or
+   existing queue schema.
 2. Enable the installer LOGIN and bootstrap pg-boss with
    `PGBOSS_INSTALL_DATABASE_URL`.
-3. Disable the installer LOGIN and rerun `11`; require `POPULATED`, owner
+3. Disable the installer LOGIN and run
+   `11b-pgboss-post-bootstrap-verification.sql`; require `POPULATED`, owner
    `elevator_pgboss_owner`, and the 15-minute schedule row.
 4. Run `13-global-default-acl-probe.sql` as the DBA. It creates and rolls back
    one harmless function in a non-pgboss Schema and one in `pgboss`, proving
@@ -121,6 +135,8 @@ Use `DEMO_MOCK` fixtures and the candidate application:
    Worker.
 10. Run `pgboss:acceptance:enqueue`, capture the returned job ID, and use
    `12-pgboss-schedule-consumption-check.sql` to assert the completed state.
-11. Verify Worker cannot write sales tables or create file lifecycle objects.
+11. Observe one cron-created maintenance job with no explicit acceptance
+    payload and require it to reach `completed`.
+12. Verify Worker cannot write sales tables or create file lifecycle objects.
 
 No step above was executed in this batch.
