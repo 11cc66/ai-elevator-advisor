@@ -23,6 +23,10 @@ process.env.TEST_CUSTOMER_2_USERNAME =
 process.env.TEST_CUSTOMER_2_NAME = testEnv.TEST_CUSTOMER_2_NAME;
 process.env.TEST_SALES_USERNAME = testEnv.TEST_SALES_USERNAME;
 process.env.TEST_SALES_NAME = testEnv.TEST_SALES_NAME;
+process.env.TEST_QUOTE_REVIEWER_USERNAME =
+  testEnv.TEST_QUOTE_REVIEWER_USERNAME;
+process.env.TEST_QUOTE_REVIEWER_NAME =
+  testEnv.TEST_QUOTE_REVIEWER_NAME;
 
 export default defineConfig({
   testDir: "./tests/e2e",

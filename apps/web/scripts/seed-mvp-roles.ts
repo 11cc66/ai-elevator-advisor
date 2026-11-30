@@ -48,6 +48,14 @@ const roles = [
     permissions: [],
   },
   {
+    code: "QUOTE_REVIEWER",
+    name: "报价审核人员",
+    permissions: [
+      PERMISSIONS.PROJECT_READ,
+      PERMISSIONS.QUOTE_REVIEW,
+    ],
+  },
+  {
     code: "PRODUCT_ADMIN",
     name: "产品管理员",
     permissions: [
@@ -66,6 +74,14 @@ async function main(): Promise<void> {
         update: { description },
       });
     }
+    await tx.rolePermission.deleteMany({
+      where: {
+        permissionCode: PERMISSIONS.QUOTE_REVIEW,
+        role: {
+          code: "SYSTEM_ADMIN",
+        },
+      },
+    });
     for (const definition of roles) {
       const role = await tx.role.upsert({
         where: { code: definition.code },

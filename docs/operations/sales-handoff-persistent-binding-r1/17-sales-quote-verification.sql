@@ -10,7 +10,9 @@ BEGIN
   FOREACH v_signature IN ARRAY ARRAY[
     'sales_command.app_sales_save_quote_draft_v1(jsonb,bytea,text,text,text,jsonb,text)',
     'sales_command.app_sales_submit_quote_draft_v1(jsonb,bytea,text,text,text,text)',
-    'sales_command.app_sales_get_quote_draft_v1(jsonb,bytea,text,text,text)'
+    'sales_command.app_sales_get_quote_draft_v1(jsonb,bytea,text,text,text)',
+    'sales_command.app_sales_review_quote_draft_v1(jsonb,bytea,text,text,text,text,text)',
+    'sales_command.app_list_quote_reviews_v1(jsonb,bytea,text)'
   ]
   LOOP
     IF to_regprocedure(v_signature) IS NULL THEN
@@ -45,7 +47,8 @@ BEGIN
     VALUES
       ('public."quotation_draft"'),
       ('public."quotation_draft_version"'),
-      ('public."quotation_draft_line"')
+      ('public."quotation_draft_line"'),
+      ('public."quotation_draft_review"')
   ) AS denied(table_name)
   WHERE has_table_privilege(
       'elevator_web_runtime_v2', denied.table_name, 'SELECT'
@@ -76,6 +79,38 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger AS t
+    JOIN pg_class AS c ON c.oid = t.tgrelid
+    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = 'quotation_draft_review'
+      AND t.tgname = 'quotation_draft_review_guard'
+      AND NOT t.tgisinternal
+  ) OR NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger AS t
+    JOIN pg_class AS c ON c.oid = t.tgrelid
+    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = 'quotation_draft_review'
+      AND t.tgname = 'quotation_draft_review_binding_guard'
+      AND NOT t.tgisinternal
+  ) OR NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger AS t
+    JOIN pg_class AS c ON c.oid = t.tgrelid
+    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = 'quotation_draft_version'
+      AND t.tgname = 'quotation_draft_version_review_binding_guard'
+      AND NOT t.tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'quote review append-only or binding trigger is missing'
+      USING ERRCODE = '23514';
+  END IF;
+
   SELECT pg_get_functiondef(to_regprocedure(
     'sales_command.app_sales_save_quote_draft_v1(jsonb,bytea,text,text,text,jsonb,text)'
   )) INTO v_save_definition;
@@ -102,6 +137,29 @@ BEGIN
      OR position('v_total::integer' IN v_save_definition) = 0 THEN
     RAISE EXCEPTION
       'quote totals must aggregate as bigint before integer conversion'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'actor_claim_consumption_operation_check'
+      AND pg_get_constraintdef(oid)
+        LIKE '%QUOTE_REVIEW_LIST%'
+  ) OR NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'actor_claim_consumption_scope_check'
+      AND pg_get_constraintdef(oid)
+        LIKE '%QUOTE_REVIEW_LIST%'
+  ) OR NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'r2_audit_operation_check'
+      AND pg_get_constraintdef(oid)
+        LIKE '%QUOTE_REVIEW%'
+  ) THEN
+    RAISE EXCEPTION 'quote review claim or audit scope checks are missing'
       USING ERRCODE = '23514';
   END IF;
 

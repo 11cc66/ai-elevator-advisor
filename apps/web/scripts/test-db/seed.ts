@@ -24,11 +24,14 @@ export type TestDatabaseSeedEnvironment = Pick<
   | "TEST_CUSTOMER_2_NAME"
   | "TEST_SALES_USERNAME"
   | "TEST_SALES_NAME"
+  | "TEST_QUOTE_REVIEWER_USERNAME"
+  | "TEST_QUOTE_REVIEWER_NAME"
 >;
 
 const CUSTOMER_ROLE = "CUSTOMER";
 const CUSTOMER_ACCOUNT_ROLE = "CUSTOMER_ACCOUNT";
 const SALES_ROLE = "SALES";
+const QUOTE_REVIEWER_ROLE = "QUOTE_REVIEWER";
 const TEST_CUSTOMER_ID = "phase3_test_customer";
 const TEST_PROJECT_ID = "phase3_test_project";
 const TEST_BUILDING_ID = "phase3_test_building";
@@ -150,6 +153,9 @@ export async function seedTestDatabase(
       });
 
       for (const code of Object.keys(PERMISSION_DESCRIPTIONS)) {
+        if (code === PERMISSIONS.QUOTE_REVIEW) {
+          continue;
+        }
         await tx.rolePermission.upsert({
           where: {
             roleId_permissionCode: {
@@ -164,6 +170,12 @@ export async function seedTestDatabase(
           update: {},
         });
       }
+      await tx.rolePermission.deleteMany({
+        where: {
+          roleId: adminRole.id,
+          permissionCode: PERMISSIONS.QUOTE_REVIEW,
+        },
+      });
 
       const customerAccountRole = await tx.role.upsert({
         where: { code: CUSTOMER_ACCOUNT_ROLE },
@@ -280,6 +292,38 @@ export async function seedTestDatabase(
         });
       }
 
+      const quoteReviewerRole = await tx.role.upsert({
+        where: { code: QUOTE_REVIEWER_ROLE },
+        create: {
+          code: QUOTE_REVIEWER_ROLE,
+          name: "测试报价审核员",
+          description: "仅能审核被授权项目中的内部报价草稿。",
+          isSystem: true,
+        },
+        update: {
+          name: "测试报价审核员",
+          isSystem: true,
+        },
+      });
+      for (const permissionCode of [
+        PERMISSIONS.PROJECT_READ,
+        PERMISSIONS.QUOTE_REVIEW,
+      ]) {
+        await tx.rolePermission.upsert({
+          where: {
+            roleId_permissionCode: {
+              roleId: quoteReviewerRole.id,
+              permissionCode,
+            },
+          },
+          create: {
+            roleId: quoteReviewerRole.id,
+            permissionCode,
+          },
+          update: {},
+        });
+      }
+
       const admin = await tx.user.upsert({
         where: { email: `${adminUsername}@test.invalid` },
         create: {
@@ -353,6 +397,26 @@ export async function seedTestDatabase(
         },
       });
 
+      const reviewerUsername =
+        env.TEST_QUOTE_REVIEWER_USERNAME.toLowerCase();
+      const quoteReviewerUser = await tx.user.upsert({
+        where: { email: `${reviewerUsername}@test.invalid` },
+        create: {
+          id: randomUUID(),
+          name: env.TEST_QUOTE_REVIEWER_NAME,
+          email: `${reviewerUsername}@test.invalid`,
+          emailVerified: true,
+          username: reviewerUsername,
+          displayUsername: env.TEST_QUOTE_REVIEWER_USERNAME,
+        },
+        update: {
+          name: env.TEST_QUOTE_REVIEWER_NAME,
+          username: reviewerUsername,
+          displayUsername: env.TEST_QUOTE_REVIEWER_USERNAME,
+          emailVerified: true,
+        },
+      });
+
       await ensureCredentialAccount(
         tx as PrismaClient,
         admin.id,
@@ -371,6 +435,11 @@ export async function seedTestDatabase(
       await ensureCredentialAccount(
         tx as PrismaClient,
         salesUser.id,
+        env.TEST_CUSTOMER_PASSWORD,
+      );
+      await ensureCredentialAccount(
+        tx as PrismaClient,
+        quoteReviewerUser.id,
         env.TEST_CUSTOMER_PASSWORD,
       );
 
@@ -616,6 +685,25 @@ export async function seedTestDatabase(
           data: {
             userId: salesUser.id,
             roleId: salesRole.id,
+            scope: "PROJECT",
+            projectId: project.id,
+          },
+        });
+      }
+
+      const quoteReviewerAssignment = await tx.userRole.findFirst({
+        where: {
+          userId: quoteReviewerUser.id,
+          roleId: quoteReviewerRole.id,
+          scope: "PROJECT",
+          projectId: project.id,
+        },
+      });
+      if (!quoteReviewerAssignment) {
+        await tx.userRole.create({
+          data: {
+            userId: quoteReviewerUser.id,
+            roleId: quoteReviewerRole.id,
             scope: "PROJECT",
             projectId: project.id,
           },

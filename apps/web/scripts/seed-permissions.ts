@@ -34,6 +34,9 @@ async function seedPermissions(): Promise<void> {
         update: { description },
       });
 
+      if (code === "quote.review") {
+        continue;
+      }
       await tx.rolePermission.upsert({
         where: {
           roleId_permissionCode: {
@@ -48,6 +51,12 @@ async function seedPermissions(): Promise<void> {
         update: {},
       });
     }
+    await tx.rolePermission.deleteMany({
+      where: {
+        roleId: adminRole.id,
+        permissionCode: "quote.review",
+      },
+    });
   });
 
   console.log(

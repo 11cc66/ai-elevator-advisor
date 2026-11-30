@@ -9,7 +9,10 @@ import { FormFeedback } from "@/components/form-feedback";
 import {
   formatMinorAsYuan,
   formatMinorAsYuanInput,
-} from "@/modules/mvp/quote-draft-service";
+  getQuoteDraftStatusPresentation,
+  isQuoteDraftEditable,
+  isQuoteDraftSubmittable,
+} from "@/modules/mvp/quote-draft-presentation";
 import type { QuoteDraftView } from "@/modules/mvp/sales-command-claim";
 
 const CATEGORY_FIELDS = [
@@ -49,7 +52,11 @@ export function QuoteDraftForm({
   const [message, setMessage] = useState<string | null>(null);
   const [kind, setKind] = useState<"success" | "error" | "info">("info");
   const latest = draft?.currentVersion ?? null;
-  const locked = latest?.status === "INTERNAL_REVIEW_PENDING";
+  const editable = latest ? isQuoteDraftEditable(latest.status) : true;
+  const locked = !editable;
+  const submittable = latest
+    ? isQuoteDraftSubmittable(latest.status)
+    : false;
 
   async function save(formData: FormData) {
     if (pending || locked) {
@@ -109,7 +116,7 @@ export function QuoteDraftForm({
   }
 
   async function submit() {
-    if (pending || !latest || latest.status !== "DRAFT") {
+    if (pending || !latest || !submittable) {
       return;
     }
     setPending("submit");
@@ -176,10 +183,29 @@ export function QuoteDraftForm({
         void save(new FormData(event.currentTarget));
       }}
     >
-      {locked ? (
+      {latest?.status === "INTERNAL_REVIEW_PENDING" ? (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
           当前报价草稿已提交内部审核，版本字段已锁定。客户无法查看。
         </p>
+      ) : null}
+      {latest?.status === "INTERNAL_REVIEW_APPROVED" ? (
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-950">
+          当前版本已通过内部审核并锁定，不能再生成替代草稿。客户仍不可见。
+        </p>
+      ) : null}
+      {latest?.status === "INTERNAL_REVIEW_REJECTED" ? (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-950">
+          <p className="font-medium">
+            {getQuoteDraftStatusPresentation(latest.status).label}
+          </p>
+          <p className="mt-1">
+            退回原因：
+            {latest.review?.reason ?? "审核记录缺失，请停止提交并联系审核人员。"}
+          </p>
+          <p className="mt-1">
+            可修改下方内容并保存，系统会基于该退回版本创建新草稿。
+          </p>
+        </div>
       ) : null}
       <label className="block">
         <span className="text-sm font-medium text-slate-800">
@@ -268,14 +294,18 @@ export function QuoteDraftForm({
           disabled={Boolean(pending) || locked}
           type="submit"
         >
-          {pending === "save" ? "正在核算并保存…" : "保存为新版本"}
+          {pending === "save"
+            ? "正在核算并保存…"
+            : latest?.status === "INTERNAL_REVIEW_REJECTED"
+              ? "基于退回版本创建新草稿"
+              : "保存为新版本"}
         </button>
         <button
           className="admin-button-secondary"
           disabled={
             Boolean(pending) ||
             !latest ||
-            latest.status !== "DRAFT"
+            !submittable
           }
           onClick={() => void submit()}
           type="button"
@@ -284,6 +314,10 @@ export function QuoteDraftForm({
             ? "正在提交…"
             : latest?.status === "INTERNAL_REVIEW_PENDING"
               ? "已提交内部审核"
+              : latest?.status === "INTERNAL_REVIEW_REJECTED"
+                ? "请先保存新草稿"
+                : latest?.status === "INTERNAL_REVIEW_APPROVED"
+                  ? "内部审核已通过"
               : "提交内部审核"}
         </button>
       </div>

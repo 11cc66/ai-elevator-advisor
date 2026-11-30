@@ -54,6 +54,7 @@ model User {
   salesFollowUpNotes   SalesFollowUpNote[]
   quotationDraftsCreated QuotationDraft[] @relation("QuotationDraftCreatedBy")
   quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
+  quotationReviews QuotationDraftReview[]
 
   @@map("user")
 }
@@ -1198,7 +1199,14 @@ model SalesFollowUpNote {
 enum QuotationDraftStatus {
   DRAFT
   INTERNAL_REVIEW_PENDING
+  INTERNAL_REVIEW_REJECTED
+  INTERNAL_REVIEW_APPROVED
   SUPERSEDED
+}
+
+enum QuotationReviewDecision {
+  APPROVED
+  REJECTED
 }
 
 enum QuotationDraftLineCategory {
@@ -1254,6 +1262,7 @@ model QuotationDraftVersion {
   draft      QuotationDraft           @relation(fields: [draftId], references: [id], onDelete: Restrict)
   createdBy  User                     @relation("QuotationDraftVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   lines      QuotationDraftLine[]
+  review     QuotationDraftReview?
 
   @@unique([draftId, version])
   @@unique([createdById, saveRequestKey])
@@ -1273,4 +1282,24 @@ model QuotationDraftLine {
 
   @@unique([versionId, category])
   @@map("quotation_draft_line")
+}
+
+model QuotationDraftReview {
+  id              String                    @id @default(cuid())
+  versionId       String                    @unique
+  reviewerUserId  String
+  decision        QuotationReviewDecision
+  reason          String?                   @db.Text
+  requestKey      String                    @db.VarChar(100)
+  operationType   String                    @default("QUOTE_REVIEW") @db.VarChar(64)
+  protocolVersion Int                       @default(2)
+  requestPayload  Json
+  createdAt       DateTime                  @default(now()) @db.Timestamptz(6)
+
+  version  QuotationDraftVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  reviewer User                  @relation(fields: [reviewerUserId], references: [id], onDelete: Restrict)
+
+  @@unique([reviewerUserId, requestKey])
+  @@index([reviewerUserId, createdAt])
+  @@map("quotation_draft_review")
 }

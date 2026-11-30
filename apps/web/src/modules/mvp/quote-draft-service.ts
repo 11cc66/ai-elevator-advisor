@@ -1,4 +1,7 @@
-import type { QuoteDraftSaveInput } from "@elevator/contracts";
+import type {
+  QuoteDraftSaveInput,
+  QuoteReviewInput,
+} from "@elevator/contracts";
 
 import { AppError } from "@/server/http/errors";
 
@@ -6,9 +9,13 @@ import {
   executeQuoteDraftReadCommand,
   executeQuoteDraftSaveCommand,
   executeQuoteDraftSubmitCommand,
+  executeQuoteReviewCommand,
+  executeQuoteReviewListCommand,
   type QuoteDraftSaveCommandResult,
   type QuoteDraftSubmitCommandResult,
   type QuoteDraftView,
+  type PendingQuoteReview,
+  type QuoteReviewCommandResult,
   type SalesCommandIdentity,
   type SalesCommandSigningConfig,
 } from "./sales-command-claim";
@@ -56,39 +63,26 @@ export async function submitSalesQuoteDraft(input: {
   return executeQuoteDraftSubmitCommand(input);
 }
 
-export function formatMinorAsYuanInput(value: number): string {
-  return (value / 100).toFixed(2);
+export async function reviewSalesQuoteDraft(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteReviewInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteReviewCommandResult> {
+  return executeQuoteReviewCommand(input);
 }
 
-export function formatMinorAsYuan(value: number): string {
-  return new Intl.NumberFormat("zh-CN", {
-    style: "currency",
-    currency: "CNY",
-    minimumFractionDigits: 2,
-  }).format(value / 100);
+export async function loadPendingQuoteReviews(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<PendingQuoteReview[]> {
+  return executeQuoteReviewListCommand(input);
 }
 
-export function getQuoteDraftStatusPresentation(
-  status: "DRAFT" | "INTERNAL_REVIEW_PENDING" | "SUPERSEDED",
-): { label: string; description: string; tone: "info" | "warning" | "neutral" } {
-  if (status === "INTERNAL_REVIEW_PENDING") {
-    return {
-      label: "内部审核中",
-      description: "草稿已锁定并提交内部审核；客户不可见。",
-      tone: "warning",
-    };
-  }
-  if (status === "SUPERSEDED") {
-    return {
-      label: "历史版本",
-      description: "该版本已被后续草稿替代。",
-      tone: "neutral",
-    };
-  }
-  return {
-    label: "草稿",
-    description: "可继续修改；保存后会生成新版本。",
-    tone: "info",
-  };
-}
+export {
+  formatMinorAsYuan,
+  formatMinorAsYuanInput,
+  getQuoteDraftStatusPresentation,
+  isQuoteDraftEditable,
+  isQuoteDraftSubmittable,
+} from "./quote-draft-presentation";
 
