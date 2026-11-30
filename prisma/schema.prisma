@@ -52,6 +52,8 @@ model User {
   selectionRuns        SelectionRun[]
   salesHandoffsCreated SalesHandoff[]
   salesFollowUpNotes   SalesFollowUpNote[]
+  quotationDraftsCreated QuotationDraft[] @relation("QuotationDraftCreatedBy")
+  quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
 
   @@map("user")
 }
@@ -216,6 +218,7 @@ model Project {
   buildingRequirements BuildingRequirement[]
   selectionRuns        SelectionRun[]
   salesHandoffs        SalesHandoff[]
+  quotationDrafts      QuotationDraft[]
 
   @@unique([id, customerId])
   @@index([customerId])
@@ -979,6 +982,7 @@ model BuildingRequirement {
   selectionRuns SelectionRun[] @relation("SelectionRunRequirement")
   selectionRunsByProject SelectionRun[] @relation("SelectionRunRequirementProject")
   salesHandoffs SalesHandoff[] @relation("SalesHandoffRequirementContext")
+  quotationDrafts QuotationDraft[] @relation("QuotationDraftRequirementContext")
 
   @@unique([id, projectId])
   @@unique([projectId, version])
@@ -1115,6 +1119,7 @@ model SelectionRun {
   createdBy       User                      @relation(fields: [createdById], references: [id], onDelete: Restrict)
   recommendations SelectionRecommendation[]
   salesHandoffs SalesHandoff[] @relation("SalesHandoffSelectionContext")
+  quotationDrafts QuotationDraft[] @relation("QuotationDraftSelectionContext")
 
   @@unique([id, projectId, requirementId])
   @@index([projectId, createdAt])
@@ -1162,8 +1167,10 @@ model SalesHandoff {
   boundRequirement BuildingRequirement? @relation("SalesHandoffRequirementContext", fields: [boundRequirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
   boundSelectionRun SelectionRun? @relation("SalesHandoffSelectionContext", fields: [boundSelectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
   followUpNotes SalesFollowUpNote[]
+  quotationDrafts QuotationDraft[]
 
   @@unique([projectId, boundRequirementId, boundSelectionRunId])
+  @@unique([id, projectId])
   @@map("sales_handoff")
 }
 
@@ -1186,4 +1193,84 @@ model SalesFollowUpNote {
   @@unique([authorUserId, operationType, requestKey])
   @@index([handoffId, createdAt])
   @@map("sales_follow_up_note")
+}
+
+enum QuotationDraftStatus {
+  DRAFT
+  INTERNAL_REVIEW_PENDING
+  SUPERSEDED
+}
+
+enum QuotationDraftLineCategory {
+  EQUIPMENT
+  INSTALLATION
+  CIVIL_SHAFT
+  TAX
+}
+
+model QuotationDraft {
+  id                         String   @id @default(cuid())
+  projectId                  String
+  handoffId                  String
+  requirementId              String
+  requirementProjectId       String
+  selectionRunId             String
+  selectionRunProjectId      String
+  selectionRunRequirementId  String
+  createdById                String
+  createdAt                  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt                  DateTime @updatedAt @db.Timestamptz(6)
+
+  project          Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff          SalesHandoff        @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  requirement      BuildingRequirement @relation("QuotationDraftRequirementContext", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun     SelectionRun        @relation("QuotationDraftSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  createdBy        User                @relation("QuotationDraftCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  versions         QuotationDraftVersion[]
+
+  @@unique([projectId, handoffId, requirementId, selectionRunId])
+  @@unique([id, projectId])
+  @@index([handoffId, createdAt])
+  @@map("quotation_draft")
+}
+
+model QuotationDraftVersion {
+  id                 String                 @id @default(cuid())
+  draftId            String
+  version            Int
+  status             QuotationDraftStatus   @default(DRAFT)
+  scope              String                 @db.Text
+  currency           String                 @default("CNY") @db.VarChar(8)
+  subtotalAmountMinor Int
+  taxAmountMinor     Int
+  totalAmountMinor   Int
+  dataClassification DataClassification     @default(DEMO_MOCK)
+  saveRequestKey     String                 @db.VarChar(100)
+  requestPayload     Json
+  createdById        String
+  createdAt          DateTime               @default(now()) @db.Timestamptz(6)
+  submittedAt        DateTime?              @db.Timestamptz(6)
+
+  draft      QuotationDraft           @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  createdBy  User                     @relation("QuotationDraftVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  lines      QuotationDraftLine[]
+
+  @@unique([draftId, version])
+  @@unique([createdById, saveRequestKey])
+  @@index([draftId, createdAt])
+  @@map("quotation_draft_version")
+}
+
+model QuotationDraftLine {
+  id          String                    @id @default(cuid())
+  versionId   String
+  category    QuotationDraftLineCategory
+  description String                    @db.VarChar(500)
+  amountMinor Int
+  sortOrder   Int
+
+  version QuotationDraftVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@unique([versionId, category])
+  @@map("quotation_draft_line")
 }

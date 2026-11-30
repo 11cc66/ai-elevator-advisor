@@ -46,13 +46,31 @@ try {
     throw new Error("DEMO_CATALOG_ADMIN_PERMISSION_REQUIRED");
   }
 
-  const count = await seedDemoCatalog({
-    actorUserId: admin.id,
-    requestId: `demo-catalog-init-${Date.now()}`,
-  });
+  let result = "DEMO_CATALOG_INITIALIZED";
+  let count: number;
+  try {
+    count = await seedDemoCatalog({
+      actorUserId: admin.id,
+      requestId: `demo-catalog-init-${Date.now()}`,
+    });
+  } catch (error) {
+    if (
+      typeof error !== "object" ||
+      error === null ||
+      !("code" in error) ||
+      error.code !== "CATALOG_NOT_EMPTY"
+    ) {
+      throw error;
+    }
+    count = await prisma.productModel.count();
+    if (count === 0) {
+      throw error;
+    }
+    result = "DEMO_CATALOG_ALREADY_INITIALIZED";
+  }
   process.stdout.write(
     `${JSON.stringify({
-      result: "DEMO_CATALOG_INITIALIZED",
+      result,
       databaseName: context[0].databaseName,
       seededProducts: count,
     })}\n`,

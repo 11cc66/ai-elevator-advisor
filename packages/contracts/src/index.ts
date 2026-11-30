@@ -526,6 +526,50 @@ export const salesQualificationSchema = z.object({
   salesUserId: z.string().trim().min(1).max(128),
 });
 
+export const quoteDraftLineCategorySchema = z.enum([
+  "EQUIPMENT",
+  "INSTALLATION",
+  "CIVIL_SHAFT",
+  "TAX",
+]);
+
+export const quoteDraftLineInputSchema = z.object({
+  category: quoteDraftLineCategorySchema,
+  description: z.string().trim().min(1).max(500),
+  amountYuan: z
+    .string()
+    .trim()
+    .regex(
+      /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/,
+      "金额必须是最多两位小数的非负人民币金额",
+    ),
+});
+
+export const quoteDraftSaveSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    scope: z.string().trim().min(1).max(4_000),
+    lines: z.array(quoteDraftLineInputSchema).length(4),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const categories = new Set(value.lines.map((line) => line.category));
+    if (categories.size !== 4) {
+      context.addIssue({
+        code: "custom",
+        path: ["lines"],
+        message: "设备、安装、土建或井道、税费必须各提供一项",
+      });
+    }
+  });
+
+export const quoteDraftSubmitSchema = z.object({
+  projectId: z.string().trim().min(1).max(128),
+  handoffId: z.string().trim().min(1).max(128),
+  draftVersionId: z.string().trim().min(1).max(128),
+}).strict();
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -554,3 +598,9 @@ export type SalesAssignmentInput = z.infer<
 export type SalesQualificationInput = z.infer<
   typeof salesQualificationSchema
 >;
+export type QuoteDraftLineCategory = z.infer<
+  typeof quoteDraftLineCategorySchema
+>;
+export type QuoteDraftLineInput = z.infer<typeof quoteDraftLineInputSchema>;
+export type QuoteDraftSaveInput = z.infer<typeof quoteDraftSaveSchema>;
+export type QuoteDraftSubmitInput = z.infer<typeof quoteDraftSubmitSchema>;
