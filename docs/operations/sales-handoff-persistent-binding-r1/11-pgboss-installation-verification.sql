@@ -1,9 +1,18 @@
 -- Read-only pg-boss ownership, ACL and schedule verification.
--- This script accepts both an empty pgboss schema and a populated installation.
+-- Shared verifier used through 11a (pre-bootstrap) and 11b (post-bootstrap).
+-- Required psql variable: pgboss_verification_phase=pre|post
 
 \set ON_ERROR_STOP on
 
+SELECT set_config(
+  'sales_upgrade.pgboss_verification_phase',
+  :'pgboss_verification_phase',
+  false
+);
+
 SELECT
+  current_setting('sales_upgrade.pgboss_verification_phase')
+    AS verification_phase,
   CASE
     WHEN to_regclass('pgboss.version') IS NULL THEN 'EMPTY'
     ELSE 'POPULATED'
@@ -17,7 +26,16 @@ DECLARE
   v_bad text;
   v_table record;
   v_schedule_exists boolean;
+  v_phase text := current_setting(
+    'sales_upgrade.pgboss_verification_phase'
+  );
 BEGIN
+  IF v_phase NOT IN ('pre', 'post') THEN
+    RAISE EXCEPTION
+      'pgboss verification phase must be pre or post'
+      USING ERRCODE = '22023';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1
     FROM pg_namespace AS n
@@ -342,7 +360,7 @@ BEGIN
     END IF;
   END LOOP;
 
-  IF to_regclass('pgboss.version') IS NOT NULL THEN
+  IF v_phase = 'post' AND to_regclass('pgboss.version') IS NOT NULL THEN
     EXECUTE $schedule$
       SELECT EXISTS (
         SELECT 1 FROM pgboss.schedule

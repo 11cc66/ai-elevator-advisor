@@ -36,11 +36,25 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  IF has_database_privilege(session_user, current_database(), 'CREATE')
-     OR has_schema_privilege(current_user, 'public', 'CREATE')
-     OR has_schema_privilege(current_user, 'sales_security', 'USAGE') THEN
-    RAISE EXCEPTION 'runtime identity has forbidden DDL/private-schema access'
-      USING ERRCODE = '42501';
+  IF current_user <> 'elevator_owner' THEN
+    IF has_database_privilege(
+         current_user, current_database(), 'CREATE'
+       )
+       OR has_schema_privilege(current_user, 'public', 'CREATE')
+       OR has_schema_privilege(current_user, 'sales_security', 'USAGE') THEN
+      RAISE EXCEPTION
+        'runtime identity has forbidden DDL/private-schema access'
+        USING ERRCODE = '42501';
+    END IF;
+
+    IF pg_has_role(current_user, 'elevator_owner', 'MEMBER')
+       OR pg_has_role(
+         current_user, 'elevator_sales_definer', 'MEMBER'
+       ) THEN
+      RAISE EXCEPTION
+        'runtime identity can reach owner or sales definer'
+        USING ERRCODE = '42501';
+    END IF;
   END IF;
 
   IF current_user = 'elevator_web_runtime_v2' THEN
@@ -112,10 +126,49 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
   ELSIF current_user = 'elevator_owner' THEN
-    IF NOT has_database_privilege(
+    IF session_user IS DISTINCT FROM
+         'elevator_migration_login_v2'
+       OR NOT has_database_privilege(
          current_user, current_database(), 'CREATE'
        )
-       OR NOT has_schema_privilege(current_user, 'public', 'CREATE') THEN
+       OR NOT has_schema_privilege(current_user, 'public', 'CREATE')
+       OR EXISTS (
+         SELECT 1
+         FROM pg_roles
+         WHERE rolname = 'elevator_owner'
+           AND (
+             rolsuper
+             OR rolcreatedb
+             OR rolcreaterole
+             OR rolreplication
+             OR rolbypassrls
+           )
+       )
+       OR pg_has_role(
+         'elevator_owner',
+         'elevator_sales_definer',
+         'MEMBER'
+       )
+       OR pg_has_role(
+         'elevator_owner',
+         'elevator_pgboss_owner',
+         'MEMBER'
+       )
+       OR pg_has_role(
+         'elevator_owner',
+         'elevator_web_runtime_v2',
+         'MEMBER'
+       )
+       OR pg_has_role(
+         'elevator_owner',
+         'elevator_worker_runtime_v2',
+         'MEMBER'
+       )
+       OR pg_has_role(
+         'elevator_owner',
+         'elevator_maintenance_runtime_v2',
+         'MEMBER'
+       ) THEN
       RAISE EXCEPTION 'migration identity is not operating as owner'
         USING ERRCODE = '42501';
     END IF;

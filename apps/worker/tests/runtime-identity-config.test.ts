@@ -74,6 +74,7 @@ describe("formal Worker runtime identity", () => {
     expect(source).toContain(
       'migrate: env.PGBOSS_MANAGED_EXTERNALLY !== "true"',
     );
+    expect(source).toContain("supervise: true");
     expect(bootstrap).toContain(
       "process.env.PGBOSS_INSTALL_DATABASE_URL",
     );

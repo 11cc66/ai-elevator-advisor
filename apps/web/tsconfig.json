@@ -8,8 +8,7 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"],
-      "@elevator/file-storage": ["../../packages/file-storage/src/index.ts"]
+      "@/*": ["./src/*"]
     },
     "plugins": [
       {

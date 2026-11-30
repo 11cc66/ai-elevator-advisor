@@ -21,6 +21,11 @@ sales-definer, or another runtime role.
 `elevator_migration_login_v2` starts `NOLOGIN` and is enabled only for the
 approved Expand/security window, then returned to `NOLOGIN`.
 
+Before enabling it, the controlled DBA transfers the database, `public`
+schema, existing public objects and `_prisma_migrations` to `elevator_owner`.
+After Expand, `02b-database-ownership-post-migration.sql` must prove 20/20
+migrations and complete owner coverage.
+
 The DBA must provision SCRAM passwords from the approved secret manager after
 running `03-login-role-bindings.sql`. Passwords are not in the patch.
 
@@ -75,8 +80,12 @@ runtime seed endpoint fails closed outside `NODE_ENV=test`.
 - The bootstrap runs only as the installer LOGIN with
   `PGBOSS_INSTALL_DATABASE_URL`; it installs/migrates the schema and creates
   the three queues.
-- Web and Worker run with `PGBOSS_MANAGED_EXTERNALLY=true`; they set
-  `migrate=false`, `createSchema=false` and `supervise=false`.
+- The exact legacy `elevator_app` pg-boss owner is migrated by
+  `09a-legacy-pgboss-ownership.sql` before `09-formal-runtime-acl.sql`.
+- Web runs with `PGBOSS_MANAGED_EXTERNALLY=true`, `migrate=false`,
+  `createSchema=false` and `supervise=false`.
+- Worker runs with schema DDL disabled but keeps scheduling supervision
+  enabled so cron-created maintenance jobs are dispatched.
 - Default privileges bind future pg-boss tables, sequences and functions to
   the approved runtime roles.
 - Future pg-boss tables, sequences and functions revoke every `PUBLIC`

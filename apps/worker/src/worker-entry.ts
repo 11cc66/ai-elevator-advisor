@@ -82,7 +82,9 @@ export async function startWorker(): Promise<void> {
     max: 4,
     migrate: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
     createSchema: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
-    supervise: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    // Schema lifecycle stays external in formal runtime. Cron supervision
+    // remains owned by the Worker so registered schedules are dispatched.
+    supervise: true,
   });
 
   boss.on("error", (error) => {
