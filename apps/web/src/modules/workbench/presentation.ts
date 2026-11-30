@@ -1,5 +1,5 @@
 import {
-  resolveCurrentSelectionRun,
+  resolveSalesHandoffSelection,
   type SelectionRunCandidate,
 } from "./selection-consistency";
 
@@ -89,6 +89,59 @@ const SELECTION_STATUS: Record<string, Presentation> = {
     label: "暂无可直接匹配方案",
     description: "当前条件下没有可直接展示的候选，需要补充信息或核对产品目录。",
     tone: "warning",
+  },
+};
+
+const SALES_HANDOFF_SELECTION_STATUS: Record<string, Presentation> = {
+  CURRENT_COMPLETED: {
+    label: "当前需求选型有效",
+    description: "销售交接可以关联当前需求的有效初步选型。",
+    tone: "success",
+  },
+  CURRENT_INCOMPLETE: {
+    label: "当前选型尚未完成",
+    description: "需要先完成当前需求的初步选型。",
+    tone: "warning",
+  },
+  CURRENT_NO_MATCH: {
+    label: "当前需求暂无匹配",
+    description: "需要调整条件或核对产品目录后重新选型。",
+    tone: "warning",
+  },
+  STALE: {
+    label: "选型已失效",
+    description: "需求已更新，旧选型仅保留历史，需要重新生成。",
+    tone: "danger",
+  },
+  NOT_GENERATED: {
+    label: "尚未生成当前选型",
+    description: "当前需求还没有对应的初步选型。",
+    tone: "neutral",
+  },
+  NO_REQUIREMENT: {
+    label: "尚未建立需求",
+    description: "需要先完成需求整理和客户确认。",
+    tone: "neutral",
+  },
+  REQUIREMENT_NOT_CONFIRMED: {
+    label: "当前需求尚未确认",
+    description: "客户确认当前需求后才能生成初步选型。",
+    tone: "warning",
+  },
+  LEGACY_UNBOUND: {
+    label: "旧交接未绑定",
+    description: "该交接没有持久需求与选型依据，仅保留历史查看。",
+    tone: "warning",
+  },
+  AMBIGUOUS: {
+    label: "选型记录存在歧义",
+    description: "当前需求存在无法唯一排序的选型记录，需要人工核对。",
+    tone: "danger",
+  },
+  INVALID_TIMESTAMP: {
+    label: "选型记录时间异常",
+    description: "无法可靠判断当前选型，需要人工核对。",
+    tone: "danger",
   },
 };
 
@@ -307,6 +360,14 @@ export function getSalesStatusPresentation(code: string) {
   return resolve(SALES_STATUS, code, "销售状态");
 }
 
+export function getSalesHandoffSelectionPresentation(code: string) {
+  return resolve(
+    SALES_HANDOFF_SELECTION_STATUS,
+    code,
+    "销售交接选型上下文",
+  );
+}
+
 export function getRecommendationTypePresentation(code: string) {
   return resolve(RECOMMENDATION_TYPE, code, "推荐类型");
 }
@@ -395,6 +456,8 @@ interface WorkbenchSelection extends SelectionRunCandidate {
 interface WorkbenchSalesHandoff {
   status: string;
   updatedAt?: Date;
+  boundRequirementId?: string | null;
+  boundSelectionRunId?: string | null;
 }
 
 export function buildProjectWorkbench(input: {
@@ -410,30 +473,34 @@ export function buildProjectWorkbench(input: {
   const hasMissingFields = Boolean(requirement?.missingFields.length);
   const requirementConfirmed =
     requirement?.status === "CUSTOMER_CONFIRMED";
-  const selectionResolution = resolveCurrentSelectionRun(
-    requirement?.id,
+  const selectionContext = resolveSalesHandoffSelection(
+    requirement,
     input.selectionRuns,
+    input.salesHandoff &&
+      ("boundRequirementId" in input.salesHandoff ||
+        "boundSelectionRunId" in input.salesHandoff)
+      ? {
+          boundRequirementId:
+            input.salesHandoff.boundRequirementId ?? null,
+          boundSelectionRunId:
+            input.salesHandoff.boundSelectionRunId ?? null,
+        }
+      : input.salesHandoff?.updatedAt,
   );
-  const selectionRun =
-    selectionResolution.kind === "CURRENT"
-      ? selectionResolution.run
-      : null;
-  const hasCandidateRuns = input.selectionRuns.length > 0;
+  const selectionRun = selectionContext.run;
   const selectionCompleted =
-    selectionRun?.status === "COMPLETED";
+    selectionContext.state === "CURRENT_COMPLETED";
   const selectionHasNoMatch =
-    selectionRun?.status === "NO_VALID_MATCH";
+    selectionContext.state === "CURRENT_NO_MATCH";
   const selectionNotCompleted =
-    Boolean(selectionRun) &&
-    !selectionCompleted &&
-    !selectionHasNoMatch;
+    selectionContext.state === "CURRENT_INCOMPLETE";
   const selectionNeedsManualReview =
-    selectionResolution.kind === "AMBIGUOUS" ||
-    selectionResolution.kind === "INVALID_TIMESTAMP";
+    selectionContext.state === "AMBIGUOUS" ||
+    selectionContext.state === "INVALID_TIMESTAMP";
   const selectionIsStale =
-    hasCandidateRuns &&
-    Boolean(requirement) &&
-    selectionResolution.kind === "NO_MATCH";
+    selectionContext.state === "STALE" ||
+    (selectionContext.state === "REQUIREMENT_NOT_CONFIRMED" &&
+      selectionContext.hasSelectionHistory);
   const hasVisibleSalesHandoff =
     input.salesVisible && Boolean(input.salesHandoff);
   const selectionCreatedAt = selectionRun?.createdAt;
@@ -441,6 +508,7 @@ export function buildProjectWorkbench(input: {
   const salesNeedsReview =
     hasVisibleSalesHandoff &&
     (!selectionCompleted ||
+      selectionContext.handoffRequiresReview ||
       (selectionCreatedAt !== undefined &&
         salesUpdatedAt !== undefined &&
         salesUpdatedAt.getTime() < selectionCreatedAt.getTime()));

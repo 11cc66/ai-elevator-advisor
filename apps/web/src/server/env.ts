@@ -65,6 +65,21 @@ const webEnvSchema = z.object({
     .min(1_000)
     .max(300_000)
     .default(30_000),
+  PGBOSS_MANAGED_EXTERNALLY: z
+    .enum(["true", "false"])
+    .default("false"),
+}).superRefine((value, context) => {
+  if (
+    value.NODE_ENV === "production" &&
+    value.PGBOSS_MANAGED_EXTERNALLY !== "true"
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["PGBOSS_MANAGED_EXTERNALLY"],
+      message:
+        "PGBOSS_MANAGED_EXTERNALLY must be true in production",
+    });
+  }
 });
 
 export type WebEnv = z.infer<typeof webEnvSchema>;

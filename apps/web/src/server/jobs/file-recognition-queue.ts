@@ -24,6 +24,9 @@ async function createBoss(): Promise<PgBoss> {
     connectionString: env.DATABASE_URL,
     application_name: "elevator-web-file-queue",
     max: 1,
+    migrate: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    createSchema: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    supervise: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
   });
 
   boss.on("error", (error) => {

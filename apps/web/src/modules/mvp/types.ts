@@ -6,6 +6,7 @@ import type {
   SelectionProduct,
   SelectionResult,
 } from "../../../../../packages/selection-engine/src/index";
+import type { SalesHandoffSelectionState } from "../workbench/selection-consistency";
 
 export interface ConversationSummary {
   id: string;
@@ -67,12 +68,30 @@ export interface SalesHandoffRecord {
     | "CLOSED";
   summary: string | null;
   budgetConcern: string | null;
+  boundRequirementId: string | null;
+  boundSelectionRunId: string | null;
   createdAt: Date;
   requirement: RequirementRecord | null;
+  selectionState: SalesHandoffSelectionState;
+  selectionActionable: boolean;
+  currentSelectionStatus: SelectionRunRecord["status"] | null;
+  handoffRequiresReview: boolean;
+  selectionRuns: Array<
+    Pick<
+      SelectionRunRecord,
+      "id" | "requirementId" | "status" | "result" | "createdAt"
+    >
+  >;
   selectionRun: Pick<
     SelectionRunRecord,
     "id" | "requirementId" | "status" | "result" | "createdAt"
   > | null;
+  notes: Array<{
+    id: string;
+    contactStatus: string;
+    note: string;
+    createdAt: Date;
+  }>;
   followUpNotes: Array<{
     id: string;
     contactStatus: string;

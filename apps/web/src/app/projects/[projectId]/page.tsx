@@ -5,6 +5,11 @@ import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import {
+  newSalesCommandRequestId,
+  readSalesCommandSigningConfig,
+} from "@/modules/mvp/sales-command-claim";
+import { loadControlledCurrentSalesHandoff } from "@/modules/mvp/sales-command-read";
+import {
   getLatestSalesHandoff,
   getLatestRequirement,
   listSelectionRuns,
@@ -18,10 +23,12 @@ import {
   getProjectRecordStatusLabel,
   getRecommendationTypePresentation,
   getRequirementStatusPresentation,
+  getSalesHandoffSelectionPresentation,
   getSalesStatusPresentation,
   getScenarioPresentation,
   getSelectionStatusPresentation,
 } from "@/modules/workbench/presentation";
+import { resolveSalesHandoffSelection } from "@/modules/workbench/selection-consistency";
 import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility";
 import { AppError } from "@/server/http/errors";
 
@@ -37,7 +44,7 @@ export default async function CustomerProjectPage({
   params: Promise<{ projectId: string }>;
 }) {
   const { projectId } = await params;
-  const { actor } = await requireProjectPageAccess(
+  const { actor, session } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.PROJECT_READ,
   );
@@ -56,6 +63,7 @@ export default async function CustomerProjectPage({
     projectId,
     PERMISSIONS.SALES_MANAGE,
   );
+  const commandConfig = readSalesCommandSigningConfig();
   let project: Awaited<ReturnType<typeof getProjectDetails>>;
   let requirement: Awaited<ReturnType<typeof getLatestRequirement>>;
   let runs: Awaited<ReturnType<typeof listSelectionRuns>>;
@@ -67,8 +75,17 @@ export default async function CustomerProjectPage({
       getLatestRequirement(projectId),
       listSelectionRuns(projectId),
       loadVisibleWorkbenchSalesHandoff({
-        allowed: canManageSales,
-        load: () => getLatestSalesHandoff(projectId),
+        allowed: canManageSales || canCreateHandoff,
+        load: () =>
+          commandConfig
+            ? loadControlledCurrentSalesHandoff({
+                actorUserId: session.user.id,
+                authSessionId: session.session.id,
+                requestId: newSalesCommandRequestId(),
+                projectId,
+                config: commandConfig,
+              })
+            : getLatestSalesHandoff(projectId),
       }),
     ]);
   } catch (error) {
@@ -90,6 +107,27 @@ export default async function CustomerProjectPage({
     salesVisible: canManageSales,
     canRequestSalesFollowUp: canCreateHandoff,
   });
+  const salesHandoffSelection = resolveSalesHandoffSelection(
+    requirement,
+    runs,
+    salesHandoff
+      ? {
+          boundRequirementId:
+            salesHandoff.boundRequirementId ?? null,
+          boundSelectionRunId:
+            salesHandoff.boundSelectionRunId ?? null,
+        }
+      : null,
+  );
+  const currentSelectionContext = resolveSalesHandoffSelection(
+    requirement,
+    runs,
+  );
+  const salesHandoffMatchesCurrentSelection =
+    Boolean(currentSelectionContext.run) &&
+    salesHandoff?.boundRequirementId ===
+      currentSelectionContext.run?.requirementId &&
+    salesHandoff?.boundSelectionRunId === currentSelectionContext.run?.id;
   const actionHref =
     workbench.nextAction.target === "advisor" && canUseAdvisor
       ? `/projects/${projectId}/advisor`
@@ -177,6 +215,17 @@ export default async function CustomerProjectPage({
 
           <article className="rounded-2xl border border-slate-200 bg-white p-6">
             <h2 className="text-xl font-semibold">初步推荐历史</h2>
+            {!salesHandoffSelection.isActionable &&
+            runs.length > 0 &&
+            requirement ? (
+              <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+                {
+                  getSalesHandoffSelectionPresentation(
+                    salesHandoffSelection.state,
+                  ).description
+                }
+              </p>
+            ) : null}
             {runs.length === 0 ? (
               <p className="mt-4 text-slate-500">尚无选型结果。</p>
             ) : (
@@ -192,6 +241,18 @@ export default async function CustomerProjectPage({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-semibold">初步匹配结果</p>
+                        <StatusBadge
+                          label={
+                            run.id === salesHandoffSelection.run?.id
+                              ? "当前需求选型"
+                              : "历史选型"
+                          }
+                          tone={
+                            run.id === salesHandoffSelection.run?.id
+                              ? "success"
+                              : "neutral"
+                          }
+                        />
                         <StatusBadge
                           label={getSelectionStatusPresentation(run.status).label}
                           tone={getSelectionStatusPresentation(run.status).tone}
@@ -380,7 +441,21 @@ export default async function CustomerProjectPage({
           ) : null}
           {canCreateHandoff ? (
             <div id="sales-handoff">
-              <CreateSalesHandoffForm projectId={projectId} />
+              <CreateSalesHandoffForm
+                disabledReason={
+                  !currentSelectionContext.isActionable
+                    ? getSalesHandoffSelectionPresentation(
+                        currentSelectionContext.state,
+                      ).description
+                    : salesHandoffMatchesCurrentSelection &&
+                        salesHandoff?.status === "CLOSED"
+                    ? "销售交接已关闭，历史记录只读，不能继续修改交接摘要。"
+                    : salesHandoffMatchesCurrentSelection
+                      ? "当前需求与选型已有销售交接，请到销售工作台继续跟进。"
+                      : null
+                }
+                projectId={projectId}
+              />
             </div>
           ) : null}
           <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-900">

@@ -25,18 +25,20 @@ type MaintenanceScheduler = Pick<PgBoss, "work" | "schedule"> &
 export async function registerFileMaintenanceJob(input: {
   boss: MaintenanceScheduler;
   prisma: PrismaClient;
+  maintenancePrisma?: PrismaClient;
   env: ReturnType<typeof readWorkerEnv>;
   maintenanceRunner?: MaintenanceRunner;
 }): Promise<void> {
   const maintenanceRunner =
     input.maintenanceRunner ?? runFileMaintenance;
+  const maintenancePrisma = input.maintenancePrisma ?? input.prisma;
 
   await input.boss.work(
     FILE_MAINTENANCE_QUEUE,
     { batchSize: 1 },
     async () => {
       await maintenanceRunner({
-        prisma: input.prisma,
+        prisma: maintenancePrisma,
         boss: input.boss,
         env: input.env,
       });
@@ -51,7 +53,7 @@ export async function registerFileMaintenanceJob(input: {
     { key: "regular-file-maintenance" },
   );
   await maintenanceRunner({
-    prisma: input.prisma,
+    prisma: maintenancePrisma,
     boss: input.boss,
     env: input.env,
   });
@@ -60,6 +62,13 @@ export async function registerFileMaintenanceJob(input: {
 export async function startWorker(): Promise<void> {
   const env = readWorkerEnv();
   const prisma = new PrismaClient();
+  const maintenancePrisma = env.MAINTENANCE_DATABASE_URL
+    ? new PrismaClient({
+        datasources: {
+          db: { url: env.MAINTENANCE_DATABASE_URL },
+        },
+      })
+    : prisma;
   const storage = createWorkerStorage(env);
   const recognitionRetryOptions = buildFileProcessingRetryOptions({
     maxAttempts: env.FILE_PROCESSING_MAX_ATTEMPTS,
@@ -71,6 +80,9 @@ export async function startWorker(): Promise<void> {
     connectionString: env.DATABASE_URL,
     application_name: WORKER_SERVICE_NAME,
     max: 4,
+    migrate: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    createSchema: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    supervise: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
   });
 
   boss.on("error", (error) => {
@@ -164,6 +176,7 @@ export async function startWorker(): Promise<void> {
     await registerFileMaintenanceJob({
       boss,
       prisma,
+      maintenancePrisma,
       env,
     });
 
@@ -181,7 +194,10 @@ export async function startWorker(): Promise<void> {
     );
   } catch (error) {
     await boss.stop({ graceful: true, timeout: 10_000 }).catch(() => undefined);
-    await prisma.$disconnect();
+    if (maintenancePrisma !== prisma) {
+      await maintenancePrisma.$disconnect().catch(() => undefined);
+    }
+    await prisma.$disconnect().catch(() => undefined);
     throw error;
   }
 
@@ -194,17 +210,25 @@ export async function startWorker(): Promise<void> {
     shuttingDown = true;
     logger.info({ event: "worker.stopping", signal }, "Worker stopping");
 
+    let stopFailed = false;
     try {
       await boss.stop({ graceful: true, timeout: 10_000 });
-      await prisma.$disconnect();
-      logger.info({ event: "worker.stopped", signal }, "Worker stopped");
-      process.exitCode = 0;
     } catch (error) {
+      stopFailed = true;
       logger.error(
         { err: error, event: "worker.stop_failed", signal },
         "Worker failed to stop cleanly",
       );
       process.exitCode = 1;
+    } finally {
+      if (maintenancePrisma !== prisma) {
+        await maintenancePrisma.$disconnect().catch(() => undefined);
+      }
+      await prisma.$disconnect().catch(() => undefined);
+    }
+    if (!stopFailed) {
+      logger.info({ event: "worker.stopped", signal }, "Worker stopped");
+      process.exitCode = 0;
     }
   };
 

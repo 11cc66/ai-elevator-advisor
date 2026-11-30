@@ -11,7 +11,10 @@ import type {
 import type { SelectionResult } from "../../../../../packages/selection-engine/src/index";
 
 import { appendAuditLog } from "@/modules/audit/log";
-import { resolveCurrentSelectionRun } from "@/modules/workbench/selection-consistency";
+import {
+  resolveSalesHandoffSelection,
+  type SalesHandoffSelectionContext,
+} from "@/modules/workbench/selection-consistency";
 import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
 
@@ -93,6 +96,44 @@ interface ProductAuditContext {
 
 function asJson(value: unknown): string {
   return JSON.stringify(value);
+}
+
+function assertActionableSalesHandoffSelection<
+  T extends {
+    id: string;
+    requirementId: string;
+    status: string;
+    createdAt: Date;
+  },
+>(context: SalesHandoffSelectionContext<T>): void {
+  if (context.isActionable) {
+    return;
+  }
+  if (
+    context.state === "STALE" ||
+    context.handoffRequiresReview
+  ) {
+    throw new AppError(
+      "SALES_HANDOFF_CONTEXT_STALE",
+      "需求已更新，旧选型仅保留历史。请为当前需求重新生成初步选型后再提交销售交接。",
+      409,
+    );
+  }
+  if (
+    context.state === "AMBIGUOUS" ||
+    context.state === "INVALID_TIMESTAMP"
+  ) {
+    throw new AppError(
+      "SALES_HANDOFF_CONTEXT_REVIEW_REQUIRED",
+      "当前选型记录存在歧义或时间异常，请先人工核对。",
+      409,
+    );
+  }
+  throw new AppError(
+    "SALES_HANDOFF_SELECTION_REQUIRED",
+    "请先确认当前需求并生成完成的初步选型。",
+    409,
+  );
 }
 
 export async function listConversations(
@@ -809,18 +850,53 @@ export async function updateCatalogProduct(
 export async function createSelectionRun(input: {
   projectId: string;
   requirementId: string;
+  expectedRequirementVersion: number;
   createdById: string;
   inputSnapshot: unknown;
   result: SelectionResult;
 }): Promise<SelectionRunRecord> {
   const id = randomUUID();
   await prisma.$transaction(async (tx) => {
+    const projects = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "project"
+      WHERE "id" = ${input.projectId}
+      FOR UPDATE
+    `;
+    if (!projects[0]) {
+      throw new AppError("PROJECT_NOT_FOUND", "项目不存在。", 404);
+    }
+    const [currentRequirement] = await tx.$queryRaw<
+      Array<{
+        id: string;
+        status: string;
+        version: number;
+      }>
+    >`
+      SELECT "id", "status", "version"
+      FROM "building_requirement"
+      WHERE "projectId" = ${input.projectId}
+      ORDER BY "version" DESC, "id" DESC
+      LIMIT 1
+    `;
+    if (
+      !currentRequirement ||
+      currentRequirement.id !== input.requirementId ||
+      currentRequirement.version !==
+        input.expectedRequirementVersion ||
+      currentRequirement.status !== "CUSTOMER_CONFIRMED"
+    ) {
+      throw new AppError(
+        "REQUIREMENT_VERSION_CONFLICT",
+        "需求已更新或尚未确认，请重新生成当前需求的初步选型。",
+        409,
+      );
+    }
     await tx.$executeRaw`
       INSERT INTO "selection_run"
-        ("id", "projectId", "requirementId", "createdById",
+        ("id", "projectId", "requirementId", "requirementProjectId", "createdById",
          "rulesVersion", "status", "inputSnapshot", "outputSnapshot", "createdAt")
       VALUES
-        (${id}, ${input.projectId}, ${input.requirementId}, ${input.createdById},
+        (${id}, ${input.projectId}, ${input.requirementId}, ${input.projectId}, ${input.createdById},
          ${input.result.rulesVersion},
          ${input.result.status}::"SelectionRunStatus",
          ${asJson(input.inputSnapshot)}::jsonb,
@@ -903,56 +979,58 @@ export async function listRecentSelectionRuns(
   `;
 }
 
-export async function getOrCreateCustomerId(userId: string): Promise<string> {
-  const linked = await prisma.$queryRaw<Array<{ id: string }>>`
-    SELECT "id" FROM "customer" WHERE "userId" = ${userId} LIMIT 1
-  `;
-  if (linked[0]) {
-    return linked[0].id;
-  }
-
-  const viaProject = await prisma.$queryRaw<Array<{ customerId: string }>>`
-    SELECT p."customerId"
-    FROM "user_role" ur
-    JOIN "project" p ON p."id" = ur."projectId"
-    WHERE ur."userId" = ${userId} AND ur."scope" = 'PROJECT'
-    LIMIT 1
-  `;
-  if (viaProject[0]) {
-    await prisma.$executeRaw`
-      UPDATE "customer" SET "userId" = ${userId}
-      WHERE "id" = ${viaProject[0].customerId} AND "userId" IS NULL
-    `;
-    return viaProject[0].customerId;
-  }
-
-  const id = randomUUID();
-  const users = await prisma.$queryRaw<Array<{ name: string; id: string }>>`
-    SELECT "name", "id" FROM "user" WHERE "id" = ${userId} LIMIT 1
-  `;
-  if (!users[0]) {
-    throw new AppError("USER_NOT_FOUND", "用户不存在。", 404);
-  }
-  await prisma.$executeRaw`
-    INSERT INTO "customer"
-      ("id", "userId", "organizationName", "contactName",
-       "dataClassification", "createdById", "createdAt", "updatedAt")
-    VALUES
-      (${id}, ${userId}, ${`${users[0].name}（DEMO 账户）`},
-       ${users[0].name}, 'DEMO_MOCK', ${userId}, NOW(), NOW())
-  `;
-  return id;
-}
-
 export async function createCustomerProject(input: {
   userId: string;
   requestId: string;
   data: MvpProjectCreateInput;
 }): Promise<{ id: string; projectCode: string }> {
-  const customerId = await getOrCreateCustomerId(input.userId);
   const id = randomUUID();
   const projectCode = `DEMO-MVP-${randomUUID().slice(0, 8).toUpperCase()}`;
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
+    const users = await tx.$queryRaw<Array<{ name: string; id: string }>>`
+      SELECT "name", "id" FROM "user"
+      WHERE "id" = ${input.userId}
+      LIMIT 1
+    `;
+    if (!users[0]) {
+      throw new AppError("USER_NOT_FOUND", "用户不存在。", 404);
+    }
+
+    const linkedCustomer = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "customer"
+      WHERE "userId" = ${input.userId}
+    `;
+    let customerId = linkedCustomer[0]?.id;
+
+    if (!customerId) {
+      const customerRows = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO "customer"
+          ("id", "userId", "organizationName", "contactName",
+           "dataClassification", "createdById", "createdAt", "updatedAt")
+        VALUES
+          (${randomUUID()}, ${input.userId},
+           ${`${users[0].name}（DEMO 账户）`},
+           ${users[0].name}, 'DEMO_MOCK', ${input.userId}, NOW(), NOW())
+        ON CONFLICT ("userId") DO NOTHING
+        RETURNING "id"
+      `;
+      customerId = customerRows[0]?.id;
+    }
+    if (!customerId) {
+      const linked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "customer"
+        WHERE "userId" = ${input.userId}
+      `;
+      customerId = linked[0]?.id;
+    }
+    if (!customerId) {
+      throw new AppError(
+        "CUSTOMER_RESOLUTION_FAILED",
+        "客户账户关联失败。",
+        500,
+      );
+    }
+
     await tx.$executeRaw`
       INSERT INTO "project"
         ("id", "projectCode", "customerId", "name", "address",
@@ -995,8 +1073,8 @@ export async function createCustomerProject(input: {
       },
       requestId: input.requestId,
     });
+    return { id, projectCode };
   });
-  return { id, projectCode };
 }
 
 export async function createSalesHandoff(input: {
@@ -1006,24 +1084,134 @@ export async function createSalesHandoff(input: {
   budgetConcern?: string;
 }): Promise<string> {
   const id = randomUUID();
-  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO "sales_handoff"
-      ("id", "projectId", "createdById", "status", "summary",
-       "budgetConcern", "createdAt", "updatedAt")
-    VALUES
-      (${id}, ${input.projectId}, ${input.createdById},
-       'PENDING_FOLLOW_UP', ${input.summary},
-       ${input.budgetConcern ?? null}, NOW(), NOW())
-    ON CONFLICT ("projectId") DO UPDATE
-      SET "summary" = EXCLUDED."summary",
-          "budgetConcern" = EXCLUDED."budgetConcern",
-          "updatedAt" = NOW()
-    RETURNING "id"
-  `;
-  if (!rows[0]) {
-    throw new AppError("SALES_HANDOFF_WRITE_FAILED", "销售交接保存失败。", 500);
-  }
-  return rows[0].id;
+  return prisma.$transaction(async (tx) => {
+    const projects = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "project"
+      WHERE "id" = ${input.projectId}
+      FOR UPDATE
+    `;
+    if (!projects[0]) {
+      throw new AppError("PROJECT_NOT_FOUND", "项目不存在。", 404);
+    }
+    const existingHandoffs = await tx.$queryRaw<
+      Array<{ id: string; status: string }>
+    >`
+      SELECT "id", "status"
+      FROM "sales_handoff"
+      WHERE "projectId" = ${input.projectId}
+      LIMIT 1
+    `;
+    const [requirement] = await tx.$queryRaw<
+      Array<{ id: string; status: string }>
+    >`
+      SELECT "id", "status"
+      FROM "building_requirement"
+      WHERE "projectId" = ${input.projectId}
+      ORDER BY "version" DESC, "id" DESC
+      LIMIT 1
+    `;
+    const selectionRuns = await tx.$queryRaw<
+      Array<{
+        id: string;
+        requirementId: string;
+        status: string;
+        createdAt: Date;
+      }>
+    >`
+      SELECT "id", "requirementId", "status", "createdAt"
+      FROM "selection_run"
+      WHERE "projectId" = ${input.projectId}
+      ORDER BY "createdAt" DESC, "id" DESC
+    `;
+    const context = resolveSalesHandoffSelection(
+      requirement ?? null,
+      selectionRuns,
+    );
+    assertActionableSalesHandoffSelection(context);
+    if (!context.run) {
+      throw new AppError(
+        "SALES_HANDOFF_SELECTION_REQUIRED",
+        "请先确认当前需求并生成完成的初步选型。",
+        409,
+      );
+    }
+
+    const createPayload = {
+      operation: "SALES_HANDOFF_CREATE",
+      projectId: input.projectId,
+      requirementId: context.run.requirementId,
+      selectionRunId: context.run.id,
+      summary: input.summary,
+      budgetConcern: input.budgetConcern ?? null,
+    };
+    const exactContext = await tx.$queryRaw<Array<{
+      id: string;
+      status: string;
+      samePayload: boolean;
+    }>>`
+      SELECT "id", "status",
+             ("createPayload" = ${asJson(createPayload)}::jsonb) AS "samePayload"
+      FROM "sales_handoff"
+      WHERE "projectId" = ${input.projectId}
+        AND "boundRequirementId" = ${context.run.requirementId}
+        AND "boundSelectionRunId" = ${context.run.id}
+      FOR UPDATE
+    `;
+    if (exactContext[0]?.status === "CLOSED") {
+      throw new AppError(
+        "SALES_HANDOFF_CLOSED",
+        "销售交接已关闭，历史记录只读。",
+        409,
+      );
+    }
+    if (exactContext[0]?.samePayload) {
+      return exactContext[0].id;
+    }
+    if (exactContext[0]) {
+      throw new AppError(
+        "SALES_HANDOFF_CONTEXT_EXISTS",
+        "当前需求与选型已有交接；同一上下文不接受不同提交内容。",
+        409,
+      );
+    }
+    if (
+      process.env.SALES_HANDOFF_MULTI_CONTEXT_WRITE !== "true" &&
+      existingHandoffs[0]
+    ) {
+      throw new AppError(
+        "SALES_HANDOFF_PERSISTENT_BINDING_NOT_READY",
+        "新的需求与选型需要独立交接，当前环境尚未完成持久绑定切换。",
+        409,
+      );
+    }
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO "sales_handoff"
+        ("id", "projectId", "createdById", "status", "summary",
+         "budgetConcern", "boundRequirementId", "requirementProjectId",
+         "boundSelectionRunId", "selectionRunProjectId",
+         "selectionRunRequirementId", "createPayload", "createdAt", "updatedAt")
+      VALUES
+        (${id}, ${input.projectId}, ${input.createdById},
+         'PENDING_FOLLOW_UP', ${input.summary},
+         ${input.budgetConcern ?? null}, ${context.run.requirementId},
+         ${input.projectId}, ${context.run.id}, ${input.projectId},
+         ${context.run.requirementId}, ${asJson(createPayload)}::jsonb,
+         NOW(), NOW())
+      ON CONFLICT (
+        "projectId", "boundRequirementId", "boundSelectionRunId"
+      )
+      DO NOTHING
+      RETURNING "id"
+    `;
+    if (!rows[0]) {
+      throw new AppError(
+        "SALES_HANDOFF_CONCURRENT_CONTEXT",
+        "交接上下文已被并发创建，请刷新后继续。",
+        409,
+      );
+    }
+    return rows[0].id;
+  });
 }
 
 export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
@@ -1034,14 +1222,18 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
     status: SalesHandoffRecord["status"];
     summary: string | null;
     budgetConcern: string | null;
+    boundRequirementId: string | null;
+    boundSelectionRunId: string | null;
     createdAt: Date;
+    updatedAt: Date;
   }>>`
     SELECT
       h."id", h."projectId", p."name" AS "projectName", h."status",
-      h."summary", h."budgetConcern", h."createdAt"
+      h."summary", h."budgetConcern", h."boundRequirementId",
+      h."boundSelectionRunId", h."createdAt", h."updatedAt"
     FROM "sales_handoff" h
     JOIN "project" p ON p."id" = h."projectId"
-    ORDER BY h."updatedAt" DESC
+    ORDER BY h."updatedAt" DESC, h."id" DESC
   `;
   return Promise.all(
     rows.map(async (row) => {
@@ -1055,25 +1247,31 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
           SELECT "id", "contactStatus", "note", "createdAt"
           FROM "sales_follow_up_note"
           WHERE "handoffId" = ${row.id}
-          ORDER BY "createdAt" DESC
+          ORDER BY "createdAt" DESC, "id" DESC
         `,
         getLatestRequirement(row.projectId),
         listSelectionRuns(row.projectId),
       ]);
-      const selectionResolution = resolveCurrentSelectionRun(
-        requirement?.id,
+      const selectionContext = resolveSalesHandoffSelection(
+        requirement,
         selectionRuns,
+        {
+          boundRequirementId: row.boundRequirementId,
+          boundSelectionRunId: row.boundSelectionRunId,
+        },
       );
-      const currentSelectionRun =
-        selectionResolution.kind === "CURRENT" &&
-        (selectionResolution.run.status === "COMPLETED" ||
-          selectionResolution.run.status === "NO_VALID_MATCH")
-          ? selectionResolution.run
-          : null;
       return {
         ...row,
         requirement,
-        selectionRun: currentSelectionRun,
+        selectionState: selectionContext.state,
+        selectionActionable: selectionContext.isActionable,
+        currentSelectionStatus:
+          selectionContext.run?.status ?? null,
+        handoffRequiresReview:
+          selectionContext.handoffRequiresReview,
+        selectionRuns,
+        selectionRun: selectionContext.run,
+        notes,
         followUpNotes: notes,
       };
     }),
@@ -1081,14 +1279,17 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
 }
 
 export async function getLatestSalesHandoff(projectId: string) {
-  return prisma.salesHandoff.findUnique({
+  return prisma.salesHandoff.findFirst({
     where: { projectId },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     select: {
       id: true,
       status: true,
       summary: true,
       budgetConcern: true,
       updatedAt: true,
+      boundRequirementId: true,
+      boundSelectionRunId: true,
     },
   });
 }
@@ -1110,6 +1311,78 @@ export async function addSalesFollowUp(input: {
   data: SalesFollowUpInput;
 }): Promise<void> {
   await prisma.$transaction(async (tx) => {
+    const projects = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT p."id"
+      FROM "project" p
+      WHERE p."id" = (
+        SELECT h."projectId"
+        FROM "sales_handoff" h
+        WHERE h."id" = ${input.handoffId}
+      )
+      FOR UPDATE
+    `;
+    if (!projects[0]) {
+      throw new AppError(
+        "SALES_HANDOFF_NOT_FOUND",
+        "销售交接不存在。",
+        404,
+      );
+    }
+    const handoffs = await tx.$queryRaw<
+      Array<{
+        projectId: string;
+        status: string;
+        updatedAt: Date;
+      }>
+    >`
+      SELECT "projectId", "status", "updatedAt"
+      FROM "sales_handoff"
+      WHERE "id" = ${input.handoffId}
+      FOR UPDATE
+    `;
+    if (!handoffs[0]) {
+      throw new AppError(
+        "SALES_HANDOFF_NOT_FOUND",
+        "销售交接不存在。",
+        404,
+      );
+    }
+    if (handoffs[0].status === "CLOSED") {
+      throw new AppError(
+        "SALES_HANDOFF_CLOSED",
+        "销售交接已关闭，历史记录只读，不能继续更新状态或追加备注。",
+        409,
+      );
+    }
+    const [requirement] = await tx.$queryRaw<
+      Array<{ id: string; status: string }>
+    >`
+      SELECT "id", "status"
+      FROM "building_requirement"
+      WHERE "projectId" = ${handoffs[0].projectId}
+      ORDER BY "version" DESC, "id" DESC
+      LIMIT 1
+    `;
+    const selectionRuns = await tx.$queryRaw<
+      Array<{
+        id: string;
+        requirementId: string;
+        status: string;
+        createdAt: Date;
+      }>
+    >`
+      SELECT "id", "requirementId", "status", "createdAt"
+      FROM "selection_run"
+      WHERE "projectId" = ${handoffs[0].projectId}
+      ORDER BY "createdAt" DESC, "id" DESC
+    `;
+    const context = resolveSalesHandoffSelection(
+      requirement ?? null,
+      selectionRuns,
+      handoffs[0].updatedAt,
+    );
+    assertActionableSalesHandoffSelection(context);
+
     const updated = await tx.$executeRaw`
       UPDATE "sales_handoff"
       SET "status" = ${input.data.status}::"SalesHandoffStatus",

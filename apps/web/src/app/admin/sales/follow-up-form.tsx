@@ -5,7 +5,15 @@ import { useRouter } from "next/navigation";
 
 import { FormFeedback } from "@/components/form-feedback";
 
-export function FollowUpForm({ handoffId }: { handoffId: string }) {
+export function FollowUpForm({
+  disabledReason,
+  handoffId,
+  projectId,
+}: {
+  disabledReason?: string | null;
+  handoffId: string;
+  projectId: string;
+}) {
   const router = useRouter();
   const [message, setMessage] = useState<string | null>(null);
   const [feedbackKind, setFeedbackKind] = useState<"error" | "success">(
@@ -14,7 +22,7 @@ export function FollowUpForm({ handoffId }: { handoffId: string }) {
   const [pending, setPending] = useState(false);
 
   async function submit(formData: FormData) {
-    if (pending) {
+    if (pending || disabledReason) {
       return;
     }
     const contactStatus = String(formData.get("contactStatus") ?? "").trim();
@@ -32,6 +40,7 @@ export function FollowUpForm({ handoffId }: { handoffId: string }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          projectId,
           status: String(formData.get("status") ?? ""),
           contactStatus,
           note,
@@ -58,17 +67,23 @@ export function FollowUpForm({ handoffId }: { handoffId: string }) {
   }
 
   return (
-    <form
-      className="mt-4 grid gap-2 md:grid-cols-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit(new FormData(event.currentTarget));
-      }}
-    >
+    <>
+      {disabledReason ? (
+        <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+          {disabledReason}
+        </p>
+      ) : null}
+      <form
+        className="mt-4 grid gap-2 md:grid-cols-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit(new FormData(event.currentTarget));
+        }}
+      >
       <select
         className="admin-input"
         defaultValue="IN_FOLLOW_UP"
-        disabled={pending}
+        disabled={pending || Boolean(disabledReason)}
         name="status"
       >
         <option value="PENDING_FOLLOW_UP">待跟进</option>
@@ -78,7 +93,7 @@ export function FollowUpForm({ handoffId }: { handoffId: string }) {
       </select>
       <input
         className="admin-input"
-        disabled={pending}
+        disabled={pending || Boolean(disabledReason)}
         maxLength={80}
         name="contactStatus"
         placeholder="联系结果"
@@ -86,7 +101,7 @@ export function FollowUpForm({ handoffId }: { handoffId: string }) {
       />
       <input
         className="admin-input md:col-span-2"
-        disabled={pending}
+        disabled={pending || Boolean(disabledReason)}
         maxLength={4_000}
         name="note"
         placeholder="跟进备注"
@@ -94,7 +109,7 @@ export function FollowUpForm({ handoffId }: { handoffId: string }) {
       />
       <button
         className="admin-button-secondary md:col-span-4"
-        disabled={pending}
+        disabled={pending || Boolean(disabledReason)}
         type="submit"
       >
         {pending ? "正在记录…" : "记录跟进"}
@@ -102,6 +117,7 @@ export function FollowUpForm({ handoffId }: { handoffId: string }) {
       <div className="md:col-span-4">
         <FormFeedback kind={feedbackKind} message={message} />
       </div>
-    </form>
+      </form>
+    </>
   );
 }

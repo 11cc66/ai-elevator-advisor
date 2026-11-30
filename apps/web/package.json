@@ -9,6 +9,8 @@
     "db:seed": "tsx scripts/seed.ts",
     "db:seed:permissions": "tsx scripts/seed-permissions.ts",
     "db:seed:mvp-roles": "tsx scripts/seed-mvp-roles.ts",
+    "demo:catalog:initialize": "tsx scripts/seed-demo-catalog.ts",
+    "test:project-ownership:isolated": "tsx scripts/r5v6-project-ownership-acceptance.ts",
     "start": "node scripts/start-secure.mjs",
     "p13:evidence:validate": "tsx scripts/p13-deployment-evidence/cli.ts",
     "p13:startup-security": "tsx scripts/p13-startup-security/cli.ts",

@@ -8,6 +8,7 @@ import {
   getMissingFieldLabels,
   getProjectRecordStatusLabel,
   getProjectStatusPresentation,
+  getSalesHandoffSelectionPresentation,
   getScenarioPresentation,
 } from "../src/modules/workbench/presentation";
 
@@ -46,6 +47,23 @@ function workbench(
 }
 
 describe("workbench presentation", () => {
+  it("distinguishes current, stale and unconfirmed sales handoff contexts", () => {
+    expect(
+      getSalesHandoffSelectionPresentation("CURRENT_COMPLETED").label,
+    ).toBe("当前需求选型有效");
+    expect(
+      getSalesHandoffSelectionPresentation("STALE").description,
+    ).toContain("需求已更新");
+    expect(
+      getSalesHandoffSelectionPresentation(
+        "REQUIREMENT_NOT_CONFIRMED",
+      ).description,
+    ).toContain("客户确认");
+    expect(
+      getSalesHandoffSelectionPresentation("LEGACY_UNBOUND").description,
+    ).toContain("历史");
+  });
+
   it("uses customer-readable labels for all supported scenarios", () => {
     expect(BUSINESS_SCENARIO_CODES).toEqual([
       "OLD_BUILDING_ADDITION",

@@ -6,6 +6,7 @@ export class AppError extends Error {
     public readonly code: string,
     message: string,
     public readonly status: number,
+    public readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "AppError";
@@ -25,6 +26,7 @@ export function toApiError(
         message: error.message,
         requestId,
         timestamp,
+        ...(error.details ? { details: error.details } : {}),
       },
     };
   }

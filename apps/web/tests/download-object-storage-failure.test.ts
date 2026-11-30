@@ -187,6 +187,7 @@ function download(
       FILE_DOWNLOAD_MAX_CONCURRENT: 4,
       FILE_DOWNLOAD_BUFFER_BUDGET_BYTES: 64 * 1024 * 1024,
       FILE_DOWNLOAD_RESPONSE_TIMEOUT_MS: 30_000,
+      PGBOSS_MANAGED_EXTERNALLY: "false",
     },
     storage: {
       verifyObjectChecksum: vi.fn(async () => ({

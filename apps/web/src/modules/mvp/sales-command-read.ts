@@ -1,0 +1,103 @@
+import {
+  executeSalesCurrentHandoffReadCommand,
+  executeSalesListCommand,
+  newSalesCommandRequestId,
+  type SalesCommandSigningConfig,
+  type SalesHandoffCommandReadRecord,
+} from "./sales-command-claim";
+import {
+  getLatestRequirement,
+  listSelectionRuns,
+} from "./store";
+import type { SalesHandoffRecord } from "./types";
+import { resolveSalesHandoffSelection } from "../workbench/selection-consistency";
+
+export async function loadControlledCurrentSalesHandoff(input: {
+  actorUserId: string;
+  authSessionId: string;
+  requestId: string;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesHandoffCommandReadRecord | null> {
+  return executeSalesCurrentHandoffReadCommand({
+    identity: {
+      actorUserId: input.actorUserId,
+      authSessionId: input.authSessionId,
+      requestId: input.requestId,
+    },
+    projectId: input.projectId,
+    config: input.config,
+  });
+}
+
+export async function loadControlledSalesHandoffs(input: {
+  actorUserId: string;
+  authSessionId: string;
+  requestId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesHandoffRecord[]> {
+  const all: SalesHandoffCommandReadRecord[] = [];
+  const pageSize = 100;
+  let offset = 0;
+  let total = Number.POSITIVE_INFINITY;
+  let firstPage = true;
+  while (all.length < total) {
+    const result = await executeSalesListCommand({
+      identity: firstPage
+        ? input
+        : {
+            actorUserId: input.actorUserId,
+            authSessionId: input.authSessionId,
+            requestId: newSalesCommandRequestId(),
+          },
+      search: "",
+      offset,
+      pageSize,
+      config: input.config,
+    });
+    all.push(...result.handoffs);
+    total = result.total;
+    if (result.handoffs.length === 0) {
+      break;
+    }
+    offset += result.handoffs.length;
+    firstPage = false;
+  }
+
+  return Promise.all(
+    all.map(async (handoff) => {
+      const [requirement, selectionRuns] = await Promise.all([
+        getLatestRequirement(handoff.projectId),
+        listSelectionRuns(handoff.projectId),
+      ]);
+      const context = resolveSalesHandoffSelection(
+        requirement,
+        selectionRuns,
+        {
+          boundRequirementId: handoff.boundRequirementId,
+          boundSelectionRunId: handoff.boundSelectionRunId,
+        },
+      );
+      return {
+        id: handoff.id,
+        projectId: handoff.projectId,
+        projectName: handoff.projectName,
+        status: handoff.status,
+        summary: handoff.summary,
+        budgetConcern: handoff.budgetConcern,
+        boundRequirementId: handoff.boundRequirementId,
+        boundSelectionRunId: handoff.boundSelectionRunId,
+        createdAt: handoff.createdAt,
+        requirement,
+        selectionState: context.state,
+        selectionActionable: context.isActionable,
+        currentSelectionStatus: context.run?.status ?? null,
+        handoffRequiresReview: context.handoffRequiresReview,
+        selectionRuns,
+        selectionRun: context.run,
+        notes: handoff.notes,
+        followUpNotes: handoff.notes,
+      };
+    }),
+  );
+}
