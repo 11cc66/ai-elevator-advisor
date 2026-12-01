@@ -12,6 +12,8 @@ import type {
   QuoteResponseInput,
   QuoteResponseType,
   SalesFollowUpInput,
+  SurveyChecklistAddInput,
+  SurveyChecklistReceiveInput,
   SurveyAppointmentAction,
   SurveyAttendanceRecordInput,
   SurveyAppointmentProposalInput,
@@ -51,6 +53,11 @@ const SURVEY_APPOINTMENT_COMMAND_NAMES = [
 const SURVEY_ATTENDANCE_COMMAND_NAMES = [
   "app_sales_record_survey_attendance_v1",
   "app_get_survey_attendance_v1",
+] as const;
+const SURVEY_CHECKLIST_COMMAND_NAMES = [
+  "app_sales_add_survey_checklist_item_v1",
+  "app_sales_mark_survey_checklist_received_v1",
+  "app_get_survey_attendance_checklist_v1",
 ] as const;
 
 export interface SalesCommandSigningConfig {
@@ -270,6 +277,40 @@ export interface SurveyAttendanceCommandResult {
 export type SurveyAttendanceReadState =
   | { state: "AVAILABLE"; record: SurveyAttendanceRecord | null }
   | { state: "UNAVAILABLE" };
+
+export type SurveyChecklistStatus = "PENDING" | "RECEIVED";
+
+export interface SurveyChecklistItemRecord {
+  id: string;
+  label: string;
+  status: SurveyChecklistStatus;
+  createdAt: Date;
+  receivedAt: Date | null;
+  requirementId: string;
+  selectionRunId: string;
+}
+
+export type SurveyChecklistReadState =
+  | { state: "AVAILABLE"; items: SurveyChecklistItemRecord[] }
+  | { state: "UNAVAILABLE" };
+
+export interface SurveyChecklistAddResult {
+  outcome: "OK";
+  itemId: string;
+  attendanceId: string;
+  status: SurveyChecklistStatus;
+  createdAt: Date;
+  replayed: boolean;
+}
+
+export interface SurveyChecklistReceiveResult {
+  outcome: "OK";
+  itemId: string;
+  attendanceId: string;
+  status: "RECEIVED";
+  receivedAt: Date;
+  replayed: boolean;
+}
 
 export interface CustomerPublishedQuote {
   projectId: string;
@@ -542,6 +583,24 @@ interface SurveyAttendanceCommandRow {
   replayed: boolean;
 }
 
+interface SurveyChecklistAddRow {
+  outcome: string;
+  itemId: string | null;
+  attendanceId: string | null;
+  status: string | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
+interface SurveyChecklistReceiveRow {
+  outcome: string;
+  itemId: string | null;
+  attendanceId: string | null;
+  status: string | null;
+  receivedAt: Date | null;
+  replayed: boolean;
+}
+
 function signingError(message: string): AppError {
   return new AppError("SALES_COMMAND_SIGNING_UNAVAILABLE", message, 503);
 }
@@ -630,6 +689,14 @@ export function isSurveyAttendanceCommandUnavailable(error: unknown): boolean {
   );
 }
 
+export function isSurveyChecklistCommandUnavailable(error: unknown): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    SURVEY_CHECKLIST_COMMAND_NAMES,
+    "SURVEY_CHECKLIST_COMMAND_UNAVAILABLE",
+  );
+}
+
 function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
@@ -666,6 +733,14 @@ function surveyAttendanceCommandUnavailable(): never {
   throw new AppError(
     "SURVEY_ATTENDANCE_COMMAND_UNAVAILABLE",
     "到场记录命令尚未就绪，其他项目数据仍可查看。",
+    503,
+  );
+}
+
+function surveyChecklistCommandUnavailable(): never {
+  throw new AppError(
+    "SURVEY_CHECKLIST_COMMAND_UNAVAILABLE",
+    "到场待补资料命令尚未就绪，其他项目数据仍可查看。",
     503,
   );
 }
@@ -1029,7 +1104,10 @@ export function signSalesActorClaim(input: {
     | "SURVEY_APPOINTMENT_RESPOND"
     | "SURVEY_APPOINTMENT_LIST"
     | "SURVEY_ATTENDANCE_CREATE"
-    | "SURVEY_ATTENDANCE_LIST";
+    | "SURVEY_ATTENDANCE_LIST"
+    | "SURVEY_CHECKLIST_ADD"
+    | "SURVEY_CHECKLIST_RECEIVE"
+    | "SURVEY_CHECKLIST_LIST";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -1385,6 +1463,22 @@ function mapRejectedCommand(
     throw new AppError(
       "SURVEY_ATTENDANCE_ALREADY_RECORDED",
       "该预约已经登记过不同内容的到场记录。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CHECKLIST_ITEM_EXISTS") {
+    throw new AppError(
+      "SURVEY_CHECKLIST_ITEM_EXISTS",
+      "该到场记录已有相同名称的待补资料。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CHECKLIST_ITEM_ALREADY_RECEIVED") {
+    throw new AppError(
+      "SURVEY_CHECKLIST_ITEM_ALREADY_RECEIVED",
+      "该待补资料已经登记为收到。",
       409,
       receipt,
     );
@@ -3122,6 +3216,312 @@ export async function executeSurveyAttendanceReadCommand(input: {
   return {
     state: "AVAILABLE",
     record: parseSurveyAttendanceRecord(payload.attendance),
+  };
+}
+
+export function buildSurveyChecklistAddPayload(
+  input: SurveyChecklistAddInput,
+): string {
+  return [
+    canonicalFieldV2("SURVEY_CHECKLIST_ADD"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.attendanceId),
+    canonicalFieldV2(input.label),
+  ].join("|");
+}
+
+export function buildSurveyChecklistReceivePayload(
+  input: SurveyChecklistReceiveInput,
+): string {
+  return [
+    canonicalFieldV2("SURVEY_CHECKLIST_RECEIVE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.attendanceId),
+    canonicalFieldV2(input.itemId),
+  ].join("|");
+}
+
+export function mapSurveyChecklistAddRow(
+  row: SurveyChecklistAddRow | undefined,
+): SurveyChecklistAddResult {
+  if (!row) {
+    throw new AppError(
+      "SURVEY_CHECKLIST_ADD_UNKNOWN",
+      "待补资料新增命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      itemId: row.itemId,
+      attendanceId: row.attendanceId,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.itemId !== "string" ||
+    typeof row.attendanceId !== "string" ||
+    row.status !== "PENDING" ||
+    !(row.createdAt instanceof Date)
+  ) {
+    throw new AppError(
+      "SURVEY_CHECKLIST_ADD_INVALID",
+      "待补资料新增回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    itemId: row.itemId,
+    attendanceId: row.attendanceId,
+    status: row.status,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyChecklistAddCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SurveyChecklistAddInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyChecklistAddResult> {
+  const payloadCanonical = buildSurveyChecklistAddPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_CHECKLIST_ADD",
+    projectId: input.data.projectId,
+    objectId: input.data.attendanceId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SurveyChecklistAddRow[];
+  try {
+    rows = await prisma.$queryRaw<SurveyChecklistAddRow[]>`
+      SELECT outcome,
+             item_id AS "itemId",
+             attendance_id AS "attendanceId",
+             status,
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_sales_add_survey_checklist_item_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.attendanceId},
+        ${input.data.label},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyChecklistCommandUnavailable(error)) {
+      surveyChecklistCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSurveyChecklistAddRow(rows[0]);
+}
+
+export function mapSurveyChecklistReceiveRow(
+  row: SurveyChecklistReceiveRow | undefined,
+): SurveyChecklistReceiveResult {
+  if (!row) {
+    throw new AppError(
+      "SURVEY_CHECKLIST_RECEIVE_UNKNOWN",
+      "待补资料收到命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      itemId: row.itemId,
+      attendanceId: row.attendanceId,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.itemId !== "string" ||
+    typeof row.attendanceId !== "string" ||
+    row.status !== "RECEIVED" ||
+    !(row.receivedAt instanceof Date)
+  ) {
+    throw new AppError(
+      "SURVEY_CHECKLIST_RECEIVE_INVALID",
+      "待补资料收到回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    itemId: row.itemId,
+    attendanceId: row.attendanceId,
+    status: "RECEIVED",
+    receivedAt: row.receivedAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyChecklistReceiveCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SurveyChecklistReceiveInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyChecklistReceiveResult> {
+  const payloadCanonical = buildSurveyChecklistReceivePayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_CHECKLIST_RECEIVE",
+    projectId: input.data.projectId,
+    objectId: input.data.itemId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SurveyChecklistReceiveRow[];
+  try {
+    rows = await prisma.$queryRaw<SurveyChecklistReceiveRow[]>`
+      SELECT outcome,
+             item_id AS "itemId",
+             attendance_id AS "attendanceId",
+             status,
+             received_at AS "receivedAt",
+             replayed
+      FROM sales_command.app_sales_mark_survey_checklist_received_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.attendanceId},
+        ${input.data.itemId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyChecklistCommandUnavailable(error)) {
+      surveyChecklistCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSurveyChecklistReceiveRow(rows[0]);
+}
+
+function parseSurveyChecklistItem(
+  value: unknown,
+): SurveyChecklistItemRecord {
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "SURVEY_CHECKLIST_READ_INVALID",
+      "待补资料字段不完整。",
+      503,
+    );
+  }
+  const item = value as Record<string, unknown>;
+  if (
+    typeof item.id !== "string" ||
+    typeof item.label !== "string" ||
+    (item.status !== "PENDING" && item.status !== "RECEIVED") ||
+    typeof item.createdAt !== "string" ||
+    (item.receivedAt !== null &&
+      item.receivedAt !== undefined &&
+      typeof item.receivedAt !== "string") ||
+    typeof item.requirementId !== "string" ||
+    typeof item.selectionRunId !== "string"
+  ) {
+    throw new AppError(
+      "SURVEY_CHECKLIST_READ_INVALID",
+      "待补资料字段不完整。",
+      503,
+    );
+  }
+  return {
+    id: item.id,
+    label: item.label,
+    status: item.status,
+    createdAt: new Date(item.createdAt),
+    receivedAt:
+      typeof item.receivedAt === "string"
+        ? new Date(item.receivedAt)
+        : null,
+    requirementId: item.requirementId,
+    selectionRunId: item.selectionRunId,
+  };
+}
+
+export async function executeSurveyChecklistReadCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  attendanceId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyChecklistReadState> {
+  const payloadCanonical = [
+    canonicalFieldV2("SURVEY_CHECKLIST_LIST"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.attendanceId),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_CHECKLIST_LIST",
+    projectId: input.projectId,
+    objectId: input.attendanceId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_get_survey_attendance_checklist_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${input.handoffId},
+        ${input.attendanceId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyChecklistCommandUnavailable(error)) {
+      surveyChecklistCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SURVEY_CHECKLIST_READ_UNKNOWN",
+      "待补资料读取没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const payload = row.payload as { items?: unknown } | null;
+  if (!payload || !Array.isArray(payload.items)) {
+    throw new AppError(
+      "SURVEY_CHECKLIST_READ_INVALID",
+      "待补资料业务回执不完整。",
+      503,
+    );
+  }
+  return {
+    state: "AVAILABLE",
+    items: payload.items.map(parseSurveyChecklistItem),
   };
 }
 

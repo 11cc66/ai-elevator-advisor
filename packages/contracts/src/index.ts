@@ -684,6 +684,28 @@ export const surveyAttendanceRecordSchema = z
   })
   .strict();
 
+export const surveyChecklistAddSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    attendanceId: z.string().trim().min(1).max(128),
+    label: z
+      .string()
+      .trim()
+      .min(1, "请填写待补资料")
+      .max(500),
+  })
+  .strict();
+
+export const surveyChecklistReceiveSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    attendanceId: z.string().trim().min(1).max(128),
+    itemId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -736,4 +758,10 @@ export type SurveyAppointmentResponseInput = z.infer<
 >;
 export type SurveyAttendanceRecordInput = z.infer<
   typeof surveyAttendanceRecordSchema
+>;
+export type SurveyChecklistAddInput = z.infer<
+  typeof surveyChecklistAddSchema
+>;
+export type SurveyChecklistReceiveInput = z.infer<
+  typeof surveyChecklistReceiveSchema
 >;

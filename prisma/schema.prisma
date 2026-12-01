@@ -55,6 +55,8 @@ model User {
   surveyAppointmentsProposed SurveyAppointment[] @relation("SurveyAppointmentSalesUser")
   surveyAppointmentResponses SurveyAppointmentResponse[] @relation("SurveyAppointmentCustomer")
   surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceSalesUser")
+  surveyChecklistItemsCreated SurveyAttendanceChecklistItem[] @relation("SurveyChecklistCreatedBy")
+  surveyChecklistItemsReceived SurveyAttendanceChecklistItem[] @relation("SurveyChecklistReceivedBy")
   quotationDraftsCreated QuotationDraft[] @relation("QuotationDraftCreatedBy")
   quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
   quotationReviews QuotationDraftReview[]
@@ -226,6 +228,7 @@ model Project {
   salesHandoffs        SalesHandoff[]
   surveyAppointments   SurveyAppointment[]
   surveyAttendances    SurveyAttendanceRecord[]
+  surveyChecklistItems SurveyAttendanceChecklistItem[]
   quotationDrafts      QuotationDraft[]
   quotationPublications QuotationDraftPublication[]
 
@@ -994,6 +997,7 @@ model BuildingRequirement {
   quotationDrafts QuotationDraft[] @relation("QuotationDraftRequirementContext")
   quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationRequirementContext")
   surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceRequirement")
+  surveyChecklistItems SurveyAttendanceChecklistItem[] @relation("SurveyChecklistRequirement")
 
   @@unique([id, projectId])
   @@unique([projectId, version])
@@ -1133,6 +1137,7 @@ model SelectionRun {
   quotationDrafts QuotationDraft[] @relation("QuotationDraftSelectionContext")
   quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationSelectionContext")
   surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceSelectionContext")
+  surveyChecklistItems SurveyAttendanceChecklistItem[] @relation("SurveyChecklistSelectionContext")
 
   @@unique([id, projectId, requirementId])
   @@index([projectId, createdAt])
@@ -1184,6 +1189,7 @@ model SalesHandoff {
   quotationPublications QuotationDraftPublication[]
   surveyAppointments SurveyAppointment[]
   surveyAttendances SurveyAttendanceRecord[]
+  surveyChecklistItems SurveyAttendanceChecklistItem[]
 
   @@unique([projectId, boundRequirementId, boundSelectionRunId])
   @@unique([id, projectId])
@@ -1294,11 +1300,59 @@ model SurveyAttendanceRecord {
   salesUser User @relation("SurveyAttendanceSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
   requirement BuildingRequirement @relation("SurveyAttendanceRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
   selectionRun SelectionRun @relation("SurveyAttendanceSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  checklistItems SurveyAttendanceChecklistItem[]
 
+  @@unique([id, projectId])
   @@unique([appointmentId, projectId])
   @@unique([salesUserId, requestKey])
   @@index([projectId, createdAt])
   @@map("survey_attendance_record")
+}
+
+enum SurveyAttendanceChecklistStatus {
+  PENDING
+  RECEIVED
+}
+
+model SurveyAttendanceChecklistItem {
+  id                        String   @id @default(cuid())
+  attendanceId              String
+  projectId                 String
+  handoffId                 String
+  createdByUserId           String
+  receivedByUserId          String?
+  requirementId             String
+  requirementProjectId      String
+  selectionRunId            String
+  selectionRunProjectId     String
+  selectionRunRequirementId String
+  label                     String   @db.VarChar(500)
+  status                    SurveyAttendanceChecklistStatus @default(PENDING)
+  createRequestKey          String   @db.VarChar(100)
+  createOperationType       String   @default("SURVEY_CHECKLIST_ADD") @db.VarChar(64)
+  createProtocolVersion     Int      @default(2)
+  createPayload             Json
+  createdAt                 DateTime @default(now()) @db.Timestamptz(6)
+  receiveRequestKey         String?  @db.VarChar(100)
+  receiveOperationType      String?  @db.VarChar(64)
+  receiveProtocolVersion    Int?
+  receivePayload            Json?
+  receivedAt                DateTime? @db.Timestamptz(6)
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff SalesHandoff @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  attendance SurveyAttendanceRecord @relation(fields: [attendanceId, projectId], references: [id, projectId], onDelete: Restrict)
+  createdBy User @relation("SurveyChecklistCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  receivedBy User? @relation("SurveyChecklistReceivedBy", fields: [receivedByUserId], references: [id], onDelete: Restrict)
+  requirement BuildingRequirement @relation("SurveyChecklistRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun SelectionRun @relation("SurveyChecklistSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+
+  @@unique([createdByUserId, createRequestKey])
+  @@unique([receivedByUserId, receiveRequestKey])
+  @@unique([id, attendanceId, projectId])
+  @@index([attendanceId, createdAt])
+  @@index([projectId, status])
+  @@map("survey_attendance_checklist_item")
 }
 
 enum QuotationDraftStatus {

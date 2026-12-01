@@ -19,6 +19,7 @@ import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
 import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
 import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
+import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
 import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
@@ -231,6 +232,23 @@ export default async function CustomerProjectPage({
           },
           projectId,
           appointmentId: latestCustomerAppointment.id,
+          config: commandConfig,
+        })
+      : null;
+  const customerChecklistState =
+    commandConfig &&
+    customerAttendanceState?.state === "AVAILABLE" &&
+    customerAttendanceState.record &&
+    appointmentHandoffId
+      ? await loadSurveyChecklist({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          handoffId: appointmentHandoffId,
+          attendanceId: customerAttendanceState.record.id,
           config: commandConfig,
         })
       : null;
@@ -761,6 +779,37 @@ export default async function CustomerProjectPage({
                   <p className="mt-2 text-xs leading-5 text-slate-500">
                     现场进展仅代表勘察安排进度，不构成工程结论、专业确认或正式报价。
                   </p>
+                  {customerChecklistState?.state === "UNAVAILABLE" ? (
+                    <p className="mt-2 text-xs text-slate-500">
+                      待补资料清单暂不可用，到场记录仍可查看。
+                    </p>
+                  ) : customerChecklistState?.state === "AVAILABLE" ? (
+                    <div className="mt-3 rounded-lg bg-white p-3">
+                      <p className="text-sm font-medium">待补资料</p>
+                      {customerChecklistState.items.length > 0 ? (
+                        <ul className="mt-2 space-y-2">
+                          {customerChecklistState.items.map((item) => (
+                            <li
+                              className="flex flex-wrap items-center justify-between gap-2"
+                              key={item.id}
+                            >
+                              <span className="text-sm">{item.label}</span>
+                              <span className="text-xs text-slate-500">
+                                {item.status === "RECEIVED" &&
+                                item.receivedAt
+                                  ? `已收到：${item.receivedAt.toLocaleString("zh-CN")}`
+                                  : "待补"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-500">
+                          当前没有待补资料。
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </section>
