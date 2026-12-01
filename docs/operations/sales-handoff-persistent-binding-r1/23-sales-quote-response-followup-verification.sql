@@ -78,6 +78,26 @@ BEGIN
     RAISE EXCEPTION 'quote response follow-up lacks binding or authorization guards'
       USING ERRCODE='23514';
   END IF;
+  v_definition := substr(
+    v_definition,
+    position(
+      'IF v_claim.outcome IS DISTINCT FROM ''CONSUMED''' IN v_definition
+    )
+  );
+  IF position('v_handoff."assignedToId" IS DISTINCT FROM v_actor' IN v_definition)=0
+     OR position('"quoteResponseId"=p_response_id' IN v_definition)
+       < position('v_handoff."assignedToId" IS DISTINCT FROM v_actor' IN v_definition)
+     OR position('v_existing."requestPayload" IS NOT DISTINCT FROM v_payload' IN v_definition)
+       < position('"quoteResponseId"=p_response_id' IN v_definition)
+     OR position('IF v_handoff.status=''CLOSED''' IN v_definition)
+       < position('v_existing."requestPayload" IS NOT DISTINCT FROM v_payload' IN v_definition)
+     OR position(
+       'FROM sales_command.app_resolve_current_completed_selection_v2(p_project_id)'
+       IN v_definition
+     ) < position('IF v_handoff.status=''CLOSED''' IN v_definition) THEN
+    RAISE EXCEPTION 'quote response replay is checked after closed or context rejection'
+      USING ERRCODE='23514';
+  END IF;
 
   SELECT pg_get_functiondef(to_regprocedure(
     'sales_command.app_get_customer_quote_publication_v1(jsonb,bytea,text,text)'

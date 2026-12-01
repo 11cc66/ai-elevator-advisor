@@ -178,15 +178,6 @@ BEGIN
       NULL::"public"."SalesHandoffStatus",NULL::timestamptz,false;
     RETURN;
   END IF;
-  IF v_handoff.status='CLOSED' THEN
-    PERFORM sales_security.finalize_sales_actor_claim_v3(
-      v_claim.claim_hash,'REJECTED','SALES_FOLLOW_UP_NOTE',v_handoff.id,
-      jsonb_build_object('outcome','CLOSED','replayed',false)
-    );
-    RETURN QUERY SELECT 'CLOSED',NULL::text,
-      'CLOSED'::"public"."SalesHandoffStatus",NULL::timestamptz,false;
-    RETURN;
-  END IF;
   IF v_handoff."assignedToId" IS DISTINCT FROM v_actor THEN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SALES_FOLLOW_UP_NOTE',v_handoff.id,
@@ -218,23 +209,9 @@ BEGIN
   IF NOT FOUND
      OR v_publication."handoffId" IS DISTINCT FROM p_handoff_id
      OR v_publication."requirementId" IS DISTINCT FROM v_response."requirementId"
-     OR v_publication."selectionRunId" IS DISTINCT FROM v_response."selectionRunId" THEN
-    PERFORM sales_security.finalize_sales_actor_claim_v3(
-      v_claim.claim_hash,'REJECTED','SALES_FOLLOW_UP_NOTE',p_response_id,
-      jsonb_build_object('outcome','RESPONSE_CONTEXT_STALE','replayed',false)
-    );
-    RETURN QUERY SELECT 'RESPONSE_CONTEXT_STALE',NULL::text,
-      NULL::"public"."SalesHandoffStatus",NULL::timestamptz,false;
-    RETURN;
-  END IF;
-
-  SELECT * INTO v_resolution
-  FROM sales_command.app_resolve_current_completed_selection_v2(p_project_id);
-  IF v_resolution.outcome <> 'CURRENT'
-     OR v_response."requirementId" IS DISTINCT FROM v_resolution.requirement_id
-     OR v_response."selectionRunId" IS DISTINCT FROM v_resolution.selection_run_id
-     OR v_handoff."boundRequirementId" IS DISTINCT FROM v_resolution.requirement_id
-     OR v_handoff."boundSelectionRunId" IS DISTINCT FROM v_resolution.selection_run_id THEN
+     OR v_publication."selectionRunId" IS DISTINCT FROM v_response."selectionRunId"
+     OR v_handoff."boundRequirementId" IS DISTINCT FROM v_response."requirementId"
+     OR v_handoff."boundSelectionRunId" IS DISTINCT FROM v_response."selectionRunId" THEN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SALES_FOLLOW_UP_NOTE',p_response_id,
       jsonb_build_object('outcome','RESPONSE_CONTEXT_STALE','replayed',false)
@@ -286,6 +263,32 @@ BEGIN
     );
     RETURN QUERY SELECT 'RESPONSE_ALREADY_HANDLED',v_existing.id,
       v_existing."statusAfter",v_existing."createdAt",false;
+    RETURN;
+  END IF;
+
+  IF v_handoff.status='CLOSED' THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SALES_FOLLOW_UP_NOTE',v_handoff.id,
+      jsonb_build_object('outcome','CLOSED','replayed',false)
+    );
+    RETURN QUERY SELECT 'CLOSED',NULL::text,
+      'CLOSED'::"public"."SalesHandoffStatus",NULL::timestamptz,false;
+    RETURN;
+  END IF;
+
+  SELECT * INTO v_resolution
+  FROM sales_command.app_resolve_current_completed_selection_v2(p_project_id);
+  IF v_resolution.outcome <> 'CURRENT'
+     OR v_response."requirementId" IS DISTINCT FROM v_resolution.requirement_id
+     OR v_response."selectionRunId" IS DISTINCT FROM v_resolution.selection_run_id
+     OR v_handoff."boundRequirementId" IS DISTINCT FROM v_resolution.requirement_id
+     OR v_handoff."boundSelectionRunId" IS DISTINCT FROM v_resolution.selection_run_id THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SALES_FOLLOW_UP_NOTE',p_response_id,
+      jsonb_build_object('outcome','RESPONSE_CONTEXT_STALE','replayed',false)
+    );
+    RETURN QUERY SELECT 'RESPONSE_CONTEXT_STALE',NULL::text,
+      NULL::"public"."SalesHandoffStatus",NULL::timestamptz,false;
     RETURN;
   END IF;
 

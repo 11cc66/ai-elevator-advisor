@@ -319,6 +319,30 @@ describe("sales quote response follow-up candidate SQL", () => {
     );
   });
 
+  it("checks exact identity before returning an existing closed-handoff receipt", () => {
+    const consumed = sql.slice(
+      sql.indexOf("IF v_claim.outcome IS DISTINCT FROM 'CONSUMED'"),
+    );
+    const assigned = consumed.indexOf(
+      'v_handoff."assignedToId" IS DISTINCT FROM v_actor',
+    );
+    const responseBinding = consumed.indexOf(
+      '"quoteResponseId"=p_response_id',
+    );
+    const existingPayload = consumed.indexOf(
+      'v_existing."requestPayload" IS NOT DISTINCT FROM v_payload',
+    );
+    const closed = consumed.indexOf("IF v_handoff.status='CLOSED'");
+    const currentContext = consumed.indexOf(
+      "FROM sales_command.app_resolve_current_completed_selection_v2(p_project_id)",
+    );
+    expect(assigned).toBeGreaterThan(0);
+    expect(responseBinding).toBeGreaterThan(assigned);
+    expect(existingPayload).toBeGreaterThan(responseBinding);
+    expect(closed).toBeGreaterThan(existingPayload);
+    expect(currentContext).toBeGreaterThan(closed);
+  });
+
   it("exposes only public handling state to customers", () => {
     expect(sql).toContain("'handlingState'");
     expect(sql).toContain("'handledAt'");

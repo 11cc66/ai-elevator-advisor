@@ -125,6 +125,14 @@ The note is unique per response. Repeating the same handling request returns
 the original note; a different result for an already handled response is
 rejected. The original response type and creation time are never updated.
 
+For a new request ID carrying the exact same handling payload, the command
+revalidates sales permission, assigned owner, response/publication/Handoff
+binding, then returns the existing note even if the Handoff is now `CLOSED`.
+This read-only replay does not update the Handoff and does not append audit.
+Only a request with no existing receipt is rejected by `CLOSED` or stale
+context checks. A different payload remains a conflict, and revoked sales
+permission cannot retrieve the historical receipt.
+
 After handling, the sales workbench shows `已处理`. The customer sees only
 `已处理` and the handled time. Internal contact status, follow-up notes and
 review data remain excluded from the customer response.
@@ -163,3 +171,8 @@ PostgreSQL 18.7 instance:
   row count and legacy notes;
 - with SQL 22 not installed, the workbench remained usable and the handling
   request failed closed with `503 SALES_QUOTE_RESPONSE_FOLLOW_UP_UNAVAILABLE`.
+- first handling set the Handoff to `CLOSED`; a new request ID with the same
+  payload returned the same noteId, handledAt and result without updating the
+  Handoff or adding audit;
+- a different payload returned conflict, and revoked sales permission returned
+  403 without exposing the historical receipt.
