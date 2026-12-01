@@ -8,6 +8,10 @@ import {
   type SalesHandoffCommandReadRecord,
 } from "./sales-command-claim";
 import {
+  loadCustomerPublishedQuoteState,
+  type CustomerQuotePublicationReadState,
+} from "./quote-draft-service";
+import {
   getLatestRequirement,
   listSelectionRuns,
 } from "./store";
@@ -40,6 +44,24 @@ export async function loadCustomerSalesHandoffProgress(input: {
   config: SalesCommandSigningConfig;
 }): Promise<CustomerSalesHandoffProgress> {
   return executeCustomerSalesHandoffProgressReadCommand({
+    identity: {
+      actorUserId: input.actorUserId,
+      authSessionId: input.authSessionId,
+      requestId: input.requestId,
+    },
+    projectId: input.projectId,
+    config: input.config,
+  });
+}
+
+export async function loadCustomerQuotePublicationState(input: {
+  actorUserId: string;
+  authSessionId: string;
+  requestId: string;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerQuotePublicationReadState> {
+  return loadCustomerPublishedQuoteState({
     identity: {
       actorUserId: input.actorUserId,
       authSessionId: input.authSessionId,

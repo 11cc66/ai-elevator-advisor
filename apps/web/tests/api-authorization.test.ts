@@ -25,6 +25,7 @@ vi.mock("../src/server/env", () => ({
 import { GET as getCustomers } from "../src/app/api/admin/customers/route";
 import { GET as getProject } from "../src/app/api/admin/projects/[projectId]/route";
 import { POST as postQuoteReview } from "../src/app/api/admin/quote-reviews/[versionId]/route";
+import { POST as postQuotePublish } from "../src/app/api/admin/sales/[handoffId]/quote/publish/route";
 
 describe("server route authorization", () => {
   beforeEach(() => {
@@ -79,6 +80,36 @@ describe("server route authorization", () => {
       ),
       {
         params: Promise.resolve({ versionId: "version-1" }),
+      },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("rejects quote publication without project sales.manage", async () => {
+    const response = await postQuotePublish(
+      new Request(
+        "http://localhost/api/admin/sales/handoff-1/quote/publish",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            projectId: "project-denied",
+            handoffId: "handoff-1",
+            versionId: "version-1",
+            validUntil: "2026-12-31T15:59:59.000Z",
+          }),
+        },
+      ),
+      {
+        params: Promise.resolve({ handoffId: "handoff-1" }),
       },
     );
     const body = (await response.json()) as {

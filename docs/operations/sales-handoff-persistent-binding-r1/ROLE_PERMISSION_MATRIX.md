@@ -23,7 +23,7 @@ approved Expand/security window, then returned to `NOLOGIN`.
 
 Before enabling it, the controlled DBA transfers the database, `public`
 schema, existing public objects and `_prisma_migrations` to `elevator_owner`.
-After Expand, `02b-database-ownership-post-migration.sql` must prove 20/20
+After Expand, `02b-database-ownership-post-migration.sql` must prove 24/24
 migrations and complete owner coverage.
 
 The DBA must provision SCRAM passwords from the approved secret manager after
@@ -48,8 +48,8 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
 | `sales_security` | no schema USAGE | none | none |
-| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, and five quote/review candidate EXECUTE grants | none | none |
-| `quotation_draft`, `quotation_draft_version`, `quotation_draft_line`, `quotation_draft_review` | no direct table privileges; controlled quote/review commands only | none | none |
+| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, and seven quote/review/publication candidate EXECUTE grants | none | none |
+| `quotation_draft`, `quotation_draft_version`, `quotation_draft_line`, `quotation_draft_review`, `quotation_draft_publication` | no direct table privileges; controlled quote/review/publication commands only | none | none |
 | `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
 
 The Worker process remains the pg-boss scheduler and consumer. It executes the
@@ -92,7 +92,7 @@ candidate SQL checks this boundary before its first mutation and rejects
 unexpected Web grants, direct sales-table privileges, or Worker/Maintenance
 EXECUTE.
 
-The five quote/review candidate commands are:
+The seven quote/review/publication candidate commands are:
 
 ```text
 sales_command.app_sales_save_quote_draft_v1(
@@ -110,6 +110,12 @@ sales_command.app_sales_review_quote_draft_v1(
 sales_command.app_list_quote_reviews_v1(
   jsonb,bytea,text
 )
+sales_command.app_sales_publish_quote_v1(
+  jsonb,bytea,text,text,text,text,text
+)
+sales_command.app_get_customer_quote_publication_v1(
+  jsonb,bytea,text,text
+)
 ```
 
 Only `elevator_web_runtime_v2` receives EXECUTE. The quote and review tables
@@ -119,8 +125,12 @@ columns required by the reviewed transitions. Quote commands verify
 project-scoped `sales.manage`, the exact `assignedToId`, the current confirmed
 Requirement, and the exact current completed SelectionRun before reading or
 mutating a draft. Review commands verify project-scoped `quote.review`, the
-same exact current context, and the creator-reviewer separation. The R2
-review row is append-only.
+same exact current context, and the creator-reviewer separation. Publishing
+additionally requires the assigned salesperson, the latest approved version
+and matching `sales.manage`. Customer reads require `project.read`, resolve
+only the exact current Requirement/SelectionRun context, and return only
+published quote fields. Review and publication rows are append-only;
+publication is unique per quote version.
 
 ## pg-boss
 

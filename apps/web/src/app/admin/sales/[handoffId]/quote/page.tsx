@@ -13,13 +13,17 @@ import {
   formatMinorAsYuan,
   getQuoteDraftStatusPresentation,
 } from "@/modules/mvp/quote-draft-presentation";
-import { loadSalesQuoteDraft } from "@/modules/mvp/quote-draft-service";
+import {
+  loadCustomerPublishedQuoteState,
+  loadSalesQuoteDraft,
+} from "@/modules/mvp/quote-draft-service";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 
 import { QuoteDraftForm } from "./quote-draft-form";
+import { QuotePublishForm } from "./quote-publish-form";
 
 export const dynamic = "force-dynamic";
 
@@ -56,17 +60,40 @@ export default async function QuoteDraftPage({
     );
   }
 
+  const identity = {
+    actorUserId: session.user.id,
+    authSessionId: session.session.id,
+    requestId: newSalesCommandRequestId(),
+  };
   const draft = await loadSalesQuoteDraft({
-    identity: {
-      actorUserId: session.user.id,
-      authSessionId: session.session.id,
-      requestId: newSalesCommandRequestId(),
-    },
+    identity,
     projectId,
     handoffId,
     config,
   });
   const current = draft?.currentVersion ?? null;
+  const publicationState = await loadCustomerPublishedQuoteState({
+    identity: {
+      ...identity,
+      requestId: newSalesCommandRequestId(),
+    },
+    projectId,
+    config,
+  });
+  const publishedQuote =
+    publicationState.state === "PUBLISHED"
+      ? publicationState.quote
+      : null;
+  const currentPublication =
+    current &&
+    publishedQuote &&
+    publishedQuote.version === current.version
+      ? {
+          id: publishedQuote.publicationId,
+          publishedAt: publishedQuote.publishedAt,
+          validUntil: publishedQuote.validUntil,
+        }
+      : null;
   const statusPresentation = current
     ? getQuoteDraftStatusPresentation(current.status)
     : null;
@@ -127,6 +154,16 @@ export default async function QuoteDraftPage({
           projectId={projectId}
         />
       </section>
+
+      {current?.status === "INTERNAL_REVIEW_APPROVED" ? (
+        <QuotePublishForm
+          commandAvailable={publicationState.state !== "UNAVAILABLE"}
+          handoffId={handoffId}
+          projectId={projectId}
+          publication={currentPublication}
+          versionId={current.id}
+        />
+      ) : null}
 
       {draft?.versions.length ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-6">

@@ -1,4 +1,5 @@
 import type {
+  QuotePublishInput,
   QuoteDraftSaveInput,
   QuoteReviewInput,
 } from "@elevator/contracts";
@@ -9,8 +10,12 @@ import {
   executeQuoteDraftReadCommand,
   executeQuoteDraftSaveCommand,
   executeQuoteDraftSubmitCommand,
+  executeQuotePublishCommand,
   executeQuoteReviewCommand,
   executeQuoteReviewListCommand,
+  executeCustomerQuotePublicationReadCommand,
+  isQuotePublicationCommandUnavailable,
+  type CustomerPublishedQuote,
   type QuoteDraftSaveCommandResult,
   type QuoteDraftSubmitCommandResult,
   type QuoteDraftView,
@@ -76,6 +81,54 @@ export async function loadPendingQuoteReviews(input: {
   config: SalesCommandSigningConfig;
 }): Promise<PendingQuoteReview[]> {
   return executeQuoteReviewListCommand(input);
+}
+
+export async function publishSalesQuote(input: {
+  identity: SalesCommandIdentity;
+  data: QuotePublishInput;
+  config: SalesCommandSigningConfig;
+}) {
+  return executeQuotePublishCommand(input);
+}
+
+export async function loadCustomerPublishedQuote(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerPublishedQuote | null> {
+  return executeCustomerQuotePublicationReadCommand(input);
+}
+
+export type CustomerQuotePublicationReadState =
+  | {
+      state: "PUBLISHED";
+      quote: CustomerPublishedQuote;
+    }
+  | {
+      state: "NOT_PUBLISHED";
+      quote: null;
+    }
+  | {
+      state: "UNAVAILABLE";
+      quote: null;
+    };
+
+export async function loadCustomerPublishedQuoteState(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerQuotePublicationReadState> {
+  try {
+    const quote = await loadCustomerPublishedQuote(input);
+    return quote
+      ? { state: "PUBLISHED", quote }
+      : { state: "NOT_PUBLISHED", quote: null };
+  } catch (error) {
+    if (isQuotePublicationCommandUnavailable(error)) {
+      return { state: "UNAVAILABLE", quote: null };
+    }
+    throw error;
+  }
 }
 
 export {

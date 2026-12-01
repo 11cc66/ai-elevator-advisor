@@ -6,10 +6,12 @@ import {
 } from "node:crypto";
 
 import type {
+  QuotePublishInput,
   QuoteDraftSaveInput,
   QuoteReviewInput,
   SalesFollowUpInput,
 } from "@elevator/contracts";
+import { Prisma } from "@prisma/client";
 
 import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
@@ -24,6 +26,10 @@ const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const REQUEST_PATTERN = /^[A-Za-z0-9_-]{16,100}$/;
 const KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const SESSION_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
+const QUOTE_PUBLICATION_COMMAND_NAMES = [
+  "app_sales_publish_quote_v1",
+  "app_get_customer_quote_publication_v1",
+] as const;
 
 export interface SalesCommandSigningConfig {
   keyId: string;
@@ -133,6 +139,41 @@ export interface QuoteReviewRecord {
   createdAt: Date;
 }
 
+export interface QuotePublicationRecord {
+  id: string;
+  publishedAt: Date;
+  validUntil: Date;
+}
+
+export interface QuotePublishCommandResult {
+  outcome: "OK";
+  publicationId: string;
+  versionId: string;
+  version: number;
+  validUntil: Date;
+  replayed: boolean;
+}
+
+export interface CustomerPublishedQuote {
+  projectId: string;
+  publicationId: string;
+  version: number;
+  scope: string;
+  currency: string;
+  subtotalAmountMinor: number;
+  taxAmountMinor: number;
+  totalAmountMinor: number;
+  dataClassification: string;
+  validUntil: Date;
+  publishedAt: Date;
+  lines: Array<{
+    category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
+    description: string;
+    amountMinor: number;
+    sortOrder: number;
+  }>;
+}
+
 export interface PendingQuoteReview {
   draftId: string;
   versionId: string;
@@ -185,6 +226,7 @@ export interface QuoteDraftView {
     createdAt: Date;
     submittedAt: Date | null;
     review: QuoteReviewRecord | null;
+    publication: QuotePublicationRecord | null;
     lines: Array<{
       category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
       description: string;
@@ -205,6 +247,7 @@ export interface QuoteDraftView {
     createdAt: Date;
     submittedAt: Date | null;
     review: QuoteReviewRecord | null;
+    publication: QuotePublicationRecord | null;
   }>;
 }
 
@@ -330,6 +373,15 @@ interface QuoteReviewCommandRow {
   replayed: boolean;
 }
 
+interface QuotePublishCommandRow {
+  outcome: string;
+  publicationId: string | null;
+  versionId: string | null;
+  version: number | null;
+  validUntil: Date | null;
+  replayed: boolean;
+}
+
 interface SalesReadCommandRow {
   outcome: string;
   payload: unknown;
@@ -337,6 +389,48 @@ interface SalesReadCommandRow {
 
 function signingError(message: string): AppError {
   return new AppError("SALES_COMMAND_SIGNING_UNAVAILABLE", message, 503);
+}
+
+export function isQuotePublicationCommandUnavailable(
+  error: unknown,
+): boolean {
+  if (
+    error instanceof AppError &&
+    error.code === "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE"
+  ) {
+    return true;
+  }
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== "P2010"
+  ) {
+    return false;
+  }
+  const meta = error.meta;
+  if (!meta || typeof meta !== "object") {
+    return false;
+  }
+  const databaseCode = "code" in meta ? meta.code : null;
+  const databaseMessage = "message" in meta ? meta.message : null;
+  if (
+    String(databaseCode) !== "42883" ||
+    typeof databaseMessage !== "string"
+  ) {
+    return false;
+  }
+  return QUOTE_PUBLICATION_COMMAND_NAMES.some((commandName) =>
+    databaseMessage.includes(
+      `function sales_command.${commandName}(`,
+    ),
+  );
+}
+
+function quotePublicationCommandUnavailable(): never {
+  throw new AppError(
+    "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
+    "报价发布命令尚未就绪。其他项目数据仍可查看，请稍后重试报价功能。",
+    503,
+  );
 }
 
 function assertIdentifier(value: string, label: string): void {
@@ -604,6 +698,21 @@ export function buildQuoteReviewPayload(input: {
   ].join("|");
 }
 
+export function buildQuotePublishPayload(input: {
+  projectId: string;
+  handoffId: string;
+  versionId: string;
+  validUntil: string;
+}): string {
+  return [
+    canonicalFieldV2("QUOTE_PUBLISH"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.versionId),
+    canonicalFieldV2(input.validUntil),
+  ].join("|");
+}
+
 export function signSalesActorClaim(input: {
   operation:
     | "PROJECT_CREATE"
@@ -618,7 +727,9 @@ export function signSalesActorClaim(input: {
     | "QUOTE_DRAFT_SUBMIT"
     | "QUOTE_DRAFT_READ"
     | "QUOTE_REVIEW"
-    | "QUOTE_REVIEW_LIST";
+    | "QUOTE_REVIEW_LIST"
+    | "QUOTE_PUBLISH"
+    | "CUSTOMER_QUOTE_READ";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -878,6 +989,22 @@ function mapRejectedCommand(
     throw new AppError(
       "QUOTE_VERSION_APPROVED",
       "报价版本已通过内部审核，不能继续生成替代草稿。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_NOT_APPROVED") {
+    throw new AppError(
+      "QUOTE_NOT_APPROVED",
+      "只有已通过内部审核的报价版本可以发布。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "ALREADY_PUBLISHED") {
+    throw new AppError(
+      "QUOTE_ALREADY_PUBLISHED",
+      "该报价版本已经发布，且发布条件与现有记录不一致。",
       409,
       receipt,
     );
@@ -1251,6 +1378,48 @@ export function mapQuoteReviewRow(
     status: row.status,
     decision: row.decision,
     reason: row.reason,
+    replayed: row.replayed,
+  };
+}
+
+export function mapQuotePublishRow(
+  row: QuotePublishCommandRow | undefined,
+): QuotePublishCommandResult {
+  if (!row) {
+    throw new AppError(
+      "QUOTE_PUBLISH_RESULT_UNKNOWN",
+      "报价发布命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      publicationId: row.publicationId,
+      versionId: row.versionId,
+      version: row.version,
+      validUntil: row.validUntil,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    !row.publicationId ||
+    !row.versionId ||
+    !row.version ||
+    !row.validUntil
+  ) {
+    throw new AppError(
+      "QUOTE_PUBLISH_RECEIPT_INVALID",
+      "报价发布成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    publicationId: row.publicationId,
+    versionId: row.versionId,
+    version: row.version,
+    validUntil: row.validUntil,
     replayed: row.replayed,
   };
 }
@@ -1688,6 +1857,202 @@ export async function executeQuoteReviewListCommand(input: {
   return payload.pending.map(parsePendingQuoteReview);
 }
 
+export async function executeQuotePublishCommand(input: {
+  identity: SalesCommandIdentity;
+  data: QuotePublishInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuotePublishCommandResult> {
+  const payloadCanonical = buildQuotePublishPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "QUOTE_PUBLISH",
+    projectId: input.data.projectId,
+    objectId: input.data.versionId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: QuotePublishCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<QuotePublishCommandRow[]>`
+      SELECT outcome,
+             publication_id AS "publicationId",
+             version_id AS "versionId",
+             version,
+             valid_until AS "validUntil",
+             replayed
+      FROM sales_command.app_sales_publish_quote_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.versionId},
+        ${input.data.validUntil},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuotePublicationCommandUnavailable(error)) {
+      quotePublicationCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapQuotePublishRow(rows[0]);
+}
+
+function parseCustomerPublishedQuote(
+  payload: unknown,
+): CustomerPublishedQuote | null {
+  if (!payload || typeof payload !== "object") {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价发布回执结构无效。",
+      503,
+    );
+  }
+  const value = payload as Record<string, unknown>;
+  if (typeof value.projectId !== "string") {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价发布回执字段不完整。",
+      503,
+    );
+  }
+  if (value.publication === null) {
+    return null;
+  }
+  if (!value.publication || typeof value.publication !== "object") {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价发布回执字段不完整。",
+      503,
+    );
+  }
+  const publication = value.publication as Record<string, unknown>;
+  if (
+    typeof publication.publicationId !== "string" ||
+    typeof publication.version !== "number" ||
+    typeof publication.scope !== "string" ||
+    typeof publication.currency !== "string" ||
+    typeof publication.subtotalAmountMinor !== "number" ||
+    typeof publication.taxAmountMinor !== "number" ||
+    typeof publication.totalAmountMinor !== "number" ||
+    typeof publication.dataClassification !== "string" ||
+    typeof publication.validUntil !== "string" ||
+    typeof publication.publishedAt !== "string" ||
+    !Array.isArray(publication.lines)
+  ) {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价发布回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    projectId: value.projectId,
+    publicationId: publication.publicationId,
+    version: publication.version,
+    scope: publication.scope,
+    currency: publication.currency,
+    subtotalAmountMinor: publication.subtotalAmountMinor,
+    taxAmountMinor: publication.taxAmountMinor,
+    totalAmountMinor: publication.totalAmountMinor,
+    dataClassification: publication.dataClassification,
+    validUntil: new Date(publication.validUntil),
+    publishedAt: new Date(publication.publishedAt),
+    lines: publication.lines.map((entry) => {
+      const line = entry as Record<string, unknown>;
+      if (
+        typeof line.category !== "string" ||
+        ![
+          "EQUIPMENT",
+          "INSTALLATION",
+          "CIVIL_SHAFT",
+          "TAX",
+        ].includes(line.category) ||
+        typeof line.description !== "string" ||
+        typeof line.amountMinor !== "number" ||
+        typeof line.sortOrder !== "number"
+      ) {
+        throw new AppError(
+          "QUOTE_PUBLICATION_RECEIPT_INVALID",
+          "客户报价明细回执不完整。",
+          503,
+        );
+      }
+      return {
+        category: line.category as
+          | "EQUIPMENT"
+          | "INSTALLATION"
+          | "CIVIL_SHAFT"
+          | "TAX",
+        description: line.description,
+        amountMinor: line.amountMinor,
+        sortOrder: line.sortOrder,
+      };
+    }),
+  };
+}
+
+export async function executeCustomerQuotePublicationReadCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerPublishedQuote | null> {
+  const payloadCanonical = [
+    canonicalFieldV2("CUSTOMER_QUOTE_READ"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2("CURRENT"),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "CUSTOMER_QUOTE_READ",
+    projectId: input.projectId,
+    objectId: "CURRENT",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_get_customer_quote_publication_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuotePublicationCommandUnavailable(error)) {
+      quotePublicationCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RESULT_UNKNOWN",
+      "客户报价发布读取没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  return parseCustomerPublishedQuote(row.payload);
+}
+
 function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
   if (payload === null) {
     return null;
@@ -1775,6 +2140,38 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
     };
   }
 
+  function parsePublication(
+    input: unknown,
+  ): QuotePublicationRecord | null {
+    if (input === null || input === undefined) {
+      return null;
+    }
+    if (typeof input !== "object") {
+      throw new AppError(
+        "QUOTE_COMMAND_RECEIPT_INVALID",
+        "报价发布回执结构无效。",
+        503,
+      );
+    }
+    const publication = input as Record<string, unknown>;
+    if (
+      typeof publication.id !== "string" ||
+      typeof publication.publishedAt !== "string" ||
+      typeof publication.validUntil !== "string"
+    ) {
+      throw new AppError(
+        "QUOTE_COMMAND_RECEIPT_INVALID",
+        "报价发布回执字段不完整。",
+        503,
+      );
+    }
+    return {
+      id: publication.id,
+      publishedAt: new Date(publication.publishedAt),
+      validUntil: new Date(publication.validUntil),
+    };
+  }
+
   const currentVersion =
     value.currentVersion && typeof value.currentVersion === "object"
       ? (() => {
@@ -1811,6 +2208,7 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
                 ? new Date(current.submittedAt)
                 : null,
             review: parseReview(current.review),
+            publication: parsePublication(current.publication),
             lines: current.lines.map((entry) => {
               const line = entry as Record<string, unknown>;
               if (
@@ -1882,6 +2280,7 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
             ? new Date(version.submittedAt)
             : null,
         review: parseReview(version.review),
+        publication: parsePublication(version.publication),
       };
     }),
   };
