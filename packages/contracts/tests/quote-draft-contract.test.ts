@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   quoteDraftSaveSchema,
   quoteDraftSubmitSchema,
+  quoteResponseSchema,
 } from "../src/index";
 
 const validInput = {
@@ -82,6 +83,32 @@ describe("quote draft contracts", () => {
       quoteDraftSubmitSchema.safeParse({
         projectId: "project-1",
         handoffId: "handoff-1",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("quote response contracts", () => {
+  it("accepts the reviewed customer response choices", () => {
+    expect(
+      quoteResponseSchema.parse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "CONTACT_REQUESTED",
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      publicationId: "publication-1",
+      responseType: "CONTACT_REQUESTED",
+    });
+  });
+
+  it("rejects unspecified response choices", () => {
+    expect(
+      quoteResponseSchema.safeParse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "ACCEPTED",
       }).success,
     ).toBe(false);
   });

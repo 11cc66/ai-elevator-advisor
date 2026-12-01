@@ -10,6 +10,7 @@ import {
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { loadControlledSalesHandoffs } from "@/modules/mvp/sales-command-read";
+import { loadSalesQuoteResponses } from "@/modules/mvp/quote-draft-service";
 import {
   loadSalesAssignmentInbox,
   loadSalesQualificationInbox,
@@ -70,6 +71,16 @@ export default async function SalesPage() {
         config: commandConfig,
       })
     : await listSalesHandoffs();
+  const quoteResponses = commandConfig
+    ? await loadSalesQuoteResponses({
+        identity: {
+          actorUserId: session.user.id,
+          authSessionId: session.session.id,
+          requestId: newSalesCommandRequestId(),
+        },
+        config: commandConfig,
+      })
+    : [];
   const handoffs = hasGlobalPermission(actor, PERMISSIONS.SALES_MANAGE)
     ? all
     : all.filter((handoff) =>
@@ -203,6 +214,67 @@ export default async function SalesPage() {
             );
           })}
         </div>
+      ) : null}
+      {quoteResponses.length > 0 ? (
+        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-emerald-900">
+                客户报价回应
+              </p>
+              <h2 className="mt-1 text-xl font-semibold">
+                已回应的当前及历史报价
+              </h2>
+            </div>
+            <StatusBadge
+              label={`${quoteResponses.length} 条`}
+              tone="success"
+            />
+          </div>
+          <ul className="mt-4 space-y-3">
+            {quoteResponses.map((response) => (
+              <li
+                className="rounded-xl border border-emerald-200 bg-white p-4"
+                key={response.responseId}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold">{response.projectName}</p>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {response.responseType === "INTERESTED"
+                        ? "客户表示有意向"
+                        : "客户请求销售联系"}{" "}
+                      · 报价版本 v{response.version}
+                    </p>
+                  </div>
+                  <StatusBadge
+                    label={
+                      response.contextState === "CURRENT"
+                        ? "当前上下文"
+                        : "历史回应"
+                    }
+                    tone={
+                      response.contextState === "CURRENT"
+                        ? "success"
+                        : "neutral"
+                    }
+                  />
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span>
+                    {response.createdAt.toLocaleString("zh-CN")}
+                  </span>
+                  <Link
+                    className="text-cyan-800 underline underline-offset-4"
+                    href={`/admin/sales/${encodeURIComponent(response.handoffId)}/quote?projectId=${encodeURIComponent(response.projectId)}`}
+                  >
+                    查看对应报价
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       {handoffs.length === 0 ? (
         <p className="rounded-xl border border-dashed border-slate-300 p-6 text-slate-500">暂无销售交接。</p>
