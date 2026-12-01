@@ -279,6 +279,13 @@ describe("survey checklist database candidate", () => {
     expect(sql).toContain('"assignedToId" IS DISTINCT FROM v_actor');
     expect(sql).toContain("CHECKLIST_ITEM_EXISTS");
     expect(sql).toContain("CHECKLIST_ITEM_ALREADY_RECEIVED");
+    expect(sql).toContain("v_claim.response_payload->>'outcome'");
+    expect(sql).toContain(
+      "v_claim.response_payload->>'handoffId'=p_handoff_id",
+    );
+    expect(sql).toContain(
+      "v_claim.response_payload->>'salesUserId'=v_actor",
+    );
   });
 
   it("keeps item creation immutable and status one-way", () => {

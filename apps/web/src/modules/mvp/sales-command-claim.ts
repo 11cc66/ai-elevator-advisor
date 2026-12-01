@@ -3264,7 +3264,7 @@ export function mapSurveyChecklistAddRow(
   if (
     typeof row.itemId !== "string" ||
     typeof row.attendanceId !== "string" ||
-    row.status !== "PENDING" ||
+    (row.status !== "PENDING" && row.status !== "RECEIVED") ||
     !(row.createdAt instanceof Date)
   ) {
     throw new AppError(

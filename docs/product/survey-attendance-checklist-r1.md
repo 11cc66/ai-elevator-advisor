@@ -29,6 +29,12 @@ same add request returns the original item. Different content creates a new
 item only when the current salesperson, Handoff owner and current
 Requirement/SelectionRun context still match.
 
+Successful and rejected writes are replayable from the finalized Claim
+receipt. Before returning either kind of receipt, the command rechecks the
+current sales permission, assigned owner and project/Handoff/attendance/item
+bindings. A revoked or non-owner request receives no historical item ID or
+timestamp.
+
 Attachments are not part of this table. Any later attachment must use the
 existing private upload, file ACL and scan gates.
 
@@ -102,3 +108,15 @@ against the old attendance context returned `409 SALES_HANDOFF_CONTEXT_STALE`.
 The project page remained available. The original attendance text, Requirement
 and SelectionRun binding remained unchanged, and no private file row was
 created.
+
+A separate replay acceptance reissued the exact same request IDs and payloads:
+
+- exact-label and case-only duplicate adds retained
+  `409 SURVEY_CHECKLIST_ITEM_EXISTS`;
+- re-marking a received item retained
+  `409 CHECKLIST_ITEM_ALREADY_RECEIVED`;
+- receiving after a Requirement change retained
+  `409 SALES_HANDOFF_CONTEXT_STALE`;
+- successful add and receive replays returned the original item ID and times;
+- revoked and non-owner replays returned 403 without item IDs or timestamps;
+- retries added no item or business audit and left no pending Claim.

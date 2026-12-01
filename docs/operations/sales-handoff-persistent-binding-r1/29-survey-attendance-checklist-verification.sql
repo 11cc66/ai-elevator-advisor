@@ -66,6 +66,19 @@ BEGIN
   IF position('sales.manage' IN v_definition)=0
      OR position('"assignedToId" IS DISTINCT FROM v_actor' IN v_definition)=0
      OR position('CHECKLIST_ITEM_EXISTS' IN v_definition)=0
+     OR position('v_claim.response_payload->>''outcome''' IN v_definition)=0
+     OR position(
+          'v_claim.response_payload->>''handoffId''=p_handoff_id'
+          IN v_definition
+        )=0
+     OR position(
+          'v_claim.response_payload->>''attendanceId''=p_attendance_id'
+          IN v_definition
+        )=0
+     OR position(
+          'v_claim.response_payload->>''salesUserId''=v_actor'
+          IN v_definition
+        )=0
      OR position('CONTEXT_STALE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey checklist add authorization is invalid'
       USING ERRCODE='23514';
@@ -76,6 +89,15 @@ BEGIN
   )) INTO v_definition;
   IF position('sales.manage' IN v_definition)=0
      OR position('CHECKLIST_ITEM_ALREADY_RECEIVED' IN v_definition)=0
+     OR position('v_claim.response_payload->>''outcome''' IN v_definition)=0
+     OR position(
+          'v_claim.response_payload->>''handoffId''=p_handoff_id'
+          IN v_definition
+        )=0
+     OR position(
+          'v_claim.response_payload->>''salesUserId''=v_actor'
+          IN v_definition
+        )=0
      OR position('FOR UPDATE' IN v_definition)=0
      OR position('SURVEY_CHECKLIST_RECEIVE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey checklist receive authorization is invalid'

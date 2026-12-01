@@ -91,6 +91,8 @@ DECLARE
   v_item public."survey_attendance_checklist_item"%ROWTYPE;
   v_id text:=pg_catalog.gen_random_uuid()::text;
   v_payload jsonb;
+  v_replayed_outcome text;
+  v_replayed_item_id text;
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_handoff_id IS NULL
@@ -138,24 +140,62 @@ BEGIN
     WHERE a.id=p_attendance_id
       AND a."projectId"=p_project_id
       AND a."handoffId"=p_handoff_id;
-    SELECT * INTO v_item
-    FROM public."survey_attendance_checklist_item" i
-    WHERE i.id=v_claim.receipt_id
-      AND i."projectId"=p_project_id
-      AND i."handoffId"=p_handoff_id
-      AND i."attendanceId"=p_attendance_id
-      AND i."createdByUserId"=v_actor
-      AND i."label"=p_label;
     IF v_handoff.id IS NULL OR v_attendance.id IS NULL
-       OR v_item.id IS NULL
        OR v_handoff."assignedToId" IS DISTINCT FROM v_actor
-       OR v_claim.receipt_type IS DISTINCT FROM 'SURVEY_CHECKLIST_ADD' THEN
+       OR v_claim.receipt_type IS DISTINCT FROM 'SURVEY_CHECKLIST_ADD'
+       OR v_claim.response_payload IS NULL THEN
       RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
         NULL::text,NULL::timestamptz,false;
       RETURN;
     END IF;
-    RETURN QUERY SELECT 'OK',v_item.id,v_item."attendanceId",
-      v_item.status::text,v_item."createdAt",true;
+    v_replayed_outcome:=v_claim.response_payload->>'outcome';
+    IF v_replayed_outcome='OK' THEN
+      SELECT * INTO v_item
+      FROM public."survey_attendance_checklist_item" i
+      WHERE i.id=v_claim.receipt_id
+        AND i."projectId"=p_project_id
+        AND i."handoffId"=p_handoff_id
+        AND i."attendanceId"=p_attendance_id
+        AND i."createdByUserId"=v_actor
+        AND i."label"=p_label;
+      IF NOT FOUND THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+          NULL::text,NULL::timestamptz,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT 'OK',v_item.id,v_item."attendanceId",
+        v_item.status::text,v_item."createdAt",true;
+      RETURN;
+    END IF;
+    IF v_replayed_outcome='CHECKLIST_ITEM_EXISTS'
+       AND v_claim.response_payload->>'projectId'=p_project_id
+       AND v_claim.response_payload->>'handoffId'=p_handoff_id
+       AND v_claim.response_payload->>'attendanceId'=p_attendance_id
+       AND v_claim.response_payload->>'salesUserId'=v_actor THEN
+      v_replayed_item_id:=v_claim.response_payload->>'itemId';
+      SELECT * INTO v_item
+      FROM public."survey_attendance_checklist_item" i
+      WHERE i.id=v_replayed_item_id
+        AND i."projectId"=p_project_id
+        AND i."handoffId"=p_handoff_id
+        AND i."attendanceId"=p_attendance_id;
+      IF FOUND THEN
+        RETURN QUERY SELECT 'CHECKLIST_ITEM_EXISTS',v_item.id,
+          v_item."attendanceId",v_item.status::text,v_item."createdAt",true;
+        RETURN;
+      END IF;
+    END IF;
+    IF v_replayed_outcome IN ('CONTEXT_STALE','NOT_FOUND')
+       AND v_claim.response_payload->>'projectId'=p_project_id
+       AND v_claim.response_payload->>'handoffId'=p_handoff_id
+       AND v_claim.response_payload->>'attendanceId'=p_attendance_id
+       AND v_claim.response_payload->>'salesUserId'=v_actor THEN
+      RETURN QUERY SELECT v_replayed_outcome,NULL::text,NULL::text,
+        NULL::text,NULL::timestamptz,true;
+      RETURN;
+    END IF;
+    RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+      NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
   IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
@@ -341,6 +381,9 @@ DECLARE
   v_latest_id text;
   v_received_at timestamptz;
   v_payload jsonb;
+  v_replayed_outcome text;
+  v_replayed_item_id text;
+  v_replayed_received_at timestamptz;
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_handoff_id IS NULL
@@ -382,22 +425,67 @@ BEGIN
     SELECT * INTO v_handoff
     FROM public."sales_handoff" h
     WHERE h.id=p_handoff_id AND h."projectId"=p_project_id;
+    SELECT * INTO v_attendance
+    FROM public."survey_attendance_record" a
+    WHERE a.id=p_attendance_id
+      AND a."projectId"=p_project_id
+      AND a."handoffId"=p_handoff_id;
     SELECT * INTO v_item
     FROM public."survey_attendance_checklist_item" i
     WHERE i.id=p_item_id
       AND i."projectId"=p_project_id
       AND i."handoffId"=p_handoff_id
       AND i."attendanceId"=p_attendance_id;
-    IF v_handoff.id IS NULL OR v_item.id IS NULL
+    IF v_handoff.id IS NULL OR v_attendance.id IS NULL
+       OR v_item.id IS NULL
        OR v_handoff."assignedToId" IS DISTINCT FROM v_actor
        OR v_claim.receipt_type IS DISTINCT FROM
-         'SURVEY_CHECKLIST_RECEIVE' THEN
+         'SURVEY_CHECKLIST_RECEIVE'
+       OR v_claim.response_payload IS NULL THEN
       RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
         NULL::text,NULL::timestamptz,false;
       RETURN;
     END IF;
-    RETURN QUERY SELECT 'OK',v_item.id,v_item."attendanceId",
-      v_item.status::text,v_item."receivedAt",true;
+    v_replayed_outcome:=v_claim.response_payload->>'outcome';
+    IF v_replayed_outcome='OK' THEN
+      IF v_item.status<>'RECEIVED' THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+          NULL::text,NULL::timestamptz,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT 'OK',v_item.id,v_item."attendanceId",
+        v_item.status::text,v_item."receivedAt",true;
+      RETURN;
+    END IF;
+    IF v_replayed_outcome='CHECKLIST_ITEM_ALREADY_RECEIVED'
+       AND v_claim.response_payload->>'projectId'=p_project_id
+       AND v_claim.response_payload->>'handoffId'=p_handoff_id
+       AND v_claim.response_payload->>'attendanceId'=p_attendance_id
+       AND v_claim.response_payload->>'salesUserId'=v_actor THEN
+      v_replayed_item_id:=v_claim.response_payload->>'itemId';
+      BEGIN
+        v_replayed_received_at:=
+          nullif(v_claim.response_payload->>'receivedAt','')::timestamptz;
+      EXCEPTION WHEN invalid_text_representation OR datetime_field_overflow THEN
+        v_replayed_received_at:=NULL;
+      END;
+      IF v_item.id=v_replayed_item_id THEN
+        RETURN QUERY SELECT 'CHECKLIST_ITEM_ALREADY_RECEIVED',v_item.id,
+          v_item."attendanceId",v_item.status::text,v_replayed_received_at,true;
+        RETURN;
+      END IF;
+    END IF;
+    IF v_replayed_outcome='CONTEXT_STALE'
+       AND v_claim.response_payload->>'projectId'=p_project_id
+       AND v_claim.response_payload->>'handoffId'=p_handoff_id
+       AND v_claim.response_payload->>'attendanceId'=p_attendance_id
+       AND v_claim.response_payload->>'salesUserId'=v_actor THEN
+      RETURN QUERY SELECT 'CONTEXT_STALE',NULL::text,NULL::text,
+        NULL::text,NULL::timestamptz,true;
+      RETURN;
+    END IF;
+    RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+      NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
   IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
