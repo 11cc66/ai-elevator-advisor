@@ -17,6 +17,11 @@ import {
 } from "@/modules/mvp/sales-command-read";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
+import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
+import {
+  getLatestSurveyAppointment,
+  getSurveyAppointmentStatusPresentation,
+} from "@/modules/mvp/survey-appointment-presentation";
 import {
   getLatestSalesHandoff,
   getLatestRequirement,
@@ -47,6 +52,7 @@ import { CreateSalesHandoffForm } from "./project-actions";
 import { QuoteResponseForm } from "./quote-response-form";
 import { StatusBadge } from "@/components/status-badge";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
+import { SurveyAppointmentResponseForm } from "./survey-appointment-response-form";
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +104,11 @@ export default async function CustomerProjectPage({
     actor,
     projectId,
     PERMISSIONS.QUOTE_RESPOND,
+  );
+  const canRespondToAppointment = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.SURVEY_APPOINTMENT_RESPOND,
   );
   const commandConfig = readSalesCommandSigningConfig();
   let project: Awaited<ReturnType<typeof getProjectDetails>>;
@@ -185,6 +196,29 @@ export default async function CustomerProjectPage({
     }
     throw error;
   }
+  const appointmentHandoffId =
+    customerSalesProgress?.handoffId ?? salesHandoff?.id ?? null;
+  const customerAppointments =
+    commandConfig && appointmentHandoffId
+      ? await loadSurveyAppointments({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          handoffId: appointmentHandoffId,
+          config: commandConfig,
+        })
+      : [];
+  const latestCustomerAppointment =
+    getLatestSurveyAppointment(customerAppointments);
+  const latestCustomerAppointmentPresentation =
+    latestCustomerAppointment
+      ? getSurveyAppointmentStatusPresentation(
+          latestCustomerAppointment.status,
+        )
+      : null;
   const scenario = getScenarioPresentation(project.projectType);
   const projectRecordStatus = getProjectRecordStatusLabel(project.status);
   const classification = getDataClassificationPresentation(
@@ -615,6 +649,76 @@ export default async function CustomerProjectPage({
                   }
                 />
               ) : null}
+            </section>
+          ) : null}
+          {customerAppointments.length > 0 ? (
+            <section className="rounded-2xl border border-cyan-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">勘察预约</h2>
+                <StatusBadge
+                  label={
+                    latestCustomerAppointmentPresentation?.label ??
+                    "尚未预约"
+                  }
+                  tone={
+                    latestCustomerAppointmentPresentation?.tone ??
+                    "neutral"
+                  }
+                />
+              </div>
+              {latestCustomerAppointment ? (
+                <div className="mt-3 rounded-xl bg-cyan-50 p-4 text-sm">
+                  <p className="font-medium text-cyan-950">
+                    {latestCustomerAppointment.proposedAt.toLocaleString(
+                      "zh-CN",
+                    )}
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    {latestCustomerAppointmentPresentation?.description}
+                  </p>
+                  {latestCustomerAppointment.note ? (
+                    <p className="mt-2 text-xs text-slate-600">
+                      已提交说明：{latestCustomerAppointment.note}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {latestCustomerAppointment?.status === "PROPOSED" &&
+              canRespondToAppointment ? (
+                <SurveyAppointmentResponseForm
+                  appointmentId={latestCustomerAppointment.id}
+                  projectId={projectId}
+                />
+              ) : null}
+              {customerAppointments.length > 1 ? (
+                <details className="mt-3 text-xs text-slate-500">
+                  <summary className="cursor-pointer font-medium">
+                    预约历史（{customerAppointments.length}）
+                  </summary>
+                  <ul className="mt-2 space-y-1">
+                    {customerAppointments.map((appointment) => (
+                      <li className="rounded-md bg-cyan-50 px-2 py-1" key={appointment.id}>
+                        <span>
+                          {appointment.proposedAt.toLocaleString("zh-CN")} ·{" "}
+                          {
+                            getSurveyAppointmentStatusPresentation(
+                              appointment.status,
+                            ).label
+                          }
+                        </span>
+                        {appointment.note ? (
+                          <span className="mt-1 block text-slate-500">
+                            已提交说明：{appointment.note}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                预约仅记录安排，不自动生成勘察结论、工程确认或报价依据。
+              </p>
             </section>
           ) : null}
           {!canManageSales && canCreateHandoff && customerSalesProgress ? (

@@ -12,6 +12,9 @@ import type {
   QuoteResponseInput,
   QuoteResponseType,
   SalesFollowUpInput,
+  SurveyAppointmentAction,
+  SurveyAppointmentProposalInput,
+  SurveyAppointmentResponseInput,
 } from "@elevator/contracts";
 import { Prisma } from "@prisma/client";
 
@@ -38,6 +41,11 @@ const QUOTE_RESPONSE_COMMAND_NAMES = [
 ] as const;
 const SALES_QUOTE_RESPONSE_FOLLOW_UP_COMMAND_NAMES = [
   "app_append_sales_quote_response_followup_v1",
+] as const;
+const SURVEY_APPOINTMENT_COMMAND_NAMES = [
+  "app_sales_propose_survey_appointment_v1",
+  "app_customer_respond_survey_appointment_v1",
+  "app_list_survey_appointments_v1",
 ] as const;
 
 export interface SalesCommandSigningConfig {
@@ -199,6 +207,39 @@ export interface SalesQuoteResponseRecord {
   handlingState: "PENDING" | "HANDLED";
   handlingNoteId: string | null;
   handledAt: Date | null;
+}
+
+export type SurveyAppointmentStatus =
+  | "PROPOSED"
+  | "CONFIRMED"
+  | "RESCHEDULE_REQUESTED"
+  | "EXPIRED";
+
+export interface SurveyAppointmentRecord {
+  id: string;
+  proposedAt: Date;
+  createdAt: Date;
+  status: SurveyAppointmentStatus;
+  responseAction: SurveyAppointmentAction | null;
+  note: string | null;
+  respondedAt: Date | null;
+}
+
+export interface SurveyAppointmentProposalResult {
+  outcome: "OK";
+  appointmentId: string;
+  proposedAt: Date;
+  createdAt: Date;
+  replayed: boolean;
+}
+
+export interface SurveyAppointmentResponseResult {
+  outcome: "OK";
+  responseId: string;
+  appointmentId: string;
+  action: SurveyAppointmentAction;
+  respondedAt: Date;
+  replayed: boolean;
 }
 
 export interface CustomerPublishedQuote {
@@ -441,6 +482,23 @@ interface QuoteResponseCommandRow {
   replayed: boolean;
 }
 
+interface SurveyAppointmentProposalRow {
+  outcome: string;
+  appointmentId: string | null;
+  proposedAt: Date | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
+interface SurveyAppointmentResponseRow {
+  outcome: string;
+  responseId: string | null;
+  appointmentId: string | null;
+  action: string | null;
+  respondedAt: Date | null;
+  replayed: boolean;
+}
+
 interface SalesReadCommandRow {
   outcome: string;
   payload: unknown;
@@ -516,6 +574,16 @@ export function isSalesQuoteResponseFollowUpCommandUnavailable(
   );
 }
 
+export function isSurveyAppointmentCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    SURVEY_APPOINTMENT_COMMAND_NAMES,
+    "SURVEY_APPOINTMENT_COMMAND_UNAVAILABLE",
+  );
+}
+
 function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
@@ -536,6 +604,14 @@ function salesQuoteResponseFollowUpUnavailable(): never {
   throw new AppError(
     "SALES_QUOTE_RESPONSE_FOLLOW_UP_UNAVAILABLE",
     "客户报价回应处理命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function surveyAppointmentCommandUnavailable(): never {
+  throw new AppError(
+    "SURVEY_APPOINTMENT_COMMAND_UNAVAILABLE",
+    "勘察预约命令尚未就绪，其他项目数据仍可查看。",
     503,
   );
 }
@@ -853,6 +929,29 @@ export function buildQuoteResponsePayload(input: {
   ].join("|");
 }
 
+export function buildSurveyAppointmentProposalPayload(
+  input: SurveyAppointmentProposalInput,
+): string {
+  return [
+    canonicalFieldV2("SURVEY_APPOINTMENT_CREATE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.proposedAt),
+  ].join("|");
+}
+
+export function buildSurveyAppointmentResponsePayload(
+  input: SurveyAppointmentResponseInput,
+): string {
+  return [
+    canonicalFieldV2("SURVEY_APPOINTMENT_RESPOND"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.appointmentId),
+    canonicalFieldV2(input.action),
+    canonicalFieldV2(input.note ?? null),
+  ].join("|");
+}
+
 export function signSalesActorClaim(input: {
   operation:
     | "PROJECT_CREATE"
@@ -871,7 +970,10 @@ export function signSalesActorClaim(input: {
     | "QUOTE_PUBLISH"
     | "CUSTOMER_QUOTE_READ"
     | "QUOTE_RESPONSE_CREATE"
-    | "SALES_QUOTE_RESPONSE_LIST";
+    | "SALES_QUOTE_RESPONSE_LIST"
+    | "SURVEY_APPOINTMENT_CREATE"
+    | "SURVEY_APPOINTMENT_RESPOND"
+    | "SURVEY_APPOINTMENT_LIST";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -1211,6 +1313,46 @@ function mapRejectedCommand(
     throw new AppError(
       "SALES_QUOTE_RESPONSE_ALREADY_HANDLED",
       "该客户回应已有不同的处理记录，不能覆盖原跟进结果。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "APPOINTMENT_ACTIVE") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_ACTIVE",
+      "当前交接已有待确认或已确认的勘察预约。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "APPOINTMENT_EXPIRED") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_EXPIRED",
+      "勘察预约时间已到且客户尚未回应，不能再确认或请求改期。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "APPOINTMENT_STALE") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_STALE",
+      "该勘察预约已不是当前最新提案。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "APPOINTMENT_ALREADY_RESPONDED") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_ALREADY_RESPONDED",
+      "该勘察预约已有不同的客户回应。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "APPOINTMENT_CONTEXT_STALE") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_CONTEXT_STALE",
+      "当前需求或交接上下文已变化，不能继续回应旧预约。",
       409,
       receipt,
     );
@@ -2410,6 +2552,292 @@ export async function executeSalesQuoteResponseListCommand(input: {
     );
   }
   return payload.responses.map(parseSalesQuoteResponse);
+}
+
+export function mapSurveyAppointmentProposalRow(
+  row: SurveyAppointmentProposalRow | undefined,
+): SurveyAppointmentProposalResult {
+  if (!row) {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_RESULT_UNKNOWN",
+      "勘察预约提案命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      appointmentId: row.appointmentId,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.appointmentId !== "string" ||
+    !(row.proposedAt instanceof Date) ||
+    !(row.createdAt instanceof Date)
+  ) {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_RECEIPT_INVALID",
+      "勘察预约提案回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    appointmentId: row.appointmentId,
+    proposedAt: row.proposedAt,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyAppointmentProposalCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SurveyAppointmentProposalInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyAppointmentProposalResult> {
+  const payloadCanonical =
+    buildSurveyAppointmentProposalPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_APPOINTMENT_CREATE",
+    projectId: input.data.projectId,
+    objectId: input.data.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SurveyAppointmentProposalRow[];
+  try {
+    rows = await prisma.$queryRaw<SurveyAppointmentProposalRow[]>`
+      SELECT outcome,
+             appointment_id AS "appointmentId",
+             proposed_at AS "proposedAt",
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_sales_propose_survey_appointment_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.proposedAt},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyAppointmentCommandUnavailable(error)) {
+      surveyAppointmentCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSurveyAppointmentProposalRow(rows[0]);
+}
+
+export function mapSurveyAppointmentResponseRow(
+  row: SurveyAppointmentResponseRow | undefined,
+): SurveyAppointmentResponseResult {
+  if (!row) {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_RESPONSE_UNKNOWN",
+      "勘察预约回应命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      responseId: row.responseId,
+      appointmentId: row.appointmentId,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.responseId !== "string" ||
+    typeof row.appointmentId !== "string" ||
+    (row.action !== "CONFIRM" &&
+      row.action !== "RESCHEDULE_REQUEST") ||
+    !(row.respondedAt instanceof Date)
+  ) {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_RESPONSE_INVALID",
+      "勘察预约回应回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    responseId: row.responseId,
+    appointmentId: row.appointmentId,
+    action: row.action,
+    respondedAt: row.respondedAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyAppointmentResponseCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SurveyAppointmentResponseInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyAppointmentResponseResult> {
+  const payloadCanonical =
+    buildSurveyAppointmentResponsePayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_APPOINTMENT_RESPOND",
+    projectId: input.data.projectId,
+    objectId: input.data.appointmentId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SurveyAppointmentResponseRow[];
+  try {
+    rows = await prisma.$queryRaw<SurveyAppointmentResponseRow[]>`
+      SELECT outcome,
+             response_id AS "responseId",
+             appointment_id AS "appointmentId",
+             action,
+             responded_at AS "respondedAt",
+             replayed
+      FROM sales_command.app_customer_respond_survey_appointment_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.appointmentId},
+        ${input.data.action},
+        ${input.data.note ?? null},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyAppointmentCommandUnavailable(error)) {
+      surveyAppointmentCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSurveyAppointmentResponseRow(rows[0]);
+}
+
+function parseSurveyAppointment(
+  value: unknown,
+): SurveyAppointmentRecord {
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_READ_INVALID",
+      "勘察预约列表回执不完整。",
+      503,
+    );
+  }
+  const appointment = value as Record<string, unknown>;
+  if (
+    typeof appointment.id !== "string" ||
+    typeof appointment.proposedAt !== "string" ||
+    typeof appointment.createdAt !== "string" ||
+    (appointment.status !== "PROPOSED" &&
+      appointment.status !== "CONFIRMED" &&
+      appointment.status !== "RESCHEDULE_REQUESTED" &&
+      appointment.status !== "EXPIRED") ||
+    (appointment.responseAction !== null &&
+      appointment.responseAction !== undefined &&
+      appointment.responseAction !== "CONFIRM" &&
+      appointment.responseAction !== "RESCHEDULE_REQUEST") ||
+    (appointment.note !== null &&
+      appointment.note !== undefined &&
+      typeof appointment.note !== "string")
+  ) {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_READ_INVALID",
+      "勘察预约列表字段不完整。",
+      503,
+    );
+  }
+  return {
+    id: appointment.id,
+    proposedAt: new Date(appointment.proposedAt),
+    createdAt: new Date(appointment.createdAt),
+    status: appointment.status,
+    responseAction:
+      appointment.responseAction === "CONFIRM" ||
+      appointment.responseAction === "RESCHEDULE_REQUEST"
+        ? appointment.responseAction
+        : null,
+    note:
+      typeof appointment.note === "string"
+        ? appointment.note
+        : null,
+    respondedAt:
+      typeof appointment.respondedAt === "string"
+        ? new Date(appointment.respondedAt)
+        : null,
+  };
+}
+
+export async function executeSurveyAppointmentListCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyAppointmentRecord[]> {
+  const payloadCanonical = [
+    canonicalFieldV2("SURVEY_APPOINTMENT_LIST"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_APPOINTMENT_LIST",
+    projectId: input.projectId,
+    objectId: input.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_list_survey_appointments_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${input.handoffId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyAppointmentCommandUnavailable(error)) {
+      surveyAppointmentCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_LIST_UNKNOWN",
+      "勘察预约列表没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const payload = row.payload as { appointments?: unknown };
+  if (!payload || !Array.isArray(payload.appointments)) {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_READ_INVALID",
+      "勘察预约列表回执不完整。",
+      503,
+    );
+  }
+  return payload.appointments.map(parseSurveyAppointment);
 }
 
 function parseCustomerQuoteResponse(

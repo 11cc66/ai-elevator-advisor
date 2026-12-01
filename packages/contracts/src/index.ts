@@ -636,6 +636,36 @@ export const quoteResponseSchema = z
   })
   .strict();
 
+export const surveyAppointmentProposalSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    proposedAt: z
+      .string()
+      .datetime({ offset: true, message: "预约时间必须包含时区" })
+      .transform((value) => new Date(value).toISOString()),
+  })
+  .strict();
+
+export const surveyAppointmentActionSchema = z.enum([
+  "CONFIRM",
+  "RESCHEDULE_REQUEST",
+]);
+
+export const surveyAppointmentResponseSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    appointmentId: z.string().trim().min(1).max(128),
+    action: surveyAppointmentActionSchema,
+    note: z
+      .string()
+      .trim()
+      .max(1_000)
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict();
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -677,3 +707,12 @@ export type QuoteReviewInput = z.infer<typeof quoteReviewInputSchema>;
 export type QuotePublishInput = z.infer<typeof quotePublishSchema>;
 export type QuoteResponseType = z.infer<typeof quoteResponseTypeSchema>;
 export type QuoteResponseInput = z.infer<typeof quoteResponseSchema>;
+export type SurveyAppointmentProposalInput = z.infer<
+  typeof surveyAppointmentProposalSchema
+>;
+export type SurveyAppointmentAction = z.infer<
+  typeof surveyAppointmentActionSchema
+>;
+export type SurveyAppointmentResponseInput = z.infer<
+  typeof surveyAppointmentResponseSchema
+>;

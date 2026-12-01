@@ -13,6 +13,11 @@ import { loadControlledSalesHandoffs } from "@/modules/mvp/sales-command-read";
 import {
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
+import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
+import {
+  getLatestSurveyAppointment,
+  getSurveyAppointmentStatusPresentation,
+} from "@/modules/mvp/survey-appointment-presentation";
 import {
   loadSalesAssignmentInbox,
   loadSalesQualificationInbox,
@@ -31,6 +36,7 @@ import { FollowUpForm } from "./follow-up-form";
 import { SalesAssignmentForm } from "./sales-assignment-form";
 import { SalesQualificationForm } from "./sales-qualification-form";
 import { StatusBadge } from "@/components/status-badge";
+import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-form";
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +104,24 @@ export default async function SalesPage() {
     },
     {},
   );
+  const appointmentEntries = commandConfig
+    ? await Promise.all(
+        handoffs.map(async (handoff) => [
+          handoff.id,
+          await loadSurveyAppointments({
+            identity: {
+              actorUserId: session.user.id,
+              authSessionId: session.session.id,
+              requestId: newSalesCommandRequestId(),
+            },
+            projectId: handoff.projectId,
+            handoffId: handoff.id,
+            config: commandConfig,
+          }),
+        ] as const),
+      )
+    : [];
+  const appointmentsByHandoff = new Map(appointmentEntries);
 
   return (
     <div className="space-y-6">
@@ -331,6 +355,17 @@ export default async function SalesPage() {
               : handoff.handoffRequiresReview
               ? "当前需求的初步选型已更新，请重新提交销售交接后再继续跟进。"
               : selectionPresentation.description;
+          const appointments =
+            appointmentsByHandoff.get(handoff.id) ?? [];
+          const latestAppointment =
+            getLatestSurveyAppointment(appointments);
+          const appointmentPresentation = latestAppointment
+            ? getSurveyAppointmentStatusPresentation(
+                latestAppointment.status,
+              )
+            : null;
+          const canViewAppointments =
+            handoff.assignedToId === session.user.id || canAssignSales;
           return (
           <section className="rounded-2xl border border-slate-200 bg-white p-6" key={handoff.id}>
             <div className="flex flex-wrap justify-between gap-3">
@@ -451,6 +486,85 @@ export default async function SalesPage() {
                   ))}
                 </ul>
               </details>
+            ) : null}
+            {canViewAppointments ? (
+            <section className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold">勘察预约</p>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    预约仅记录安排，不代表已经完成勘察或形成工程结论。
+                  </p>
+                </div>
+                <StatusBadge
+                  label={appointmentPresentation?.label ?? "尚未预约"}
+                  tone={appointmentPresentation?.tone ?? "neutral"}
+                />
+              </div>
+              {latestAppointment ? (
+                <div className="mt-3 rounded-lg bg-white p-3 text-sm">
+                  <p className="font-medium">
+                    {latestAppointment.proposedAt.toLocaleString("zh-CN")}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {appointmentPresentation?.description}
+                  </p>
+                  {latestAppointment.note ? (
+                    <p className="mt-2 text-xs text-amber-900">
+                      客户说明：{latestAppointment.note}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-slate-600">
+                  当前交接还没有勘察预约提案。
+                </p>
+              )}
+              {appointments.length > 1 ? (
+                <details className="mt-3 text-xs text-slate-600">
+                  <summary className="cursor-pointer font-medium">
+                    预约历史（{appointments.length}）
+                  </summary>
+                  <ul className="mt-2 space-y-1">
+                    {appointments.map((appointment) => (
+                      <li className="rounded-md bg-white px-2 py-1" key={appointment.id}>
+                        <span>
+                          {appointment.proposedAt.toLocaleString("zh-CN")} ·{" "}
+                          {
+                            getSurveyAppointmentStatusPresentation(
+                              appointment.status,
+                            ).label
+                          }
+                        </span>
+                        {appointment.note ? (
+                          <span className="mt-1 block text-slate-500">
+                            客户说明：{appointment.note}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+              {handoff.assignedToId === session.user.id &&
+              handoff.selectionActionable &&
+              !handoffClosed &&
+              (!latestAppointment ||
+                latestAppointment.status ===
+                  "RESCHEDULE_REQUESTED" ||
+                latestAppointment.status === "EXPIRED") ? (
+                <SurveyAppointmentProposalForm
+                  handoffId={handoff.id}
+                  projectId={handoff.projectId}
+                />
+              ) : latestAppointment &&
+                latestAppointment.status !== "RESCHEDULE_REQUESTED" &&
+                latestAppointment.status !== "EXPIRED" ? (
+                <p className="mt-3 text-xs text-slate-500">
+                  当前预约正在等待客户确认或已经确认，不能重复提出新时间。
+                </p>
+              ) : null}
+            </section>
             ) : null}
             {handoff.notes.length > 0 ? (
               <ul className="mt-4 space-y-2 text-sm text-slate-600">
