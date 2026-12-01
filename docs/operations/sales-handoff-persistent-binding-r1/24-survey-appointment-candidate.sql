@@ -297,6 +297,10 @@ DECLARE
   v_latest_id text;
   v_id text:=pg_catalog.gen_random_uuid()::text;
   v_payload jsonb;
+  v_replayed_outcome text;
+  v_replayed_response_id text;
+  v_replayed_action text;
+  v_replayed_at timestamptz;
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL OR p_project_id IS NULL
      OR p_appointment_id IS NULL OR p_action IS NULL
@@ -325,9 +329,7 @@ BEGIN
     p_project_id,p_appointment_id,p_payload_canonical
   );
   IF v_claim.outcome IN ('REPLAY','REQUEST_REPLAY') THEN
-    SELECT * INTO v_response FROM public."survey_appointment_response" r
-    WHERE r."customerUserId"=v_actor AND r."requestKey"=v_request;
-    IF NOT FOUND OR NOT sales_security.actor_has_permission_v2(
+    IF NOT sales_security.actor_has_permission_v2(
       v_actor,'project.read',p_project_id
     ) OR NOT sales_security.actor_has_permission_v2(
       v_actor,'survey.appointment.respond',p_project_id
@@ -336,8 +338,57 @@ BEGIN
         NULL::timestamptz,false;
       RETURN;
     END IF;
-    RETURN QUERY SELECT 'OK',v_response.id,v_response."appointmentId",
-      v_response.action::text,v_response."createdAt",true;
+    IF v_claim.receipt_type IS DISTINCT FROM
+         'SURVEY_APPOINTMENT_RESPOND'
+       OR v_claim.response_payload IS NULL THEN
+      RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,NULL::text,
+        NULL::timestamptz,false;
+      RETURN;
+    END IF;
+    v_replayed_outcome:=v_claim.response_payload->>'outcome';
+    IF v_replayed_outcome='OK' THEN
+      SELECT * INTO v_response
+      FROM public."survey_appointment_response" r
+      WHERE r.id=v_claim.receipt_id
+        AND r."projectId"=p_project_id
+        AND r."appointmentId"=p_appointment_id
+        AND r."customerUserId"=v_actor
+        AND r.action::text=p_action
+        AND r.note IS NOT DISTINCT FROM p_note;
+      IF NOT FOUND THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,NULL::text,
+          NULL::timestamptz,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT 'OK',v_response.id,v_response."appointmentId",
+        v_response.action::text,v_response."createdAt",true;
+      RETURN;
+    END IF;
+    IF v_replayed_outcome IN (
+      'APPOINTMENT_EXPIRED',
+      'APPOINTMENT_ALREADY_RESPONDED',
+      'APPOINTMENT_STALE',
+      'APPOINTMENT_CONTEXT_STALE',
+      'NOT_FOUND'
+    ) AND v_claim.response_payload->>'projectId'=p_project_id
+      AND v_claim.response_payload->>'appointmentId'=p_appointment_id THEN
+      v_replayed_response_id:=v_claim.response_payload->>'responseId';
+      v_replayed_action:=v_claim.response_payload->>'action';
+      IF v_replayed_action NOT IN ('CONFIRM','RESCHEDULE_REQUEST') THEN
+        v_replayed_action:=NULL;
+      END IF;
+      BEGIN
+        v_replayed_at:=
+          nullif(v_claim.response_payload->>'respondedAt','')::timestamptz;
+      EXCEPTION WHEN invalid_text_representation OR datetime_field_overflow THEN
+        v_replayed_at:=NULL;
+      END;
+      RETURN QUERY SELECT v_replayed_outcome,v_replayed_response_id,
+        p_appointment_id,v_replayed_action,v_replayed_at,true;
+      RETURN;
+    END IF;
+    RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,NULL::text,
+      NULL::timestamptz,false;
     RETURN;
   END IF;
   IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
@@ -355,7 +406,9 @@ BEGIN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_RESPOND',
       p_appointment_id,
-      jsonb_build_object('outcome','FORBIDDEN','replayed',false)
+      jsonb_build_object(
+        'outcome','FORBIDDEN','projectId',p_project_id,
+        'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,NULL::text,
       NULL::timestamptz,false;
@@ -367,7 +420,9 @@ BEGIN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_RESPOND',
       p_appointment_id,
-      jsonb_build_object('outcome','NOT_FOUND','replayed',false)
+      jsonb_build_object(
+        'outcome','NOT_FOUND','projectId',p_project_id,
+        'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'NOT_FOUND',NULL::text,NULL::text,NULL::text,
       NULL::timestamptz,false;
@@ -381,7 +436,9 @@ BEGIN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_RESPOND',
       p_appointment_id,
-      jsonb_build_object('outcome','APPOINTMENT_CONTEXT_STALE','replayed',false)
+      jsonb_build_object(
+        'outcome','APPOINTMENT_CONTEXT_STALE','projectId',p_project_id,
+        'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'APPOINTMENT_CONTEXT_STALE',NULL::text,NULL::text,
       NULL::text,NULL::timestamptz,false;
@@ -397,7 +454,9 @@ BEGIN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_RESPOND',
       p_appointment_id,
-      jsonb_build_object('outcome','APPOINTMENT_CONTEXT_STALE','replayed',false)
+      jsonb_build_object(
+        'outcome','APPOINTMENT_CONTEXT_STALE','projectId',p_project_id,
+        'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'APPOINTMENT_CONTEXT_STALE',NULL::text,NULL::text,
       NULL::text,NULL::timestamptz,false;
@@ -412,7 +471,9 @@ BEGIN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_RESPOND',
       p_appointment_id,
-      jsonb_build_object('outcome','APPOINTMENT_STALE','replayed',false)
+      jsonb_build_object(
+        'outcome','APPOINTMENT_STALE','projectId',p_project_id,
+        'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'APPOINTMENT_STALE',NULL::text,NULL::text,NULL::text,
       NULL::timestamptz,false;
@@ -426,7 +487,8 @@ BEGIN
       PERFORM sales_security.finalize_sales_actor_claim_v3(
         v_claim.claim_hash,'COMPLETED','SURVEY_APPOINTMENT_RESPOND',v_response.id,
         jsonb_build_object('outcome','OK','responseId',v_response.id,
-          'appointmentId',p_appointment_id,'action',p_action,
+          'projectId',p_project_id,'appointmentId',p_appointment_id,
+          'action',p_action,
           'respondedAt',v_response."createdAt",'replayed',true));
       RETURN QUERY SELECT 'OK',v_response.id,p_appointment_id,
         v_response.action::text,v_response."createdAt",true;
@@ -438,6 +500,10 @@ BEGIN
       jsonb_build_object(
         'outcome','APPOINTMENT_ALREADY_RESPONDED',
         'responseId',v_response.id,
+        'projectId',p_project_id,
+        'appointmentId',p_appointment_id,
+        'action',v_response.action::text,
+        'respondedAt',v_response."createdAt",
         'replayed',false
       )
     );
@@ -449,7 +515,9 @@ BEGIN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_RESPOND',
       p_appointment_id,
-      jsonb_build_object('outcome','APPOINTMENT_EXPIRED','replayed',false)
+      jsonb_build_object(
+        'outcome','APPOINTMENT_EXPIRED','projectId',p_project_id,
+        'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'APPOINTMENT_EXPIRED',NULL::text,NULL::text,NULL::text,
       NULL::timestamptz,false;
@@ -477,7 +545,8 @@ BEGIN
   PERFORM sales_security.finalize_sales_actor_claim_v3(
     v_claim.claim_hash,'COMPLETED','SURVEY_APPOINTMENT_RESPOND',v_id,
     jsonb_build_object('outcome','OK','responseId',v_id,
-      'appointmentId',p_appointment_id,'action',p_action,
+      'projectId',p_project_id,'appointmentId',p_appointment_id,
+      'action',p_action,
       'respondedAt',(SELECT r."createdAt" FROM public."survey_appointment_response" r WHERE r.id=v_id),
       'replayed',false));
   RETURN QUERY SELECT 'OK',v_id,p_appointment_id,p_action,

@@ -80,6 +80,19 @@ BEGIN
      OR position('APPOINTMENT_CONTEXT_STALE' IN v_definition)=0
      OR position('APPOINTMENT_EXPIRED' IN v_definition)=0
      OR position('v_appointment."proposedAt"<=clock_timestamp()' IN v_definition)=0
+     OR position('r.id=v_claim.receipt_id' IN v_definition)=0
+     OR position('r."projectId"=p_project_id' IN v_definition)=0
+     OR position('r."appointmentId"=p_appointment_id' IN v_definition)=0
+     OR position('r."customerUserId"=v_actor' IN v_definition)=0
+     OR position(
+          'v_claim.response_payload->>''projectId''=p_project_id'
+          IN v_definition
+        )=0
+     OR position(
+          'v_claim.response_payload->>''appointmentId''=p_appointment_id'
+          IN v_definition
+        )=0
+     OR position('r."requestKey"=v_request' IN v_definition)>0
      OR position('personnel' IN lower(v_definition))>0 THEN
     RAISE EXCEPTION 'survey appointment response guard is invalid'
       USING ERRCODE='23514';

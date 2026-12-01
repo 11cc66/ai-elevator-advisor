@@ -37,6 +37,19 @@ The same request ID returns the original receipt. Concurrent customer
 responses are serialized on the project row: one durable response is written
 and duplicate submissions return the same response ID.
 
+When two different request IDs concurrently confirm the same appointment, the
+first writes the response and the later request receives that same response
+ID and `createdAt`. Repeating the later request resolves through its finalized
+Claim receipt instead of searching by its own request key. Before returning
+the receipt, the command rechecks project read and appointment-response
+permission, then verifies the response's customer, project, appointment,
+action and note. A revoked customer receives no historical response fields.
+
+Repeated rejected requests use the finalized Claim receipt as well. An expired
+request remains `APPOINTMENT_EXPIRED`, and a conflicting response remains
+`APPOINTMENT_ALREADY_RESPONDED`; neither retry creates a pending Claim,
+response or success audit.
+
 ## Permissions
 
 - Sales proposal/read: the SalesHandoff assignee with project-scoped
@@ -165,6 +178,14 @@ In the same acceptance:
 - a customer whose project membership was temporarily revoked was denied;
 - every allowed read finalized as `COMPLETED`, every denied read finalized as
   `REJECTED`, and no Claim remained `PENDING`.
+
+The confirmation replay acceptance used two different request IDs against the
+same future appointment. The two concurrent HTTP responses and the later
+request replay all returned the same response ID and response time. The
+database retained exactly one response and one success audit. Replaying after
+customer membership revocation returned `SALES_ACCESS_DENIED`; repeated expired
+and conflicting requests retained their original controlled rejection and
+left no pending Claim.
 
 Formal migration, shared ACL, Contract, deployment and Git publication remain
 outside this document's implementation status.

@@ -311,6 +311,10 @@ describe("survey appointment database candidate", () => {
     expect(sql).toContain("v_latest_id IS DISTINCT FROM p_appointment_id");
     expect(sql).toContain("APPOINTMENT_CONTEXT_STALE");
     expect(sql).toContain("APPOINTMENT_EXPIRED");
+    expect(sql).toContain("r.id=v_claim.receipt_id");
+    expect(sql).toContain('r."projectId"=p_project_id');
+    expect(sql).toContain('r."appointmentId"=p_appointment_id');
+    expect(sql).not.toContain('r."requestKey"=v_request');
     expect(sql).toContain(
       'v_appointment."proposedAt"<=clock_timestamp()',
     );
