@@ -18,6 +18,7 @@ import {
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
 import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
+import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
 import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
@@ -218,6 +219,20 @@ export default async function CustomerProjectPage({
       ? getSurveyAppointmentStatusPresentation(
           latestCustomerAppointment.status,
         )
+      : null;
+  const customerAttendanceState =
+    commandConfig &&
+    latestCustomerAppointment?.status === "CONFIRMED"
+      ? await loadSurveyAttendance({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          appointmentId: latestCustomerAppointment.id,
+          config: commandConfig,
+        })
       : null;
   const scenario = getScenarioPresentation(project.projectType);
   const projectRecordStatus = getProjectRecordStatusLabel(project.status);
@@ -719,6 +734,35 @@ export default async function CustomerProjectPage({
               <p className="mt-3 text-xs leading-5 text-slate-500">
                 预约仅记录安排，不自动生成勘察结论、工程确认或报价依据。
               </p>
+              {customerAttendanceState?.state === "UNAVAILABLE" ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  到场记录暂不可用，其他项目进度仍可查看。
+                </p>
+              ) : customerAttendanceState?.state === "AVAILABLE" &&
+                customerAttendanceState.record ? (
+                <div className="mt-4 rounded-xl border border-orange-200 bg-orange-50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-orange-950">现场进展</p>
+                    <StatusBadge label="已到场" tone="success" />
+                  </div>
+                  <p className="mt-2 text-sm text-slate-700">
+                    实际到场：
+                    {customerAttendanceState.record.arrivedAt.toLocaleString(
+                      "zh-CN",
+                    )}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-700">
+                    待补资料：
+                    {customerAttendanceState.record.pendingMaterials || "无"}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-700">
+                    下一步：{customerAttendanceState.record.nextStep}
+                  </p>
+                  <p className="mt-2 text-xs leading-5 text-slate-500">
+                    现场进展仅代表勘察安排进度，不构成工程结论、专业确认或正式报价。
+                  </p>
+                </div>
+              ) : null}
             </section>
           ) : null}
           {!canManageSales && canCreateHandoff && customerSalesProgress ? (

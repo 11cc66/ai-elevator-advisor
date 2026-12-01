@@ -13,6 +13,7 @@ import type {
   QuoteResponseType,
   SalesFollowUpInput,
   SurveyAppointmentAction,
+  SurveyAttendanceRecordInput,
   SurveyAppointmentProposalInput,
   SurveyAppointmentResponseInput,
 } from "@elevator/contracts";
@@ -46,6 +47,10 @@ const SURVEY_APPOINTMENT_COMMAND_NAMES = [
   "app_sales_propose_survey_appointment_v1",
   "app_customer_respond_survey_appointment_v1",
   "app_list_survey_appointments_v1",
+] as const;
+const SURVEY_ATTENDANCE_COMMAND_NAMES = [
+  "app_sales_record_survey_attendance_v1",
+  "app_get_survey_attendance_v1",
 ] as const;
 
 export interface SalesCommandSigningConfig {
@@ -241,6 +246,30 @@ export interface SurveyAppointmentResponseResult {
   respondedAt: Date;
   replayed: boolean;
 }
+
+export interface SurveyAttendanceRecord {
+  id: string;
+  appointmentId: string;
+  arrivedAt: Date;
+  pendingMaterials: string;
+  nextStep: string;
+  requirementId: string;
+  selectionRunId: string;
+  recordedAt: Date;
+}
+
+export interface SurveyAttendanceCommandResult {
+  outcome: "OK";
+  attendanceId: string;
+  appointmentId: string;
+  arrivedAt: Date;
+  recordedAt: Date;
+  replayed: boolean;
+}
+
+export type SurveyAttendanceReadState =
+  | { state: "AVAILABLE"; record: SurveyAttendanceRecord | null }
+  | { state: "UNAVAILABLE" };
 
 export interface CustomerPublishedQuote {
   projectId: string;
@@ -504,6 +533,15 @@ interface SalesReadCommandRow {
   payload: unknown;
 }
 
+interface SurveyAttendanceCommandRow {
+  outcome: string;
+  attendanceId: string | null;
+  appointmentId: string | null;
+  arrivedAt: Date | null;
+  recordedAt: Date | null;
+  replayed: boolean;
+}
+
 function signingError(message: string): AppError {
   return new AppError("SALES_COMMAND_SIGNING_UNAVAILABLE", message, 503);
 }
@@ -584,6 +622,14 @@ export function isSurveyAppointmentCommandUnavailable(
   );
 }
 
+export function isSurveyAttendanceCommandUnavailable(error: unknown): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    SURVEY_ATTENDANCE_COMMAND_NAMES,
+    "SURVEY_ATTENDANCE_COMMAND_UNAVAILABLE",
+  );
+}
+
 function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
@@ -612,6 +658,14 @@ function surveyAppointmentCommandUnavailable(): never {
   throw new AppError(
     "SURVEY_APPOINTMENT_COMMAND_UNAVAILABLE",
     "勘察预约命令尚未就绪，其他项目数据仍可查看。",
+    503,
+  );
+}
+
+function surveyAttendanceCommandUnavailable(): never {
+  throw new AppError(
+    "SURVEY_ATTENDANCE_COMMAND_UNAVAILABLE",
+    "到场记录命令尚未就绪，其他项目数据仍可查看。",
     503,
   );
 }
@@ -973,7 +1027,9 @@ export function signSalesActorClaim(input: {
     | "SALES_QUOTE_RESPONSE_LIST"
     | "SURVEY_APPOINTMENT_CREATE"
     | "SURVEY_APPOINTMENT_RESPOND"
-    | "SURVEY_APPOINTMENT_LIST";
+    | "SURVEY_APPOINTMENT_LIST"
+    | "SURVEY_ATTENDANCE_CREATE"
+    | "SURVEY_ATTENDANCE_LIST";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -1321,6 +1377,22 @@ function mapRejectedCommand(
     throw new AppError(
       "SURVEY_APPOINTMENT_ACTIVE",
       "当前交接已有待确认或已确认的勘察预约。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "ATTENDANCE_ALREADY_RECORDED") {
+    throw new AppError(
+      "SURVEY_ATTENDANCE_ALREADY_RECORDED",
+      "该预约已经登记过不同内容的到场记录。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "APPOINTMENT_NOT_CONFIRMED") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_NOT_CONFIRMED",
+      "只能为当前已确认的勘察预约登记到场记录。",
       409,
       receipt,
     );
@@ -2838,6 +2910,219 @@ export async function executeSurveyAppointmentListCommand(input: {
     );
   }
   return payload.appointments.map(parseSurveyAppointment);
+}
+
+export function buildSurveyAttendancePayload(
+  input: SurveyAttendanceRecordInput,
+): string {
+  return [
+    canonicalFieldV2("SURVEY_ATTENDANCE_CREATE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.appointmentId),
+    canonicalFieldV2(input.arrivedAt),
+    canonicalFieldV2(input.pendingMaterials),
+    canonicalFieldV2(input.nextStep),
+  ].join("|");
+}
+
+export function mapSurveyAttendanceRow(
+  row: SurveyAttendanceCommandRow | undefined,
+): SurveyAttendanceCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SURVEY_ATTENDANCE_RESULT_UNKNOWN",
+      "到场记录命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      attendanceId: row.attendanceId,
+      appointmentId: row.appointmentId,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.attendanceId !== "string" ||
+    typeof row.appointmentId !== "string" ||
+    !(row.arrivedAt instanceof Date) ||
+    !(row.recordedAt instanceof Date)
+  ) {
+    throw new AppError(
+      "SURVEY_ATTENDANCE_RECEIPT_INVALID",
+      "到场记录回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    attendanceId: row.attendanceId,
+    appointmentId: row.appointmentId,
+    arrivedAt: row.arrivedAt,
+    recordedAt: row.recordedAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyAttendanceRecordCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SurveyAttendanceRecordInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyAttendanceCommandResult> {
+  const payloadCanonical = buildSurveyAttendancePayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_ATTENDANCE_CREATE",
+    projectId: input.data.projectId,
+    objectId: input.data.appointmentId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SurveyAttendanceCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SurveyAttendanceCommandRow[]>`
+      SELECT outcome,
+             attendance_id AS "attendanceId",
+             appointment_id AS "appointmentId",
+             arrived_at AS "arrivedAt",
+             recorded_at AS "recordedAt",
+             replayed
+      FROM sales_command.app_sales_record_survey_attendance_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.appointmentId},
+        ${input.data.arrivedAt},
+        ${input.data.pendingMaterials},
+        ${input.data.nextStep},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyAttendanceCommandUnavailable(error)) {
+      surveyAttendanceCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSurveyAttendanceRow(rows[0]);
+}
+
+function parseSurveyAttendanceRecord(
+  value: unknown,
+): SurveyAttendanceRecord | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "SURVEY_ATTENDANCE_READ_INVALID",
+      "到场记录字段不完整。",
+      503,
+    );
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.id !== "string" ||
+    typeof record.appointmentId !== "string" ||
+    typeof record.arrivedAt !== "string" ||
+    typeof record.pendingMaterials !== "string" ||
+    typeof record.nextStep !== "string" ||
+    typeof record.requirementId !== "string" ||
+    typeof record.selectionRunId !== "string" ||
+    typeof record.recordedAt !== "string"
+  ) {
+    throw new AppError(
+      "SURVEY_ATTENDANCE_READ_INVALID",
+      "到场记录字段不完整。",
+      503,
+    );
+  }
+  return {
+    id: record.id,
+    appointmentId: record.appointmentId,
+    arrivedAt: new Date(record.arrivedAt),
+    pendingMaterials: record.pendingMaterials,
+    nextStep: record.nextStep,
+    requirementId: record.requirementId,
+    selectionRunId: record.selectionRunId,
+    recordedAt: new Date(record.recordedAt),
+  };
+}
+
+export async function executeSurveyAttendanceReadCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  appointmentId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyAttendanceReadState> {
+  const payloadCanonical = [
+    canonicalFieldV2("SURVEY_ATTENDANCE_LIST"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.appointmentId),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_ATTENDANCE_LIST",
+    projectId: input.projectId,
+    objectId: input.appointmentId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_get_survey_attendance_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${input.appointmentId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyAttendanceCommandUnavailable(error)) {
+      surveyAttendanceCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SURVEY_ATTENDANCE_READ_UNKNOWN",
+      "到场记录读取没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const payload = row.payload as { attendance?: unknown } | null;
+  if (!payload || typeof payload !== "object") {
+    throw new AppError(
+      "SURVEY_ATTENDANCE_READ_INVALID",
+      "到场记录业务回执不完整。",
+      503,
+    );
+  }
+  return {
+    state: "AVAILABLE",
+    record: parseSurveyAttendanceRecord(payload.attendance),
+  };
 }
 
 function parseCustomerQuoteResponse(

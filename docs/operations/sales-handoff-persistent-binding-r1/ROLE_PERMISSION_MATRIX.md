@@ -48,9 +48,10 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
 | `sales_security` | no schema USAGE | none | none |
-| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, and three survey-appointment EXECUTE grants | none | none |
+| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, three survey-appointment EXECUTE grants, and two survey-attendance EXECUTE grants | none | none |
 | `quotation_draft`, `quotation_draft_version`, `quotation_draft_line`, `quotation_draft_review`, `quotation_draft_publication`, `quotation_draft_publication_response` | no direct table privileges; controlled quote/review/publication/response commands only | none | none |
 | `survey_appointment`, `survey_appointment_response` | no direct table privileges; controlled scheduling commands only | none | none |
+| `survey_attendance_record` | no direct table privileges; controlled attendance commands only | none | none |
 | `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
 
 The Worker process remains the pg-boss scheduler and consumer. It executes the
@@ -172,6 +173,25 @@ project-scoped `project.read` plus the customer-only
 from seeding. Both mutation commands finalize a consumed Claim as
 `COMPLETED` or `REJECTED` before commit. Appointment and response rows are
 append-only, and scheduling never creates a survey finding or conclusion.
+
+The two survey attendance candidate commands are:
+
+```text
+sales_command.app_sales_record_survey_attendance_v1(
+  jsonb,bytea,text,text,text,text,text,text,text
+)
+sales_command.app_get_survey_attendance_v1(
+  jsonb,bytea,text,text,text
+)
+```
+
+Only `elevator_web_runtime_v2` receives EXECUTE. The sales definer can only
+SELECT and INSERT attendance history; Web, Worker and Maintenance have no
+direct privilege on `survey_attendance_record`. Writes require the assigned
+salesperson and project-scoped `sales.manage`. Reads allow that salesperson,
+the customer with `project.read` and `survey.appointment.respond`, or an
+administrator with `project.manage`. Attendance is append-only and records
+progress only, not engineering conclusions or formal quotations.
 
 ## pg-boss
 

@@ -55,6 +55,8 @@ until the independent acceptance is repeated.
 | `23-sales-quote-response-followup-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/23-sales-quote-response-followup-verification.sql` | Bound follow-up Catalog, ACL and field-isolation verification |
 | `24-survey-appointment-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/24-survey-appointment-candidate.sql` | Survey scheduling with database-time expiry and scoped list reads |
 | `25-survey-appointment-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/25-survey-appointment-verification.sql` | Read-only survey scheduling Catalog and ACL verification |
+| `26-survey-attendance-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/26-survey-attendance-candidate.sql` | Immutable survey attendance progress commands |
+| `27-survey-attendance-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/27-survey-attendance-verification.sql` | Survey attendance Catalog, ownership and ACL verification |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
 | application compatibility diff | Web source and tests | Application release |
@@ -99,6 +101,10 @@ Customer quote response upgrade order is fixed:
 14. Run `pnpm --filter @elevator/web db:seed:permissions`.
 15. Apply `24-survey-appointment-candidate.sql`.
 16. Apply `25-survey-appointment-verification.sql`.
+17. Apply Prisma migration `20261202160000_survey_attendance`.
+18. Run `02b-database-ownership-post-migration.sql` with expected count `28`.
+19. Apply `26-survey-attendance-candidate.sql`.
+20. Apply `27-survey-attendance-verification.sql`.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install
@@ -109,6 +115,13 @@ role while leaving `SYSTEM_ADMIN` without it. They must run after migration
 27 and before SQL 24. The appointment SQL installs three signed commands and
 grants EXECUTE only to `elevator_web_runtime_v2`; Web still has no direct
 SELECT or INSERT privilege on either appointment table.
+
+Attendance progress adds no new role permission. The record write command
+requires the assigned salesperson with `sales.manage`; reads allow the assigned
+salesperson, the customer with `project.read` and
+`survey.appointment.respond`, or an administrator with `project.manage`.
+Web, Worker and Maintenance have no direct privilege on
+`survey_attendance_record`.
 
 ## Required Reading
 

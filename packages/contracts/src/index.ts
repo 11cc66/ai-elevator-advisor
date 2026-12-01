@@ -666,6 +666,24 @@ export const surveyAppointmentResponseSchema = z
   })
   .strict();
 
+export const surveyAttendanceRecordSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    appointmentId: z.string().trim().min(1).max(128),
+    arrivedAt: z
+      .string()
+      .datetime({ offset: true, message: "到场时间必须包含时区" })
+      .transform((value) => new Date(value).toISOString()),
+    pendingMaterials: z.string().trim().max(2_000).default(""),
+    nextStep: z
+      .string()
+      .trim()
+      .min(1, "请填写下一步安排")
+      .max(2_000),
+  })
+  .strict();
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -715,4 +733,7 @@ export type SurveyAppointmentAction = z.infer<
 >;
 export type SurveyAppointmentResponseInput = z.infer<
   typeof surveyAppointmentResponseSchema
+>;
+export type SurveyAttendanceRecordInput = z.infer<
+  typeof surveyAttendanceRecordSchema
 >;
