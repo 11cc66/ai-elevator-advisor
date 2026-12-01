@@ -9,10 +9,14 @@ export function FollowUpForm({
   disabledReason,
   handoffId,
   projectId,
+  quoteResponseId,
+  quotePublicationId,
 }: {
   disabledReason?: string | null;
   handoffId: string;
   projectId: string;
+  quoteResponseId?: string;
+  quotePublicationId?: string;
 }) {
   const router = useRouter();
   const [message, setMessage] = useState<string | null>(null);
@@ -44,6 +48,9 @@ export function FollowUpForm({
           status: String(formData.get("status") ?? ""),
           contactStatus,
           note,
+          ...(quoteResponseId && quotePublicationId
+            ? { quoteResponseId, quotePublicationId }
+            : {}),
         }),
       });
       const body = (await response.json().catch(() => null)) as
@@ -112,7 +119,11 @@ export function FollowUpForm({
         disabled={pending || Boolean(disabledReason)}
         type="submit"
       >
-        {pending ? "正在记录…" : "记录跟进"}
+        {pending
+          ? "正在记录…"
+          : quoteResponseId
+            ? "登记联系结果"
+            : "记录跟进"}
       </button>
       <div className="md:col-span-4">
         <FormFeedback kind={feedbackKind} message={message} />

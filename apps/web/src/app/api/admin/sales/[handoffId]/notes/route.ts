@@ -58,6 +58,9 @@ export async function POST(
           saved: true,
           noteId: result.noteId,
           statusAfter: result.statusAfter,
+          quoteResponseId: result.quoteResponseId ?? null,
+          quotePublicationId: result.quotePublicationId ?? null,
+          handledAt: result.handledAt ?? null,
           replayed: result.replayed,
         },
         {
@@ -67,6 +70,13 @@ export async function POST(
             "X-Request-Id": requestId,
           },
         },
+      );
+    }
+    if (input.quoteResponseId) {
+      throw new AppError(
+        "SALES_QUOTE_RESPONSE_FOLLOW_UP_UNAVAILABLE",
+        "客户报价回应处理命令尚未配置，当前请求已安全拒绝。",
+        503,
       );
     }
     const persistedProjectId = await getSalesHandoffProjectId(handoffId);

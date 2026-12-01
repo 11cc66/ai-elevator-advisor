@@ -36,6 +36,9 @@ const QUOTE_RESPONSE_COMMAND_NAMES = [
   "app_create_customer_quote_response_v1",
   "app_list_sales_quote_responses_v1",
 ] as const;
+const SALES_QUOTE_RESPONSE_FOLLOW_UP_COMMAND_NAMES = [
+  "app_append_sales_quote_response_followup_v1",
+] as const;
 
 export interface SalesCommandSigningConfig {
   keyId: string;
@@ -91,6 +94,9 @@ export interface SalesFollowUpCommandResult {
   outcome: "OK";
   noteId: string;
   statusAfter: string;
+  quoteResponseId?: string;
+  quotePublicationId?: string;
+  handledAt?: Date;
   replayed: boolean;
 }
 
@@ -165,6 +171,8 @@ export interface CustomerQuoteResponse {
   publicationId: string;
   responseType: QuoteResponseType;
   createdAt: Date;
+  handlingState: "PENDING" | "HANDLED";
+  handledAt: Date | null;
 }
 
 export interface QuoteResponseCommandResult {
@@ -188,6 +196,9 @@ export interface SalesQuoteResponseRecord {
   responseType: QuoteResponseType;
   createdAt: Date;
   contextState: string;
+  handlingState: "PENDING" | "HANDLED";
+  handlingNoteId: string | null;
+  handledAt: Date | null;
 }
 
 export interface CustomerPublishedQuote {
@@ -365,6 +376,7 @@ interface SalesFollowUpCommandRow {
   outcome: string;
   noteId: string | null;
   statusAfter: string | null;
+  handledAt: Date | null;
   replayed: boolean;
 }
 
@@ -494,6 +506,16 @@ export function isQuoteResponseCommandUnavailable(
   );
 }
 
+export function isSalesQuoteResponseFollowUpCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    SALES_QUOTE_RESPONSE_FOLLOW_UP_COMMAND_NAMES,
+    "SALES_QUOTE_RESPONSE_FOLLOW_UP_UNAVAILABLE",
+  );
+}
+
 function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
@@ -506,6 +528,14 @@ function quoteResponseCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_RESPONSE_COMMAND_UNAVAILABLE",
     "客户报价回应命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function salesQuoteResponseFollowUpUnavailable(): never {
+  throw new AppError(
+    "SALES_QUOTE_RESPONSE_FOLLOW_UP_UNAVAILABLE",
+    "客户报价回应处理命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -689,6 +719,26 @@ export function buildSalesFollowUpPayload(input: {
     canonicalFieldV2("SALES_FOLLOW_UP_NOTE"),
     canonicalFieldV2(input.projectId),
     canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.data.status),
+    canonicalFieldV2(input.data.contactStatus),
+    canonicalFieldV2(input.data.note),
+  ].join("|");
+}
+
+export function buildSalesQuoteResponseFollowUpPayload(input: {
+  projectId: string;
+  handoffId: string;
+  data: SalesFollowUpInput & {
+    quoteResponseId: string;
+    quotePublicationId: string;
+  };
+}): string {
+  return [
+    canonicalFieldV2("SALES_QUOTE_RESPONSE_FOLLOW_UP"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.data.quoteResponseId),
+    canonicalFieldV2(input.data.quotePublicationId),
     canonicalFieldV2(input.data.status),
     canonicalFieldV2(input.data.contactStatus),
     canonicalFieldV2(input.data.note),
@@ -1141,6 +1191,30 @@ function mapRejectedCommand(
       receipt,
     );
   }
+  if (outcome === "RESPONSE_NOT_FOUND") {
+    throw new AppError(
+      "SALES_QUOTE_RESPONSE_NOT_FOUND",
+      "客户报价回应不存在或不属于当前交接。",
+      404,
+      receipt,
+    );
+  }
+  if (outcome === "RESPONSE_CONTEXT_STALE") {
+    throw new AppError(
+      "SALES_QUOTE_RESPONSE_CONTEXT_STALE",
+      "客户报价回应已经不属于当前需求或选型上下文。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "RESPONSE_ALREADY_HANDLED") {
+    throw new AppError(
+      "SALES_QUOTE_RESPONSE_ALREADY_HANDLED",
+      "该客户回应已有不同的处理记录，不能覆盖原跟进结果。",
+      409,
+      receipt,
+    );
+  }
   if (outcome === "QUOTE_NOT_FOUND") {
     throw new AppError(
       "QUOTE_DRAFT_NOT_FOUND",
@@ -1299,6 +1373,7 @@ export function mapSalesFollowUpRow(
       outcome: row.outcome,
       noteId: row.noteId,
       statusAfter: row.statusAfter,
+      handledAt: row.handledAt,
       replayed: row.replayed,
     });
   }
@@ -1313,6 +1388,7 @@ export function mapSalesFollowUpRow(
     outcome: "OK",
     noteId: row.noteId,
     statusAfter: row.statusAfter,
+    handledAt: row.handledAt ?? undefined,
     replayed: row.replayed,
   };
 }
@@ -1627,6 +1703,16 @@ export async function executeSalesFollowUpCommand(input: {
   data: SalesFollowUpInput;
   config: SalesCommandSigningConfig;
 }): Promise<SalesFollowUpCommandResult> {
+  if (input.data.quoteResponseId && input.data.quotePublicationId) {
+    return executeSalesQuoteResponseFollowUpCommand({
+      ...input,
+      data: {
+        ...input.data,
+        quoteResponseId: input.data.quoteResponseId,
+        quotePublicationId: input.data.quotePublicationId,
+      },
+    });
+  }
   const payloadCanonical = buildSalesFollowUpPayload(input);
   const signed = signSalesActorClaim({
     operation: "SALES_FOLLOW_UP_NOTE",
@@ -1650,6 +1736,59 @@ export async function executeSalesFollowUpCommand(input: {
     )
   `;
   return mapSalesFollowUpRow(rows[0]);
+}
+
+async function executeSalesQuoteResponseFollowUpCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  data: SalesFollowUpInput & {
+    quoteResponseId: string;
+    quotePublicationId: string;
+  };
+  config: SalesCommandSigningConfig;
+}): Promise<SalesFollowUpCommandResult> {
+  const payloadCanonical =
+    buildSalesQuoteResponseFollowUpPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SALES_FOLLOW_UP_NOTE",
+    projectId: input.projectId,
+    objectId: input.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesFollowUpCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesFollowUpCommandRow[]>`
+      SELECT outcome, note_id AS "noteId",
+             status_after AS "statusAfter",
+             handled_at AS "handledAt",
+             replayed
+      FROM sales_command.app_append_sales_quote_response_followup_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${input.handoffId},
+        ${input.data.quoteResponseId},
+        ${input.data.quotePublicationId},
+        ${input.data.status}::"SalesHandoffStatus",
+        ${input.data.contactStatus}::varchar,
+        ${input.data.note},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSalesQuoteResponseFollowUpCommandUnavailable(error)) {
+      salesQuoteResponseFollowUpUnavailable();
+    }
+    throw error;
+  }
+  return {
+    ...mapSalesFollowUpRow(rows[0]),
+    quoteResponseId: input.data.quoteResponseId,
+    quotePublicationId: input.data.quotePublicationId,
+  };
 }
 
 export async function executeSalesAssignmentCommand(input: {
@@ -2144,6 +2283,39 @@ function parseSalesQuoteResponse(
       503,
     );
   }
+  const handlingState =
+    response.handlingState === undefined
+      ? "PENDING"
+      : response.handlingState;
+  if (handlingState !== "PENDING" && handlingState !== "HANDLED") {
+    throw new AppError(
+      "QUOTE_RESPONSE_READ_INVALID",
+      "销售报价回应处理状态无效。",
+      503,
+    );
+  }
+  if (
+    response.handlingNoteId !== undefined &&
+    response.handlingNoteId !== null &&
+    typeof response.handlingNoteId !== "string"
+  ) {
+    throw new AppError(
+      "QUOTE_RESPONSE_READ_INVALID",
+      "销售报价回应跟进编号无效。",
+      503,
+    );
+  }
+  if (
+    response.handledAt !== undefined &&
+    response.handledAt !== null &&
+    typeof response.handledAt !== "string"
+  ) {
+    throw new AppError(
+      "QUOTE_RESPONSE_READ_INVALID",
+      "销售报价回应处理时间无效。",
+      503,
+    );
+  }
   return {
     responseId: response.responseId,
     projectId: response.projectId,
@@ -2155,6 +2327,15 @@ function parseSalesQuoteResponse(
     responseType: response.responseType,
     createdAt: new Date(response.createdAt),
     contextState: response.contextState,
+    handlingState,
+    handlingNoteId:
+      typeof response.handlingNoteId === "string"
+        ? response.handlingNoteId
+        : null,
+    handledAt:
+      typeof response.handledAt === "string"
+        ? new Date(response.handledAt)
+        : null,
   };
 }
 
@@ -2259,11 +2440,38 @@ function parseCustomerQuoteResponse(
       503,
     );
   }
+  const handlingState =
+    response.handlingState === undefined
+      ? "PENDING"
+      : response.handlingState;
+  if (handlingState !== "PENDING" && handlingState !== "HANDLED") {
+    throw new AppError(
+      "QUOTE_RESPONSE_RECEIPT_INVALID",
+      "客户报价回应处理状态无效。",
+      503,
+    );
+  }
+  if (
+    response.handledAt !== undefined &&
+    response.handledAt !== null &&
+    typeof response.handledAt !== "string"
+  ) {
+    throw new AppError(
+      "QUOTE_RESPONSE_RECEIPT_INVALID",
+      "客户报价回应处理时间无效。",
+      503,
+    );
+  }
   return {
     id: response.id,
     publicationId: response.publicationId,
     responseType: response.responseType,
     createdAt: new Date(response.createdAt),
+    handlingState,
+    handledAt:
+      typeof response.handledAt === "string"
+        ? new Date(response.handledAt)
+        : null,
   };
 }
 

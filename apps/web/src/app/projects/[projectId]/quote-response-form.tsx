@@ -79,6 +79,8 @@ export function QuoteResponseForm({
         publicationId: body.publicationId,
         responseType: body.responseType,
         createdAt: new Date(body.createdAt),
+        handlingState: "PENDING",
+        handledAt: null,
       });
       setKind("success");
       setMessage(
@@ -102,14 +104,20 @@ export function QuoteResponseForm({
       <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-medium text-emerald-950">
-            已记录：{responseLabel(response.responseType)}
+            {response.handlingState === "HANDLED"
+              ? `已处理：${responseLabel(response.responseType)}`
+              : `已记录：${responseLabel(response.responseType)}`}
           </p>
           <span className="text-xs text-emerald-800">
-            {response.createdAt.toLocaleString("zh-CN")}
+            {response.handledAt
+              ? `处理于 ${response.handledAt.toLocaleString("zh-CN")}`
+              : "等待销售处理"}
           </span>
         </div>
         <p className="mt-2 text-xs leading-5 text-emerald-900">
-          回应绑定当前已发布报价，不会修改报价金额或审核结果。
+          {response.handlingState === "HANDLED"
+            ? "销售已登记联系结果。内部跟进备注不会在客户页面展示。"
+            : "回应绑定当前已发布报价，销售负责人将在工作台查看并处理。"}
         </p>
       </div>
     );

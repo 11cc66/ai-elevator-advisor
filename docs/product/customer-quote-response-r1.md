@@ -6,6 +6,7 @@
 APPLICATION IMPLEMENTATION: COMPLETE
 ISOLATED POSTGRESQL 18.7 ACCEPTANCE: PASS
 ISOLATED HTTP / BROWSER ACCEPTANCE: PASS
+SALES RESPONSE HANDLING: COMPLETE
 FORMAL MIGRATION / ACL / CONTRACT: NOT EXECUTED
 FORMAL DEPLOYMENT: NOT EXECUTED
 ```
@@ -78,6 +79,11 @@ Install order:
 4. Run `pnpm --filter @elevator/web db:seed:permissions`.
 5. `20-customer-quote-response-candidate.sql`.
 6. `21-customer-quote-response-verification.sql`.
+7. Prisma migration `20261202110000_sales_quote_response_followup`.
+8. `02b-database-ownership-post-migration.sql` with expected migration count
+   `26`.
+9. `22-sales-quote-response-followup-candidate.sql`.
+10. `23-sales-quote-response-followup-verification.sql`.
 
 The role seed stages must run before the controlled response SQL. They
 create `quote.respond` in the permission catalog, grant it to `CUSTOMER`, and
@@ -98,6 +104,39 @@ Unrelated database errors and missing commands continue to propagate.
 
 No direct response-table read is used as a fallback.
 
+If migration 26 is present but SQL 22 is not installed, the existing sales
+workbench and quote page remain usable. The request to handle a response fails
+closed with `503 SALES_QUOTE_RESPONSE_FOLLOW_UP_UNAVAILABLE`; no direct
+follow-up write fallback is attempted.
+
+## Sales Handling
+
+The assigned salesperson sees `待联系` for a `CONTACT_REQUESTED` response and
+`待处理` for an `INTERESTED` response. Opening the corresponding quote passes
+the exact `quoteResponseId` to the existing follow-up form.
+
+The bound follow-up command writes the normal `sales_follow_up_note` row,
+sets the SalesHandoff status, and stores both:
+
+- `quoteResponseId`;
+- `quotePublicationId`.
+
+The note is unique per response. Repeating the same handling request returns
+the original note; a different result for an already handled response is
+rejected. The original response type and creation time are never updated.
+
+For a new request ID carrying the exact same handling payload, the command
+revalidates sales permission, assigned owner, response/publication/Handoff
+binding, then returns the existing note even if the Handoff is now `CLOSED`.
+This read-only replay does not update the Handoff and does not append audit.
+Only a request with no existing receipt is rejected by `CLOSED` or stale
+context checks. A different payload remains a conflict, and revoked sales
+permission cannot retrieve the historical receipt.
+
+After handling, the sales workbench shows `已处理`. The customer sees only
+`已处理` and the handled time. Internal contact status, follow-up notes and
+review data remain excluded from the customer response.
+
 Required acceptance covers sales publication, customer response, sales
 visibility, exact replay, concurrent duplicate submission, expired quote,
 Requirement/SelectionRun change and cross-project denial.
@@ -114,3 +153,26 @@ verification SQL 21 on synthetic data. Browser and HTTP checks passed:
 - a Requirement change returned `QUOTE_RESPONSE_CONTEXT_STALE`;
 - a near-expiry publication returned `QUOTE_RESPONSE_QUOTE_EXPIRED`;
 - a salesperson outside the project received `403 PROJECT_ACCESS_DENIED`.
+
+The sales-handling extension was then verified on a separate synthetic
+PostgreSQL 18.7 instance:
+
+- a `CONTACT_REQUESTED` response appeared as `待联系`;
+- the assigned salesperson opened the bound quote and recorded contact result
+  through the existing follow-up form;
+- the follow-up row stored the exact response and publication IDs;
+- the workbench changed to `已处理` and retained the internal note;
+- the customer saw `已处理：请销售联系` without contact details or note text;
+- duplicate customer and handling requests replayed one response and one note;
+- another salesperson received `403 SALES_ACCESS_DENIED`;
+- a Requirement change returned `409 SALES_QUOTE_RESPONSE_CONTEXT_STALE` and
+  created no handling note;
+- upgrading old response data from migration 25 to 26 preserved response type,
+  row count and legacy notes;
+- with SQL 22 not installed, the workbench remained usable and the handling
+  request failed closed with `503 SALES_QUOTE_RESPONSE_FOLLOW_UP_UNAVAILABLE`.
+- first handling set the Handoff to `CLOSED`; a new request ID with the same
+  payload returned the same noteId, handledAt and result without updating the
+  Handoff or adding audit;
+- a different payload returned conflict, and revoked sales permission returned
+  403 without exposing the historical receipt.

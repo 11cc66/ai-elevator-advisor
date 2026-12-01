@@ -51,6 +51,8 @@ until the independent acceptance is repeated.
 | `15-project-ownership-acl-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/15-project-ownership-acl-verification.sql` | Read-only customer ownership UPDATE denial proof |
 | `20-customer-quote-response-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/20-customer-quote-response-candidate.sql` | Quote response schema/functions/ACL after role seed |
 | `21-customer-quote-response-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/21-customer-quote-response-verification.sql` | Quote response Catalog and ACL verification |
+| `22-sales-quote-response-followup-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/22-sales-quote-response-followup-candidate.sql` | Bound sales handling of customer quote responses |
+| `23-sales-quote-response-followup-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/23-sales-quote-response-followup-verification.sql` | Bound follow-up Catalog, ACL and field-isolation verification |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
 | application compatibility diff | Web source and tests | Application release |
@@ -85,6 +87,10 @@ Customer quote response upgrade order is fixed:
 4. Run `pnpm --filter @elevator/web db:seed:permissions`.
 5. Apply `20-customer-quote-response-candidate.sql`.
 6. Apply `21-customer-quote-response-verification.sql`.
+7. Apply Prisma migration `20261202110000_sales_quote_response_followup`.
+8. Run `02b-database-ownership-post-migration.sql` with expected count `26`.
+9. Apply `22-sales-quote-response-followup-candidate.sql`.
+10. Apply `23-sales-quote-response-followup-verification.sql`.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install
