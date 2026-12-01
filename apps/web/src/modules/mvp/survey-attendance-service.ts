@@ -9,6 +9,7 @@ import {
   type SurveyAttendanceCommandResult,
   type SurveyAttendanceReadState,
 } from "./sales-command-claim";
+import { AppError } from "@/server/http/errors";
 
 export async function loadSurveyAttendance(input: {
   identity: SalesCommandIdentity;
@@ -19,7 +20,12 @@ export async function loadSurveyAttendance(input: {
   try {
     return await executeSurveyAttendanceReadCommand(input);
   } catch (error) {
-    if (isSurveyAttendanceCommandUnavailable(error)) {
+    if (
+      isSurveyAttendanceCommandUnavailable(error) ||
+      (error instanceof AppError &&
+        (error.code === "SALES_HANDOFF_CONTEXT_STALE" ||
+          error.code === "SALES_HANDOFF_NOT_FOUND"))
+    ) {
       return { state: "UNAVAILABLE" };
     }
     throw error;

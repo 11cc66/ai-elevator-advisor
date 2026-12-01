@@ -15,6 +15,7 @@ import {
 } from "@/modules/mvp/quote-draft-service";
 import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
 import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
+import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
 import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
@@ -39,6 +40,7 @@ import { SalesQualificationForm } from "./sales-qualification-form";
 import { StatusBadge } from "@/components/status-badge";
 import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-form";
 import { SurveyAttendanceForm } from "./survey-attendance-form";
+import { SurveyChecklistManager } from "./survey-checklist-manager";
 
 export const dynamic = "force-dynamic";
 
@@ -152,6 +154,35 @@ export default async function SalesPage() {
       )
     : [];
   const attendanceByHandoff = new Map(attendanceEntries);
+  const checklistEntries = commandConfig
+    ? await Promise.all(
+        handoffs.map(async (handoff) => {
+          const attendanceState =
+            attendanceByHandoff.get(handoff.id) ?? null;
+          if (
+            attendanceState?.state !== "AVAILABLE" ||
+            !attendanceState.record
+          ) {
+            return [handoff.id, null] as const;
+          }
+          return [
+            handoff.id,
+            await loadSurveyChecklist({
+              identity: {
+                actorUserId: session.user.id,
+                authSessionId: session.session.id,
+                requestId: newSalesCommandRequestId(),
+              },
+              projectId: handoff.projectId,
+              handoffId: handoff.id,
+              attendanceId: attendanceState.record.id,
+              config: commandConfig,
+            }),
+          ] as const;
+        }),
+      )
+    : [];
+  const checklistByHandoff = new Map(checklistEntries);
 
   return (
     <div className="space-y-6">
@@ -395,6 +426,7 @@ export default async function SalesPage() {
               )
             : null;
           const attendanceState = attendanceByHandoff.get(handoff.id) ?? null;
+          const checklistState = checklistByHandoff.get(handoff.id) ?? null;
           const canViewAppointments =
             handoff.assignedToId === session.user.id || canAssignSales;
           return (
@@ -620,6 +652,34 @@ export default async function SalesPage() {
                     <p className="mt-2 text-xs text-slate-500">
                       现场进展不替代工程结论、专业审核或正式报价。
                     </p>
+                    {checklistState?.state === "UNAVAILABLE" ? (
+                      <p className="mt-3 text-xs text-slate-500">
+                        待补资料清单暂不可用，到场记录仍可查看。
+                      </p>
+                    ) : checklistState?.state === "AVAILABLE" &&
+                      handoff.assignedToId === session.user.id ? (
+                      <SurveyChecklistManager
+                        attendanceId={attendanceState.record.id}
+                        handoffId={handoff.id}
+                        items={checklistState.items}
+                        projectId={handoff.projectId}
+                      />
+                    ) : checklistState?.state === "AVAILABLE" &&
+                      checklistState.items.length > 0 ? (
+                      <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
+                        <p className="font-medium">待补资料</p>
+                        <ul className="mt-2 space-y-1">
+                          {checklistState.items.map((item) => (
+                            <li key={item.id}>
+                              {item.label} ·{" "}
+                              {item.status === "RECEIVED"
+                                ? "已收到"
+                                : "待补"}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                   </div>
                 ) : handoff.assignedToId === session.user.id &&
                   handoff.selectionActionable &&

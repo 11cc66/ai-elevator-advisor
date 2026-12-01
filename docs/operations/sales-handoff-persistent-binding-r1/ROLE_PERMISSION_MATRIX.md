@@ -48,10 +48,11 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
 | `sales_security` | no schema USAGE | none | none |
-| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, three survey-appointment EXECUTE grants, and two survey-attendance EXECUTE grants | none | none |
+| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, three survey-appointment EXECUTE grants, two survey-attendance EXECUTE grants, and three checklist EXECUTE grants | none | none |
 | `quotation_draft`, `quotation_draft_version`, `quotation_draft_line`, `quotation_draft_review`, `quotation_draft_publication`, `quotation_draft_publication_response` | no direct table privileges; controlled quote/review/publication/response commands only | none | none |
 | `survey_appointment`, `survey_appointment_response` | no direct table privileges; controlled scheduling commands only | none | none |
 | `survey_attendance_record` | no direct table privileges; controlled attendance commands only | none | none |
+| `survey_attendance_checklist_item` | no direct table privileges; controlled checklist commands only | none | none |
 | `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
 
 The Worker process remains the pg-boss scheduler and consumer. It executes the
@@ -192,6 +193,26 @@ salesperson and project-scoped `sales.manage`. Reads allow that salesperson,
 the customer with `project.read` and `survey.appointment.respond`, or an
 administrator with `project.manage`. Attendance is append-only and records
 progress only, not engineering conclusions or formal quotations.
+
+The three survey attendance checklist candidate commands are:
+
+```text
+sales_command.app_sales_add_survey_checklist_item_v1(
+  jsonb,bytea,text,text,text,text,text
+)
+sales_command.app_sales_mark_survey_checklist_received_v1(
+  jsonb,bytea,text,text,text,text,text
+)
+sales_command.app_get_survey_attendance_checklist_v1(
+  jsonb,bytea,text,text,text,text
+)
+```
+
+Only `elevator_web_runtime_v2` receives EXECUTE. The sales definer receives
+only SELECT/INSERT plus the single status transition UPDATE. Web, Worker and
+Maintenance have no direct privilege on `survey_attendance_checklist_item`.
+Writes require the current assigned salesperson. Checklist item labels and
+context are immutable; only `PENDING` to `RECEIVED` is allowed.
 
 ## pg-boss
 
