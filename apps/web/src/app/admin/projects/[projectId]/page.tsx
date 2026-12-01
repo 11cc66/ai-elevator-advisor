@@ -10,6 +10,11 @@ import {
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { loadControlledCurrentSalesHandoff } from "@/modules/mvp/sales-command-read";
+import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
+import {
+  getLatestSurveyAppointment,
+  getSurveyAppointmentStatusPresentation,
+} from "@/modules/mvp/survey-appointment-presentation";
 import type { WorkbenchSalesHandoffView } from "@/modules/mvp/types";
 import {
   getLatestSalesHandoff,
@@ -106,6 +111,27 @@ export default async function ProjectDetailPage({
   ]);
   const salesHandoff: WorkbenchSalesHandoffView | null =
     salesHandoffResult;
+  const appointmentHandoffId =
+    salesHandoff?.id ??
+    (!commandConfig
+      ? (await getLatestSalesHandoff(projectId))?.id
+      : null) ??
+    null;
+  const surveyAppointments =
+    commandConfig && appointmentHandoffId
+      ? await loadSurveyAppointments({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          handoffId: appointmentHandoffId,
+          config: commandConfig,
+        })
+      : [];
+  const latestSurveyAppointment =
+    getLatestSurveyAppointment(surveyAppointments);
   const scenario = getScenarioPresentation(project.projectType);
   const projectRecordStatus = getProjectRecordStatusLabel(project.status);
   const classification = getDataClassificationPresentation(
@@ -267,6 +293,48 @@ export default async function ProjectDetailPage({
               尚无销售交接记录。
             </p>
           )}
+        </section>
+      ) : null}
+      {surveyAppointments.length > 0 ? (
+        <section className="rounded-2xl border border-cyan-200 bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold">勘察预约</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                预约只记录时间安排，不生成勘察报告或工程结论。
+              </p>
+            </div>
+            <StatusBadge
+              label={
+                latestSurveyAppointment
+                  ? getSurveyAppointmentStatusPresentation(
+                      latestSurveyAppointment.status,
+                    ).label
+                  : "尚未预约"
+              }
+              tone={
+                latestSurveyAppointment
+                  ? getSurveyAppointmentStatusPresentation(
+                      latestSurveyAppointment.status,
+                    ).tone
+                  : "neutral"
+              }
+            />
+          </div>
+          {latestSurveyAppointment ? (
+            <div className="mt-4 rounded-xl bg-cyan-50 p-4 text-sm">
+              <p className="font-medium text-cyan-950">
+                {latestSurveyAppointment.proposedAt.toLocaleString("zh-CN")}
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                {
+                  getSurveyAppointmentStatusPresentation(
+                    latestSurveyAppointment.status,
+                  ).description
+                }
+              </p>
+            </div>
+          ) : null}
         </section>
       ) : null}
       {canManage ? <BuildingForm projectId={project.id} /> : null}

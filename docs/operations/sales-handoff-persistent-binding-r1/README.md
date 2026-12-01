@@ -53,6 +53,8 @@ until the independent acceptance is repeated.
 | `21-customer-quote-response-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/21-customer-quote-response-verification.sql` | Quote response Catalog and ACL verification |
 | `22-sales-quote-response-followup-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/22-sales-quote-response-followup-candidate.sql` | Bound sales handling of customer quote responses |
 | `23-sales-quote-response-followup-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/23-sales-quote-response-followup-verification.sql` | Bound follow-up Catalog, ACL and field-isolation verification |
+| `24-survey-appointment-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/24-survey-appointment-candidate.sql` | Controlled survey scheduling commands after role seed |
+| `25-survey-appointment-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/25-survey-appointment-verification.sql` | Read-only survey scheduling Catalog and ACL verification |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
 | application compatibility diff | Web source and tests | Application release |
@@ -91,10 +93,22 @@ Customer quote response upgrade order is fixed:
 8. Run `02b-database-ownership-post-migration.sql` with expected count `26`.
 9. Apply `22-sales-quote-response-followup-candidate.sql`.
 10. Apply `23-sales-quote-response-followup-verification.sql`.
+11. Apply Prisma migration `20261202130000_survey_appointment`.
+12. Run `02b-database-ownership-post-migration.sql` with expected count `27`.
+13. Run `pnpm --filter @elevator/web db:seed:mvp-roles`.
+14. Run `pnpm --filter @elevator/web db:seed:permissions`.
+15. Apply `24-survey-appointment-candidate.sql`.
+16. Apply `25-survey-appointment-verification.sql`.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install
 SQL 20 before these seed checks pass.
+
+The final seed stages establish `survey.appointment.respond` on the `CUSTOMER`
+role while leaving `SYSTEM_ADMIN` without it. They must run after migration
+27 and before SQL 24. The appointment SQL installs three signed commands and
+grants EXECUTE only to `elevator_web_runtime_v2`; Web still has no direct
+SELECT or INSERT privilege on either appointment table.
 
 ## Required Reading
 

@@ -34,7 +34,11 @@ async function seedPermissions(): Promise<void> {
         update: { description },
       });
 
-      if (code === "quote.review" || code === "quote.respond") {
+      if (
+        code === "quote.review" ||
+        code === "quote.respond" ||
+        code === "survey.appointment.respond"
+      ) {
         continue;
       }
       await tx.rolePermission.upsert({

@@ -28,6 +28,8 @@ import { POST as postQuoteReview } from "../src/app/api/admin/quote-reviews/[ver
 import { POST as postQuotePublish } from "../src/app/api/admin/sales/[handoffId]/quote/publish/route";
 import { POST as postQuoteResponse } from "../src/app/api/projects/[projectId]/quote-responses/route";
 import { POST as postSalesFollowUp } from "../src/app/api/admin/sales/[handoffId]/notes/route";
+import { POST as postSurveyProposal } from "../src/app/api/admin/sales/[handoffId]/survey-appointments/route";
+import { POST as postSurveyResponse } from "../src/app/api/projects/[projectId]/survey-appointments/[appointmentId]/responses/route";
 
 describe("server route authorization", () => {
   beforeEach(() => {
@@ -181,5 +183,62 @@ describe("server route authorization", () => {
 
     expect(response.status).toBe(403);
     expect(body.error.code).toBe("SALES_ACCESS_DENIED");
+  });
+
+  it("rejects survey appointment proposal without sales access", async () => {
+    const response = await postSurveyProposal(
+      new Request(
+        "http://localhost/api/admin/sales/handoff-1/survey-appointments",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            projectId: "project-denied",
+            handoffId: "handoff-1",
+            proposedAt: "2026-12-10T01:30:00.000Z",
+          }),
+        },
+      ),
+      { params: Promise.resolve({ handoffId: "handoff-1" }) },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("rejects survey appointment response without customer project access", async () => {
+    const response = await postSurveyResponse(
+      new Request(
+        "http://localhost/api/projects/project-denied/survey-appointments/appointment-1/responses",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            projectId: "project-denied",
+            appointmentId: "appointment-1",
+            action: "CONFIRM",
+          }),
+        },
+      ),
+      {
+        params: Promise.resolve({
+          projectId: "project-denied",
+          appointmentId: "appointment-1",
+        }),
+      },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
   });
 });

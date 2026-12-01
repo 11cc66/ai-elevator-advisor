@@ -52,6 +52,8 @@ model User {
   selectionRuns        SelectionRun[]
   salesHandoffsCreated SalesHandoff[]
   salesFollowUpNotes   SalesFollowUpNote[]
+  surveyAppointmentsProposed SurveyAppointment[] @relation("SurveyAppointmentSalesUser")
+  surveyAppointmentResponses SurveyAppointmentResponse[] @relation("SurveyAppointmentCustomer")
   quotationDraftsCreated QuotationDraft[] @relation("QuotationDraftCreatedBy")
   quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
   quotationReviews QuotationDraftReview[]
@@ -221,6 +223,7 @@ model Project {
   buildingRequirements BuildingRequirement[]
   selectionRuns        SelectionRun[]
   salesHandoffs        SalesHandoff[]
+  surveyAppointments   SurveyAppointment[]
   quotationDrafts      QuotationDraft[]
   quotationPublications QuotationDraftPublication[]
 
@@ -1175,6 +1178,7 @@ model SalesHandoff {
   followUpNotes SalesFollowUpNote[]
   quotationDrafts QuotationDraft[]
   quotationPublications QuotationDraftPublication[]
+  surveyAppointments SurveyAppointment[]
 
   @@unique([projectId, boundRequirementId, boundSelectionRunId])
   @@unique([id, projectId])
@@ -1206,6 +1210,56 @@ model SalesFollowUpNote {
   @@index([handoffId, createdAt])
   @@index([quotePublicationId])
   @@map("sales_follow_up_note")
+}
+
+enum SurveyAppointmentAction {
+  CONFIRM
+  RESCHEDULE_REQUEST
+}
+
+model SurveyAppointment {
+  id              String   @id @default(cuid())
+  projectId       String
+  handoffId       String
+  salesUserId     String
+  proposedAt      DateTime @db.Timestamptz(6)
+  requestKey      String   @db.VarChar(100)
+  operationType   String   @default("SURVEY_APPOINTMENT_CREATE") @db.VarChar(64)
+  protocolVersion Int      @default(2)
+  requestPayload  Json
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff SalesHandoff @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  salesUser User       @relation("SurveyAppointmentSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
+  response SurveyAppointmentResponse?
+
+  @@unique([id, projectId])
+  @@unique([salesUserId, requestKey])
+  @@index([projectId, createdAt])
+  @@map("survey_appointment")
+}
+
+model SurveyAppointmentResponse {
+  id              String                 @id @default(cuid())
+  appointmentId   String                 @unique
+  projectId       String
+  customerUserId  String
+  action          SurveyAppointmentAction
+  note            String?                @db.Text
+  requestKey      String                 @db.VarChar(100)
+  operationType   String                 @default("SURVEY_APPOINTMENT_RESPOND") @db.VarChar(64)
+  protocolVersion Int                    @default(2)
+  requestPayload  Json
+  createdAt       DateTime               @default(now()) @db.Timestamptz(6)
+
+  appointment SurveyAppointment @relation(fields: [appointmentId, projectId], references: [id, projectId], onDelete: Restrict)
+  customer    User              @relation("SurveyAppointmentCustomer", fields: [customerUserId], references: [id], onDelete: Restrict)
+
+  @@unique([appointmentId, projectId])
+  @@unique([customerUserId, requestKey])
+  @@index([projectId, createdAt])
+  @@map("survey_appointment_response")
 }
 
 enum QuotationDraftStatus {
