@@ -49,6 +49,8 @@ until the independent acceptance is repeated.
 | `12-pgboss-schedule-consumption-check.sql` | `docs/operations/sales-handoff-persistent-binding-r1/12-pgboss-schedule-consumption-check.sql` | Worker-consumed schedule job proof |
 | `13-global-default-acl-probe.sql` | `docs/operations/sales-handoff-persistent-binding-r1/13-global-default-acl-probe.sql` | Transactional global/schema function default ACL proof |
 | `15-project-ownership-acl-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/15-project-ownership-acl-verification.sql` | Read-only customer ownership UPDATE denial proof |
+| `20-customer-quote-response-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/20-customer-quote-response-candidate.sql` | Quote response schema/functions/ACL after role seed |
+| `21-customer-quote-response-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/21-customer-quote-response-verification.sql` | Quote response Catalog and ACL verification |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
 | application compatibility diff | Web source and tests | Application release |
@@ -74,6 +76,19 @@ operator stages because they require identities and approvals outside the
 schema migration transaction. Contract is deliberately not a Prisma migration:
 running an ordinary repository-wide migration command must not silently cross
 the write-drain gate.
+
+Customer quote response upgrade order is fixed:
+
+1. Apply Prisma migration `20261201160000_customer_quote_response`.
+2. Run `02b-database-ownership-post-migration.sql` with expected count `25`.
+3. Run `pnpm --filter @elevator/web db:seed:mvp-roles`.
+4. Run `pnpm --filter @elevator/web db:seed:permissions`.
+5. Apply `20-customer-quote-response-candidate.sql`.
+6. Apply `21-customer-quote-response-verification.sql`.
+
+The seed stages establish `quote.respond` on the `CUSTOMER` role while
+leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install
+SQL 20 before these seed checks pass.
 
 ## Required Reading
 

@@ -56,6 +56,7 @@ model User {
   quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
   quotationReviews QuotationDraftReview[]
   quotationPublicationsCreated QuotationDraftPublication[] @relation("QuotationPublicationPublishedBy")
+  quotationPublicationResponses QuotationDraftPublicationResponse[] @relation("QuotationPublicationResponseCustomer")
 
   @@map("user")
 }
@@ -1221,6 +1222,11 @@ enum QuotationDraftLineCategory {
   TAX
 }
 
+enum QuotationDraftPublicationResponseType {
+  INTERESTED
+  CONTACT_REQUESTED
+}
+
 model QuotationDraft {
   id                         String   @id @default(cuid())
   projectId                  String
@@ -1334,8 +1340,33 @@ model QuotationDraftPublication {
   selectionRun SelectionRun        @relation("QuotationPublicationSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
   version      QuotationDraftVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
   publishedBy  User                @relation("QuotationPublicationPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict)
+  responses    QuotationDraftPublicationResponse[]
 
+  @@unique([id, projectId, requirementId, selectionRunId])
   @@unique([publishedById, requestKey])
   @@index([projectId, publishedAt])
   @@map("quotation_draft_publication")
+}
+
+model QuotationDraftPublicationResponse {
+  id              String                                @id @default(cuid())
+  publicationId   String
+  projectId       String
+  requirementId   String
+  selectionRunId  String
+  customerUserId  String
+  responseType    QuotationDraftPublicationResponseType
+  requestKey      String                                @db.VarChar(100)
+  operationType   String                                @default("QUOTE_RESPONSE_CREATE") @db.VarChar(64)
+  protocolVersion Int                                   @default(2)
+  requestPayload  Json
+  createdAt       DateTime                              @default(now()) @db.Timestamptz(6)
+
+  publication QuotationDraftPublication @relation(fields: [publicationId, projectId, requirementId, selectionRunId], references: [id, projectId, requirementId, selectionRunId], onDelete: Restrict)
+  customer    User                      @relation("QuotationPublicationResponseCustomer", fields: [customerUserId], references: [id], onDelete: Restrict)
+
+  @@unique([publicationId, customerUserId])
+  @@unique([customerUserId, requestKey])
+  @@index([projectId, createdAt])
+  @@map("quotation_draft_publication_response")
 }

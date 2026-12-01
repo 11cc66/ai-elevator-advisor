@@ -44,6 +44,7 @@ import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility
 import { AppError } from "@/server/http/errors";
 
 import { CreateSalesHandoffForm } from "./project-actions";
+import { QuoteResponseForm } from "./quote-response-form";
 import { StatusBadge } from "@/components/status-badge";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 
@@ -92,6 +93,11 @@ export default async function CustomerProjectPage({
     actor,
     projectId,
     PERMISSIONS.SALES_MANAGE,
+  );
+  const canRespondToQuote = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.QUOTE_RESPOND,
   );
   const commandConfig = readSalesCommandSigningConfig();
   let project: Awaited<ReturnType<typeof getProjectDetails>>;
@@ -596,6 +602,19 @@ export default async function CustomerProjectPage({
                 {customerPublishedQuote.validUntil.toLocaleString("zh-CN")}。
                 本页不展示内部备注、审核意见或未发布版本。
               </p>
+              {canRespondToQuote ? (
+                <QuoteResponseForm
+                  currentResponse={customerPublishedQuote.response}
+                  expired={
+                    customerPublishedQuote.validUntil.getTime() <
+                    Date.now()
+                  }
+                  projectId={projectId}
+                  publicationId={
+                    customerPublishedQuote.publicationId
+                  }
+                />
+              ) : null}
             </section>
           ) : null}
           {!canManageSales && canCreateHandoff && customerSalesProgress ? (

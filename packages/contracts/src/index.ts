@@ -610,6 +610,19 @@ export const quotePublishSchema = z
   })
   .strict();
 
+export const quoteResponseTypeSchema = z.enum([
+  "INTERESTED",
+  "CONTACT_REQUESTED",
+]);
+
+export const quoteResponseSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    publicationId: z.string().trim().min(1).max(128),
+    responseType: quoteResponseTypeSchema,
+  })
+  .strict();
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -649,3 +662,5 @@ export type QuoteReviewDecision = z.infer<
 >;
 export type QuoteReviewInput = z.infer<typeof quoteReviewInputSchema>;
 export type QuotePublishInput = z.infer<typeof quotePublishSchema>;
+export type QuoteResponseType = z.infer<typeof quoteResponseTypeSchema>;
+export type QuoteResponseInput = z.infer<typeof quoteResponseSchema>;

@@ -9,6 +9,8 @@ import type {
   QuotePublishInput,
   QuoteDraftSaveInput,
   QuoteReviewInput,
+  QuoteResponseInput,
+  QuoteResponseType,
   SalesFollowUpInput,
 } from "@elevator/contracts";
 import { Prisma } from "@prisma/client";
@@ -29,6 +31,10 @@ const SESSION_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 const QUOTE_PUBLICATION_COMMAND_NAMES = [
   "app_sales_publish_quote_v1",
   "app_get_customer_quote_publication_v1",
+] as const;
+const QUOTE_RESPONSE_COMMAND_NAMES = [
+  "app_create_customer_quote_response_v1",
+  "app_list_sales_quote_responses_v1",
 ] as const;
 
 export interface SalesCommandSigningConfig {
@@ -154,6 +160,36 @@ export interface QuotePublishCommandResult {
   replayed: boolean;
 }
 
+export interface CustomerQuoteResponse {
+  id: string;
+  publicationId: string;
+  responseType: QuoteResponseType;
+  createdAt: Date;
+}
+
+export interface QuoteResponseCommandResult {
+  outcome: "OK";
+  responseId: string;
+  publicationId: string;
+  version: number;
+  responseType: QuoteResponseType;
+  createdAt: Date;
+  replayed: boolean;
+}
+
+export interface SalesQuoteResponseRecord {
+  responseId: string;
+  projectId: string;
+  projectName: string;
+  handoffId: string;
+  publicationId: string;
+  versionId: string;
+  version: number;
+  responseType: QuoteResponseType;
+  createdAt: Date;
+  contextState: string;
+}
+
 export interface CustomerPublishedQuote {
   projectId: string;
   publicationId: string;
@@ -166,6 +202,7 @@ export interface CustomerPublishedQuote {
   dataClassification: string;
   validUntil: Date;
   publishedAt: Date;
+  response: CustomerQuoteResponse | null;
   lines: Array<{
     category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
     description: string;
@@ -382,6 +419,16 @@ interface QuotePublishCommandRow {
   replayed: boolean;
 }
 
+interface QuoteResponseCommandRow {
+  outcome: string;
+  responseId: string | null;
+  publicationId: string | null;
+  version: number | null;
+  responseType: string | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
 interface SalesReadCommandRow {
   outcome: string;
   payload: unknown;
@@ -391,12 +438,14 @@ function signingError(message: string): AppError {
   return new AppError("SALES_COMMAND_SIGNING_UNAVAILABLE", message, 503);
 }
 
-export function isQuotePublicationCommandUnavailable(
+function isMissingNamedSalesCommand(
   error: unknown,
+  commandNames: readonly string[],
+  appErrorCode: string,
 ): boolean {
   if (
     error instanceof AppError &&
-    error.code === "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE"
+    error.code === appErrorCode
   ) {
     return true;
   }
@@ -418,10 +467,30 @@ export function isQuotePublicationCommandUnavailable(
   ) {
     return false;
   }
-  return QUOTE_PUBLICATION_COMMAND_NAMES.some((commandName) =>
+  return commandNames.some((commandName) =>
     databaseMessage.includes(
       `function sales_command.${commandName}(`,
     ),
+  );
+}
+
+export function isQuotePublicationCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    QUOTE_PUBLICATION_COMMAND_NAMES,
+    "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
+  );
+}
+
+export function isQuoteResponseCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    QUOTE_RESPONSE_COMMAND_NAMES,
+    "QUOTE_RESPONSE_COMMAND_UNAVAILABLE",
   );
 }
 
@@ -429,6 +498,14 @@ function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
     "报价发布命令尚未就绪。其他项目数据仍可查看，请稍后重试报价功能。",
+    503,
+  );
+}
+
+function quoteResponseCommandUnavailable(): never {
+  throw new AppError(
+    "QUOTE_RESPONSE_COMMAND_UNAVAILABLE",
+    "客户报价回应命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -713,6 +790,19 @@ export function buildQuotePublishPayload(input: {
   ].join("|");
 }
 
+export function buildQuoteResponsePayload(input: {
+  projectId: string;
+  publicationId: string;
+  responseType: QuoteResponseType;
+}): string {
+  return [
+    canonicalFieldV2("QUOTE_RESPONSE_CREATE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.publicationId),
+    canonicalFieldV2(input.responseType),
+  ].join("|");
+}
+
 export function signSalesActorClaim(input: {
   operation:
     | "PROJECT_CREATE"
@@ -729,7 +819,9 @@ export function signSalesActorClaim(input: {
     | "QUOTE_REVIEW"
     | "QUOTE_REVIEW_LIST"
     | "QUOTE_PUBLISH"
-    | "CUSTOMER_QUOTE_READ";
+    | "CUSTOMER_QUOTE_READ"
+    | "QUOTE_RESPONSE_CREATE"
+    | "SALES_QUOTE_RESPONSE_LIST";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -1006,6 +1098,46 @@ function mapRejectedCommand(
       "QUOTE_ALREADY_PUBLISHED",
       "该报价版本已经发布，且发布条件与现有记录不一致。",
       409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_EXPIRED") {
+    throw new AppError(
+      "QUOTE_RESPONSE_QUOTE_EXPIRED",
+      "当前报价已过期，不能新增回应。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_CONTEXT_STALE") {
+    throw new AppError(
+      "QUOTE_RESPONSE_CONTEXT_STALE",
+      "当前需求或选型已经变化，旧报价不能新增回应。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_PUBLICATION_NOT_FOUND") {
+    throw new AppError(
+      "QUOTE_RESPONSE_PUBLICATION_NOT_FOUND",
+      "当前项目没有可回应的有效报价。",
+      404,
+      receipt,
+    );
+  }
+  if (outcome === "RESPONSE_ALREADY_RECORDED") {
+    throw new AppError(
+      "QUOTE_RESPONSE_ALREADY_RECORDED",
+      "当前报价已经记录过另一种回应。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_RESPONSE_FORBIDDEN") {
+    throw new AppError(
+      "QUOTE_RESPONSE_FORBIDDEN",
+      "当前账号无权回应此报价。",
+      403,
       receipt,
     );
   }
@@ -1899,6 +2031,242 @@ export async function executeQuotePublishCommand(input: {
   return mapQuotePublishRow(rows[0]);
 }
 
+export function mapQuoteResponseRow(
+  row: QuoteResponseCommandRow | undefined,
+): QuoteResponseCommandResult {
+  if (!row) {
+    throw new AppError(
+      "QUOTE_RESPONSE_RESULT_UNKNOWN",
+      "客户报价回应命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  if (
+    typeof row.responseId !== "string" ||
+    typeof row.publicationId !== "string" ||
+    typeof row.version !== "number" ||
+    (row.responseType !== "INTERESTED" &&
+      row.responseType !== "CONTACT_REQUESTED") ||
+    !(row.createdAt instanceof Date)
+  ) {
+    throw new AppError(
+      "QUOTE_RESPONSE_RECEIPT_INVALID",
+      "客户报价回应命令回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    responseId: row.responseId,
+    publicationId: row.publicationId,
+    version: row.version,
+    responseType: row.responseType,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeCreateQuoteResponseCommand(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteResponseInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteResponseCommandResult> {
+  const payloadCanonical = buildQuoteResponsePayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "QUOTE_RESPONSE_CREATE",
+    projectId: input.data.projectId,
+    objectId: input.data.publicationId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: QuoteResponseCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<QuoteResponseCommandRow[]>`
+      SELECT outcome,
+             response_id AS "responseId",
+             publication_id AS "publicationId",
+             version,
+             response_type AS "responseType",
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_create_customer_quote_response_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.publicationId},
+        ${input.data.responseType},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuoteResponseCommandUnavailable(error)) {
+      quoteResponseCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapQuoteResponseRow(rows[0]);
+}
+
+function parseSalesQuoteResponse(
+  value: unknown,
+): SalesQuoteResponseRecord {
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "QUOTE_RESPONSE_READ_INVALID",
+      "销售报价回应回执结构无效。",
+      503,
+    );
+  }
+  const response = value as Record<string, unknown>;
+  if (
+    typeof response.responseId !== "string" ||
+    typeof response.projectId !== "string" ||
+    typeof response.projectName !== "string" ||
+    typeof response.handoffId !== "string" ||
+    typeof response.publicationId !== "string" ||
+    typeof response.versionId !== "string" ||
+    typeof response.version !== "number" ||
+    (response.responseType !== "INTERESTED" &&
+      response.responseType !== "CONTACT_REQUESTED") ||
+    typeof response.createdAt !== "string" ||
+    typeof response.contextState !== "string"
+  ) {
+    throw new AppError(
+      "QUOTE_RESPONSE_READ_INVALID",
+      "销售报价回应回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    responseId: response.responseId,
+    projectId: response.projectId,
+    projectName: response.projectName,
+    handoffId: response.handoffId,
+    publicationId: response.publicationId,
+    versionId: response.versionId,
+    version: response.version,
+    responseType: response.responseType,
+    createdAt: new Date(response.createdAt),
+    contextState: response.contextState,
+  };
+}
+
+export async function executeSalesQuoteResponseListCommand(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQuoteResponseRecord[]> {
+  const payloadCanonical = [
+    canonicalFieldV2("SALES_QUOTE_RESPONSE_LIST"),
+    canonicalFieldV2(null),
+    canonicalFieldV2("SALES_QUOTE_RESPONSE_LIST"),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "SALES_QUOTE_RESPONSE_LIST",
+    projectId: null,
+    objectId: "SALES_QUOTE_RESPONSE_LIST",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_list_sales_quote_responses_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuoteResponseCommandUnavailable(error)) {
+      quoteResponseCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "QUOTE_RESPONSE_LIST_RESULT_UNKNOWN",
+      "销售报价回应列表没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  if (!row.payload || typeof row.payload !== "object") {
+    throw new AppError(
+      "QUOTE_RESPONSE_LIST_INVALID",
+      "销售报价回应列表回执不完整。",
+      503,
+    );
+  }
+  const payload = row.payload as { responses?: unknown };
+  if (!Array.isArray(payload.responses)) {
+    throw new AppError(
+      "QUOTE_RESPONSE_LIST_INVALID",
+      "销售报价回应列表回执不完整。",
+      503,
+    );
+  }
+  return payload.responses.map(parseSalesQuoteResponse);
+}
+
+function parseCustomerQuoteResponse(
+  value: unknown,
+  publicationId: string,
+): CustomerQuoteResponse | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "QUOTE_RESPONSE_RECEIPT_INVALID",
+      "客户报价回应回执结构无效。",
+      503,
+    );
+  }
+  const response = value as Record<string, unknown>;
+  if (
+    typeof response.id !== "string" ||
+    response.publicationId !== publicationId ||
+    (response.responseType !== "INTERESTED" &&
+      response.responseType !== "CONTACT_REQUESTED") ||
+    typeof response.createdAt !== "string"
+  ) {
+    throw new AppError(
+      "QUOTE_RESPONSE_RECEIPT_INVALID",
+      "客户报价回应回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    id: response.id,
+    publicationId: response.publicationId,
+    responseType: response.responseType,
+    createdAt: new Date(response.createdAt),
+  };
+}
+
 function parseCustomerPublishedQuote(
   payload: unknown,
 ): CustomerPublishedQuote | null {
@@ -1959,6 +2327,10 @@ function parseCustomerPublishedQuote(
     dataClassification: publication.dataClassification,
     validUntil: new Date(publication.validUntil),
     publishedAt: new Date(publication.publishedAt),
+    response: parseCustomerQuoteResponse(
+      publication.response,
+      publication.publicationId,
+    ),
     lines: publication.lines.map((entry) => {
       const line = entry as Record<string, unknown>;
       if (

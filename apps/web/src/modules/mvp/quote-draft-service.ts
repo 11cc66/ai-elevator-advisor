@@ -2,6 +2,7 @@ import type {
   QuotePublishInput,
   QuoteDraftSaveInput,
   QuoteReviewInput,
+  QuoteResponseInput,
 } from "@elevator/contracts";
 
 import { AppError } from "@/server/http/errors";
@@ -14,13 +15,18 @@ import {
   executeQuoteReviewCommand,
   executeQuoteReviewListCommand,
   executeCustomerQuotePublicationReadCommand,
+  executeCreateQuoteResponseCommand,
+  executeSalesQuoteResponseListCommand,
   isQuotePublicationCommandUnavailable,
+  isQuoteResponseCommandUnavailable,
   type CustomerPublishedQuote,
   type QuoteDraftSaveCommandResult,
   type QuoteDraftSubmitCommandResult,
   type QuoteDraftView,
   type PendingQuoteReview,
   type QuoteReviewCommandResult,
+  type QuoteResponseCommandResult,
+  type SalesQuoteResponseRecord,
   type SalesCommandIdentity,
   type SalesCommandSigningConfig,
 } from "./sales-command-claim";
@@ -89,6 +95,48 @@ export async function publishSalesQuote(input: {
   config: SalesCommandSigningConfig;
 }) {
   return executeQuotePublishCommand(input);
+}
+
+export async function createCustomerQuoteResponse(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteResponseInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteResponseCommandResult> {
+  return executeCreateQuoteResponseCommand(input);
+}
+
+export async function loadSalesQuoteResponses(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQuoteResponseRecord[]> {
+  return executeSalesQuoteResponseListCommand(input);
+}
+
+export type SalesQuoteResponseReadState =
+  | {
+      state: "AVAILABLE";
+      responses: SalesQuoteResponseRecord[];
+    }
+  | {
+      state: "UNAVAILABLE";
+      responses: [];
+    };
+
+export async function loadSalesQuoteResponseState(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQuoteResponseReadState> {
+  try {
+    return {
+      state: "AVAILABLE",
+      responses: await loadSalesQuoteResponses(input),
+    };
+  } catch (error) {
+    if (isQuoteResponseCommandUnavailable(error)) {
+      return { state: "UNAVAILABLE", responses: [] };
+    }
+    throw error;
+  }
 }
 
 export async function loadCustomerPublishedQuote(input: {
