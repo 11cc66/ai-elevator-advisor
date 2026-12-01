@@ -1192,13 +1192,19 @@ model SalesFollowUpNote {
   protocolVersion Int?
   requestPayload Json?
   statusAfter SalesHandoffStatus?
+  quoteResponseId String?
+  quotePublicationId String?
   createdAt     DateTime @default(now()) @db.Timestamptz(6)
 
   handoff SalesHandoff @relation(fields: [handoffId], references: [id], onDelete: Restrict)
   author  User         @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+  quoteResponse QuotationDraftPublicationResponse? @relation(fields: [quoteResponseId, quotePublicationId], references: [id, publicationId], onDelete: Restrict)
 
   @@unique([authorUserId, operationType, requestKey])
+  @@unique([quoteResponseId])
+  @@unique([quoteResponseId, quotePublicationId])
   @@index([handoffId, createdAt])
+  @@index([quotePublicationId])
   @@map("sales_follow_up_note")
 }
 
@@ -1364,9 +1370,11 @@ model QuotationDraftPublicationResponse {
 
   publication QuotationDraftPublication @relation(fields: [publicationId, projectId, requirementId, selectionRunId], references: [id, projectId, requirementId, selectionRunId], onDelete: Restrict)
   customer    User                      @relation("QuotationPublicationResponseCustomer", fields: [customerUserId], references: [id], onDelete: Restrict)
+  handlingNote SalesFollowUpNote?
 
   @@unique([publicationId, customerUserId])
   @@unique([customerUserId, requestKey])
+  @@unique([id, publicationId])
   @@index([projectId, createdAt])
   @@map("quotation_draft_publication_response")
 }

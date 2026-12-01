@@ -81,6 +81,8 @@ function publishedPayload() {
         publicationId,
         responseType: "CONTACT_REQUESTED",
         createdAt: "2026-12-01T02:00:00.000Z",
+        handlingState: "PENDING",
+        handledAt: null,
       },
       lines: [
         {
@@ -184,6 +186,8 @@ describe("customer quote response contracts and receipts", () => {
       publicationId,
       responseType: "CONTACT_REQUESTED",
       createdAt: new Date("2026-12-01T02:00:00.000Z"),
+      handlingState: "PENDING",
+      handledAt: null,
     });
   });
 
@@ -204,6 +208,9 @@ describe("customer quote response contracts and receipts", () => {
               responseType: "CONTACT_REQUESTED",
               createdAt: "2026-12-01T02:00:00.000Z",
               contextState: "CURRENT",
+              handlingState: "PENDING",
+              handlingNoteId: null,
+              handledAt: null,
             },
           ],
         },
@@ -227,6 +234,9 @@ describe("customer quote response contracts and receipts", () => {
         responseType: "CONTACT_REQUESTED",
         createdAt: new Date("2026-12-01T02:00:00.000Z"),
         contextState: "CURRENT",
+        handlingState: "PENDING",
+        handlingNoteId: null,
+        handledAt: null,
       },
     ]);
   });

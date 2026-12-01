@@ -268,28 +268,47 @@ export default async function SalesPage() {
                       · 报价版本 v{response.version}
                     </p>
                   </div>
-                  <StatusBadge
-                    label={
-                      response.contextState === "CURRENT"
-                        ? "当前上下文"
-                        : "历史回应"
-                    }
-                    tone={
-                      response.contextState === "CURRENT"
-                        ? "success"
-                        : "neutral"
-                    }
-                  />
+                  <div className="flex flex-wrap gap-2">
+                    <StatusBadge
+                      label={
+                        response.handlingState === "HANDLED"
+                          ? "已处理"
+                          : response.responseType ===
+                              "CONTACT_REQUESTED"
+                            ? "待联系"
+                            : "待处理"
+                      }
+                      tone={
+                        response.handlingState === "HANDLED"
+                          ? "success"
+                          : "warning"
+                      }
+                    />
+                    <StatusBadge
+                      label={
+                        response.contextState === "CURRENT"
+                          ? "当前上下文"
+                          : "历史回应"
+                      }
+                      tone={
+                        response.contextState === "CURRENT"
+                          ? "success"
+                          : "neutral"
+                      }
+                    />
+                  </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span>
-                    {response.createdAt.toLocaleString("zh-CN")}
+                    {response.handledAt
+                      ? `处理于 ${response.handledAt.toLocaleString("zh-CN")}`
+                      : response.createdAt.toLocaleString("zh-CN")}
                   </span>
                   <Link
                     className="text-cyan-800 underline underline-offset-4"
-                    href={`/admin/sales/${encodeURIComponent(response.handoffId)}/quote?projectId=${encodeURIComponent(response.projectId)}`}
+                    href={`/admin/sales/${encodeURIComponent(response.handoffId)}/quote?projectId=${encodeURIComponent(response.projectId)}&quoteResponseId=${encodeURIComponent(response.responseId)}#customer-quote-response`}
                   >
-                    查看对应报价
+                    打开对应报价
                   </Link>
                 </div>
               </li>

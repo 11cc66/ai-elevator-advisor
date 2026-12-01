@@ -16,6 +16,7 @@ import {
 import {
   loadCustomerPublishedQuoteState,
   loadSalesQuoteDraft,
+  loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
 import {
   newSalesCommandRequestId,
@@ -24,6 +25,7 @@ import {
 
 import { QuoteDraftForm } from "./quote-draft-form";
 import { QuotePublishForm } from "./quote-publish-form";
+import { FollowUpForm } from "../../follow-up-form";
 
 export const dynamic = "force-dynamic";
 
@@ -32,10 +34,13 @@ export default async function QuoteDraftPage({
   searchParams,
 }: {
   params: Promise<{ handoffId: string }>;
-  searchParams: Promise<{ projectId?: string }>;
+  searchParams: Promise<{
+    projectId?: string;
+    quoteResponseId?: string;
+  }>;
 }) {
   const { handoffId } = await params;
-  const { projectId } = await searchParams;
+  const { projectId, quoteResponseId } = await searchParams;
   const session = await requirePageSession(
     `/admin/sales/${encodeURIComponent(handoffId)}/quote`,
   );
@@ -80,6 +85,21 @@ export default async function QuoteDraftPage({
     projectId,
     config,
   });
+  const quoteResponseState = await loadSalesQuoteResponseState({
+    identity: {
+      ...identity,
+      requestId: newSalesCommandRequestId(),
+    },
+    config,
+  });
+  const selectedQuoteResponse = quoteResponseId
+    ? quoteResponseState.responses.find(
+        (response) =>
+          response.responseId === quoteResponseId &&
+          response.handoffId === handoffId &&
+          response.projectId === projectId,
+      ) ?? null
+    : null;
   const publishedQuote =
     publicationState.state === "PUBLISHED"
       ? publicationState.quote
@@ -163,6 +183,83 @@ export default async function QuoteDraftPage({
           publication={currentPublication}
           versionId={current.id}
         />
+      ) : null}
+
+      {quoteResponseId ? (
+        <section
+          className="rounded-2xl border border-cyan-200 bg-white p-6"
+          id="customer-quote-response"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-cyan-800">
+                客户报价回应
+              </p>
+              <h2 className="mt-1 text-xl font-semibold">
+                处理客户选择
+              </h2>
+            </div>
+            {selectedQuoteResponse ? (
+              <StatusBadge
+                label={
+                  selectedQuoteResponse.handlingState === "HANDLED"
+                    ? "已处理"
+                    : selectedQuoteResponse.responseType ===
+                        "CONTACT_REQUESTED"
+                      ? "待联系"
+                      : "待处理"
+                }
+                tone={
+                  selectedQuoteResponse.handlingState === "HANDLED"
+                    ? "success"
+                    : "warning"
+                }
+              />
+            ) : null}
+          </div>
+          {selectedQuoteResponse ? (
+            <>
+              <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm">
+                <p className="font-medium">
+                  客户原回应：
+                  {selectedQuoteResponse.responseType === "INTERESTED"
+                    ? "有意向"
+                    : "请销售联系"}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  报价版本 v{selectedQuoteResponse.version} · 回应时间{" "}
+                  {selectedQuoteResponse.createdAt.toLocaleString("zh-CN")}
+                </p>
+                {selectedQuoteResponse.handledAt ? (
+                  <p className="mt-2 text-xs text-emerald-800">
+                    已于{" "}
+                    {selectedQuoteResponse.handledAt.toLocaleString("zh-CN")}{" "}
+                    登记处理结果。客户仅看到公开处理状态，内部备注不会公开。
+                  </p>
+                ) : null}
+              </div>
+              <FollowUpForm
+                disabledReason={
+                  selectedQuoteResponse.handlingState === "HANDLED"
+                    ? "该客户回应已经处理，原跟进记录和回应内容保持只读。"
+                    : selectedQuoteResponse.contextState !== "CURRENT"
+                      ? "当前需求或选型已经变化，旧回应不能继续登记联系结果。"
+                      : null
+                }
+                handoffId={handoffId}
+                projectId={projectId}
+                quotePublicationId={
+                  selectedQuoteResponse.publicationId
+                }
+                quoteResponseId={selectedQuoteResponse.responseId}
+              />
+            </>
+          ) : (
+            <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+              未找到当前负责人可处理的客户回应。请返回销售工作台刷新后重试。
+            </p>
+          )}
+        </section>
       ) : null}
 
       {draft?.versions.length ? (

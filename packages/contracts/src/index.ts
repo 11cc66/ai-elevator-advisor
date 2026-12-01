@@ -514,6 +514,19 @@ export const salesFollowUpSchema = z.object({
   ]),
   contactStatus: z.string().trim().min(1).max(80),
   note: z.string().trim().min(1).max(4_000),
+  quoteResponseId: z.string().trim().min(1).max(128).optional(),
+  quotePublicationId: z.string().trim().min(1).max(128).optional(),
+}).superRefine((value, context) => {
+  if (
+    (value.quoteResponseId === undefined) !==
+    (value.quotePublicationId === undefined)
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["quoteResponseId"],
+      message: "客户回应与报价发布记录必须同时提供",
+    });
+  }
 });
 
 export const salesAssignmentSchema = z.object({
