@@ -10,7 +10,9 @@ import {
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { loadControlledSalesHandoffs } from "@/modules/mvp/sales-command-read";
-import { loadSalesQuoteResponses } from "@/modules/mvp/quote-draft-service";
+import {
+  loadSalesQuoteResponseState,
+} from "@/modules/mvp/quote-draft-service";
 import {
   loadSalesAssignmentInbox,
   loadSalesQualificationInbox,
@@ -71,8 +73,8 @@ export default async function SalesPage() {
         config: commandConfig,
       })
     : await listSalesHandoffs();
-  const quoteResponses = commandConfig
-    ? await loadSalesQuoteResponses({
+  const quoteResponseState = commandConfig
+    ? await loadSalesQuoteResponseState({
         identity: {
           actorUserId: session.user.id,
           authSessionId: session.session.id,
@@ -80,7 +82,8 @@ export default async function SalesPage() {
         },
         config: commandConfig,
       })
-    : [];
+    : { state: "UNAVAILABLE" as const, responses: [] as [] };
+  const quoteResponses = quoteResponseState.responses;
   const handoffs = hasGlobalPermission(actor, PERMISSIONS.SALES_MANAGE)
     ? all
     : all.filter((handoff) =>
@@ -214,6 +217,24 @@ export default async function SalesPage() {
             );
           })}
         </div>
+      ) : null}
+      {quoteResponseState.state === "UNAVAILABLE" ? (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-amber-900">
+                客户报价回应
+              </p>
+              <h2 className="mt-1 text-xl font-semibold text-amber-950">
+                回应暂不可用
+              </h2>
+            </div>
+            <StatusBadge label="暂不可用" tone="warning" />
+          </div>
+          <p className="mt-3 text-sm leading-6 text-amber-900">
+            原有销售交接、跟进记录和报价工作台仍可使用。客户报价回应功能尚未就绪，请稍后刷新页面重试。
+          </p>
+        </section>
       ) : null}
       {quoteResponses.length > 0 ? (
         <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6">

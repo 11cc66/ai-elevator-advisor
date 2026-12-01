@@ -18,6 +18,7 @@ import {
   executeCreateQuoteResponseCommand,
   executeSalesQuoteResponseListCommand,
   isQuotePublicationCommandUnavailable,
+  isQuoteResponseCommandUnavailable,
   type CustomerPublishedQuote,
   type QuoteDraftSaveCommandResult,
   type QuoteDraftSubmitCommandResult,
@@ -109,6 +110,33 @@ export async function loadSalesQuoteResponses(input: {
   config: SalesCommandSigningConfig;
 }): Promise<SalesQuoteResponseRecord[]> {
   return executeSalesQuoteResponseListCommand(input);
+}
+
+export type SalesQuoteResponseReadState =
+  | {
+      state: "AVAILABLE";
+      responses: SalesQuoteResponseRecord[];
+    }
+  | {
+      state: "UNAVAILABLE";
+      responses: [];
+    };
+
+export async function loadSalesQuoteResponseState(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQuoteResponseReadState> {
+  try {
+    return {
+      state: "AVAILABLE",
+      responses: await loadSalesQuoteResponses(input),
+    };
+  } catch (error) {
+    if (isQuoteResponseCommandUnavailable(error)) {
+      return { state: "UNAVAILABLE", responses: [] };
+    }
+    throw error;
+  }
 }
 
 export async function loadCustomerPublishedQuote(input: {

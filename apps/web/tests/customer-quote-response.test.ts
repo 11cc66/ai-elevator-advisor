@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   quoteResponseSchema,
 } from "@elevator/contracts";
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -26,6 +27,7 @@ import {
 } from "../src/modules/mvp/sales-command-claim";
 import {
   loadCustomerPublishedQuote,
+  loadSalesQuoteResponseState,
 } from "../src/modules/mvp/quote-draft-service";
 
 const identity: SalesCommandIdentity = {
@@ -41,6 +43,24 @@ const config: SalesCommandSigningConfig = {
 };
 const projectId = "DEMO-project";
 const publicationId = "DEMO-publication";
+
+function missingResponseCommandError(
+  commandName: string,
+): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError(
+    "Raw query failed. Code: `42883`.",
+    {
+      code: "P2010",
+      clientVersion: "6.19.0",
+      meta: {
+        code: "42883",
+        message:
+          `ERROR: function sales_command.${commandName}(jsonb, bytea, text) does not exist\n` +
+          "HINT: No function matches the given name and argument types.",
+      },
+    },
+  );
+}
 
 function publishedPayload() {
   return {
@@ -210,6 +230,55 @@ describe("customer quote response contracts and receipts", () => {
       },
     ]);
   });
+
+  it("limits a missing response list command to the sales response state", async () => {
+    mocks.queryRaw.mockRejectedValue(
+      missingResponseCommandError(
+        "app_list_sales_quote_responses_v1",
+      ),
+    );
+
+    await expect(
+      loadSalesQuoteResponseState({ identity, config }),
+    ).resolves.toEqual({
+      state: "UNAVAILABLE",
+      responses: [],
+    });
+  });
+
+  it("maps a missing customer response command to a controlled 503", async () => {
+    mocks.queryRaw.mockRejectedValue(
+      missingResponseCommandError(
+        "app_create_customer_quote_response_v1",
+      ),
+    );
+
+    await expect(
+      executeCreateQuoteResponseCommand({
+        identity,
+        data: {
+          projectId,
+          publicationId,
+          responseType: "INTERESTED",
+        },
+        config,
+      }),
+    ).rejects.toMatchObject({
+      code: "QUOTE_RESPONSE_COMMAND_UNAVAILABLE",
+      status: 503,
+    });
+  });
+
+  it("does not hide another missing sales command", async () => {
+    const unrelated = missingResponseCommandError(
+      "app_get_customer_quote_publication_v1",
+    );
+    mocks.queryRaw.mockRejectedValue(unrelated);
+
+    await expect(
+      loadSalesQuoteResponseState({ identity, config }),
+    ).rejects.toBe(unrelated);
+  });
 });
 
 describe("customer quote response database candidate", () => {
@@ -242,6 +311,10 @@ describe("customer quote response database candidate", () => {
     ),
     "utf8",
   );
+  const salesPage = readFileSync(
+    path.join(root, "apps/web/src/app/admin/sales/page.tsx"),
+    "utf8",
+  );
 
   it("requires exact current context and an unexpired publication", () => {
     expect(sql).toContain("'quote.respond'");
@@ -271,5 +344,12 @@ describe("customer quote response database candidate", () => {
     expect(page).toContain("QuoteResponseForm");
     expect(page).toContain("本页不展示内部备注、审核意见或未发布版本");
     expect(page).not.toContain("quotationDraftPublicationResponse");
+  });
+
+  it("isolates a missing response command in the sales workbench", () => {
+    expect(salesPage).toContain("loadSalesQuoteResponseState");
+    expect(salesPage).toContain("回应暂不可用");
+    expect(salesPage).toContain("原有销售交接、跟进记录和报价工作台仍可使用");
+    expect(salesPage).not.toContain("prisma.quotationDraftPublicationResponse");
   });
 });

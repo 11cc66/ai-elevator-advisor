@@ -72,8 +72,31 @@ reasons and reviewer identity remain excluded.
 Install order:
 
 1. Prisma migration `20261201160000_customer_quote_response`.
-2. `20-customer-quote-response-candidate.sql`.
-3. `21-customer-quote-response-verification.sql`.
+2. `02b-database-ownership-post-migration.sql` with expected migration count
+   `25`.
+3. Run `pnpm --filter @elevator/web db:seed:mvp-roles`.
+4. Run `pnpm --filter @elevator/web db:seed:permissions`.
+5. `20-customer-quote-response-candidate.sql`.
+6. `21-customer-quote-response-verification.sql`.
+
+The role seed stages must run before the controlled response SQL. They
+create `quote.respond` in the permission catalog, grant it to `CUSTOMER`, and
+must leave `SYSTEM_ADMIN` without that customer-only permission. Existing
+customer accounts receive the permission through their `CUSTOMER` role
+without a per-user rewrite.
+
+## Missing Command Fault Isolation
+
+When signed sales commands are configured but SQL 20 is not installed,
+Prisma `P2010` plus PostgreSQL `42883` is recognized only for the exact
+customer response create/list function names.
+
+The sales workbench remains available: handoffs and follow-up controls render
+normally, while the customer response area shows `回应暂不可用`. The customer
+response API fails closed with `503 QUOTE_RESPONSE_COMMAND_UNAVAILABLE`.
+Unrelated database errors and missing commands continue to propagate.
+
+No direct response-table read is used as a fallback.
 
 Required acceptance covers sales publication, customer response, sales
 visibility, exact replay, concurrent duplicate submission, expired quote,

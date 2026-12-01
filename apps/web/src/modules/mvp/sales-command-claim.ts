@@ -32,6 +32,10 @@ const QUOTE_PUBLICATION_COMMAND_NAMES = [
   "app_sales_publish_quote_v1",
   "app_get_customer_quote_publication_v1",
 ] as const;
+const QUOTE_RESPONSE_COMMAND_NAMES = [
+  "app_create_customer_quote_response_v1",
+  "app_list_sales_quote_responses_v1",
+] as const;
 
 export interface SalesCommandSigningConfig {
   keyId: string;
@@ -434,12 +438,14 @@ function signingError(message: string): AppError {
   return new AppError("SALES_COMMAND_SIGNING_UNAVAILABLE", message, 503);
 }
 
-export function isQuotePublicationCommandUnavailable(
+function isMissingNamedSalesCommand(
   error: unknown,
+  commandNames: readonly string[],
+  appErrorCode: string,
 ): boolean {
   if (
     error instanceof AppError &&
-    error.code === "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE"
+    error.code === appErrorCode
   ) {
     return true;
   }
@@ -461,10 +467,30 @@ export function isQuotePublicationCommandUnavailable(
   ) {
     return false;
   }
-  return QUOTE_PUBLICATION_COMMAND_NAMES.some((commandName) =>
+  return commandNames.some((commandName) =>
     databaseMessage.includes(
       `function sales_command.${commandName}(`,
     ),
+  );
+}
+
+export function isQuotePublicationCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    QUOTE_PUBLICATION_COMMAND_NAMES,
+    "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
+  );
+}
+
+export function isQuoteResponseCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    QUOTE_RESPONSE_COMMAND_NAMES,
+    "QUOTE_RESPONSE_COMMAND_UNAVAILABLE",
   );
 }
 
@@ -472,6 +498,14 @@ function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
     "报价发布命令尚未就绪。其他项目数据仍可查看，请稍后重试报价功能。",
+    503,
+  );
+}
+
+function quoteResponseCommandUnavailable(): never {
+  throw new AppError(
+    "QUOTE_RESPONSE_COMMAND_UNAVAILABLE",
+    "客户报价回应命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -2052,23 +2086,31 @@ export async function executeCreateQuoteResponseCommand(input: {
     payloadCanonical,
     config: input.config,
   });
-  const rows = await prisma.$queryRaw<QuoteResponseCommandRow[]>`
-    SELECT outcome,
-           response_id AS "responseId",
-           publication_id AS "publicationId",
-           version,
-           response_type AS "responseType",
-           created_at AS "createdAt",
-           replayed
-    FROM sales_command.app_create_customer_quote_response_v1(
-      ${JSON.stringify(signed.claim)}::jsonb,
-      ${signed.signature}::bytea,
-      ${input.data.projectId},
-      ${input.data.publicationId},
-      ${input.data.responseType},
-      ${payloadCanonical}
-    )
-  `;
+  let rows: QuoteResponseCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<QuoteResponseCommandRow[]>`
+      SELECT outcome,
+             response_id AS "responseId",
+             publication_id AS "publicationId",
+             version,
+             response_type AS "responseType",
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_create_customer_quote_response_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.publicationId},
+        ${input.data.responseType},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuoteResponseCommandUnavailable(error)) {
+      quoteResponseCommandUnavailable();
+    }
+    throw error;
+  }
   return mapQuoteResponseRow(rows[0]);
 }
 
@@ -2133,14 +2175,22 @@ export async function executeSalesQuoteResponseListCommand(input: {
     payloadCanonical,
     config: input.config,
   });
-  const rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
-    SELECT outcome,payload
-    FROM sales_command.app_list_sales_quote_responses_v1(
-      ${JSON.stringify(signed.claim)}::jsonb,
-      ${signed.signature}::bytea,
-      ${payloadCanonical}
-    )
-  `;
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_list_sales_quote_responses_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuoteResponseCommandUnavailable(error)) {
+      quoteResponseCommandUnavailable();
+    }
+    throw error;
+  }
   const row = rows[0];
   if (!row) {
     throw new AppError(
