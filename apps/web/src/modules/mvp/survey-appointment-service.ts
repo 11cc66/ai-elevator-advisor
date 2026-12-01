@@ -14,6 +14,7 @@ import {
   type SurveyAppointmentRecord,
   type SurveyAppointmentResponseResult,
 } from "./sales-command-claim";
+import { AppError } from "@/server/http/errors";
 
 export async function loadSurveyAppointments(input: {
   identity: SalesCommandIdentity;
@@ -25,6 +26,12 @@ export async function loadSurveyAppointments(input: {
     return await executeSurveyAppointmentListCommand(input);
   } catch (error) {
     if (isSurveyAppointmentCommandUnavailable(error)) {
+      return [];
+    }
+    if (
+      error instanceof AppError &&
+      error.code === "SALES_ACCESS_DENIED"
+    ) {
       return [];
     }
     throw error;

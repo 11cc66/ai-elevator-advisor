@@ -184,6 +184,15 @@ describe("survey appointment contracts and commands", () => {
               note: "希望改到下午",
               respondedAt: "2026-12-02T02:00:00.000Z",
             },
+            {
+              id: "DEMO-appointment-expired",
+              proposedAt: "2026-12-01T02:00:00.000Z",
+              createdAt: "2026-12-01T01:00:00.000Z",
+              status: "EXPIRED",
+              responseAction: null,
+              note: null,
+              respondedAt: null,
+            },
           ],
         },
       },
@@ -194,12 +203,59 @@ describe("survey appointment contracts and commands", () => {
       handoffId,
       config,
     });
-    expect(appointments).toHaveLength(2);
+    expect(appointments).toHaveLength(3);
     expect(appointments[0]?.status).toBe("PROPOSED");
     expect(appointments[1]).toMatchObject({
       status: "RESCHEDULE_REQUESTED",
       responseAction: "RESCHEDULE_REQUEST",
       note: "希望改到下午",
+    });
+    expect(appointments[2]?.status).toBe("EXPIRED");
+  });
+
+  it("rejects an expired response and an unauthorized list", async () => {
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "APPOINTMENT_EXPIRED",
+        responseId: null,
+        appointmentId: "DEMO-appointment",
+        action: null,
+        respondedAt: null,
+        replayed: false,
+      },
+    ]);
+    await expect(
+      executeSurveyAppointmentResponseCommand({
+        identity,
+        data: {
+          projectId,
+          appointmentId: "DEMO-appointment",
+          action: "CONFIRM",
+          note: undefined,
+        },
+        config,
+      }),
+    ).rejects.toMatchObject({
+      code: "SURVEY_APPOINTMENT_EXPIRED",
+      status: 409,
+    });
+
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "FORBIDDEN",
+        payload: null,
+      },
+    ]);
+    await expect(
+      executeSurveyAppointmentListCommand({
+        identity,
+        projectId,
+        handoffId,
+        config,
+      }),
+    ).rejects.toMatchObject({
+      code: "SALES_ACCESS_DENIED",
+      status: 403,
     });
   });
 
@@ -254,6 +310,13 @@ describe("survey appointment database candidate", () => {
     expect(sql).toContain("SURVEY_APPOINTMENT_CREATE");
     expect(sql).toContain("v_latest_id IS DISTINCT FROM p_appointment_id");
     expect(sql).toContain("APPOINTMENT_CONTEXT_STALE");
+    expect(sql).toContain("APPOINTMENT_EXPIRED");
+    expect(sql).toContain(
+      'v_appointment."proposedAt"<=clock_timestamp()',
+    );
+    expect(sql).toContain(
+      "(r.id IS NULL AND a.\"proposedAt\"<=clock_timestamp()) AS expired",
+    );
     expect(verification).toContain(
       "survey appointment append-only trigger is missing",
     );
@@ -264,5 +327,19 @@ describe("survey appointment database candidate", () => {
       "Scheduling only; this does not create survey findings or conclusions.",
     );
     expect(sql).not.toContain("survey_report");
+  });
+
+  it("scopes list reads to the assigned salesperson, customer, or admin", () => {
+    expect(sql).toContain(
+      'v_handoff."assignedToId"=v_actor',
+    );
+    expect(sql).toContain("'survey.appointment.respond'");
+    expect(sql).toContain("'project.manage'");
+    expect(sql).toContain(
+      "v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_LIST'",
+    );
+    expect(verification).toContain(
+      "survey appointment list authorization is invalid",
+    );
   });
 });

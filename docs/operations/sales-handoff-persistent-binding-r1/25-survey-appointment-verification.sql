@@ -66,7 +66,8 @@ BEGIN
   IF position('sales.manage' IN v_definition)=0
      OR position('"assignedToId" IS DISTINCT FROM v_actor' IN v_definition)=0
      OR position('app_resolve_current_completed_selection_v2' IN v_definition)=0
-     OR position('v_proposed <= clock_timestamp()' IN v_definition)=0 THEN
+     OR position('v_proposed <= clock_timestamp()' IN v_definition)=0
+     OR position('NOT v_latest.expired' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey appointment proposal lacks authorization or context guards'
       USING ERRCODE='23514';
   END IF;
@@ -77,6 +78,8 @@ BEGIN
   IF position('survey.appointment.respond' IN v_definition)=0
      OR position('v_latest_id IS DISTINCT FROM p_appointment_id' IN v_definition)=0
      OR position('APPOINTMENT_CONTEXT_STALE' IN v_definition)=0
+     OR position('APPOINTMENT_EXPIRED' IN v_definition)=0
+     OR position('v_appointment."proposedAt"<=clock_timestamp()' IN v_definition)=0
      OR position('personnel' IN lower(v_definition))>0 THEN
     RAISE EXCEPTION 'survey appointment response guard is invalid'
       USING ERRCODE='23514';
@@ -87,8 +90,13 @@ BEGIN
   )) INTO v_definition;
   IF position('project.read' IN v_definition)=0
      OR position('RESCHEDULE_REQUESTED' IN v_definition)=0
+     OR position('EXPIRED' IN v_definition)=0
+     OR position('v_handoff."assignedToId"=v_actor' IN v_definition)=0
+     OR position('survey.appointment.respond' IN v_definition)=0
+     OR position('project.manage' IN v_definition)=0
+     OR position('''REJECTED'',''SURVEY_APPOINTMENT_LIST''' IN v_definition)=0
      OR position('survey_report' IN lower(v_definition))>0 THEN
-    RAISE EXCEPTION 'survey appointment list leaks outside scheduling scope'
+    RAISE EXCEPTION 'survey appointment list authorization is invalid'
       USING ERRCODE='23514';
   END IF;
 END;

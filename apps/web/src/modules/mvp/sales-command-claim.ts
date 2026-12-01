@@ -212,7 +212,8 @@ export interface SalesQuoteResponseRecord {
 export type SurveyAppointmentStatus =
   | "PROPOSED"
   | "CONFIRMED"
-  | "RESCHEDULE_REQUESTED";
+  | "RESCHEDULE_REQUESTED"
+  | "EXPIRED";
 
 export interface SurveyAppointmentRecord {
   id: string;
@@ -1320,6 +1321,14 @@ function mapRejectedCommand(
     throw new AppError(
       "SURVEY_APPOINTMENT_ACTIVE",
       "当前交接已有待确认或已确认的勘察预约。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "APPOINTMENT_EXPIRED") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_EXPIRED",
+      "勘察预约时间已到且客户尚未回应，不能再确认或请求改期。",
       409,
       receipt,
     );
@@ -2724,7 +2733,8 @@ function parseSurveyAppointment(
     typeof appointment.createdAt !== "string" ||
     (appointment.status !== "PROPOSED" &&
       appointment.status !== "CONFIRMED" &&
-      appointment.status !== "RESCHEDULE_REQUESTED") ||
+      appointment.status !== "RESCHEDULE_REQUESTED" &&
+      appointment.status !== "EXPIRED") ||
     (appointment.responseAction !== null &&
       appointment.responseAction !== undefined &&
       appointment.responseAction !== "CONFIRM" &&

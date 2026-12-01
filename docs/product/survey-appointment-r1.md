@@ -27,6 +27,12 @@ append-only. A request to reschedule does not mutate the original appointment;
 the assigned salesperson proposes a new appointment, preserving the old
 appointment and its response.
 
+An unresponded appointment expires when database time reaches
+`proposedAt`. The `<=` comparison deliberately makes the exact boundary
+expired. An expired appointment cannot accept a new customer response, but
+the assigned salesperson may create a later proposal. A confirmed appointment
+remains confirmed and visible in history regardless of its proposed time.
+
 The same request ID returns the original receipt. Concurrent customer
 responses are serialized on the project row: one durable response is written
 and duplicate submissions return the same response ID.
@@ -41,6 +47,17 @@ and duplicate submissions return the same response ID.
   `survey.appointment.respond`.
 - Web, Worker and Maintenance have no direct table privileges on
   `survey_appointment` or `survey_appointment_response`.
+
+List reads are authorized inside the controlled SQL function:
+
+- a salesperson must have project-scoped `sales.manage` and be the exact
+  `assignedToId`;
+- a customer must have project-scoped `project.read` and
+  `survey.appointment.respond`;
+- an administrator may read for supervision only with project-scoped
+  `project.manage`;
+- the Handoff must belong to the requested project, and every denied
+  consumed Claim is finalized as `REJECTED`.
 
 ## Database And Commands
 
@@ -117,6 +134,13 @@ commands only to `elevator_web_runtime_v2`.
 - CLOSED Handoffs reject new proposals;
 - successful create/respond operations each append one audit event and leave
   no pending Claim;
+- an unresponded appointment at or past its proposed time displays
+  `已过期` and cannot be confirmed;
+- the assigned salesperson can replace an expired proposal without mutating
+  history;
+- an assigned salesperson, customer and administrator can read; another
+  same-project salesperson, revoked customer or cross-project customer cannot;
+- denied list requests leave no pending Claim;
 - no survey report or conclusion object is created.
 
 The final synthetic-data acceptance produced two immutable appointments, two
@@ -125,6 +149,22 @@ returned HTTP 200 with the same response ID. A second proposal while the latest
 appointment was active returned HTTP 409, another salesperson received HTTP
 403, and the database contained no pending survey Claims or `survey_report`
 object.
+
+The expiry and scoped-list remediation was repeated on a separate one-time
+PostgreSQL 18.7 cluster. An appointment inserted at the database time boundary
+returned `409 SURVEY_APPOINTMENT_EXPIRED`, created no response, and finalized
+its Claim as `REJECTED`. The assigned salesperson then created a later
+proposal. Concurrent confirmation produced one response, and the same request
+replayed after the proposed time passed with the original response ID.
+
+In the same acceptance:
+
+- the assigned salesperson, customer and project administrator could read;
+- another SALES member in the same project was denied;
+- a customer using a different project/handoff combination was denied;
+- a customer whose project membership was temporarily revoked was denied;
+- every allowed read finalized as `COMPLETED`, every denied read finalized as
+  `REJECTED`, and no Claim remained `PENDING`.
 
 Formal migration, shared ACL, Contract, deployment and Git publication remain
 outside this document's implementation status.

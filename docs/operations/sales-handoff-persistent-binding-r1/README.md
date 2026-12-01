@@ -53,7 +53,7 @@ until the independent acceptance is repeated.
 | `21-customer-quote-response-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/21-customer-quote-response-verification.sql` | Quote response Catalog and ACL verification |
 | `22-sales-quote-response-followup-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/22-sales-quote-response-followup-candidate.sql` | Bound sales handling of customer quote responses |
 | `23-sales-quote-response-followup-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/23-sales-quote-response-followup-verification.sql` | Bound follow-up Catalog, ACL and field-isolation verification |
-| `24-survey-appointment-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/24-survey-appointment-candidate.sql` | Controlled survey scheduling commands after role seed |
+| `24-survey-appointment-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/24-survey-appointment-candidate.sql` | Survey scheduling with database-time expiry and scoped list reads |
 | `25-survey-appointment-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/25-survey-appointment-verification.sql` | Read-only survey scheduling Catalog and ACL verification |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |

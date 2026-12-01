@@ -364,6 +364,8 @@ export default async function SalesPage() {
                 latestAppointment.status,
               )
             : null;
+          const canViewAppointments =
+            handoff.assignedToId === session.user.id || canAssignSales;
           return (
           <section className="rounded-2xl border border-slate-200 bg-white p-6" key={handoff.id}>
             <div className="flex flex-wrap justify-between gap-3">
@@ -485,6 +487,7 @@ export default async function SalesPage() {
                 </ul>
               </details>
             ) : null}
+            {canViewAppointments ? (
             <section className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -548,18 +551,21 @@ export default async function SalesPage() {
               !handoffClosed &&
               (!latestAppointment ||
                 latestAppointment.status ===
-                  "RESCHEDULE_REQUESTED") ? (
+                  "RESCHEDULE_REQUESTED" ||
+                latestAppointment.status === "EXPIRED") ? (
                 <SurveyAppointmentProposalForm
                   handoffId={handoff.id}
                   projectId={handoff.projectId}
                 />
               ) : latestAppointment &&
-                latestAppointment.status !== "RESCHEDULE_REQUESTED" ? (
+                latestAppointment.status !== "RESCHEDULE_REQUESTED" &&
+                latestAppointment.status !== "EXPIRED" ? (
                 <p className="mt-3 text-xs text-slate-500">
                   当前预约正在等待客户确认或已经确认，不能重复提出新时间。
                 </p>
               ) : null}
             </section>
+            ) : null}
             {handoff.notes.length > 0 ? (
               <ul className="mt-4 space-y-2 text-sm text-slate-600">
                 {handoff.notes.map((note) => (

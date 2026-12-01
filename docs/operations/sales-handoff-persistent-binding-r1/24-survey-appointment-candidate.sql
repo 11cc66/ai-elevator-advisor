@@ -213,13 +213,16 @@ BEGIN
     RETURN;
   END IF;
 
-  SELECT a.id,a."proposedAt",r.action
+  SELECT a.id,a."proposedAt",r.action,
+    (r.id IS NULL AND a."proposedAt"<=clock_timestamp()) AS expired
   INTO v_latest
   FROM public."survey_appointment" a
   LEFT JOIN public."survey_appointment_response" r ON r."appointmentId"=a.id
   WHERE a."projectId"=p_project_id AND a."handoffId"=p_handoff_id
   ORDER BY a."createdAt" DESC,a.id DESC LIMIT 1;
-  IF FOUND AND v_latest.action IS DISTINCT FROM 'RESCHEDULE_REQUEST' THEN
+  IF FOUND
+     AND v_latest.action IS DISTINCT FROM 'RESCHEDULE_REQUEST'
+     AND NOT v_latest.expired THEN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_CREATE',
       v_latest.id,
@@ -442,6 +445,16 @@ BEGIN
       p_appointment_id,v_response.action::text,v_response."createdAt",false;
     RETURN;
   END IF;
+  IF v_appointment."proposedAt"<=clock_timestamp() THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_RESPOND',
+      p_appointment_id,
+      jsonb_build_object('outcome','APPOINTMENT_EXPIRED','replayed',false)
+    );
+    RETURN QUERY SELECT 'APPOINTMENT_EXPIRED',NULL::text,NULL::text,NULL::text,
+      NULL::timestamptz,false;
+    RETURN;
+  END IF;
 
   v_payload:=jsonb_build_object(
     'operation','SURVEY_APPOINTMENT_RESPOND',
@@ -490,12 +503,17 @@ DECLARE
   v_actor text:=p_claim->>'actorUserId';
   v_canonical text;
   v_payload jsonb;
+  v_handoff public."sales_handoff"%ROWTYPE;
+  v_cutoff timestamptz;
 BEGIN
   v_canonical:=concat_ws('|',
     sales_security.canonical_field_v2('SURVEY_APPOINTMENT_LIST'),
     sales_security.canonical_field_v2(p_project_id),
     sales_security.canonical_field_v2(p_handoff_id));
   IF p_claim IS NULL OR p_signature IS NULL
+     OR p_project_id IS NULL OR p_handoff_id IS NULL
+     OR p_project_id !~ '^[A-Za-z0-9_-]{1,128}$'
+     OR p_handoff_id !~ '^[A-Za-z0-9_-]{1,128}$'
      OR p_payload_canonical IS NULL
      OR v_canonical IS DISTINCT FROM p_payload_canonical THEN
     RETURN QUERY SELECT 'INVALID_REQUEST',NULL::jsonb;
@@ -510,10 +528,47 @@ BEGIN
     RETURN QUERY SELECT 'READ_REPLAY_REQUIRES_NEW_CLAIM',NULL::jsonb;
     RETURN;
   END IF;
-  IF v_claim.outcome IS DISTINCT FROM 'CONSUMED'
-     OR NOT sales_security.actor_has_permission_v2(
-       v_actor,'project.read',p_project_id
-     ) THEN
+  IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
+    RETURN QUERY SELECT v_claim.outcome,NULL::jsonb;
+    RETURN;
+  END IF;
+  SELECT * INTO v_handoff
+  FROM public."sales_handoff" AS h
+  WHERE h.id=p_handoff_id AND h."projectId"=p_project_id;
+  IF NOT FOUND THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_LIST',
+      p_handoff_id,
+      jsonb_build_object('outcome','NOT_FOUND','recordCount',0)
+    );
+    RETURN QUERY SELECT 'NOT_FOUND',NULL::jsonb;
+    RETURN;
+  END IF;
+  v_cutoff:=clock_timestamp();
+  IF NOT (
+    (
+      sales_security.actor_has_permission_v2(
+        v_actor,'sales.manage',p_project_id
+      )
+      AND v_handoff."assignedToId"=v_actor
+    )
+    OR (
+      sales_security.actor_has_permission_v2(
+        v_actor,'project.read',p_project_id
+      )
+      AND sales_security.actor_has_permission_v2(
+        v_actor,'survey.appointment.respond',p_project_id
+      )
+    )
+    OR sales_security.actor_has_permission_v2(
+      v_actor,'project.manage',p_project_id
+    )
+  ) THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SURVEY_APPOINTMENT_LIST',
+      p_handoff_id,
+      jsonb_build_object('outcome','FORBIDDEN','recordCount',0)
+    );
     RETURN QUERY SELECT 'FORBIDDEN',NULL::jsonb;
     RETURN;
   END IF;
@@ -530,6 +585,7 @@ BEGIN
             'status',CASE
               WHEN r.action='CONFIRM' THEN 'CONFIRMED'
               WHEN r.action='RESCHEDULE_REQUEST' THEN 'RESCHEDULE_REQUESTED'
+              WHEN a."proposedAt"<=v_cutoff THEN 'EXPIRED'
               ELSE 'PROPOSED' END,
             'responseAction',r.action::text,
             'note',r.note,
