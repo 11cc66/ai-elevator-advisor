@@ -30,6 +30,13 @@ One appointment has at most one attendance record. Repeating the same payload
 returns the original record. Different attendance content for an already
 recorded appointment is rejected.
 
+Rejected attendance requests are replayable from the finalized Claim receipt.
+Before returning either a success or rejection receipt, the command rechecks
+the current sales permission and confirms that the SalesHandoff is still
+assigned to that salesperson and that the project, Handoff and appointment
+bindings are exact. A revoked or non-owner salesperson receives no historical
+attendance ID or timestamp.
+
 ## Permissions
 
 - Sales write/read: the assigned salesperson with project-scoped
@@ -105,3 +112,16 @@ rejected. Another same-project salesperson and a cross-project request were
 denied. After creating a newer appointment, the old appointment returned
 `APPOINTMENT_STALE`. The customer page showed only the public arrival time,
 pending materials and next-step arrangement.
+
+Rejection replay was then exercised on a separate synthetic database:
+
+- a different payload for an already recorded appointment first returned
+  `409 SURVEY_ATTENDANCE_ALREADY_RECORDED`; the exact retry returned the same
+  result and original attendance ID;
+- after a newer appointment appeared, the old appointment first returned
+  `409 SURVEY_APPOINTMENT_STALE`; the exact retry returned the same rejection;
+- successful replay returned the same attendance ID and recorded time;
+- revoking sales project access and replaying as another salesperson were both
+  rejected without attendance ID or time fields;
+- retries added no attendance row or business audit, and no Claim remained
+  `PENDING`.

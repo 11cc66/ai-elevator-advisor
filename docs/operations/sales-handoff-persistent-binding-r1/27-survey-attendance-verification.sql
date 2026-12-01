@@ -76,6 +76,19 @@ BEGIN
      OR position('APPOINTMENT_STALE' IN v_definition)=0
      OR position('app_resolve_current_completed_selection_v2' IN v_definition)=0
      OR position('ATTENDANCE_ALREADY_RECORDED' IN v_definition)=0
+     OR position('r.id=v_claim.receipt_id' IN v_definition)=0
+     OR position(
+          'v_claim.response_payload->>''handoffId''=p_handoff_id'
+          IN v_definition
+        )=0
+     OR position(
+          'v_claim.response_payload->>''appointmentId''=p_appointment_id'
+          IN v_definition
+        )=0
+     OR position(
+          'v_claim.response_payload->>''salesUserId''=v_actor'
+          IN v_definition
+        )=0
      OR position('SURVEY_ATTENDANCE_CREATE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey attendance write authorization is invalid'
       USING ERRCODE='23514';

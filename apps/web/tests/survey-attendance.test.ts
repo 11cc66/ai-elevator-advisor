@@ -251,6 +251,16 @@ describe("survey attendance database candidate", () => {
     expect(sql).toContain("APPOINTMENT_NOT_CONFIRMED");
     expect(sql).toContain("APPOINTMENT_STALE");
     expect(sql).toContain("ATTENDANCE_ALREADY_RECORDED");
+    expect(sql).toContain("r.id=v_claim.receipt_id");
+    expect(sql).toContain(
+      "v_claim.response_payload->>'handoffId'=p_handoff_id",
+    );
+    expect(sql).toContain(
+      "v_claim.response_payload->>'appointmentId'=p_appointment_id",
+    );
+    expect(sql).toContain(
+      "v_claim.response_payload->>'salesUserId'=v_actor",
+    );
   });
 
   it("keeps the attendance record immutable and public-only", () => {

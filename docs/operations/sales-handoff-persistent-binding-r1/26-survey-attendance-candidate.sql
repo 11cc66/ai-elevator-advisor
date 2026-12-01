@@ -91,6 +91,8 @@ DECLARE
   v_record public."survey_attendance_record"%ROWTYPE;
   v_id text:=pg_catalog.gen_random_uuid()::text;
   v_payload jsonb;
+  v_replayed_outcome text;
+  v_replayed_attendance_id text;
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_handoff_id IS NULL
@@ -149,24 +151,65 @@ BEGIN
         NULL::timestamptz,NULL::timestamptz,false;
       RETURN;
     END IF;
-    SELECT * INTO v_record
-    FROM public."survey_attendance_record" r
-    WHERE r.id=v_claim.receipt_id
-      AND r."projectId"=p_project_id
-      AND r."handoffId"=p_handoff_id
-      AND r."appointmentId"=p_appointment_id
-      AND r."salesUserId"=v_actor
-      AND r."arrivedAt"=v_arrived
-      AND r."pendingMaterials"=p_pending_materials
-      AND r."nextStep"=p_next_step;
-    IF NOT FOUND OR v_claim.receipt_type IS DISTINCT FROM
-       'SURVEY_ATTENDANCE_CREATE' THEN
+    SELECT * INTO v_project
+    FROM public."project" p
+    WHERE p.id=p_project_id;
+    SELECT * INTO v_handoff
+    FROM public."sales_handoff" h
+    WHERE h.id=p_handoff_id AND h."projectId"=p_project_id;
+    SELECT * INTO v_appointment
+    FROM public."survey_appointment" a
+    WHERE a.id=p_appointment_id
+      AND a."projectId"=p_project_id
+      AND a."handoffId"=p_handoff_id;
+    IF v_project.id IS NULL OR v_handoff.id IS NULL
+       OR v_appointment.id IS NULL
+       OR v_handoff."assignedToId" IS DISTINCT FROM v_actor
+       OR v_claim.receipt_type IS DISTINCT FROM 'SURVEY_ATTENDANCE_CREATE'
+       OR v_claim.response_payload IS NULL THEN
       RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
         NULL::timestamptz,NULL::timestamptz,false;
       RETURN;
     END IF;
-    RETURN QUERY SELECT 'OK',v_record.id,v_record."appointmentId",
-      v_record."arrivedAt",v_record."createdAt",true;
+    v_replayed_outcome:=v_claim.response_payload->>'outcome';
+    IF v_replayed_outcome='OK' THEN
+      SELECT * INTO v_record
+      FROM public."survey_attendance_record" r
+      WHERE r.id=v_claim.receipt_id
+        AND r."projectId"=p_project_id
+        AND r."handoffId"=p_handoff_id
+        AND r."appointmentId"=p_appointment_id
+        AND r."salesUserId"=v_actor
+        AND r."arrivedAt"=v_arrived
+        AND r."pendingMaterials"=p_pending_materials
+        AND r."nextStep"=p_next_step;
+      IF NOT FOUND THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+          NULL::timestamptz,NULL::timestamptz,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT 'OK',v_record.id,v_record."appointmentId",
+        v_record."arrivedAt",v_record."createdAt",true;
+      RETURN;
+    END IF;
+    IF v_replayed_outcome IN (
+      'ATTENDANCE_ALREADY_RECORDED',
+      'APPOINTMENT_STALE',
+      'APPOINTMENT_NOT_CONFIRMED',
+      'CONTEXT_STALE',
+      'NOT_FOUND'
+    ) AND v_claim.response_payload->>'projectId'=p_project_id
+      AND v_claim.response_payload->>'handoffId'=p_handoff_id
+      AND v_claim.response_payload->>'appointmentId'=p_appointment_id
+      AND v_claim.response_payload->>'salesUserId'=v_actor THEN
+      v_replayed_attendance_id:=
+        v_claim.response_payload->>'attendanceId';
+      RETURN QUERY SELECT v_replayed_outcome,v_replayed_attendance_id,
+        p_appointment_id,NULL::timestamptz,NULL::timestamptz,true;
+      RETURN;
+    END IF;
+    RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+      NULL::timestamptz,NULL::timestamptz,false;
     RETURN;
   END IF;
   IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
@@ -187,6 +230,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','FORBIDDEN','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
@@ -203,6 +247,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','NOT_FOUND','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'NOT_FOUND',NULL::text,NULL::text,
@@ -216,6 +261,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','FORBIDDEN','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
@@ -233,6 +279,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','NOT_FOUND','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'NOT_FOUND',NULL::text,NULL::text,
@@ -250,6 +297,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','APPOINTMENT_STALE','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'APPOINTMENT_STALE',NULL::text,NULL::text,
@@ -266,6 +314,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','APPOINTMENT_NOT_CONFIRMED','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'APPOINTMENT_NOT_CONFIRMED',NULL::text,NULL::text,
@@ -284,6 +333,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','CONTEXT_STALE','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'CONTEXT_STALE',NULL::text,NULL::text,
@@ -296,6 +346,7 @@ BEGIN
       p_appointment_id,
       jsonb_build_object(
         'outcome','INVALID_ARGUMENT','projectId',p_project_id,
+        'handoffId',p_handoff_id,'salesUserId',v_actor,
         'appointmentId',p_appointment_id,'replayed',false)
     );
     RETURN QUERY SELECT 'INVALID_ARGUMENT',NULL::text,NULL::text,
@@ -329,6 +380,8 @@ BEGIN
         'outcome','ATTENDANCE_ALREADY_RECORDED',
         'attendanceId',v_record.id,
         'projectId',p_project_id,
+        'handoffId',p_handoff_id,
+        'salesUserId',v_actor,
         'appointmentId',p_appointment_id,
         'replayed',false)
     );
