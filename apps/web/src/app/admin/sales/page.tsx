@@ -14,6 +14,7 @@ import {
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
 import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
+import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
 import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
@@ -37,6 +38,7 @@ import { SalesAssignmentForm } from "./sales-assignment-form";
 import { SalesQualificationForm } from "./sales-qualification-form";
 import { StatusBadge } from "@/components/status-badge";
 import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-form";
+import { SurveyAttendanceForm } from "./survey-attendance-form";
 
 export const dynamic = "force-dynamic";
 
@@ -122,6 +124,34 @@ export default async function SalesPage() {
       )
     : [];
   const appointmentsByHandoff = new Map(appointmentEntries);
+  const attendanceEntries = commandConfig
+    ? await Promise.all(
+        handoffs.map(async (handoff) => {
+          const latestAppointment = getLatestSurveyAppointment(
+            appointmentsByHandoff.get(handoff.id) ?? [],
+          );
+          const canView =
+            handoff.assignedToId === session.user.id || canAssignSales;
+          if (!canView || latestAppointment?.status !== "CONFIRMED") {
+            return [handoff.id, null] as const;
+          }
+          return [
+            handoff.id,
+            await loadSurveyAttendance({
+              identity: {
+                actorUserId: session.user.id,
+                authSessionId: session.session.id,
+                requestId: newSalesCommandRequestId(),
+              },
+              projectId: handoff.projectId,
+              appointmentId: latestAppointment.id,
+              config: commandConfig,
+            }),
+          ] as const;
+        }),
+      )
+    : [];
+  const attendanceByHandoff = new Map(attendanceEntries);
 
   return (
     <div className="space-y-6">
@@ -364,6 +394,7 @@ export default async function SalesPage() {
                 latestAppointment.status,
               )
             : null;
+          const attendanceState = attendanceByHandoff.get(handoff.id) ?? null;
           const canViewAppointments =
             handoff.assignedToId === session.user.id || canAssignSales;
           return (
@@ -563,6 +594,42 @@ export default async function SalesPage() {
                 <p className="mt-3 text-xs text-slate-500">
                   当前预约正在等待客户确认或已经确认，不能重复提出新时间。
                 </p>
+              ) : null}
+              {latestAppointment?.status === "CONFIRMED" ? (
+                attendanceState?.state === "UNAVAILABLE" ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    到场记录暂不可用，预约与销售跟进仍可继续使用。
+                  </p>
+                ) : attendanceState?.state === "AVAILABLE" &&
+                  attendanceState.record ? (
+                  <div className="mt-4 rounded-xl border border-orange-200 bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-orange-950">现场进展</p>
+                      <StatusBadge label="已到场" tone="success" />
+                    </div>
+                    <p className="mt-2 text-sm">
+                      实际到场：
+                      {attendanceState.record.arrivedAt.toLocaleString("zh-CN")}
+                    </p>
+                    <p className="mt-2 text-sm text-slate-700">
+                      待补资料：{attendanceState.record.pendingMaterials || "无"}
+                    </p>
+                    <p className="mt-2 text-sm text-slate-700">
+                      下一步：{attendanceState.record.nextStep}
+                    </p>
+                    <p className="mt-2 text-xs text-slate-500">
+                      现场进展不替代工程结论、专业审核或正式报价。
+                    </p>
+                  </div>
+                ) : handoff.assignedToId === session.user.id &&
+                  handoff.selectionActionable &&
+                  !handoffClosed ? (
+                  <SurveyAttendanceForm
+                    appointmentId={latestAppointment.id}
+                    handoffId={handoff.id}
+                    projectId={handoff.projectId}
+                  />
+                ) : null
               ) : null}
             </section>
             ) : null}

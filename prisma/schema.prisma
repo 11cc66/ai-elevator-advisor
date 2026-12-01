@@ -54,6 +54,7 @@ model User {
   salesFollowUpNotes   SalesFollowUpNote[]
   surveyAppointmentsProposed SurveyAppointment[] @relation("SurveyAppointmentSalesUser")
   surveyAppointmentResponses SurveyAppointmentResponse[] @relation("SurveyAppointmentCustomer")
+  surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceSalesUser")
   quotationDraftsCreated QuotationDraft[] @relation("QuotationDraftCreatedBy")
   quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
   quotationReviews QuotationDraftReview[]
@@ -224,6 +225,7 @@ model Project {
   selectionRuns        SelectionRun[]
   salesHandoffs        SalesHandoff[]
   surveyAppointments   SurveyAppointment[]
+  surveyAttendances    SurveyAttendanceRecord[]
   quotationDrafts      QuotationDraft[]
   quotationPublications QuotationDraftPublication[]
 
@@ -991,6 +993,7 @@ model BuildingRequirement {
   salesHandoffs SalesHandoff[] @relation("SalesHandoffRequirementContext")
   quotationDrafts QuotationDraft[] @relation("QuotationDraftRequirementContext")
   quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationRequirementContext")
+  surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceRequirement")
 
   @@unique([id, projectId])
   @@unique([projectId, version])
@@ -1129,6 +1132,7 @@ model SelectionRun {
   salesHandoffs SalesHandoff[] @relation("SalesHandoffSelectionContext")
   quotationDrafts QuotationDraft[] @relation("QuotationDraftSelectionContext")
   quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationSelectionContext")
+  surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceSelectionContext")
 
   @@unique([id, projectId, requirementId])
   @@index([projectId, createdAt])
@@ -1179,6 +1183,7 @@ model SalesHandoff {
   quotationDrafts QuotationDraft[]
   quotationPublications QuotationDraftPublication[]
   surveyAppointments SurveyAppointment[]
+  surveyAttendances SurveyAttendanceRecord[]
 
   @@unique([projectId, boundRequirementId, boundSelectionRunId])
   @@unique([id, projectId])
@@ -1233,6 +1238,7 @@ model SurveyAppointment {
   handoff SalesHandoff @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
   salesUser User       @relation("SurveyAppointmentSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
   response SurveyAppointmentResponse?
+  attendanceRecord SurveyAttendanceRecord?
 
   @@unique([id, projectId])
   @@unique([salesUserId, requestKey])
@@ -1260,6 +1266,39 @@ model SurveyAppointmentResponse {
   @@unique([customerUserId, requestKey])
   @@index([projectId, createdAt])
   @@map("survey_appointment_response")
+}
+
+model SurveyAttendanceRecord {
+  id                        String   @id @default(cuid())
+  projectId                 String
+  handoffId                 String
+  appointmentId             String   @unique
+  salesUserId               String
+  requirementId             String
+  requirementProjectId      String
+  selectionRunId            String
+  selectionRunProjectId     String
+  selectionRunRequirementId String
+  arrivedAt                 DateTime @db.Timestamptz(6)
+  pendingMaterials          String   @db.Text
+  nextStep                  String   @db.Text
+  requestKey                String   @db.VarChar(100)
+  operationType             String   @default("SURVEY_ATTENDANCE_CREATE") @db.VarChar(64)
+  protocolVersion           Int      @default(2)
+  requestPayload            Json
+  createdAt                 DateTime @default(now()) @db.Timestamptz(6)
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff SalesHandoff @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  appointment SurveyAppointment @relation(fields: [appointmentId, projectId], references: [id, projectId], onDelete: Restrict)
+  salesUser User @relation("SurveyAttendanceSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
+  requirement BuildingRequirement @relation("SurveyAttendanceRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun SelectionRun @relation("SurveyAttendanceSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+
+  @@unique([appointmentId, projectId])
+  @@unique([salesUserId, requestKey])
+  @@index([projectId, createdAt])
+  @@map("survey_attendance_record")
 }
 
 enum QuotationDraftStatus {

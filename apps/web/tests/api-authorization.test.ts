@@ -29,6 +29,7 @@ import { POST as postQuotePublish } from "../src/app/api/admin/sales/[handoffId]
 import { POST as postQuoteResponse } from "../src/app/api/projects/[projectId]/quote-responses/route";
 import { POST as postSalesFollowUp } from "../src/app/api/admin/sales/[handoffId]/notes/route";
 import { POST as postSurveyProposal } from "../src/app/api/admin/sales/[handoffId]/survey-appointments/route";
+import { POST as postSurveyAttendance } from "../src/app/api/admin/sales/[handoffId]/survey-attendance/route";
 import { POST as postSurveyResponse } from "../src/app/api/projects/[projectId]/survey-appointments/[appointmentId]/responses/route";
 
 describe("server route authorization", () => {
@@ -234,6 +235,35 @@ describe("server route authorization", () => {
           appointmentId: "appointment-1",
         }),
       },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("rejects survey attendance without sales access", async () => {
+    const response = await postSurveyAttendance(
+      new Request(
+        "http://localhost/api/admin/sales/handoff-1/survey-attendance",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            projectId: "project-denied",
+            handoffId: "handoff-1",
+            appointmentId: "appointment-1",
+            arrivedAt: "2026-12-01T08:00:00.000Z",
+            pendingMaterials: "DEMO_MOCK 待补资料",
+            nextStep: "DEMO_MOCK 下一步",
+          }),
+        },
+      ),
+      { params: Promise.resolve({ handoffId: "handoff-1" }) },
     );
     const body = (await response.json()) as {
       error: { code: string };
