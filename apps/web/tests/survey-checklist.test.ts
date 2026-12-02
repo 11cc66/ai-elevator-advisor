@@ -346,6 +346,7 @@ describe("survey checklist database candidate", () => {
     expect(sql).toContain(
       "v_replayed_outcome IN ('CONTEXT_STALE','CHECKLIST_FROZEN')",
     );
+    expect(sql).toContain("pg_advisory_xact_lock");
   });
 
   it("keeps item creation immutable and status one-way", () => {

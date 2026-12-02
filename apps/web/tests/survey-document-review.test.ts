@@ -408,6 +408,8 @@ describe("survey document review database candidate", () => {
     expect(sql).toContain("'survey.appointment.respond'");
     expect(sql).toContain("app_resolve_current_completed_selection_v2");
     expect(sql).toContain("FOR UPDATE");
+    expect(sql).toContain("pg_advisory_xact_lock");
+    expect(sql).toContain("'sales-handoff-project:' || v_project");
     expect(verification).toContain(
       "customer document review response has invalid authority or fields",
     );

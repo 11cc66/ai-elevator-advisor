@@ -85,6 +85,10 @@ BEGIN
   END IF;
   IF position('FOR UPDATE' IN v_definition)=0
      OR position('CHECKLIST_FROZEN' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)=0
+     OR position('consume_sales_actor_claim_v3' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)
+        > position('consume_sales_actor_claim_v3' IN v_definition)
      OR position('survey_document_submission' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey checklist add freeze guard is invalid'
       USING ERRCODE='23514';
@@ -111,6 +115,10 @@ BEGIN
   END IF;
   IF position('FOR UPDATE' IN v_definition)=0
      OR position('CHECKLIST_FROZEN' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)=0
+     OR position('consume_sales_actor_claim_v3' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)
+        > position('consume_sales_actor_claim_v3' IN v_definition)
      OR position('survey_document_submission' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey checklist receive freeze guard is invalid'
       USING ERRCODE='23514';

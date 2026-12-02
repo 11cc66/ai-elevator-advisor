@@ -59,6 +59,7 @@ BEGIN
   )) INTO v_definition;
   IF position('CHECKLIST_FROZEN' IN v_definition)=0
      OR position('survey_document_submission' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)=0
      OR position('FOR UPDATE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey checklist add freeze guard must be installed before SQL 30'
       USING ERRCODE='23514';
@@ -68,6 +69,7 @@ BEGIN
   )) INTO v_definition;
   IF position('CHECKLIST_FROZEN' IN v_definition)=0
      OR position('survey_document_submission' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)=0
      OR position('FOR UPDATE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey checklist receive freeze guard must be installed before SQL 30'
       USING ERRCODE='23514';
@@ -319,6 +321,14 @@ BEGIN
     RETURN;
   END;
 
+  IF v_project IS NOT NULL THEN
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended(
+        'sales-handoff-project:' || v_project,701337
+      )
+    );
+  END IF;
+
   v_basis := concat_ws('|',
     sales_security.canonical_field_v2('claim-consume-v2'),
     sales_security.canonical_field_v2(v_key_id),
@@ -478,6 +488,9 @@ BEGIN
       NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('sales-handoff-project:' || p_project_id,701337)
+  );
 
   SELECT * INTO v_claim
   FROM sales_security.consume_sales_actor_claim_v3(
@@ -831,6 +844,9 @@ BEGIN
       NULL::text,NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('sales-handoff-project:' || p_project_id,701337)
+  );
 
   SELECT * INTO v_claim
   FROM sales_security.consume_sales_actor_claim_v3(

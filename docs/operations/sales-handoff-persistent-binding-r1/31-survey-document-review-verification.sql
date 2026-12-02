@@ -48,6 +48,21 @@ BEGIN
     RAISE EXCEPTION 'survey document review list claim scope is missing'
       USING ERRCODE='23514';
   END IF;
+  SELECT pg_get_functiondef(to_regprocedure(
+    'sales_security.consume_sales_actor_claim_v3(jsonb,bytea,text,text,text,text)'
+  )) INTO v_definition;
+  IF position('pg_advisory_xact_lock' IN v_definition)=0
+     OR position('''sales-handoff-project:'' || v_project' IN v_definition)=0
+     OR position('INSERT INTO sales_security.actor_claim_consumption'
+       IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)
+        > position(
+          'INSERT INTO sales_security.actor_claim_consumption'
+          IN v_definition
+        ) THEN
+    RAISE EXCEPTION 'shared sales claim consumer lacks project lock ordering'
+      USING ERRCODE='23514';
+  END IF;
   IF NOT EXISTS (
     SELECT 1
     FROM public.role_permission rp
@@ -116,6 +131,10 @@ BEGIN
        IN v_definition)=0
      OR position('CHECKLIST_INCOMPLETE' IN v_definition)=0
      OR position('app_resolve_current_completed_selection_v2' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)=0
+     OR position('consume_sales_actor_claim_v3' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)
+        > position('consume_sales_actor_claim_v3' IN v_definition)
      OR position('FOR UPDATE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey document submission guard is incomplete'
       USING ERRCODE='23514';
@@ -128,6 +147,10 @@ BEGIN
      OR position('SURVEY_DOCUMENT_SELF_REVIEW_FORBIDDEN' IN v_definition)=0
      OR position('SURVEY_DOCUMENT_ALREADY_REVIEWED' IN v_definition)=0
      OR position('publicRequirement' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)=0
+     OR position('consume_sales_actor_claim_v3' IN v_definition)=0
+     OR position('pg_advisory_xact_lock' IN v_definition)
+        > position('consume_sales_actor_claim_v3' IN v_definition)
      OR position('FOR UPDATE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey document review decision guard is incomplete'
       USING ERRCODE='23514';
