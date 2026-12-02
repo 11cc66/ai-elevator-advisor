@@ -69,6 +69,44 @@ describe("project reviewer assignment", () => {
     expect(sql).toContain("sales_security.actor_has_permission_v2(");
     expect(sql).toContain("'project.manage',p_project_id");
     expect(sql).toContain(
+      "v_claim.receipt_type IS DISTINCT FROM 'PROJECT_REVIEWER_ASSIGN'",
+    );
+    expect(sql).toContain(
+      "v_claim.receipt_type IS DISTINCT FROM 'PROJECT_REVIEWER_REVOKE'",
+    );
+    expect(sql).toContain("v_replayed_outcome");
+    expect(sql).toContain("v_replayed_revoked");
+    const assignmentDefinition = sql.slice(
+      sql.indexOf(
+        "CREATE OR REPLACE FUNCTION sales_command.app_assign_project_reviewer_v1",
+      ),
+      sql.indexOf(
+        "CREATE OR REPLACE FUNCTION sales_command.app_revoke_project_reviewer_v1",
+      ),
+    );
+    expect(
+      assignmentDefinition.indexOf(
+        "sales_security.actor_has_permission_v2(",
+      ),
+    ).toBeLessThan(
+      assignmentDefinition.indexOf("v_claim.receipt_type"),
+    );
+    const revocationDefinition = sql.slice(
+      sql.indexOf(
+        "CREATE OR REPLACE FUNCTION sales_command.app_revoke_project_reviewer_v1",
+      ),
+      sql.indexOf(
+        "ALTER FUNCTION sales_command.app_assign_project_reviewer_v1",
+      ),
+    );
+    expect(
+      revocationDefinition.indexOf(
+        "sales_security.actor_has_permission_v2(",
+      ),
+    ).toBeLessThan(
+      revocationDefinition.indexOf("v_claim.receipt_type"),
+    );
+    expect(sql).toContain(
       "shared claim consumer lock order is not installed",
     );
     expect(verification).toContain(

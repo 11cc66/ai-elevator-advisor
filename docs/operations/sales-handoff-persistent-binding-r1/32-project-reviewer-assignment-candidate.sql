@@ -184,6 +184,8 @@ DECLARE
   v_assignment_id text;
   v_existing_id text;
   v_inserted text;
+  v_replayed_outcome text;
+  v_replayed_assignment_id text;
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_reviewer_role IS NULL
@@ -209,13 +211,48 @@ BEGIN
     p_project_id,p_user_id,p_payload_canonical
   );
   IF v_claim.outcome IN ('REPLAY','REQUEST_REPLAY') THEN
-    IF v_claim.response_payload->>'projectId'=p_project_id
-       AND v_claim.response_payload->>'reviewerRole'=p_reviewer_role
-       AND v_claim.response_payload->>'userId'=p_user_id
-       AND nullif(v_claim.response_payload->>'assignmentId','') IS NOT NULL THEN
-      RETURN QUERY SELECT 'OK',
-        v_claim.response_payload->>'assignmentId',
+    IF NOT sales_security.actor_has_permission_v2(
+      v_actor,'project.manage',p_project_id
+    ) THEN
+      RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+        NULL::text,NULL::text,false;
+      RETURN;
+    END IF;
+    IF v_claim.receipt_type IS DISTINCT FROM 'PROJECT_REVIEWER_ASSIGN'
+       OR v_claim.response_payload IS NULL
+       OR v_claim.response_payload->>'projectId' IS DISTINCT FROM p_project_id
+       OR v_claim.response_payload->>'reviewerRole' IS DISTINCT FROM p_reviewer_role
+       OR v_claim.response_payload->>'userId' IS DISTINCT FROM p_user_id THEN
+      RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+        NULL::text,NULL::text,false;
+      RETURN;
+    END IF;
+    v_replayed_outcome:=v_claim.response_payload->>'outcome';
+    IF v_replayed_outcome='OK' THEN
+      v_replayed_assignment_id:=
+        nullif(v_claim.response_payload->>'assignmentId','');
+      IF v_replayed_assignment_id IS NULL
+         OR v_claim.receipt_id IS DISTINCT FROM v_replayed_assignment_id THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+          NULL::text,NULL::text,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT 'OK',v_replayed_assignment_id,
         p_project_id,p_reviewer_role,p_user_id,true;
+      RETURN;
+    END IF;
+    IF v_replayed_outcome IN (
+      'FORBIDDEN','NOT_FOUND','INVALID_REVIEWER_ROLE','INVALID_REVIEWER_USER'
+    ) THEN
+      IF nullif(v_claim.response_payload->>'assignmentId','') IS NOT NULL
+         OR v_claim.receipt_id IS NOT NULL THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+          NULL::text,NULL::text,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT v_replayed_outcome,NULL::text,NULL::text,
+        NULL::text,NULL::text,false;
+      RETURN;
     END IF;
     RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
       NULL::text,NULL::text,false;
@@ -399,6 +436,9 @@ DECLARE
   v_role_id text;
   v_assignment_id text;
   v_deleted integer;
+  v_replayed_outcome text;
+  v_replayed_assignment_id text;
+  v_replayed_revoked boolean;
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_reviewer_role IS NULL
@@ -424,13 +464,64 @@ BEGIN
     p_project_id,p_user_id,p_payload_canonical
   );
   IF v_claim.outcome IN ('REPLAY','REQUEST_REPLAY') THEN
-    IF v_claim.response_payload->>'projectId'=p_project_id
-       AND v_claim.response_payload->>'reviewerRole'=p_reviewer_role
-       AND v_claim.response_payload->>'userId'=p_user_id THEN
-      RETURN QUERY SELECT 'OK',
-        nullif(v_claim.response_payload->>'assignmentId',''),
-        p_project_id,p_reviewer_role,p_user_id,
-        coalesce((v_claim.response_payload->>'revoked')::boolean,false),true;
+    IF NOT sales_security.actor_has_permission_v2(
+      v_actor,'project.manage',p_project_id
+    ) THEN
+      RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+        NULL::text,NULL::text,false,false;
+      RETURN;
+    END IF;
+    IF v_claim.receipt_type IS DISTINCT FROM 'PROJECT_REVIEWER_REVOKE'
+       OR v_claim.response_payload IS NULL
+       OR v_claim.response_payload->>'projectId' IS DISTINCT FROM p_project_id
+       OR v_claim.response_payload->>'reviewerRole' IS DISTINCT FROM p_reviewer_role
+       OR v_claim.response_payload->>'userId' IS DISTINCT FROM p_user_id
+       OR jsonb_typeof(v_claim.response_payload->'revoked')
+          IS DISTINCT FROM 'boolean' THEN
+      RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+        NULL::text,NULL::text,false,false;
+      RETURN;
+    END IF;
+    v_replayed_outcome:=v_claim.response_payload->>'outcome';
+    IF v_replayed_outcome='OK' THEN
+      v_replayed_assignment_id:=
+        nullif(v_claim.response_payload->>'assignmentId','');
+      v_replayed_revoked:=
+        (v_claim.response_payload->>'revoked')::boolean;
+      IF (
+        v_replayed_revoked
+        AND (
+          v_replayed_assignment_id IS NULL
+          OR v_claim.receipt_id IS DISTINCT FROM v_replayed_assignment_id
+        )
+      ) OR (
+        NOT v_replayed_revoked
+        AND (
+          v_replayed_assignment_id IS NOT NULL
+          OR v_claim.receipt_id IS NOT NULL
+        )
+      ) THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+          NULL::text,NULL::text,false,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT 'OK',v_replayed_assignment_id,
+        p_project_id,p_reviewer_role,p_user_id,v_replayed_revoked,true;
+      RETURN;
+    END IF;
+    IF v_replayed_outcome IN (
+      'FORBIDDEN','NOT_FOUND','INVALID_REVIEWER_ROLE'
+    ) THEN
+      IF v_replayed_revoked
+         OR nullif(v_claim.response_payload->>'assignmentId','') IS NOT NULL
+         OR v_claim.receipt_id IS NOT NULL THEN
+        RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
+          NULL::text,NULL::text,false,false;
+        RETURN;
+      END IF;
+      RETURN QUERY SELECT v_replayed_outcome,NULL::text,NULL::text,
+        NULL::text,NULL::text,false,false;
+      RETURN;
     END IF;
     RETURN QUERY SELECT 'FORBIDDEN',NULL::text,NULL::text,
       NULL::text,NULL::text,false,false;

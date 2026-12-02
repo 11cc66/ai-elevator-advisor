@@ -145,7 +145,11 @@ BEGIN
      OR position('append_r2_audit_event_v3' IN v_definition)=0
      OR position('FOR UPDATE' IN v_definition)=0
      OR position('INVALID_REVIEWER_ROLE' IN v_definition)=0
-     OR position('INVALID_REVIEWER_USER' IN v_definition)=0 THEN
+     OR position('INVALID_REVIEWER_USER' IN v_definition)=0
+     OR position('v_claim.receipt_type' IN v_definition)=0
+     OR position('v_replayed_outcome' IN v_definition)=0
+     OR position('actor_has_permission_v2' IN v_definition)
+        > position('v_claim.receipt_type' IN v_definition) THEN
     RAISE EXCEPTION 'project reviewer assignment command guard is incomplete'
       USING ERRCODE='23514';
   END IF;
@@ -156,7 +160,13 @@ BEGIN
      OR position('consume_sales_actor_claim_v3' IN v_definition)=0
      OR position('append_r2_audit_event_v3' IN v_definition)=0
      OR position('FOR UPDATE' IN v_definition)=0
-     OR position('DELETE FROM public."user_role"' IN v_definition)=0 THEN
+     OR position('DELETE FROM public."user_role"' IN v_definition)=0
+     OR position('v_claim.receipt_type' IN v_definition)=0
+     OR position('v_replayed_revoked' IN v_definition)=0
+     OR position('jsonb_typeof(v_claim.response_payload->''revoked'')'
+       IN v_definition)=0
+     OR position('actor_has_permission_v2' IN v_definition)
+        > position('v_claim.receipt_type' IN v_definition) THEN
     RAISE EXCEPTION 'project reviewer revocation command guard is incomplete'
       USING ERRCODE='23514';
   END IF;

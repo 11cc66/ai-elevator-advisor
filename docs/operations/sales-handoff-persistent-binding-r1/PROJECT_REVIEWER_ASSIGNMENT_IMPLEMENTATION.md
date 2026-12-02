@@ -49,6 +49,14 @@ existing exact assignment returns the same `assignmentId` without another
 role and user tuple. Repeating an already-completed revocation returns the
 original Claim receipt or a no-op completed receipt without another audit.
 
+Before returning any stored receipt, both commands revalidate the actor's
+current project-scoped `project.manage` permission. They then verify the
+receipt operation, project, target user, reviewer role and stored business
+outcome. Successful replay returns the original business identifiers and
+state; rejected replay returns the original rejection code. If the actor's
+permission has been revoked, the command returns `FORBIDDEN` with empty
+assignment/business fields instead of historical receipt data.
+
 ## Permissions
 
 - Web receives EXECUTE only on the two new commands.
