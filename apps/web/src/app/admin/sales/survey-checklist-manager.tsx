@@ -3,7 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-import type { SurveyChecklistItemRecord } from "@/modules/mvp/sales-command-claim";
+import type {
+  SurveyChecklistItemRecord,
+  SurveyDocumentReviewStatus,
+} from "@/modules/mvp/sales-command-claim";
 import { FormFeedback } from "@/components/form-feedback";
 import { StatusBadge } from "@/components/status-badge";
 
@@ -12,19 +15,28 @@ export function SurveyChecklistManager({
   handoffId,
   attendanceId,
   items,
+  frozenStatus,
 }: {
   projectId: string;
   handoffId: string;
   attendanceId: string;
   items: SurveyChecklistItemRecord[];
+  frozenStatus?: SurveyDocumentReviewStatus | null;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [kind, setKind] = useState<"success" | "error" | "info">("info");
   const [message, setMessage] = useState<string | null>(null);
+  const frozen = frozenStatus === "PENDING_REVIEW" || frozenStatus === "COMPLETE";
+  const frozenReason =
+    frozenStatus === "PENDING_REVIEW"
+      ? "资料正在送审，待审核期间清单只读。退回补充后才能继续修改。"
+      : frozenStatus === "COMPLETE"
+        ? "资料已确认齐全，当前清单保持只读。"
+        : null;
 
   async function addItem(formData: FormData) {
-    if (pending) {
+    if (pending || frozen) {
       return;
     }
     const label = String(formData.get("label") ?? "").trim();
@@ -72,7 +84,7 @@ export function SurveyChecklistManager({
   }
 
   async function markReceived(itemId: string) {
-    if (pending) {
+    if (pending || frozen) {
       return;
     }
     setPending(true);
@@ -127,6 +139,11 @@ export function SurveyChecklistManager({
           tone={items.some((item) => item.status === "PENDING") ? "warning" : "success"}
         />
       </div>
+      {frozenReason ? (
+        <p className="mt-3 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm leading-6 text-amber-950">
+          {frozenReason}
+        </p>
+      ) : null}
       {items.length > 0 ? (
         <ul className="mt-3 space-y-2">
           {items.map((item) => (
@@ -142,7 +159,7 @@ export function SurveyChecklistManager({
                     : "等待资料"}
                 </p>
               </div>
-              {item.status === "PENDING" ? (
+              {item.status === "PENDING" && !frozen ? (
                 <button
                   className="admin-button-secondary"
                   disabled={pending}
@@ -151,8 +168,10 @@ export function SurveyChecklistManager({
                 >
                   登记已收到
                 </button>
-              ) : (
+              ) : item.status === "RECEIVED" ? (
                 <StatusBadge label="已收到" tone="success" />
+              ) : (
+                <StatusBadge label="待补 · 已冻结" tone="warning" />
               )}
             </li>
           ))}
@@ -160,30 +179,36 @@ export function SurveyChecklistManager({
       ) : (
         <p className="mt-3 text-sm text-slate-600">尚未添加待补资料。</p>
       )}
-      <form
-        className="mt-4 flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void addItem(new FormData(event.currentTarget));
-        }}
-      >
-        <label className="min-w-64 flex-1">
-          <span className="text-xs font-medium text-slate-700">
-            新增待补资料
-          </span>
-          <input
-            className="admin-input mt-1"
-            disabled={pending}
-            maxLength={500}
-            name="label"
-            placeholder="例如：井道尺寸图、电源容量资料"
-            required
-          />
-        </label>
-        <button className="admin-button" disabled={pending} type="submit">
-          {pending ? "正在保存…" : "添加待补项"}
-        </button>
-      </form>
+      {frozen ? (
+        <p className="mt-4 text-xs leading-5 text-slate-600">
+          如需修改清单，请等待审核人员退回；退回后可继续新增和登记收到。
+        </p>
+      ) : (
+        <form
+          className="mt-4 flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void addItem(new FormData(event.currentTarget));
+          }}
+        >
+          <label className="min-w-64 flex-1">
+            <span className="text-xs font-medium text-slate-700">
+              新增待补资料
+            </span>
+            <input
+              className="admin-input mt-1"
+              disabled={pending}
+              maxLength={500}
+              name="label"
+              placeholder="例如：井道尺寸图、电源容量资料"
+              required
+            />
+          </label>
+          <button className="admin-button" disabled={pending} type="submit">
+            {pending ? "正在保存…" : "添加待补项"}
+          </button>
+        </form>
+      )}
       <FormFeedback kind={kind} message={message} />
     </div>
   );

@@ -219,6 +219,51 @@ describe("survey checklist contracts and commands", () => {
     });
   });
 
+  it("maps frozen writes and their replays", async () => {
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "CHECKLIST_FROZEN",
+        itemId: null,
+        attendanceId: null,
+        status: null,
+        createdAt: null,
+        replayed: false,
+      },
+    ]);
+    await expect(
+      executeSurveyChecklistAddCommand({
+        identity,
+        data: { projectId, handoffId, attendanceId, label: "冻结期间新增" },
+        config,
+      }),
+    ).rejects.toMatchObject({
+      code: "SURVEY_CHECKLIST_FROZEN",
+      status: 409,
+    });
+
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "CHECKLIST_FROZEN",
+        itemId,
+        attendanceId,
+        status: null,
+        receivedAt: null,
+        replayed: true,
+      },
+    ]);
+    await expect(
+      executeSurveyChecklistReceiveCommand({
+        identity,
+        data: { projectId, handoffId, attendanceId, itemId },
+        config,
+      }),
+    ).rejects.toMatchObject({
+      code: "SURVEY_CHECKLIST_FROZEN",
+      status: 409,
+      details: { replayed: true },
+    });
+  });
+
   it("isolates exact missing checklist commands", () => {
     const missing = new Prisma.PrismaClientKnownRequestError(
       "database request failed",
@@ -272,6 +317,13 @@ describe("survey checklist database candidate", () => {
     ),
     "utf8",
   );
+  const manager = readFileSync(
+    path.join(
+      root,
+      "apps/web/src/app/admin/sales/survey-checklist-manager.tsx",
+    ),
+    "utf8",
+  );
 
   it("binds checklist items to attendance and current versions", () => {
     expect(sql).toContain('v_attendance."requirementId"');
@@ -286,6 +338,14 @@ describe("survey checklist database candidate", () => {
     expect(sql).toContain(
       "v_claim.response_payload->>'salesUserId'=v_actor",
     );
+    expect(sql).toContain("v_latest_status IN ('PENDING_REVIEW','COMPLETE')");
+    expect(sql).toContain("'outcome','CHECKLIST_FROZEN'");
+    expect(sql).toContain(
+      "v_replayed_outcome IN ('CONTEXT_STALE','NOT_FOUND','CHECKLIST_FROZEN')",
+    );
+    expect(sql).toContain(
+      "v_replayed_outcome IN ('CONTEXT_STALE','CHECKLIST_FROZEN')",
+    );
   });
 
   it("keeps item creation immutable and status one-way", () => {
@@ -297,5 +357,12 @@ describe("survey checklist database candidate", () => {
     expect(verification).toContain("survey checklist add authorization");
     expect(verification).toContain("survey checklist receive authorization");
     expect(verification).toContain("survey checklist read authorization");
+  });
+
+  it("keeps the page checklist visible but read-only while frozen", () => {
+    expect(manager).toContain("待审核期间清单只读");
+    expect(manager).toContain("资料已确认齐全，当前清单保持只读");
+    expect(manager).toContain("退回后可继续新增和登记收到");
+    expect(manager).toContain('label="待补 · 已冻结"');
   });
 });

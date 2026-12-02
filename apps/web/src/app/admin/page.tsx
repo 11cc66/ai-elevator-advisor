@@ -62,6 +62,21 @@ export default async function AdminHomePage() {
           permissions.has(PERMISSIONS.SALES_MANAGE),
         ),
     },
+    {
+      href: "/admin/survey-document-reviews",
+      title: "勘察资料审核",
+      description: "审核当前到场记录与已收齐待补清单的资料完整性。",
+      allowed:
+        hasGlobalPermission(actor, PERMISSIONS.SURVEY_REVIEW) ||
+        [...actor.projectPermissions.values()].some((permissions) =>
+          permissions.has(PERMISSIONS.SURVEY_REVIEW),
+        ),
+      editable:
+        hasGlobalPermission(actor, PERMISSIONS.SURVEY_REVIEW) ||
+        [...actor.projectPermissions.values()].some((permissions) =>
+          permissions.has(PERMISSIONS.SURVEY_REVIEW),
+        ),
+    },
   ].filter((item) => item.allowed);
 
   const globalPermissions = [...actor.globalPermissions];

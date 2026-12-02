@@ -58,6 +58,14 @@ const roles = [
     ],
   },
   {
+    code: "SURVEY_REVIEWER",
+    name: "勘察资料审核人员",
+    permissions: [
+      PERMISSIONS.PROJECT_READ,
+      PERMISSIONS.SURVEY_REVIEW,
+    ],
+  },
+  {
     code: "PRODUCT_ADMIN",
     name: "产品管理员",
     permissions: [
@@ -78,7 +86,12 @@ async function main(): Promise<void> {
     }
     await tx.rolePermission.deleteMany({
       where: {
-        permissionCode: PERMISSIONS.QUOTE_REVIEW,
+        permissionCode: {
+          in: [
+            PERMISSIONS.QUOTE_REVIEW,
+            PERMISSIONS.SURVEY_REVIEW,
+          ],
+        },
         role: {
           code: "SYSTEM_ADMIN",
         },

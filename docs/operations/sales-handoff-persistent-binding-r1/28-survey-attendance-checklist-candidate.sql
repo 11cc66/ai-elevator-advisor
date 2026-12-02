@@ -33,7 +33,10 @@ ALTER TABLE sales_security.actor_claim_consumption
       'SURVEY_APPOINTMENT_RESPOND','SURVEY_APPOINTMENT_LIST',
       'SURVEY_ATTENDANCE_CREATE','SURVEY_ATTENDANCE_LIST',
       'SURVEY_CHECKLIST_ADD','SURVEY_CHECKLIST_RECEIVE',
-      'SURVEY_CHECKLIST_LIST'
+      'SURVEY_CHECKLIST_LIST',
+      'SURVEY_DOCUMENT_REVIEW_SUBMIT','SURVEY_DOCUMENT_REVIEW_DECIDE',
+      'SURVEY_DOCUMENT_REVIEW_READ','SURVEY_DOCUMENT_REVIEW_LIST',
+      'CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ'
     )
   );
 
@@ -49,7 +52,8 @@ ALTER TABLE sales_security.r2_audit_event
       'QUOTE_DRAFT_SUBMIT','QUOTE_REVIEW','QUOTE_PUBLISH',
       'QUOTE_RESPONSE_CREATE','SURVEY_APPOINTMENT_CREATE',
       'SURVEY_APPOINTMENT_RESPOND','SURVEY_ATTENDANCE_CREATE',
-      'SURVEY_CHECKLIST_ADD','SURVEY_CHECKLIST_RECEIVE'
+      'SURVEY_CHECKLIST_ADD','SURVEY_CHECKLIST_RECEIVE',
+      'SURVEY_DOCUMENT_REVIEW_SUBMIT','SURVEY_DOCUMENT_REVIEW_DECIDE'
     )
   );
 
@@ -93,6 +97,7 @@ DECLARE
   v_payload jsonb;
   v_replayed_outcome text;
   v_replayed_item_id text;
+  v_latest_status public."SurveyDocumentReviewStatus";
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_handoff_id IS NULL
@@ -185,7 +190,7 @@ BEGIN
         RETURN;
       END IF;
     END IF;
-    IF v_replayed_outcome IN ('CONTEXT_STALE','NOT_FOUND')
+    IF v_replayed_outcome IN ('CONTEXT_STALE','NOT_FOUND','CHECKLIST_FROZEN')
        AND v_claim.response_payload->>'projectId'=p_project_id
        AND v_claim.response_payload->>'handoffId'=p_handoff_id
        AND v_claim.response_payload->>'attendanceId'=p_attendance_id
@@ -245,6 +250,31 @@ BEGIN
       NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
+
+  SELECT s.status INTO v_latest_status
+  FROM public."survey_document_submission" AS s
+  WHERE s."attendanceId"=p_attendance_id
+    AND s."handoffId"=p_handoff_id
+    AND s."projectId"=p_project_id
+  ORDER BY s.version DESC
+  LIMIT 1;
+  IF v_latest_status IN ('PENDING_REVIEW','COMPLETE') THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SURVEY_CHECKLIST_ADD',NULL,
+      jsonb_build_object(
+        'outcome','CHECKLIST_FROZEN',
+        'projectId',p_project_id,
+        'handoffId',p_handoff_id,
+        'attendanceId',p_attendance_id,
+        'salesUserId',v_actor,
+        'submissionStatus',v_latest_status::text,
+        'replayed',false)
+    );
+    RETURN QUERY SELECT 'CHECKLIST_FROZEN',NULL::text,NULL::text,
+      NULL::text,NULL::timestamptz,false;
+    RETURN;
+  END IF;
+
   SELECT * INTO v_appointment
   FROM public."survey_appointment" a
   WHERE a.id=v_attendance."appointmentId"
@@ -384,6 +414,7 @@ DECLARE
   v_replayed_outcome text;
   v_replayed_item_id text;
   v_replayed_received_at timestamptz;
+  v_latest_status public."SurveyDocumentReviewStatus";
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_handoff_id IS NULL
@@ -475,12 +506,12 @@ BEGIN
         RETURN;
       END IF;
     END IF;
-    IF v_replayed_outcome='CONTEXT_STALE'
+    IF v_replayed_outcome IN ('CONTEXT_STALE','CHECKLIST_FROZEN')
        AND v_claim.response_payload->>'projectId'=p_project_id
        AND v_claim.response_payload->>'handoffId'=p_handoff_id
        AND v_claim.response_payload->>'attendanceId'=p_attendance_id
        AND v_claim.response_payload->>'salesUserId'=v_actor THEN
-      RETURN QUERY SELECT 'CONTEXT_STALE',NULL::text,NULL::text,
+      RETURN QUERY SELECT v_replayed_outcome,NULL::text,NULL::text,
         NULL::text,NULL::timestamptz,true;
       RETURN;
     END IF;
@@ -533,6 +564,32 @@ BEGIN
       NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
+
+  SELECT s.status INTO v_latest_status
+  FROM public."survey_document_submission" AS s
+  WHERE s."attendanceId"=p_attendance_id
+    AND s."handoffId"=p_handoff_id
+    AND s."projectId"=p_project_id
+  ORDER BY s.version DESC
+  LIMIT 1;
+  IF v_latest_status IN ('PENDING_REVIEW','COMPLETE') THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SURVEY_CHECKLIST_RECEIVE',p_item_id,
+      jsonb_build_object(
+        'outcome','CHECKLIST_FROZEN',
+        'itemId',p_item_id,
+        'projectId',p_project_id,
+        'handoffId',p_handoff_id,
+        'attendanceId',p_attendance_id,
+        'salesUserId',v_actor,
+        'submissionStatus',v_latest_status::text,
+        'replayed',false)
+    );
+    RETURN QUERY SELECT 'CHECKLIST_FROZEN',p_item_id,NULL::text,
+      NULL::text,NULL::timestamptz,false;
+    RETURN;
+  END IF;
+
   SELECT * INTO v_response
   FROM public."survey_appointment_response" r
   WHERE r."appointmentId"=v_attendance."appointmentId"

@@ -83,6 +83,12 @@ BEGIN
     RAISE EXCEPTION 'survey checklist add authorization is invalid'
       USING ERRCODE='23514';
   END IF;
+  IF position('FOR UPDATE' IN v_definition)=0
+     OR position('CHECKLIST_FROZEN' IN v_definition)=0
+     OR position('survey_document_submission' IN v_definition)=0 THEN
+    RAISE EXCEPTION 'survey checklist add freeze guard is invalid'
+      USING ERRCODE='23514';
+  END IF;
 
   SELECT pg_get_functiondef(to_regprocedure(
     'sales_command.app_sales_mark_survey_checklist_received_v1(jsonb,bytea,text,text,text,text,text)'
@@ -101,6 +107,12 @@ BEGIN
      OR position('FOR UPDATE' IN v_definition)=0
      OR position('SURVEY_CHECKLIST_RECEIVE' IN v_definition)=0 THEN
     RAISE EXCEPTION 'survey checklist receive authorization is invalid'
+      USING ERRCODE='23514';
+  END IF;
+  IF position('FOR UPDATE' IN v_definition)=0
+     OR position('CHECKLIST_FROZEN' IN v_definition)=0
+     OR position('survey_document_submission' IN v_definition)=0 THEN
+    RAISE EXCEPTION 'survey checklist receive freeze guard is invalid'
       USING ERRCODE='23514';
   END IF;
 

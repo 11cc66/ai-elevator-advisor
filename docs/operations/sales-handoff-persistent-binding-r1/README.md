@@ -59,6 +59,8 @@ until the independent acceptance is repeated.
 | `27-survey-attendance-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/27-survey-attendance-verification.sql` | Survey attendance Catalog, ownership and ACL verification |
 | `28-survey-attendance-checklist-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/28-survey-attendance-checklist-candidate.sql` | Customer-visible attendance checklist commands |
 | `29-survey-attendance-checklist-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/29-survey-attendance-checklist-verification.sql` | Checklist Catalog, ACL and append-only verification |
+| `30-survey-document-review-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/30-survey-document-review-candidate.sql` | Survey document completeness submission and review commands |
+| `31-survey-document-review-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/31-survey-document-review-verification.sql` | Document review Catalog, ACL and append-only verification |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
 | application compatibility diff | Web source and tests | Application release |
@@ -109,8 +111,14 @@ Customer quote response upgrade order is fixed:
 20. Apply `27-survey-attendance-verification.sql`.
 21. Apply Prisma migration `20261202170000_survey_attendance_checklist`.
 22. Run `02b-database-ownership-post-migration.sql` with expected count `29`.
-23. Apply `28-survey-attendance-checklist-candidate.sql`.
-24. Apply `29-survey-attendance-checklist-verification.sql`.
+23. Apply Prisma migration `20261202190000_survey_document_review`.
+24. Run `02b-database-ownership-post-migration.sql` with expected count `30`.
+25. Run `pnpm --filter @elevator/web db:seed:mvp-roles`.
+26. Run `pnpm --filter @elevator/web db:seed:permissions`.
+27. Apply `28-survey-attendance-checklist-candidate.sql`.
+28. Apply `29-survey-attendance-checklist-verification.sql`.
+29. Apply `30-survey-document-review-candidate.sql`.
+30. Apply `31-survey-document-review-verification.sql`.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install
@@ -134,6 +142,13 @@ current assigned salesperson and `sales.manage`; reads allow that salesperson,
 the customer with `project.read` plus `survey.appointment.respond`, or an
 administrator with `project.manage`. Checklist rows are insert-only except the
 single `PENDING` to `RECEIVED` transition.
+
+Document completeness review adds the project-scoped `survey.review`
+permission and the `SURVEY_REVIEWER` role. Submission snapshots the exact
+attendance context and all received checklist items. A pending or complete
+submission freezes checklist mutation; a returned submission permits
+supplementation and a new version. Reviews are append-only and cannot be
+performed by the submitting salesperson.
 
 ## Required Reading
 

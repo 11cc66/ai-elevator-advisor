@@ -48,11 +48,12 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
 | `sales_security` | no schema USAGE | none | none |
-| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, three survey-appointment EXECUTE grants, two survey-attendance EXECUTE grants, and three checklist EXECUTE grants | none | none |
+| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, three survey-appointment EXECUTE grants, two survey-attendance EXECUTE grants, three checklist EXECUTE grants, and five document-review EXECUTE grants | none | none |
 | `quotation_draft`, `quotation_draft_version`, `quotation_draft_line`, `quotation_draft_review`, `quotation_draft_publication`, `quotation_draft_publication_response` | no direct table privileges; controlled quote/review/publication/response commands only | none | none |
 | `survey_appointment`, `survey_appointment_response` | no direct table privileges; controlled scheduling commands only | none | none |
 | `survey_attendance_record` | no direct table privileges; controlled attendance commands only | none | none |
 | `survey_attendance_checklist_item` | no direct table privileges; controlled checklist commands only | none | none |
+| `survey_document_submission`, `survey_document_review` | no direct table privileges; controlled document-review commands only | none | none |
 | `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
 
 The Worker process remains the pg-boss scheduler and consumer. It executes the
@@ -213,6 +214,34 @@ only SELECT/INSERT plus the single status transition UPDATE. Web, Worker and
 Maintenance have no direct privilege on `survey_attendance_checklist_item`.
 Writes require the current assigned salesperson. Checklist item labels and
 context are immutable; only `PENDING` to `RECEIVED` is allowed.
+
+The five survey document completeness commands are:
+
+```text
+sales_command.app_sales_submit_survey_document_review_v1(
+  jsonb,bytea,text,text,text,text
+)
+sales_command.app_sales_review_survey_document_review_v1(
+  jsonb,bytea,text,text,text,text,text
+)
+sales_command.app_get_survey_document_review_v1(
+  jsonb,bytea,text,text,text,text
+)
+sales_command.app_get_customer_survey_document_review_v1(
+  jsonb,bytea,text,text,text,text
+)
+sales_command.app_list_survey_document_reviews_v1(
+  jsonb,bytea,text
+)
+```
+
+Only `elevator_web_runtime_v2` receives EXECUTE. Web, Worker and Maintenance
+have no direct table privilege. Submission requires the current Handoff owner,
+`sales.manage`, the exact current Requirement/SelectionRun and an all-received
+checklist. Review requires `survey.review`, cannot be self-review, and writes
+one append-only decision for a submission version. `SURVEY_REVIEWER` contains
+only `project.read` and `survey.review`; `SYSTEM_ADMIN` does not receive this
+reviewer permission automatically.
 
 ## pg-boss
 
