@@ -124,6 +124,9 @@ BEGIN
       NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('sales-handoff-project:' || p_project_id,701337)
+  );
   SELECT * INTO v_claim
   FROM sales_security.consume_sales_actor_claim_v3(
     p_claim,p_signature,'SURVEY_CHECKLIST_ADD',
@@ -440,6 +443,9 @@ BEGIN
       NULL::text,NULL::timestamptz,false;
     RETURN;
   END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('sales-handoff-project:' || p_project_id,701337)
+  );
   SELECT * INTO v_claim
   FROM sales_security.consume_sales_actor_claim_v3(
     p_claim,p_signature,'SURVEY_CHECKLIST_RECEIVE',
