@@ -9,6 +9,7 @@ import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
+import { loadProjectReviewerDirectory } from "@/modules/mvp/project-reviewer-assignment";
 import { loadControlledCurrentSalesHandoff } from "@/modules/mvp/sales-command-read";
 import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
 import {
@@ -37,6 +38,7 @@ import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility
 import { AppError } from "@/server/http/errors";
 
 import { BuildingForm } from "./building-form";
+import { ProjectReviewerAssignmentPanel } from "./project-reviewer-assignment-panel";
 import { UnitForm } from "./unit-form";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 import { StatusBadge } from "@/components/status-badge";
@@ -91,6 +93,9 @@ export default async function ProjectDetailPage({
     projectId,
     PERMISSIONS.SALES_HANDOFF_CREATE,
   );
+  const reviewerDirectory = canManage
+    ? await loadProjectReviewerDirectory(projectId)
+    : null;
   const commandConfig = readSalesCommandSigningConfig();
   const [requirement, selectionRuns, salesHandoffResult] = await Promise.all([
     getLatestRequirement(projectId),
@@ -214,6 +219,12 @@ export default async function ProjectDetailPage({
         <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-600">
           当前账号对项目为只读状态。新增建筑、安装单元等按钮不会显示；实际写权限仍由服务端项目范围鉴权决定。
         </p>
+      ) : null}
+      {canManage && reviewerDirectory ? (
+        <ProjectReviewerAssignmentPanel
+          directory={reviewerDirectory}
+          projectId={project.id}
+        />
       ) : null}
       <div className="flex flex-wrap gap-3">
         {canUseAdvisor ? (

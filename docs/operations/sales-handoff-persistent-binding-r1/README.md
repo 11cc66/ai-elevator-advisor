@@ -61,6 +61,8 @@ until the independent acceptance is repeated.
 | `29-survey-attendance-checklist-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/29-survey-attendance-checklist-verification.sql` | Checklist Catalog, ACL and append-only verification |
 | `30-survey-document-review-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/30-survey-document-review-candidate.sql` | Survey document completeness submission and review commands |
 | `31-survey-document-review-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/31-survey-document-review-verification.sql` | Document review Catalog, ACL and append-only verification |
+| `32-project-reviewer-assignment-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/32-project-reviewer-assignment-candidate.sql` | Project-scoped quote/survey reviewer assignment and revocation |
+| `33-project-reviewer-assignment-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/33-project-reviewer-assignment-verification.sql` | Reviewer role, command, ACL and audit verification |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
 | application compatibility diff | Web source and tests | Application release |
@@ -119,6 +121,8 @@ Customer quote response upgrade order is fixed:
 28. Apply `29-survey-attendance-checklist-verification.sql`.
 29. Apply `30-survey-document-review-candidate.sql`.
 30. Apply `31-survey-document-review-verification.sql`.
+31. Apply `32-project-reviewer-assignment-candidate.sql`.
+32. Apply `33-project-reviewer-assignment-verification.sql`.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install
@@ -149,6 +153,12 @@ attendance context and all received checklist items. A pending or complete
 submission freezes checklist mutation; a returned submission permits
 supplementation and a new version. Reviews are append-only and cannot be
 performed by the submitting salesperson.
+
+Project reviewer assignment installs after SQL 31. It writes only the exact
+project-scoped `QUOTE_REVIEWER` or `SURVEY_REVIEWER` membership through signed
+commands, records append-only assignment/revocation audit, and does not grant
+Web direct `user_role` writes. Repeating an existing assignment returns the
+same assignment receipt without duplicate rows or audit.
 
 ## Required Reading
 

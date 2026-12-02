@@ -48,7 +48,7 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
 | `sales_security` | no schema USAGE | none | none |
-| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, three survey-appointment EXECUTE grants, two survey-attendance EXECUTE grants, three checklist EXECUTE grants, and five document-review EXECUTE grants | none | none |
+| `sales_command` | USAGE plus the ten V6 command EXECUTE grants, three reviewed assignment-candidate EXECUTE grants, ten quote/review/publication/response EXECUTE grants, three survey-appointment EXECUTE grants, two survey-attendance EXECUTE grants, three checklist EXECUTE grants, five document-review EXECUTE grants, and two project-reviewer assignment EXECUTE grants | none | none |
 | `quotation_draft`, `quotation_draft_version`, `quotation_draft_line`, `quotation_draft_review`, `quotation_draft_publication`, `quotation_draft_publication_response` | no direct table privileges; controlled quote/review/publication/response commands only | none | none |
 | `survey_appointment`, `survey_appointment_response` | no direct table privileges; controlled scheduling commands only | none | none |
 | `survey_attendance_record` | no direct table privileges; controlled attendance commands only | none | none |
@@ -242,6 +242,24 @@ checklist. Review requires `survey.review`, cannot be self-review, and writes
 one append-only decision for a submission version. `SURVEY_REVIEWER` contains
 only `project.read` and `survey.review`; `SYSTEM_ADMIN` does not receive this
 reviewer permission automatically.
+
+The two project reviewer assignment commands are:
+
+```text
+sales_command.app_assign_project_reviewer_v1(
+  jsonb,bytea,text,text,text,text
+)
+sales_command.app_revoke_project_reviewer_v1(
+  jsonb,bytea,text,text,text,text
+)
+```
+
+Only Web receives EXECUTE. The commands require `project.manage`, lock the
+project row, and write only an exact project-scoped `QUOTE_REVIEWER` or
+`SURVEY_REVIEWER` membership plus append-only audit. Web remains SELECT-only on
+`user_role`. `elevator_sales_definer` has SELECT/INSERT/DELETE on `user_role`
+for these commands and no UPDATE privilege. Repeated assignments return the
+existing receipt without duplicate rows or audit.
 
 ## pg-boss
 
