@@ -7,6 +7,7 @@ import {
 
 import type {
   QuotePublishInput,
+  ProjectReviewerRole,
   QuoteDraftSaveInput,
   QuoteReviewInput,
   QuoteResponseInput,
@@ -140,6 +141,25 @@ export interface SalesAssignmentCommandResult {
 export interface SalesQualificationCommandResult {
   outcome: "OK";
   salesUserId: string;
+  replayed: boolean;
+}
+
+export interface ProjectReviewerAssignmentCommandResult {
+  outcome: "OK";
+  assignmentId: string;
+  projectId: string;
+  reviewerRole: ProjectReviewerRole;
+  userId: string;
+  replayed: boolean;
+}
+
+export interface ProjectReviewerRevocationCommandResult {
+  outcome: "OK";
+  assignmentId: string | null;
+  projectId: string;
+  reviewerRole: ProjectReviewerRole;
+  userId: string;
+  revoked: boolean;
   replayed: boolean;
 }
 
@@ -605,6 +625,20 @@ interface SalesQualificationCommandRow {
   outcome: string;
   salesUserId: string | null;
   replayed: boolean;
+}
+
+interface ProjectReviewerAssignmentCommandRow {
+  outcome: string;
+  assignmentId: string | null;
+  projectId: string | null;
+  reviewerRole: string | null;
+  userId: string | null;
+  replayed: boolean;
+}
+
+interface ProjectReviewerRevocationCommandRow
+  extends ProjectReviewerAssignmentCommandRow {
+  revoked: boolean;
 }
 
 interface QuoteDraftSaveCommandRow {
@@ -1112,6 +1146,20 @@ export function buildSalesQualificationPayload(input: {
   ].join("|");
 }
 
+export function buildProjectReviewerPayload(input: {
+  operation: "PROJECT_REVIEWER_ASSIGN" | "PROJECT_REVIEWER_REVOKE";
+  projectId: string;
+  reviewerRole: ProjectReviewerRole;
+  userId: string;
+}): string {
+  return [
+    canonicalFieldV2(input.operation),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.reviewerRole),
+    canonicalFieldV2(input.userId),
+  ].join("|");
+}
+
 export function buildSalesListPayload(input: {
   search: string;
   offset: number;
@@ -1228,6 +1276,8 @@ export function signSalesActorClaim(input: {
     | "SALES_FOLLOW_UP_NOTE"
     | "SALES_ASSIGN"
     | "SALES_QUALIFY"
+    | "PROJECT_REVIEWER_ASSIGN"
+    | "PROJECT_REVIEWER_REVOKE"
     | "CUSTOMER_HANDOFF_PROGRESS"
     | "SALES_LIST"
     | "SALES_GET_CONTEXT"
@@ -1724,6 +1774,22 @@ function mapRejectedCommand(
       receipt,
     );
   }
+  if (outcome === "INVALID_REVIEWER_ROLE") {
+    throw new AppError(
+      "PROJECT_REVIEWER_ROLE_INVALID",
+      "所选审核角色不受支持。",
+      400,
+      receipt,
+    );
+  }
+  if (outcome === "INVALID_REVIEWER_USER") {
+    throw new AppError(
+      "PROJECT_REVIEWER_USER_INVALID",
+      "所选账号不是可用的审核账号。",
+      409,
+      receipt,
+    );
+  }
   if (outcome === "QUOTE_NOT_FOUND") {
     throw new AppError(
       "QUOTE_DRAFT_NOT_FOUND",
@@ -1962,6 +2028,95 @@ export function mapSalesQualificationRow(
   return {
     outcome: "OK",
     salesUserId: row.salesUserId,
+    replayed: row.replayed,
+  };
+}
+
+function parseProjectReviewerRole(
+  value: string | null,
+): ProjectReviewerRole {
+  if (value !== "QUOTE_REVIEWER" && value !== "SURVEY_REVIEWER") {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "项目审核角色命令回执无效。",
+      503,
+    );
+  }
+  return value;
+}
+
+export function mapProjectReviewerAssignmentRow(
+  row: ProjectReviewerAssignmentCommandRow | undefined,
+): ProjectReviewerAssignmentCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SALES_COMMAND_RESULT_UNKNOWN",
+      "项目审核角色分配命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      assignmentId: row.assignmentId,
+      projectId: row.projectId,
+      reviewerRole: row.reviewerRole,
+      userId: row.userId,
+      replayed: row.replayed,
+    });
+  }
+  if (!row.assignmentId || !row.projectId || !row.userId) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "项目审核角色分配命令成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    assignmentId: row.assignmentId,
+    projectId: row.projectId,
+    reviewerRole: parseProjectReviewerRole(row.reviewerRole),
+    userId: row.userId,
+    replayed: row.replayed,
+  };
+}
+
+export function mapProjectReviewerRevocationRow(
+  row: ProjectReviewerRevocationCommandRow | undefined,
+): ProjectReviewerRevocationCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SALES_COMMAND_RESULT_UNKNOWN",
+      "项目审核角色撤销命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      assignmentId: row.assignmentId,
+      projectId: row.projectId,
+      reviewerRole: row.reviewerRole,
+      userId: row.userId,
+      revoked: row.revoked,
+      replayed: row.replayed,
+    });
+  }
+  if (!row.projectId || !row.userId) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "项目审核角色撤销命令成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    assignmentId: row.assignmentId,
+    projectId: row.projectId,
+    reviewerRole: parseProjectReviewerRole(row.reviewerRole),
+    userId: row.userId,
+    revoked: row.revoked,
     replayed: row.replayed,
   };
 }
@@ -2359,6 +2514,91 @@ export async function executeSalesQualificationCommand(input: {
     )
   `;
   return mapSalesQualificationRow(rows[0]);
+}
+
+export async function executeProjectReviewerAssignmentCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  reviewerRole: ProjectReviewerRole;
+  userId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<ProjectReviewerAssignmentCommandResult> {
+  const payloadCanonical = buildProjectReviewerPayload({
+    operation: "PROJECT_REVIEWER_ASSIGN",
+    projectId: input.projectId,
+    reviewerRole: input.reviewerRole,
+    userId: input.userId,
+  });
+  const signed = signSalesActorClaim({
+    operation: "PROJECT_REVIEWER_ASSIGN",
+    projectId: input.projectId,
+    objectId: input.userId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<
+    ProjectReviewerAssignmentCommandRow[]
+  >`
+    SELECT outcome,
+           assignment_id AS "assignmentId",
+           project_id AS "projectId",
+           reviewer_role AS "reviewerRole",
+           user_id AS "userId",
+           replayed
+    FROM sales_command.app_assign_project_reviewer_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.reviewerRole},
+      ${input.userId},
+      ${payloadCanonical}
+    )
+  `;
+  return mapProjectReviewerAssignmentRow(rows[0]);
+}
+
+export async function executeProjectReviewerRevocationCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  reviewerRole: ProjectReviewerRole;
+  userId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<ProjectReviewerRevocationCommandResult> {
+  const payloadCanonical = buildProjectReviewerPayload({
+    operation: "PROJECT_REVIEWER_REVOKE",
+    projectId: input.projectId,
+    reviewerRole: input.reviewerRole,
+    userId: input.userId,
+  });
+  const signed = signSalesActorClaim({
+    operation: "PROJECT_REVIEWER_REVOKE",
+    projectId: input.projectId,
+    objectId: input.userId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<
+    ProjectReviewerRevocationCommandRow[]
+  >`
+    SELECT outcome,
+           assignment_id AS "assignmentId",
+           project_id AS "projectId",
+           reviewer_role AS "reviewerRole",
+           user_id AS "userId",
+           revoked,
+           replayed
+    FROM sales_command.app_revoke_project_reviewer_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.reviewerRole},
+      ${input.userId},
+      ${payloadCanonical}
+    )
+  `;
+  return mapProjectReviewerRevocationRow(rows[0]);
 }
 
 export async function executeQuoteDraftSaveCommand(input: {

@@ -24,6 +24,10 @@ vi.mock("../src/server/env", () => ({
 
 import { GET as getCustomers } from "../src/app/api/admin/customers/route";
 import { GET as getProject } from "../src/app/api/admin/projects/[projectId]/route";
+import {
+  DELETE as deleteProjectReviewer,
+  POST as postProjectReviewer,
+} from "../src/app/api/admin/projects/[projectId]/reviewers/route";
 import { POST as postQuoteReview } from "../src/app/api/admin/quote-reviews/[versionId]/route";
 import { POST as postQuotePublish } from "../src/app/api/admin/sales/[handoffId]/quote/publish/route";
 import { POST as postQuoteResponse } from "../src/app/api/projects/[projectId]/quote-responses/route";
@@ -68,6 +72,56 @@ describe("server route authorization", () => {
 
     expect(response.status).toBe(403);
     expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("rejects project reviewer assignment without global project.manage", async () => {
+    const response = await postProjectReviewer(
+      new Request(
+        "http://localhost/api/admin/projects/project-1/reviewers",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            reviewerRole: "QUOTE_REVIEWER",
+            userId: "user-1",
+          }),
+        },
+      ),
+      { params: Promise.resolve({ projectId: "project-1" }) },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("FORBIDDEN");
+  });
+
+  it("rejects project reviewer revocation without global project.manage", async () => {
+    const response = await deleteProjectReviewer(
+      new Request(
+        "http://localhost/api/admin/projects/project-1/reviewers",
+        {
+          method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            reviewerRole: "SURVEY_REVIEWER",
+            userId: "user-1",
+          }),
+        },
+      ),
+      { params: Promise.resolve({ projectId: "project-1" }) },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("FORBIDDEN");
   });
 
   it("rejects quote review before invoking the command without quote.review", async () => {

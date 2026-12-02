@@ -539,6 +539,16 @@ export const salesQualificationSchema = z.object({
   salesUserId: z.string().trim().min(1).max(128),
 });
 
+export const projectReviewerRoleSchema = z.enum([
+  "QUOTE_REVIEWER",
+  "SURVEY_REVIEWER",
+]);
+
+export const projectReviewerAssignmentSchema = z.object({
+  reviewerRole: projectReviewerRoleSchema,
+  userId: z.string().trim().min(1).max(128),
+});
+
 export const quoteDraftLineCategorySchema = z.enum([
   "EQUIPMENT",
   "INSTALLATION",
@@ -769,6 +779,12 @@ export type SalesAssignmentInput = z.infer<
 >;
 export type SalesQualificationInput = z.infer<
   typeof salesQualificationSchema
+>;
+export type ProjectReviewerRole = z.infer<
+  typeof projectReviewerRoleSchema
+>;
+export type ProjectReviewerAssignmentInput = z.infer<
+  typeof projectReviewerAssignmentSchema
 >;
 export type QuoteDraftLineCategory = z.infer<
   typeof quoteDraftLineCategorySchema
