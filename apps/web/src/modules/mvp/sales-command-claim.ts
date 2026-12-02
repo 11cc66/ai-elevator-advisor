@@ -18,6 +18,9 @@ import type {
   SurveyAttendanceRecordInput,
   SurveyAppointmentProposalInput,
   SurveyAppointmentResponseInput,
+  SurveyDocumentReviewDecision,
+  SurveyDocumentReviewInput,
+  SurveyDocumentReviewSubmitInput,
 } from "@elevator/contracts";
 import { Prisma } from "@prisma/client";
 
@@ -58,6 +61,13 @@ const SURVEY_CHECKLIST_COMMAND_NAMES = [
   "app_sales_add_survey_checklist_item_v1",
   "app_sales_mark_survey_checklist_received_v1",
   "app_get_survey_attendance_checklist_v1",
+] as const;
+const SURVEY_DOCUMENT_REVIEW_COMMAND_NAMES = [
+  "app_sales_submit_survey_document_review_v1",
+  "app_sales_review_survey_document_review_v1",
+  "app_get_survey_document_review_v1",
+  "app_get_customer_survey_document_review_v1",
+  "app_list_survey_document_reviews_v1",
 ] as const;
 
 export interface SalesCommandSigningConfig {
@@ -310,6 +320,99 @@ export interface SurveyChecklistReceiveResult {
   status: "RECEIVED";
   receivedAt: Date;
   replayed: boolean;
+}
+
+export type SurveyDocumentReviewStatus =
+  | "PENDING_REVIEW"
+  | "RETURNED"
+  | "COMPLETE";
+
+export interface SurveyDocumentChecklistSnapshotItem {
+  itemId: string;
+  label: string;
+  status: "RECEIVED";
+  createdAt: Date;
+  receivedAt: Date;
+}
+
+export interface SurveyDocumentReviewRecord {
+  decision: SurveyDocumentReviewDecision;
+  publicRequirement: string | null;
+  reviewedAt: Date;
+}
+
+export interface SurveyDocumentSubmissionRecord {
+  submissionId: string;
+  version: number;
+  status: SurveyDocumentReviewStatus;
+  checklistSnapshot: SurveyDocumentChecklistSnapshotItem[];
+  snapshotDigest: string;
+  submittedAt: Date;
+  review: SurveyDocumentReviewRecord | null;
+}
+
+export type SurveyDocumentReviewReadState =
+  | {
+      state: "AVAILABLE";
+      submissions: SurveyDocumentSubmissionRecord[];
+    }
+  | { state: "UNAVAILABLE"; submissions: [] };
+
+export interface SurveyDocumentSubmitResult {
+  outcome: "OK";
+  submissionId: string;
+  version: number;
+  status: "PENDING_REVIEW";
+  submittedAt: Date;
+  replayed: boolean;
+}
+
+export interface SurveyDocumentReviewCommandResult {
+  outcome: "OK";
+  submissionId: string;
+  status: "RETURNED" | "COMPLETE";
+  decision: SurveyDocumentReviewDecision;
+  publicRequirement: string | null;
+  reviewedAt: Date;
+  replayed: boolean;
+}
+
+export type CustomerSurveyDocumentReviewStatus =
+  | "NOT_SUBMITTED"
+  | "PENDING_REVIEW"
+  | "SUPPLEMENT_REQUIRED"
+  | "COMPLETE";
+
+export interface CustomerSurveyDocumentReview {
+  status: CustomerSurveyDocumentReviewStatus;
+  version: number | null;
+  submittedAt: Date | null;
+  reviewedAt: Date | null;
+  publicRequirement: string | null;
+  checklistItemCount: number;
+}
+
+export type CustomerSurveyDocumentReviewReadState =
+  | { state: "AVAILABLE"; progress: CustomerSurveyDocumentReview }
+  | { state: "UNAVAILABLE"; progress: null };
+
+export interface PendingSurveyDocumentReview {
+  submissionId: string;
+  projectId: string;
+  projectName: string;
+  handoffId: string;
+  attendanceId: string;
+  version: number;
+  status: "PENDING_REVIEW";
+  requirementVersion: number;
+  selectionRunId: string;
+  salesName: string;
+  arrivedAt: Date;
+  pendingMaterials: string;
+  nextStep: string;
+  checklistSnapshot: SurveyDocumentChecklistSnapshotItem[];
+  snapshotDigest: string;
+  submittedAt: Date;
 }
 
 export interface CustomerPublishedQuote {
@@ -601,6 +704,25 @@ interface SurveyChecklistReceiveRow {
   replayed: boolean;
 }
 
+interface SurveyDocumentSubmitRow {
+  outcome: string;
+  submissionId: string | null;
+  version: number | null;
+  status: string | null;
+  submittedAt: Date | null;
+  replayed: boolean;
+}
+
+interface SurveyDocumentReviewDecisionRow {
+  outcome: string;
+  submissionId: string | null;
+  status: string | null;
+  decision: string | null;
+  publicRequirement: string | null;
+  reviewedAt: Date | null;
+  replayed: boolean;
+}
+
 function signingError(message: string): AppError {
   return new AppError("SALES_COMMAND_SIGNING_UNAVAILABLE", message, 503);
 }
@@ -697,6 +819,16 @@ export function isSurveyChecklistCommandUnavailable(error: unknown): boolean {
   );
 }
 
+export function isSurveyDocumentReviewCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    SURVEY_DOCUMENT_REVIEW_COMMAND_NAMES,
+    "SURVEY_DOCUMENT_REVIEW_COMMAND_UNAVAILABLE",
+  );
+}
+
 function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
@@ -741,6 +873,14 @@ function surveyChecklistCommandUnavailable(): never {
   throw new AppError(
     "SURVEY_CHECKLIST_COMMAND_UNAVAILABLE",
     "到场待补资料命令尚未就绪，其他项目数据仍可查看。",
+    503,
+  );
+}
+
+function surveyDocumentReviewCommandUnavailable(): never {
+  throw new AppError(
+    "SURVEY_DOCUMENT_REVIEW_COMMAND_UNAVAILABLE",
+    "勘察资料送审命令尚未就绪，其他项目数据仍可查看。",
     503,
   );
 }
@@ -1107,7 +1247,12 @@ export function signSalesActorClaim(input: {
     | "SURVEY_ATTENDANCE_LIST"
     | "SURVEY_CHECKLIST_ADD"
     | "SURVEY_CHECKLIST_RECEIVE"
-    | "SURVEY_CHECKLIST_LIST";
+    | "SURVEY_CHECKLIST_LIST"
+    | "SURVEY_DOCUMENT_REVIEW_SUBMIT"
+    | "SURVEY_DOCUMENT_REVIEW_DECIDE"
+    | "SURVEY_DOCUMENT_REVIEW_READ"
+    | "SURVEY_DOCUMENT_REVIEW_LIST"
+    | "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -1480,6 +1625,54 @@ function mapRejectedCommand(
       "SURVEY_CHECKLIST_ITEM_ALREADY_RECEIVED",
       "该待补资料已经登记为收到。",
       409,
+      receipt,
+    );
+  }
+  if (outcome === "CHECKLIST_INCOMPLETE") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_CHECKLIST_INCOMPLETE",
+      "仍有待补资料未登记收到，不能提交资料完整性审核。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "ALREADY_SUBMITTED") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_ALREADY_SUBMITTED",
+      "当前到场记录已有待审核的送审版本。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "ALREADY_COMPLETE") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_ALREADY_COMPLETE",
+      "当前到场记录的送审资料已经确认齐全。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SURVEY_DOCUMENT_SELF_REVIEW_FORBIDDEN") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_SELF_REVIEW_FORBIDDEN",
+      "送审销售不能审核自己提交的资料。",
+      403,
+      receipt,
+    );
+  }
+  if (outcome === "SURVEY_DOCUMENT_ALREADY_REVIEWED") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_ALREADY_REVIEWED",
+      "该资料送审版本已经完成审核。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "REVIEW_NOT_FOUND") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_NOT_FOUND",
+      "勘察资料送审版本不存在。",
+      404,
       receipt,
     );
   }
@@ -3523,6 +3716,639 @@ export async function executeSurveyChecklistReadCommand(input: {
     state: "AVAILABLE",
     items: payload.items.map(parseSurveyChecklistItem),
   };
+}
+
+export function buildSurveyDocumentReviewSubmitPayload(
+  input: SurveyDocumentReviewSubmitInput,
+): string {
+  return [
+    canonicalFieldV2("SURVEY_DOCUMENT_REVIEW_SUBMIT"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.attendanceId),
+  ].join("|");
+}
+
+export function buildSurveyDocumentReviewDecisionPayload(
+  input: SurveyDocumentReviewInput,
+): string {
+  return [
+    canonicalFieldV2("SURVEY_DOCUMENT_REVIEW_DECIDE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.submissionId),
+    canonicalFieldV2(input.decision),
+    canonicalFieldV2(input.publicRequirement ?? null),
+  ].join("|");
+}
+
+function buildSurveyDocumentReviewReadPayload(input: {
+  operation:
+    | "SURVEY_DOCUMENT_REVIEW_READ"
+    | "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ";
+  projectId: string;
+  handoffId: string;
+  attendanceId: string;
+}): string {
+  return [
+    canonicalFieldV2(input.operation),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.attendanceId),
+  ].join("|");
+}
+
+export function mapSurveyDocumentReviewSubmitRow(
+  row: SurveyDocumentSubmitRow | undefined,
+): SurveyDocumentSubmitResult {
+  if (!row) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_SUBMIT_UNKNOWN",
+      "勘察资料送审命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      submissionId: row.submissionId,
+      version: row.version,
+      status: row.status,
+      submittedAt: row.submittedAt,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.submissionId !== "string" ||
+    row.version === null ||
+    !Number.isInteger(row.version) ||
+    row.status !== "PENDING_REVIEW" ||
+    !(row.submittedAt instanceof Date)
+  ) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_SUBMIT_INVALID",
+      "勘察资料送审回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    submissionId: row.submissionId,
+    version: row.version,
+    status: "PENDING_REVIEW",
+    submittedAt: row.submittedAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyDocumentReviewSubmitCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SurveyDocumentReviewSubmitInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyDocumentSubmitResult> {
+  const payloadCanonical = buildSurveyDocumentReviewSubmitPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_DOCUMENT_REVIEW_SUBMIT",
+    projectId: input.data.projectId,
+    objectId: input.data.attendanceId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SurveyDocumentSubmitRow[];
+  try {
+    rows = await prisma.$queryRaw<SurveyDocumentSubmitRow[]>`
+      SELECT outcome,
+             submission_id AS "submissionId",
+             version,
+             status,
+             submitted_at AS "submittedAt",
+             replayed
+      FROM sales_command.app_sales_submit_survey_document_review_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.attendanceId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyDocumentReviewCommandUnavailable(error)) {
+      surveyDocumentReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSurveyDocumentReviewSubmitRow(rows[0]);
+}
+
+export function mapSurveyDocumentReviewDecisionRow(
+  row: SurveyDocumentReviewDecisionRow | undefined,
+): SurveyDocumentReviewCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_DECIDE_UNKNOWN",
+      "勘察资料审核命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      submissionId: row.submissionId,
+      status: row.status,
+      decision: row.decision,
+      publicRequirement: row.publicRequirement,
+      reviewedAt: row.reviewedAt,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.submissionId !== "string" ||
+    (row.status !== "RETURNED" && row.status !== "COMPLETE") ||
+    (row.decision !== "RETURNED" && row.decision !== "CONFIRMED") ||
+    !(row.reviewedAt instanceof Date) ||
+    (row.decision === "RETURNED" &&
+      typeof row.publicRequirement !== "string")
+  ) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_DECIDE_INVALID",
+      "勘察资料审核回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    submissionId: row.submissionId,
+    status: row.status,
+    decision: row.decision,
+    publicRequirement: row.publicRequirement,
+    reviewedAt: row.reviewedAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyDocumentReviewDecisionCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SurveyDocumentReviewInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyDocumentReviewCommandResult> {
+  const payloadCanonical = buildSurveyDocumentReviewDecisionPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_DOCUMENT_REVIEW_DECIDE",
+    projectId: input.data.projectId,
+    objectId: input.data.submissionId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SurveyDocumentReviewDecisionRow[];
+  try {
+    rows = await prisma.$queryRaw<SurveyDocumentReviewDecisionRow[]>`
+      SELECT outcome,
+             submission_id AS "submissionId",
+             status,
+             decision,
+             public_requirement AS "publicRequirement",
+             reviewed_at AS "reviewedAt",
+             replayed
+      FROM sales_command.app_sales_review_survey_document_review_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.submissionId},
+        ${input.data.decision},
+        ${input.data.publicRequirement ?? null},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyDocumentReviewCommandUnavailable(error)) {
+      surveyDocumentReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSurveyDocumentReviewDecisionRow(rows[0]);
+}
+
+function parseSurveyDocumentChecklistSnapshot(
+  value: unknown,
+): SurveyDocumentChecklistSnapshotItem[] {
+  if (!Array.isArray(value)) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+      "送审清单快照结构无效。",
+      503,
+    );
+  }
+  return value.map((entry) => {
+    if (!entry || typeof entry !== "object") {
+      throw new AppError(
+        "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+        "送审清单项结构无效。",
+        503,
+      );
+    }
+    const item = entry as Record<string, unknown>;
+    if (
+      typeof item.itemId !== "string" ||
+      typeof item.label !== "string" ||
+      item.status !== "RECEIVED" ||
+      typeof item.createdAt !== "string" ||
+      typeof item.receivedAt !== "string"
+    ) {
+      throw new AppError(
+        "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+        "送审清单项字段不完整。",
+        503,
+      );
+    }
+    return {
+      itemId: item.itemId,
+      label: item.label,
+      status: "RECEIVED",
+      createdAt: new Date(item.createdAt),
+      receivedAt: new Date(item.receivedAt),
+    };
+  });
+}
+
+function parseSurveyDocumentReview(
+  value: unknown,
+): SurveyDocumentReviewRecord | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+      "审核记录结构无效。",
+      503,
+    );
+  }
+  const review = value as Record<string, unknown>;
+  if (
+    (review.decision !== "CONFIRMED" && review.decision !== "RETURNED") ||
+    (review.publicRequirement !== null &&
+      typeof review.publicRequirement !== "string") ||
+    typeof review.reviewedAt !== "string"
+  ) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+      "审核记录字段不完整。",
+      503,
+    );
+  }
+  return {
+    decision: review.decision,
+    publicRequirement: review.publicRequirement,
+    reviewedAt: new Date(review.reviewedAt),
+  };
+}
+
+function parseSurveyDocumentSubmission(
+  value: unknown,
+): SurveyDocumentSubmissionRecord {
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+      "送审版本结构无效。",
+      503,
+    );
+  }
+  const submission = value as Record<string, unknown>;
+  if (
+    typeof submission.submissionId !== "string" ||
+    !Number.isInteger(submission.version) ||
+    (submission.status !== "PENDING_REVIEW" &&
+      submission.status !== "RETURNED" &&
+      submission.status !== "COMPLETE") ||
+    typeof submission.snapshotDigest !== "string" ||
+    typeof submission.submittedAt !== "string"
+  ) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+      "送审版本字段不完整。",
+      503,
+    );
+  }
+  return {
+    submissionId: submission.submissionId,
+    version: submission.version as number,
+    status: submission.status,
+    checklistSnapshot: parseSurveyDocumentChecklistSnapshot(
+      submission.checklistSnapshot,
+    ),
+    snapshotDigest: submission.snapshotDigest,
+    submittedAt: new Date(submission.submittedAt),
+    review: parseSurveyDocumentReview(submission.review),
+  };
+}
+
+export async function executeSurveyDocumentReviewReadCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  attendanceId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyDocumentSubmissionRecord[]> {
+  const payloadCanonical = buildSurveyDocumentReviewReadPayload({
+    operation: "SURVEY_DOCUMENT_REVIEW_READ",
+    projectId: input.projectId,
+    handoffId: input.handoffId,
+    attendanceId: input.attendanceId,
+  });
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_DOCUMENT_REVIEW_READ",
+    projectId: input.projectId,
+    objectId: input.attendanceId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_get_survey_document_review_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${input.handoffId},
+        ${input.attendanceId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyDocumentReviewCommandUnavailable(error)) {
+      surveyDocumentReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_READ_UNKNOWN",
+      "勘察资料送审读取没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const payload = row.payload as { submissions?: unknown } | null;
+  if (!payload || !Array.isArray(payload.submissions)) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_READ_INVALID",
+      "勘察资料送审业务回执不完整。",
+      503,
+    );
+  }
+  return payload.submissions.map(parseSurveyDocumentSubmission);
+}
+
+function parseCustomerSurveyDocumentReview(
+  value: unknown,
+): CustomerSurveyDocumentReview {
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "CUSTOMER_SURVEY_DOCUMENT_REVIEW_INVALID",
+      "客户可见的资料审核状态不完整。",
+      503,
+    );
+  }
+  const progress = value as Record<string, unknown>;
+  if (
+    (progress.status !== "NOT_SUBMITTED" &&
+      progress.status !== "PENDING_REVIEW" &&
+      progress.status !== "SUPPLEMENT_REQUIRED" &&
+      progress.status !== "COMPLETE") ||
+    (progress.version !== null && typeof progress.version !== "number") ||
+    (progress.submittedAt !== null &&
+      typeof progress.submittedAt !== "string") ||
+    (progress.reviewedAt !== null &&
+      typeof progress.reviewedAt !== "string") ||
+    (progress.publicRequirement !== null &&
+      typeof progress.publicRequirement !== "string") ||
+    typeof progress.checklistItemCount !== "number"
+  ) {
+    throw new AppError(
+      "CUSTOMER_SURVEY_DOCUMENT_REVIEW_INVALID",
+      "客户可见的资料审核状态字段不完整。",
+      503,
+    );
+  }
+  return {
+    status: progress.status,
+    version: progress.version,
+    submittedAt:
+      typeof progress.submittedAt === "string"
+        ? new Date(progress.submittedAt)
+        : null,
+    reviewedAt:
+      typeof progress.reviewedAt === "string"
+        ? new Date(progress.reviewedAt)
+        : null,
+    publicRequirement: progress.publicRequirement,
+    checklistItemCount: progress.checklistItemCount,
+  };
+}
+
+export async function executeCustomerSurveyDocumentReviewReadCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  attendanceId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<CustomerSurveyDocumentReview> {
+  const payloadCanonical = buildSurveyDocumentReviewReadPayload({
+    operation: "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ",
+    projectId: input.projectId,
+    handoffId: input.handoffId,
+    attendanceId: input.attendanceId,
+  });
+  const signed = signSalesActorClaim({
+    operation: "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ",
+    projectId: input.projectId,
+    objectId: input.attendanceId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_get_customer_survey_document_review_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.projectId},
+        ${input.handoffId},
+        ${input.attendanceId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyDocumentReviewCommandUnavailable(error)) {
+      surveyDocumentReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "CUSTOMER_SURVEY_DOCUMENT_REVIEW_UNKNOWN",
+      "客户资料审核状态读取没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  return parseCustomerSurveyDocumentReview(row.payload);
+}
+
+function parsePendingSurveyDocumentReview(
+  value: unknown,
+): PendingSurveyDocumentReview {
+  if (!value || typeof value !== "object") {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_LIST_INVALID",
+      "待审核资料送审版本结构无效。",
+      503,
+    );
+  }
+  const review = value as Record<string, unknown>;
+  if (
+    typeof review.submissionId !== "string" ||
+    typeof review.projectId !== "string" ||
+    typeof review.projectName !== "string" ||
+    typeof review.handoffId !== "string" ||
+    typeof review.attendanceId !== "string" ||
+    !Number.isInteger(review.version) ||
+    review.status !== "PENDING_REVIEW" ||
+    !Number.isInteger(review.requirementVersion) ||
+    typeof review.selectionRunId !== "string" ||
+    typeof review.salesName !== "string" ||
+    typeof review.arrivedAt !== "string" ||
+    typeof review.pendingMaterials !== "string" ||
+    typeof review.nextStep !== "string" ||
+    typeof review.snapshotDigest !== "string" ||
+    typeof review.submittedAt !== "string"
+  ) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_LIST_INVALID",
+      "待审核资料送审版本字段不完整。",
+      503,
+    );
+  }
+  return {
+    submissionId: review.submissionId,
+    projectId: review.projectId,
+    projectName: review.projectName,
+    handoffId: review.handoffId,
+    attendanceId: review.attendanceId,
+    version: review.version as number,
+    status: "PENDING_REVIEW",
+    requirementVersion: review.requirementVersion as number,
+    selectionRunId: review.selectionRunId,
+    salesName: review.salesName,
+    arrivedAt: new Date(review.arrivedAt),
+    pendingMaterials: review.pendingMaterials,
+    nextStep: review.nextStep,
+    checklistSnapshot: parseSurveyDocumentChecklistSnapshot(
+      review.checklistSnapshot,
+    ),
+    snapshotDigest: review.snapshotDigest,
+    submittedAt: new Date(review.submittedAt),
+  };
+}
+
+export async function executeSurveyDocumentReviewListCommand(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<PendingSurveyDocumentReview[]> {
+  const payloadCanonical = [
+    canonicalFieldV2("SURVEY_DOCUMENT_REVIEW_LIST"),
+    canonicalFieldV2(null),
+    canonicalFieldV2("SURVEY_DOCUMENT_REVIEW_LIST"),
+  ].join("|");
+  const signed = signSalesActorClaim({
+    operation: "SURVEY_DOCUMENT_REVIEW_LIST",
+    projectId: null,
+    objectId: "SURVEY_DOCUMENT_REVIEW_LIST",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_list_survey_document_reviews_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSurveyDocumentReviewCommandUnavailable(error)) {
+      surveyDocumentReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_LIST_UNKNOWN",
+      "待审核资料列表没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const payload = row.payload as { pending?: unknown } | null;
+  if (!payload || !Array.isArray(payload.pending)) {
+    throw new AppError(
+      "SURVEY_DOCUMENT_REVIEW_LIST_INVALID",
+      "待审核资料列表回执不完整。",
+      503,
+    );
+  }
+  return payload.pending.map(parsePendingSurveyDocumentReview);
 }
 
 function parseCustomerQuoteResponse(

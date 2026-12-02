@@ -36,31 +36,33 @@ model User {
   roleAssignments UserRole[]
   auditLogs       AuditLog[]
 
-  customersCreated     Customer[]              @relation("CustomerCreatedBy")
-  projectsCreated      Project[]               @relation("ProjectCreatedBy")
-  buildingsCreated     Building[]              @relation("BuildingCreatedBy")
-  unitsCreated         InstallationUnit[]      @relation("UnitCreatedBy")
-  filesCreated         File[]                  @relation("FileCreatedBy")
-  fileVersionsUploaded FileVersion[]           @relation("FileVersionUploadedBy")
-  fieldReviews         ExtractionFieldReview[]
-  securityEvents       FileSecurityEvent[]
-  uploadIntents        FileUploadIntent[]
-  customerProfile      Customer?
-  advisorConversations AdvisorConversation[]
-  requirementsCreated  BuildingRequirement[]   @relation("RequirementCreatedBy")
-  requirementsUpdated  BuildingRequirement[]   @relation("RequirementUpdatedBy")
-  selectionRuns        SelectionRun[]
-  salesHandoffsCreated SalesHandoff[]
-  salesFollowUpNotes   SalesFollowUpNote[]
-  surveyAppointmentsProposed SurveyAppointment[] @relation("SurveyAppointmentSalesUser")
-  surveyAppointmentResponses SurveyAppointmentResponse[] @relation("SurveyAppointmentCustomer")
-  surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceSalesUser")
-  surveyChecklistItemsCreated SurveyAttendanceChecklistItem[] @relation("SurveyChecklistCreatedBy")
-  surveyChecklistItemsReceived SurveyAttendanceChecklistItem[] @relation("SurveyChecklistReceivedBy")
-  quotationDraftsCreated QuotationDraft[] @relation("QuotationDraftCreatedBy")
-  quotationDraftVersionsCreated QuotationDraftVersion[] @relation("QuotationDraftVersionCreatedBy")
-  quotationReviews QuotationDraftReview[]
-  quotationPublicationsCreated QuotationDraftPublication[] @relation("QuotationPublicationPublishedBy")
+  customersCreated              Customer[]                          @relation("CustomerCreatedBy")
+  projectsCreated               Project[]                           @relation("ProjectCreatedBy")
+  buildingsCreated              Building[]                          @relation("BuildingCreatedBy")
+  unitsCreated                  InstallationUnit[]                  @relation("UnitCreatedBy")
+  filesCreated                  File[]                              @relation("FileCreatedBy")
+  fileVersionsUploaded          FileVersion[]                       @relation("FileVersionUploadedBy")
+  fieldReviews                  ExtractionFieldReview[]
+  securityEvents                FileSecurityEvent[]
+  uploadIntents                 FileUploadIntent[]
+  customerProfile               Customer?
+  advisorConversations          AdvisorConversation[]
+  requirementsCreated           BuildingRequirement[]               @relation("RequirementCreatedBy")
+  requirementsUpdated           BuildingRequirement[]               @relation("RequirementUpdatedBy")
+  selectionRuns                 SelectionRun[]
+  salesHandoffsCreated          SalesHandoff[]
+  salesFollowUpNotes            SalesFollowUpNote[]
+  surveyAppointmentsProposed    SurveyAppointment[]                 @relation("SurveyAppointmentSalesUser")
+  surveyAppointmentResponses    SurveyAppointmentResponse[]         @relation("SurveyAppointmentCustomer")
+  surveyAttendances             SurveyAttendanceRecord[]            @relation("SurveyAttendanceSalesUser")
+  surveyChecklistItemsCreated   SurveyAttendanceChecklistItem[]     @relation("SurveyChecklistCreatedBy")
+  surveyChecklistItemsReceived  SurveyAttendanceChecklistItem[]     @relation("SurveyChecklistReceivedBy")
+  surveyDocumentSubmissions     SurveyDocumentSubmission[]          @relation("SurveyDocumentSubmittedBy")
+  surveyDocumentReviews         SurveyDocumentReview[]              @relation("SurveyDocumentReviewedBy")
+  quotationDraftsCreated        QuotationDraft[]                    @relation("QuotationDraftCreatedBy")
+  quotationDraftVersionsCreated QuotationDraftVersion[]             @relation("QuotationDraftVersionCreatedBy")
+  quotationReviews              QuotationDraftReview[]
+  quotationPublicationsCreated  QuotationDraftPublication[]         @relation("QuotationPublicationPublishedBy")
   quotationPublicationResponses QuotationDraftPublicationResponse[] @relation("QuotationPublicationResponseCustomer")
 
   @@map("user")
@@ -205,32 +207,33 @@ enum ProjectStatus {
 }
 
 model Project {
-  id                   String                @id @default(cuid())
-  projectCode          String                @unique @db.VarChar(40)
-  customerId           String
-  name                 String                @db.VarChar(160)
-  address              String                @db.VarChar(300)
-  projectType          ProjectType           @default(OLD_BUILDING_ELEVATOR)
-  status               ProjectStatus         @default(DRAFT)
-  dataClassification   DataClassification    @default(DEMO_MOCK)
-  createdById          String
-  createdAt            DateTime              @default(now()) @db.Timestamptz(6)
-  updatedAt            DateTime              @updatedAt @db.Timestamptz(6)
-  customer             Customer              @relation(fields: [customerId], references: [id])
-  createdBy            User                  @relation("ProjectCreatedBy", fields: [createdById], references: [id])
-  buildings            Building[]
-  roleAssignments      UserRole[]
-  files                File[]
-  uploadIntents        FileUploadIntent[]
-  advisorConversations AdvisorConversation[]
-  buildingRequirements BuildingRequirement[]
-  selectionRuns        SelectionRun[]
-  salesHandoffs        SalesHandoff[]
-  surveyAppointments   SurveyAppointment[]
-  surveyAttendances    SurveyAttendanceRecord[]
-  surveyChecklistItems SurveyAttendanceChecklistItem[]
-  quotationDrafts      QuotationDraft[]
-  quotationPublications QuotationDraftPublication[]
+  id                        String                          @id @default(cuid())
+  projectCode               String                          @unique @db.VarChar(40)
+  customerId                String
+  name                      String                          @db.VarChar(160)
+  address                   String                          @db.VarChar(300)
+  projectType               ProjectType                     @default(OLD_BUILDING_ELEVATOR)
+  status                    ProjectStatus                   @default(DRAFT)
+  dataClassification        DataClassification              @default(DEMO_MOCK)
+  createdById               String
+  createdAt                 DateTime                        @default(now()) @db.Timestamptz(6)
+  updatedAt                 DateTime                        @updatedAt @db.Timestamptz(6)
+  customer                  Customer                        @relation(fields: [customerId], references: [id])
+  createdBy                 User                            @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+  buildings                 Building[]
+  roleAssignments           UserRole[]
+  files                     File[]
+  uploadIntents             FileUploadIntent[]
+  advisorConversations      AdvisorConversation[]
+  buildingRequirements      BuildingRequirement[]
+  selectionRuns             SelectionRun[]
+  salesHandoffs             SalesHandoff[]
+  surveyAppointments        SurveyAppointment[]
+  surveyAttendances         SurveyAttendanceRecord[]
+  surveyChecklistItems      SurveyAttendanceChecklistItem[]
+  surveyDocumentSubmissions SurveyDocumentSubmission[]
+  quotationDrafts           QuotationDraft[]
+  quotationPublications     QuotationDraftPublication[]
 
   @@unique([id, customerId])
   @@index([customerId])
@@ -986,18 +989,19 @@ model BuildingRequirement {
   createdAt                  DateTime             @default(now()) @db.Timestamptz(6)
   updatedAt                  DateTime             @updatedAt @db.Timestamptz(6)
 
-  project       Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  conversation  AdvisorConversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  createdBy     User                  @relation("RequirementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy     User?                 @relation("RequirementUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  revisions RequirementRevision[]
-  selectionRuns SelectionRun[] @relation("SelectionRunRequirement")
-  selectionRunsByProject SelectionRun[] @relation("SelectionRunRequirementProject")
-  salesHandoffs SalesHandoff[] @relation("SalesHandoffRequirementContext")
-  quotationDrafts QuotationDraft[] @relation("QuotationDraftRequirementContext")
-  quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationRequirementContext")
-  surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceRequirement")
-  surveyChecklistItems SurveyAttendanceChecklistItem[] @relation("SurveyChecklistRequirement")
+  project                   Project                         @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  conversation              AdvisorConversation?            @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  createdBy                 User                            @relation("RequirementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy                 User?                           @relation("RequirementUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  revisions                 RequirementRevision[]
+  selectionRuns             SelectionRun[]                  @relation("SelectionRunRequirement")
+  selectionRunsByProject    SelectionRun[]                  @relation("SelectionRunRequirementProject")
+  salesHandoffs             SalesHandoff[]                  @relation("SalesHandoffRequirementContext")
+  quotationDrafts           QuotationDraft[]                @relation("QuotationDraftRequirementContext")
+  quotationPublications     QuotationDraftPublication[]     @relation("QuotationPublicationRequirementContext")
+  surveyAttendances         SurveyAttendanceRecord[]        @relation("SurveyAttendanceRequirement")
+  surveyChecklistItems      SurveyAttendanceChecklistItem[] @relation("SurveyChecklistRequirement")
+  surveyDocumentSubmissions SurveyDocumentSubmission[]      @relation("SurveyDocumentRequirement")
 
   @@unique([id, projectId])
   @@unique([projectId, version])
@@ -1117,27 +1121,28 @@ model ProductPrice {
 }
 
 model SelectionRun {
-  id             String             @id @default(cuid())
-  projectId      String
-  requirementId  String
+  id                   String             @id @default(cuid())
+  projectId            String
+  requirementId        String
   requirementProjectId String
-  createdById    String
-  rulesVersion   String             @db.VarChar(50)
-  status         SelectionRunStatus
-  inputSnapshot  Json
-  outputSnapshot Json
-  createdAt      DateTime           @default(now()) @db.Timestamptz(6)
+  createdById          String
+  rulesVersion         String             @db.VarChar(50)
+  status               SelectionRunStatus
+  inputSnapshot        Json
+  outputSnapshot       Json
+  createdAt            DateTime           @default(now()) @db.Timestamptz(6)
 
-  project         Project                   @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  requirement     BuildingRequirement       @relation("SelectionRunRequirement", fields: [requirementId], references: [id], onDelete: Restrict)
-  requirementContext BuildingRequirement @relation("SelectionRunRequirementProject", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
-  createdBy       User                      @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  recommendations SelectionRecommendation[]
-  salesHandoffs SalesHandoff[] @relation("SalesHandoffSelectionContext")
-  quotationDrafts QuotationDraft[] @relation("QuotationDraftSelectionContext")
-  quotationPublications QuotationDraftPublication[] @relation("QuotationPublicationSelectionContext")
-  surveyAttendances SurveyAttendanceRecord[] @relation("SurveyAttendanceSelectionContext")
-  surveyChecklistItems SurveyAttendanceChecklistItem[] @relation("SurveyChecklistSelectionContext")
+  project                   Project                         @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  requirement               BuildingRequirement             @relation("SelectionRunRequirement", fields: [requirementId], references: [id], onDelete: Restrict)
+  requirementContext        BuildingRequirement             @relation("SelectionRunRequirementProject", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  createdBy                 User                            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  recommendations           SelectionRecommendation[]
+  salesHandoffs             SalesHandoff[]                  @relation("SalesHandoffSelectionContext")
+  quotationDrafts           QuotationDraft[]                @relation("QuotationDraftSelectionContext")
+  quotationPublications     QuotationDraftPublication[]     @relation("QuotationPublicationSelectionContext")
+  surveyAttendances         SurveyAttendanceRecord[]        @relation("SurveyAttendanceSelectionContext")
+  surveyChecklistItems      SurveyAttendanceChecklistItem[] @relation("SurveyChecklistSelectionContext")
+  surveyDocumentSubmissions SurveyDocumentSubmission[]      @relation("SurveyDocumentSelectionContext")
 
   @@unique([id, projectId, requirementId])
   @@index([projectId, createdAt])
@@ -1164,32 +1169,33 @@ model SelectionRecommendation {
 }
 
 model SalesHandoff {
-  id            String             @id @default(cuid())
-  projectId     String
-  createdById   String
-  assignedToId  String?
-  boundRequirementId String?
-  requirementProjectId String?
-  boundSelectionRunId String?
-  selectionRunProjectId String?
+  id                        String             @id @default(cuid())
+  projectId                 String
+  createdById               String
+  assignedToId              String?
+  boundRequirementId        String?
+  requirementProjectId      String?
+  boundSelectionRunId       String?
+  selectionRunProjectId     String?
   selectionRunRequirementId String?
-  createPayload Json?
-  status        SalesHandoffStatus @default(PENDING_FOLLOW_UP)
-  budgetConcern String?            @db.Text
-  summary       String?            @db.Text
-  createdAt     DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt     DateTime           @updatedAt @db.Timestamptz(6)
+  createPayload             Json?
+  status                    SalesHandoffStatus @default(PENDING_FOLLOW_UP)
+  budgetConcern             String?            @db.Text
+  summary                   String?            @db.Text
+  createdAt                 DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt                 DateTime           @updatedAt @db.Timestamptz(6)
 
-  project       Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  createdBy     User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  boundRequirement BuildingRequirement? @relation("SalesHandoffRequirementContext", fields: [boundRequirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
-  boundSelectionRun SelectionRun? @relation("SalesHandoffSelectionContext", fields: [boundSelectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
-  followUpNotes SalesFollowUpNote[]
-  quotationDrafts QuotationDraft[]
-  quotationPublications QuotationDraftPublication[]
-  surveyAppointments SurveyAppointment[]
-  surveyAttendances SurveyAttendanceRecord[]
-  surveyChecklistItems SurveyAttendanceChecklistItem[]
+  project                   Project                         @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  createdBy                 User                            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  boundRequirement          BuildingRequirement?            @relation("SalesHandoffRequirementContext", fields: [boundRequirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  boundSelectionRun         SelectionRun?                   @relation("SalesHandoffSelectionContext", fields: [boundSelectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  followUpNotes             SalesFollowUpNote[]
+  quotationDrafts           QuotationDraft[]
+  quotationPublications     QuotationDraftPublication[]
+  surveyAppointments        SurveyAppointment[]
+  surveyAttendances         SurveyAttendanceRecord[]
+  surveyChecklistItems      SurveyAttendanceChecklistItem[]
+  surveyDocumentSubmissions SurveyDocumentSubmission[]
 
   @@unique([projectId, boundRequirementId, boundSelectionRunId])
   @@unique([id, projectId])
@@ -1197,22 +1203,22 @@ model SalesHandoff {
 }
 
 model SalesFollowUpNote {
-  id            String   @id @default(cuid())
-  handoffId     String
-  authorUserId  String
-  contactStatus String   @db.VarChar(80)
-  note          String   @db.Text
-  requestKey String? @db.VarChar(100)
-  operationType String? @db.VarChar(64)
-  protocolVersion Int?
-  requestPayload Json?
-  statusAfter SalesHandoffStatus?
-  quoteResponseId String?
+  id                 String              @id @default(cuid())
+  handoffId          String
+  authorUserId       String
+  contactStatus      String              @db.VarChar(80)
+  note               String              @db.Text
+  requestKey         String?             @db.VarChar(100)
+  operationType      String?             @db.VarChar(64)
+  protocolVersion    Int?
+  requestPayload     Json?
+  statusAfter        SalesHandoffStatus?
+  quoteResponseId    String?
   quotePublicationId String?
-  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  createdAt          DateTime            @default(now()) @db.Timestamptz(6)
 
-  handoff SalesHandoff @relation(fields: [handoffId], references: [id], onDelete: Restrict)
-  author  User         @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+  handoff       SalesHandoff                       @relation(fields: [handoffId], references: [id], onDelete: Restrict)
+  author        User                               @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
   quoteResponse QuotationDraftPublicationResponse? @relation(fields: [quoteResponseId, quotePublicationId], references: [id, publicationId], onDelete: Restrict)
 
   @@unique([authorUserId, operationType, requestKey])
@@ -1240,10 +1246,10 @@ model SurveyAppointment {
   requestPayload  Json
   createdAt       DateTime @default(now()) @db.Timestamptz(6)
 
-  project Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  handoff SalesHandoff @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
-  salesUser User       @relation("SurveyAppointmentSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
-  response SurveyAppointmentResponse?
+  project          Project                    @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff          SalesHandoff               @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  salesUser        User                       @relation("SurveyAppointmentSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
+  response         SurveyAppointmentResponse?
   attendanceRecord SurveyAttendanceRecord?
 
   @@unique([id, projectId])
@@ -1253,17 +1259,17 @@ model SurveyAppointment {
 }
 
 model SurveyAppointmentResponse {
-  id              String                 @id @default(cuid())
-  appointmentId   String                 @unique
+  id              String                  @id @default(cuid())
+  appointmentId   String                  @unique
   projectId       String
   customerUserId  String
   action          SurveyAppointmentAction
-  note            String?                @db.Text
-  requestKey      String                 @db.VarChar(100)
-  operationType   String                 @default("SURVEY_APPOINTMENT_RESPOND") @db.VarChar(64)
-  protocolVersion Int                    @default(2)
+  note            String?                 @db.Text
+  requestKey      String                  @db.VarChar(100)
+  operationType   String                  @default("SURVEY_APPOINTMENT_RESPOND") @db.VarChar(64)
+  protocolVersion Int                     @default(2)
   requestPayload  Json
-  createdAt       DateTime               @default(now()) @db.Timestamptz(6)
+  createdAt       DateTime                @default(now()) @db.Timestamptz(6)
 
   appointment SurveyAppointment @relation(fields: [appointmentId, projectId], references: [id, projectId], onDelete: Restrict)
   customer    User              @relation("SurveyAppointmentCustomer", fields: [customerUserId], references: [id], onDelete: Restrict)
@@ -1294,15 +1300,17 @@ model SurveyAttendanceRecord {
   requestPayload            Json
   createdAt                 DateTime @default(now()) @db.Timestamptz(6)
 
-  project Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  handoff SalesHandoff @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
-  appointment SurveyAppointment @relation(fields: [appointmentId, projectId], references: [id, projectId], onDelete: Restrict)
-  salesUser User @relation("SurveyAttendanceSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
-  requirement BuildingRequirement @relation("SurveyAttendanceRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
-  selectionRun SelectionRun @relation("SurveyAttendanceSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
-  checklistItems SurveyAttendanceChecklistItem[]
+  project                   Project                         @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff                   SalesHandoff                    @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  appointment               SurveyAppointment               @relation(fields: [appointmentId, projectId], references: [id, projectId], onDelete: Restrict)
+  salesUser                 User                            @relation("SurveyAttendanceSalesUser", fields: [salesUserId], references: [id], onDelete: Restrict)
+  requirement               BuildingRequirement             @relation("SurveyAttendanceRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun              SelectionRun                    @relation("SurveyAttendanceSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  checklistItems            SurveyAttendanceChecklistItem[]
+  documentReviewSubmissions SurveyDocumentSubmission[]
 
   @@unique([id, projectId])
+  @@unique([id, handoffId, projectId])
   @@unique([appointmentId, projectId])
   @@unique([salesUserId, requestKey])
   @@index([projectId, createdAt])
@@ -1315,7 +1323,7 @@ enum SurveyAttendanceChecklistStatus {
 }
 
 model SurveyAttendanceChecklistItem {
-  id                        String   @id @default(cuid())
+  id                        String                          @id @default(cuid())
   attendanceId              String
   projectId                 String
   handoffId                 String
@@ -1326,26 +1334,26 @@ model SurveyAttendanceChecklistItem {
   selectionRunId            String
   selectionRunProjectId     String
   selectionRunRequirementId String
-  label                     String   @db.VarChar(500)
+  label                     String                          @db.VarChar(500)
   status                    SurveyAttendanceChecklistStatus @default(PENDING)
-  createRequestKey          String   @db.VarChar(100)
-  createOperationType       String   @default("SURVEY_CHECKLIST_ADD") @db.VarChar(64)
-  createProtocolVersion     Int      @default(2)
+  createRequestKey          String                          @db.VarChar(100)
+  createOperationType       String                          @default("SURVEY_CHECKLIST_ADD") @db.VarChar(64)
+  createProtocolVersion     Int                             @default(2)
   createPayload             Json
-  createdAt                 DateTime @default(now()) @db.Timestamptz(6)
-  receiveRequestKey         String?  @db.VarChar(100)
-  receiveOperationType      String?  @db.VarChar(64)
+  createdAt                 DateTime                        @default(now()) @db.Timestamptz(6)
+  receiveRequestKey         String?                         @db.VarChar(100)
+  receiveOperationType      String?                         @db.VarChar(64)
   receiveProtocolVersion    Int?
   receivePayload            Json?
-  receivedAt                DateTime? @db.Timestamptz(6)
+  receivedAt                DateTime?                       @db.Timestamptz(6)
 
-  project Project      @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  handoff SalesHandoff @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
-  attendance SurveyAttendanceRecord @relation(fields: [attendanceId, projectId], references: [id, projectId], onDelete: Restrict)
-  createdBy User @relation("SurveyChecklistCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  receivedBy User? @relation("SurveyChecklistReceivedBy", fields: [receivedByUserId], references: [id], onDelete: Restrict)
-  requirement BuildingRequirement @relation("SurveyChecklistRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
-  selectionRun SelectionRun @relation("SurveyChecklistSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  project      Project                @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff      SalesHandoff           @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  attendance   SurveyAttendanceRecord @relation(fields: [attendanceId, projectId], references: [id, projectId], onDelete: Restrict)
+  createdBy    User                   @relation("SurveyChecklistCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  receivedBy   User?                  @relation("SurveyChecklistReceivedBy", fields: [receivedByUserId], references: [id], onDelete: Restrict)
+  requirement  BuildingRequirement    @relation("SurveyChecklistRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun SelectionRun           @relation("SurveyChecklistSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
 
   @@unique([createdByUserId, createRequestKey])
   @@unique([receivedByUserId, receiveRequestKey])
@@ -1353,6 +1361,77 @@ model SurveyAttendanceChecklistItem {
   @@index([attendanceId, createdAt])
   @@index([projectId, status])
   @@map("survey_attendance_checklist_item")
+}
+
+enum SurveyDocumentReviewStatus {
+  PENDING_REVIEW
+  RETURNED
+  COMPLETE
+}
+
+enum SurveyDocumentReviewDecision {
+  CONFIRMED
+  RETURNED
+}
+
+model SurveyDocumentSubmission {
+  id                        String                     @id @default(cuid())
+  projectId                 String
+  handoffId                 String
+  attendanceId              String
+  submittedByUserId         String
+  requirementId             String
+  requirementProjectId      String
+  selectionRunId            String
+  selectionRunProjectId     String
+  selectionRunRequirementId String
+  version                   Int
+  status                    SurveyDocumentReviewStatus @default(PENDING_REVIEW)
+  checklistSnapshot         Json
+  snapshotDigest            String                     @db.Char(64)
+  requestKey                String                     @db.VarChar(100)
+  operationType             String                     @default("SURVEY_DOCUMENT_REVIEW_SUBMIT") @db.VarChar(64)
+  protocolVersion           Int                        @default(2)
+  requestPayload            Json
+  submittedAt               DateTime                   @default(now()) @db.Timestamptz(6)
+
+  project      Project                @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff      SalesHandoff           @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  attendance   SurveyAttendanceRecord @relation(fields: [attendanceId, handoffId, projectId], references: [id, handoffId, projectId], onDelete: Restrict)
+  submittedBy  User                   @relation("SurveyDocumentSubmittedBy", fields: [submittedByUserId], references: [id], onDelete: Restrict)
+  requirement  BuildingRequirement    @relation("SurveyDocumentRequirement", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun SelectionRun           @relation("SurveyDocumentSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  review       SurveyDocumentReview?
+
+  @@unique([attendanceId, version])
+  @@unique([submittedByUserId, requestKey])
+  @@unique([id, projectId, attendanceId])
+  @@index([projectId, status, submittedAt])
+  @@index([attendanceId, submittedAt])
+  @@map("survey_document_submission")
+}
+
+model SurveyDocumentReview {
+  id                String                       @id @default(cuid())
+  submissionId      String                       @unique
+  projectId         String
+  attendanceId      String
+  reviewerUserId    String
+  decision          SurveyDocumentReviewDecision
+  publicRequirement String?                      @db.Text
+  requestKey        String                       @db.VarChar(100)
+  operationType     String                       @default("SURVEY_DOCUMENT_REVIEW_DECIDE") @db.VarChar(64)
+  protocolVersion   Int                          @default(2)
+  requestPayload    Json
+  reviewedAt        DateTime                     @default(now()) @db.Timestamptz(6)
+
+  submission SurveyDocumentSubmission @relation(fields: [submissionId, projectId, attendanceId], references: [id, projectId, attendanceId], onDelete: Restrict)
+  reviewer   User                     @relation("SurveyDocumentReviewedBy", fields: [reviewerUserId], references: [id], onDelete: Restrict)
+
+  @@unique([reviewerUserId, requestKey])
+  @@unique([submissionId, projectId, attendanceId])
+  @@index([projectId, reviewedAt])
+  @@map("survey_document_review")
 }
 
 enum QuotationDraftStatus {
@@ -1381,24 +1460,24 @@ enum QuotationDraftPublicationResponseType {
 }
 
 model QuotationDraft {
-  id                         String   @id @default(cuid())
-  projectId                  String
-  handoffId                  String
-  requirementId              String
-  requirementProjectId       String
-  selectionRunId             String
-  selectionRunProjectId      String
-  selectionRunRequirementId  String
-  createdById                String
-  createdAt                  DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt                  DateTime @updatedAt @db.Timestamptz(6)
+  id                        String   @id @default(cuid())
+  projectId                 String
+  handoffId                 String
+  requirementId             String
+  requirementProjectId      String
+  selectionRunId            String
+  selectionRunProjectId     String
+  selectionRunRequirementId String
+  createdById               String
+  createdAt                 DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt                 DateTime @updatedAt @db.Timestamptz(6)
 
-  project          Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  handoff          SalesHandoff        @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
-  requirement      BuildingRequirement @relation("QuotationDraftRequirementContext", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
-  selectionRun     SelectionRun        @relation("QuotationDraftSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
-  createdBy        User                @relation("QuotationDraftCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  versions         QuotationDraftVersion[]
+  project      Project                 @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff      SalesHandoff            @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  requirement  BuildingRequirement     @relation("QuotationDraftRequirementContext", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun SelectionRun            @relation("QuotationDraftSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  createdBy    User                    @relation("QuotationDraftCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  versions     QuotationDraftVersion[]
 
   @@unique([projectId, handoffId, requirementId, selectionRunId])
   @@unique([id, projectId])
@@ -1407,26 +1486,26 @@ model QuotationDraft {
 }
 
 model QuotationDraftVersion {
-  id                 String                 @id @default(cuid())
-  draftId            String
-  version            Int
-  status             QuotationDraftStatus   @default(DRAFT)
-  scope              String                 @db.Text
-  currency           String                 @default("CNY") @db.VarChar(8)
+  id                  String               @id @default(cuid())
+  draftId             String
+  version             Int
+  status              QuotationDraftStatus @default(DRAFT)
+  scope               String               @db.Text
+  currency            String               @default("CNY") @db.VarChar(8)
   subtotalAmountMinor Int
-  taxAmountMinor     Int
-  totalAmountMinor   Int
-  dataClassification DataClassification     @default(DEMO_MOCK)
-  saveRequestKey     String                 @db.VarChar(100)
-  requestPayload     Json
-  createdById        String
-  createdAt          DateTime               @default(now()) @db.Timestamptz(6)
-  submittedAt        DateTime?              @db.Timestamptz(6)
+  taxAmountMinor      Int
+  totalAmountMinor    Int
+  dataClassification  DataClassification   @default(DEMO_MOCK)
+  saveRequestKey      String               @db.VarChar(100)
+  requestPayload      Json
+  createdById         String
+  createdAt           DateTime             @default(now()) @db.Timestamptz(6)
+  submittedAt         DateTime?            @db.Timestamptz(6)
 
-  draft      QuotationDraft           @relation(fields: [draftId], references: [id], onDelete: Restrict)
-  createdBy  User                     @relation("QuotationDraftVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  lines      QuotationDraftLine[]
-  review     QuotationDraftReview?
+  draft       QuotationDraft             @relation(fields: [draftId], references: [id], onDelete: Restrict)
+  createdBy   User                       @relation("QuotationDraftVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  lines       QuotationDraftLine[]
+  review      QuotationDraftReview?
   publication QuotationDraftPublication?
 
   @@unique([draftId, version])
@@ -1436,10 +1515,10 @@ model QuotationDraftVersion {
 }
 
 model QuotationDraftLine {
-  id          String                    @id @default(cuid())
+  id          String                     @id @default(cuid())
   versionId   String
   category    QuotationDraftLineCategory
-  description String                    @db.VarChar(500)
+  description String                     @db.VarChar(500)
   amountMinor Int
   sortOrder   Int
 
@@ -1450,16 +1529,16 @@ model QuotationDraftLine {
 }
 
 model QuotationDraftReview {
-  id              String                    @id @default(cuid())
-  versionId       String                    @unique
+  id              String                  @id @default(cuid())
+  versionId       String                  @unique
   reviewerUserId  String
   decision        QuotationReviewDecision
-  reason          String?                   @db.Text
-  requestKey      String                    @db.VarChar(100)
-  operationType   String                    @default("QUOTE_REVIEW") @db.VarChar(64)
-  protocolVersion Int                       @default(2)
+  reason          String?                 @db.Text
+  requestKey      String                  @db.VarChar(100)
+  operationType   String                  @default("QUOTE_REVIEW") @db.VarChar(64)
+  protocolVersion Int                     @default(2)
   requestPayload  Json
-  createdAt       DateTime                  @default(now()) @db.Timestamptz(6)
+  createdAt       DateTime                @default(now()) @db.Timestamptz(6)
 
   version  QuotationDraftVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
   reviewer User                  @relation(fields: [reviewerUserId], references: [id], onDelete: Restrict)
@@ -1470,7 +1549,7 @@ model QuotationDraftReview {
 }
 
 model QuotationDraftPublication {
-  id                        String               @id @default(cuid())
+  id                        String   @id @default(cuid())
   projectId                 String
   handoffId                 String
   requirementId             String
@@ -1478,21 +1557,21 @@ model QuotationDraftPublication {
   selectionRunId            String
   selectionRunProjectId     String
   selectionRunRequirementId String
-  versionId                 String               @unique
+  versionId                 String   @unique
   publishedById             String
-  validUntil                DateTime             @db.Timestamptz(6)
-  requestKey                String               @db.VarChar(100)
-  operationType             String               @default("QUOTE_PUBLISH") @db.VarChar(64)
-  protocolVersion           Int                  @default(2)
+  validUntil                DateTime @db.Timestamptz(6)
+  requestKey                String   @db.VarChar(100)
+  operationType             String   @default("QUOTE_PUBLISH") @db.VarChar(64)
+  protocolVersion           Int      @default(2)
   requestPayload            Json
-  publishedAt               DateTime             @default(now()) @db.Timestamptz(6)
+  publishedAt               DateTime @default(now()) @db.Timestamptz(6)
 
-  project      Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  handoff      SalesHandoff        @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
-  requirement  BuildingRequirement @relation("QuotationPublicationRequirementContext", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
-  selectionRun SelectionRun        @relation("QuotationPublicationSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
-  version      QuotationDraftVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
-  publishedBy  User                @relation("QuotationPublicationPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict)
+  project      Project                             @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  handoff      SalesHandoff                        @relation(fields: [handoffId, projectId], references: [id, projectId], onDelete: Restrict)
+  requirement  BuildingRequirement                 @relation("QuotationPublicationRequirementContext", fields: [requirementId, requirementProjectId], references: [id, projectId], onDelete: Restrict)
+  selectionRun SelectionRun                        @relation("QuotationPublicationSelectionContext", fields: [selectionRunId, selectionRunProjectId, selectionRunRequirementId], references: [id, projectId, requirementId], onDelete: Restrict)
+  version      QuotationDraftVersion               @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  publishedBy  User                                @relation("QuotationPublicationPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict)
   responses    QuotationDraftPublicationResponse[]
 
   @@unique([id, projectId, requirementId, selectionRunId])
@@ -1515,8 +1594,8 @@ model QuotationDraftPublicationResponse {
   requestPayload  Json
   createdAt       DateTime                              @default(now()) @db.Timestamptz(6)
 
-  publication QuotationDraftPublication @relation(fields: [publicationId, projectId, requirementId, selectionRunId], references: [id, projectId, requirementId, selectionRunId], onDelete: Restrict)
-  customer    User                      @relation("QuotationPublicationResponseCustomer", fields: [customerUserId], references: [id], onDelete: Restrict)
+  publication  QuotationDraftPublication @relation(fields: [publicationId, projectId, requirementId, selectionRunId], references: [id, projectId, requirementId, selectionRunId], onDelete: Restrict)
+  customer     User                      @relation("QuotationPublicationResponseCustomer", fields: [customerUserId], references: [id], onDelete: Restrict)
   handlingNote SalesFollowUpNote?
 
   @@unique([publicationId, customerUserId])

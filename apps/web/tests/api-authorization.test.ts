@@ -32,6 +32,8 @@ import { POST as postSurveyProposal } from "../src/app/api/admin/sales/[handoffI
 import { POST as postSurveyAttendance } from "../src/app/api/admin/sales/[handoffId]/survey-attendance/route";
 import { POST as postChecklistAdd } from "../src/app/api/admin/sales/[handoffId]/survey-attendance/[attendanceId]/checklist-items/route";
 import { POST as postChecklistReceived } from "../src/app/api/admin/sales/[handoffId]/survey-attendance/[attendanceId]/checklist-items/[itemId]/received/route";
+import { POST as postSurveyDocumentReview } from "../src/app/api/admin/survey-document-reviews/[submissionId]/route";
+import { POST as postSurveyDocumentSubmit } from "../src/app/api/admin/sales/[handoffId]/survey-attendance/[attendanceId]/document-review/route";
 import { POST as postSurveyResponse } from "../src/app/api/projects/[projectId]/survey-appointments/[appointmentId]/responses/route";
 
 describe("server route authorization", () => {
@@ -327,5 +329,64 @@ describe("server route authorization", () => {
       },
     );
     expect(receiveResponse.status).toBe(403);
+  });
+
+  it("rejects survey document submission without sales access", async () => {
+    const response = await postSurveyDocumentSubmit(
+      new Request(
+        "http://localhost/api/admin/sales/handoff-1/survey-attendance/attendance-1/document-review",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            projectId: "project-denied",
+            handoffId: "handoff-1",
+            attendanceId: "attendance-1",
+          }),
+        },
+      ),
+      {
+        params: Promise.resolve({
+          handoffId: "handoff-1",
+          attendanceId: "attendance-1",
+        }),
+      },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
+  });
+
+  it("rejects survey document review without survey.review", async () => {
+    const response = await postSurveyDocumentReview(
+      new Request(
+        "http://localhost/api/admin/survey-document-reviews/submission-1",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: JSON.stringify({
+            projectId: "project-denied",
+            submissionId: "submission-1",
+            decision: "CONFIRMED",
+          }),
+        },
+      ),
+      {
+        params: Promise.resolve({ submissionId: "submission-1" }),
+      },
+    );
+    const body = (await response.json()) as {
+      error: { code: string };
+    };
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("PROJECT_ACCESS_DENIED");
   });
 });

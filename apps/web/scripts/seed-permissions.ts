@@ -37,7 +37,8 @@ async function seedPermissions(): Promise<void> {
       if (
         code === "quote.review" ||
         code === "quote.respond" ||
-        code === "survey.appointment.respond"
+        code === "survey.appointment.respond" ||
+        code === "survey.review"
       ) {
         continue;
       }
@@ -58,7 +59,9 @@ async function seedPermissions(): Promise<void> {
     await tx.rolePermission.deleteMany({
       where: {
         roleId: adminRole.id,
-        permissionCode: "quote.review",
+        permissionCode: {
+          in: ["quote.review", "survey.review"],
+        },
       },
     });
   });

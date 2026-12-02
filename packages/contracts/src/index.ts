@@ -706,6 +706,42 @@ export const surveyChecklistReceiveSchema = z
   })
   .strict();
 
+export const surveyDocumentReviewSubmitSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    attendanceId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export const surveyDocumentReviewDecisionSchema = z.enum([
+  "CONFIRMED",
+  "RETURNED",
+]);
+
+export const surveyDocumentReviewInputSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    submissionId: z.string().trim().min(1).max(128),
+    decision: surveyDocumentReviewDecisionSchema,
+    publicRequirement: z
+      .string()
+      .trim()
+      .max(4_000, "补充要求不能超过 4000 个字符")
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.decision === "RETURNED" && !value.publicRequirement) {
+      context.addIssue({
+        code: "custom",
+        path: ["publicRequirement"],
+        message: "退回时必须填写客户可见的补充要求",
+      });
+    }
+  });
+
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -764,4 +800,13 @@ export type SurveyChecklistAddInput = z.infer<
 >;
 export type SurveyChecklistReceiveInput = z.infer<
   typeof surveyChecklistReceiveSchema
+>;
+export type SurveyDocumentReviewSubmitInput = z.infer<
+  typeof surveyDocumentReviewSubmitSchema
+>;
+export type SurveyDocumentReviewDecision = z.infer<
+  typeof surveyDocumentReviewDecisionSchema
+>;
+export type SurveyDocumentReviewInput = z.infer<
+  typeof surveyDocumentReviewInputSchema
 >;

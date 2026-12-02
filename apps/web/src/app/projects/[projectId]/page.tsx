@@ -21,6 +21,12 @@ import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service
 import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
 import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
 import {
+  loadCustomerSurveyDocumentReview,
+} from "@/modules/mvp/survey-document-review-service";
+import {
+  getCustomerSurveyDocumentReviewPresentation,
+} from "@/modules/mvp/survey-document-review-presentation";
+import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
 } from "@/modules/mvp/survey-appointment-presentation";
@@ -241,6 +247,23 @@ export default async function CustomerProjectPage({
     customerAttendanceState.record &&
     appointmentHandoffId
       ? await loadSurveyChecklist({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          handoffId: appointmentHandoffId,
+          attendanceId: customerAttendanceState.record.id,
+          config: commandConfig,
+        })
+      : null;
+  const customerDocumentReviewState =
+    commandConfig &&
+    customerAttendanceState?.state === "AVAILABLE" &&
+    customerAttendanceState.record &&
+    appointmentHandoffId
+      ? await loadCustomerSurveyDocumentReview({
           identity: {
             actorUserId: session.user.id,
             authSessionId: session.session.id,
@@ -808,6 +831,54 @@ export default async function CustomerProjectPage({
                           当前没有待补资料。
                         </p>
                       )}
+                    </div>
+                  ) : null}
+                  {customerDocumentReviewState?.state === "UNAVAILABLE" ? (
+                    <p className="mt-2 text-xs text-slate-500">
+                      资料完整性审核暂不可用，其他项目进度仍可查看。
+                    </p>
+                  ) : customerDocumentReviewState?.state === "AVAILABLE" ? (
+                    <div className="mt-3 rounded-lg border border-cyan-200 bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-medium">资料完整性审核</p>
+                        <StatusBadge
+                          label={
+                            getCustomerSurveyDocumentReviewPresentation(
+                              customerDocumentReviewState.progress.status,
+                            ).label
+                          }
+                          tone={
+                            getCustomerSurveyDocumentReviewPresentation(
+                              customerDocumentReviewState.progress.status,
+                            ).tone
+                          }
+                        />
+                      </div>
+                      <p className="mt-2 text-xs leading-5 text-slate-600">
+                        {
+                          getCustomerSurveyDocumentReviewPresentation(
+                            customerDocumentReviewState.progress.status,
+                          ).description
+                        }
+                      </p>
+                      {customerDocumentReviewState.progress
+                        .publicRequirement ? (
+                        <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                          补充要求：
+                          {
+                            customerDocumentReviewState.progress
+                              .publicRequirement
+                          }
+                        </p>
+                      ) : null}
+                      {customerDocumentReviewState.progress.submittedAt ? (
+                        <p className="mt-2 text-xs text-slate-500">
+                          送审时间：
+                          {customerDocumentReviewState.progress.submittedAt.toLocaleString(
+                            "zh-CN",
+                          )}
+                        </p>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
