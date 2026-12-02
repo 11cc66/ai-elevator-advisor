@@ -13,6 +13,7 @@ import {
   getObjectStorageAdapter,
   getPrivateStorage,
 } from "@/server/files/storage";
+import { getMalwareScanner } from "@/server/files/malware-scanner";
 import { assertSameOrigin } from "@/server/http/origin";
 
 export const dynamic = "force-dynamic";
@@ -72,6 +73,7 @@ export async function PUT(
       requestId,
       storage: getPrivateStorage(),
       objectStorage: getObjectStorageAdapter(),
+      malwareScanner: getMalwareScanner(),
     });
     const { version } = completed;
 

@@ -26,6 +26,12 @@ import { prisma } from "@/server/prisma";
 import { completeObjectUpload } from "./object-upload-service";
 import { ObjectUploadLeaseController } from "./object-upload-lease";
 import { makeStorageLifecycleId } from "./object-upload-protocol";
+import {
+  malwareScanDatabaseFields,
+  scanUploadContent,
+  type MalwareScanResult,
+  type MalwareScanner,
+} from "./malware-scanner";
 
 const MAX_FILE_SIZE_BYTES = 20n * 1024n * 1024n;
 const UPLOAD_INTENT_TTL_MS = 30 * 60 * 1000;
@@ -273,6 +279,7 @@ interface CompleteUploadInput {
   requestId: string;
   storage: StorageRuntimeCapability;
   objectStorage?: ObjectStorageAdapter;
+  malwareScanner?: MalwareScanner;
   database?: PrismaClient;
   nodeEnvironment?: string;
   leaseMs?: number;
@@ -365,6 +372,7 @@ interface LocalPreparedChain {
   closeAttestationId: string;
   generation: bigint;
   leaseExpiresAt: Date;
+  malwareScan: MalwareScanResult | null;
 }
 
 class LocalStagingLeaseController {
@@ -597,6 +605,7 @@ async function prepareLocalStagingChain(input: {
     closeAttestationId,
     generation,
     leaseExpiresAt,
+    malwareScan: null,
   };
 }
 
@@ -1050,6 +1059,7 @@ async function finalizeRecoveredLocalUpload(input: {
     canonicalKey: string;
     ownerToken: string;
     generation: bigint;
+    malwareScan?: MalwareScanResult | null;
   };
   verified: {
     sizeBytes: bigint;
@@ -1059,6 +1069,9 @@ async function finalizeRecoveredLocalUpload(input: {
 }) {
   return input.database.$transaction(async (tx) => {
     const now = new Date();
+    const malwareFields = malwareScanDatabaseFields(
+      input.chain.malwareScan ?? null,
+    );
     const operation = await tx.storageObjectOperation.updateMany({
       where: {
         id: input.chain.operationId,
@@ -1189,8 +1202,8 @@ async function finalizeRecoveredLocalUpload(input: {
           sizeMatches: true,
           recoveryVerified: true,
         },
-        malwareScanStatus: "SCAN_UNAVAILABLE",
-        malwareScanDetail: { scannerConfigured: false },
+        malwareScanStatus: malwareFields.malwareScanStatus,
+        malwareScanDetail: malwareFields.malwareScanDetail,
         integrityStatus: "VERIFIED",
         lastIntegrityVerifiedAt: now,
         uploadRequestKey: input.intent.requestKey,
@@ -1259,6 +1272,8 @@ async function finalizeRecoveredLocalUpload(input: {
         sizeBytes: input.verified.sizeBytes.toString(),
         detectedMimeType: input.detectedMimeType,
         recoveryVerified: true,
+        malwareScanStatus: malwareFields.malwareScanStatus,
+        malwareScanDetail: malwareFields.malwareScanDetail,
       },
       requestId: input.requestId,
     });
@@ -1279,6 +1294,7 @@ async function recoverLocalUpload(input: {
   storage: StorageRuntimeCapability;
   buffered: BufferedLocalUpload;
   leaseMs: number;
+  malwareScan: MalwareScanResult | null;
 }) {
   const existingVersion = await input.database.fileVersion.findFirst({
     where: { uploadIntentId: input.intent.id },
@@ -1379,6 +1395,7 @@ async function recoverLocalUpload(input: {
           canonicalKey: loaded.canonical.storageKey,
           ownerToken: takeover.ownerToken,
           generation: takeover.generation,
+          malwareScan: input.malwareScan,
         },
         verified,
         detectedMimeType: detected,
@@ -1413,6 +1430,7 @@ async function recoverLocalUpload(input: {
       closeAttestationId: randomUUID(),
       generation: loaded.staging.fencingGeneration,
       leaseExpiresAt: new Date(0),
+      malwareScan: input.malwareScan,
     };
     await failLocalStagingChain({
       database: input.database,
@@ -1477,6 +1495,7 @@ async function recoverLocalUpload(input: {
     closeAttestationId: randomUUID(),
     generation: takeover.generation,
     leaseExpiresAt: takeover.leaseExpiresAt,
+    malwareScan: input.malwareScan,
   };
   chain.leaseExpiresAt = new Date(Date.now() + input.leaseMs);
   await prepareLocalCanonicalChain({
@@ -1670,6 +1689,7 @@ async function completeLocalP13Upload(input: {
   storage: LocalPrivateStorage;
   buffered: BufferedLocalUpload;
   leaseMs: number;
+  malwareScan: MalwareScanResult | null;
 }): Promise<{
   version: Prisma.FileVersionGetPayload<Record<string, never>>;
   extractionId: string;
@@ -1694,6 +1714,7 @@ async function completeLocalP13Upload(input: {
       },
       leaseMs: input.leaseMs,
     });
+    chain.malwareScan = input.malwareScan;
     const stagingLease = new LocalStagingLeaseController({
       database: input.database,
       target: {
@@ -1807,6 +1828,7 @@ async function completeLocalP13Upload(input: {
         canonicalKey: loaded.canonical.storageKey,
         ownerToken: loaded.canonical.ownerToken ?? "",
         generation: loaded.canonical.fencingGeneration,
+          malwareScan: input.malwareScan,
       },
       verified,
       detectedMimeType: detected,
@@ -1838,6 +1860,7 @@ async function completeLocalP13Upload(input: {
         storage: input.storage,
         buffered: input.buffered,
         leaseMs: input.leaseMs,
+        malwareScan: input.malwareScan,
       });
     }
     throw error;
@@ -1862,6 +1885,7 @@ export async function completeUpload(
       source: input.source,
       requestId: input.requestId,
       objectStorage: input.objectStorage,
+      malwareScanner: input.malwareScanner,
       database,
       nodeEnvironment,
       leaseMs,
@@ -2012,6 +2036,12 @@ export async function completeUpload(
       intent.declaredSizeBytes,
     );
     await assertLocalContent(intent, buffered.headerBytes);
+    const malwareScan = await scanUploadContent({
+      scanner: input.malwareScanner,
+      nodeEnvironment,
+      bytes: buffered.bytes,
+      checksumSha256: buffered.checksumSha256,
+    });
     const completed =
       intent.status === "UPLOADING"
         ? await recoverLocalUpload({
@@ -2022,6 +2052,7 @@ export async function completeUpload(
             storage: localStorage,
             buffered,
             leaseMs,
+            malwareScan,
           })
         : await completeLocalP13Upload({
             database,
@@ -2031,6 +2062,7 @@ export async function completeUpload(
             storage: localStorage,
             buffered,
             leaseMs,
+            malwareScan,
           });
     try {
       await enqueueFileRecognition({

@@ -28,6 +28,12 @@ import {
   makeObjectWriteIdempotencyKey,
   makeStorageLifecycleId,
 } from "./object-upload-protocol";
+import {
+  malwareScanDatabaseFields,
+  scanUploadContent,
+  type MalwareScanResult,
+  type MalwareScanner,
+} from "./malware-scanner";
 
 const MAX_FILE_SIZE_BYTES = 20n * 1024n * 1024n;
 const DEFAULT_LEASE_MS = 120_000;
@@ -45,6 +51,7 @@ export interface CompleteObjectUploadInput {
   source: Readable;
   requestId: string;
   objectStorage: ObjectStorageAdapter;
+  malwareScanner?: MalwareScanner;
   database?: PrismaClient;
   nodeEnvironment?: string;
   leaseMs?: number;
@@ -65,6 +72,7 @@ interface PreparedObjectChain {
   expectedSizeBytes: bigint;
   expectedChecksumSha256: string;
   writeIdempotencyKey: string;
+  malwareScan: MalwareScanResult | null;
 }
 
 interface BufferedUpload {
@@ -299,6 +307,7 @@ async function prepareObjectChain(input: {
   intent: UploadIntentRecord;
   provider: ObjectStorageAdapter["provider"];
   upload: BufferedUpload;
+  malwareScan: MalwareScanResult | null;
   now: Date;
   leaseMs: number;
 }): Promise<PreparedObjectChain> {
@@ -487,6 +496,7 @@ async function prepareObjectChain(input: {
     expectedSizeBytes: BigInt(input.upload.bytes.byteLength),
     expectedChecksumSha256: input.upload.checksumSha256,
     writeIdempotencyKey,
+    malwareScan: input.malwareScan,
   };
 }
 
@@ -931,6 +941,9 @@ async function finalizeObjectChain(input: {
 }) {
   return input.database.$transaction(async (tx) => {
     const now = new Date();
+    const malwareFields = malwareScanDatabaseFields(
+      input.chain.malwareScan,
+    );
     const operation = await tx.storageObjectOperation.updateMany({
       where: {
         id: input.chain.operationId,
@@ -1061,8 +1074,8 @@ async function finalizeObjectChain(input: {
           sizeMatches: true,
           exactVersionReadback: true,
         },
-        malwareScanStatus: "SCAN_UNAVAILABLE",
-        malwareScanDetail: { scannerConfigured: false },
+        malwareScanStatus: malwareFields.malwareScanStatus,
+        malwareScanDetail: malwareFields.malwareScanDetail,
         integrityStatus: "VERIFIED",
         lastIntegrityVerifiedAt: now,
         uploadRequestKey: input.intent.requestKey,
@@ -1131,6 +1144,8 @@ async function finalizeObjectChain(input: {
         providerVersionId: input.observed.providerVersionId,
         checksumSha256: input.observed.checksumSha256,
         sizeBytes: input.observed.sizeBytes.toString(),
+        malwareScanStatus: malwareFields.malwareScanStatus,
+        malwareScanDetail: malwareFields.malwareScanDetail,
       },
       requestId: input.requestId,
     });
@@ -1281,6 +1296,7 @@ async function dispatchAndFinalize(input: {
   buffered: BufferedUpload;
   leaseMs: number;
   leaseRenewIntervalMs: number;
+  malwareScan: MalwareScanResult | null;
 }) {
   try {
     await advanceChainForDispatch({
@@ -1447,6 +1463,7 @@ async function recoverObjectUpload(input: {
   intentExpired: boolean;
   leaseMs: number;
   leaseRenewIntervalMs: number;
+  malwareScan: MalwareScanResult | null;
 }) {
   const fileVersion = await input.database.fileVersion.findFirst({
     where: { uploadIntentId: input.intent.id },
@@ -1516,6 +1533,7 @@ async function recoverObjectUpload(input: {
       loaded.operation.expectedChecksumSha256 ??
       input.buffered.checksumSha256,
     writeIdempotencyKey: loaded.operation.writeIdempotencyKey ?? "",
+    malwareScan: input.malwareScan,
   };
   if (
     !isValidObjectWriteIdempotencyKey({
@@ -1574,6 +1592,7 @@ async function recoverObjectUpload(input: {
       buffered: input.buffered,
       leaseMs: input.leaseMs,
       leaseRenewIntervalMs: input.leaseRenewIntervalMs,
+      malwareScan: input.malwareScan,
     });
   }
 
@@ -1759,6 +1778,12 @@ export async function completeObjectUpload(
       422,
     );
   }
+  const malwareScan = await scanUploadContent({
+    scanner: input.malwareScanner,
+    nodeEnvironment,
+    bytes: buffered.bytes,
+    checksumSha256: buffered.checksumSha256,
+  });
 
   const intentForFinalize = {
     ...intent,
@@ -1778,6 +1803,7 @@ export async function completeObjectUpload(
       intentExpired: intent.expiresAt.getTime() <= Date.now(),
       leaseMs,
       leaseRenewIntervalMs,
+      malwareScan,
     });
   }
   if (!intent.stagingKey) {
@@ -1795,6 +1821,7 @@ export async function completeObjectUpload(
     upload: buffered,
     now: new Date(),
     leaseMs,
+    malwareScan,
   });
   try {
     return await dispatchAndFinalize({
@@ -1807,6 +1834,7 @@ export async function completeObjectUpload(
       buffered,
       leaseMs,
       leaseRenewIntervalMs,
+      malwareScan,
     });
   } catch (error) {
     if (error instanceof ObjectUploadLeaseLostError) {
