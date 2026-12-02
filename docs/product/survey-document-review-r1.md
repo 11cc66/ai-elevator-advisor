@@ -78,8 +78,9 @@ Install order:
 1. Apply Prisma migration `20261202190000_survey_document_review`.
 2. Run `pnpm --filter @elevator/web db:seed:mvp-roles`.
 3. Run `pnpm --filter @elevator/web db:seed:permissions`.
-4. Apply SQL 30.
-5. Apply SQL 31.
+4. Apply SQL 28 and SQL 29 so checklist writes can enforce the freeze state.
+5. Apply SQL 30.
+6. Apply SQL 31.
 
 SQL 30 rejects before its first mutation when the migration, V6 command
 contract, formal roles, prior checklist command or `survey.review` seed are
@@ -153,3 +154,39 @@ Checklist entries track material receipt, not file upload completion. Private
 attachments continue to use the separate upload, scan and file ACL lifecycle.
 No real customer data, engineering decision, quotation approval, formal
 database migration, shared ACL, Contract or deployment is included.
+
+## R1 Checklist Freeze Correction
+
+The checklist add and receive commands now take the same project row lock as
+document submission, then inspect the latest submission status. A fresh write
+against `PENDING_REVIEW` or `COMPLETE` finalizes the Claim as `REJECTED`,
+returns `CHECKLIST_FROZEN`, and is exposed as:
+
+```text
+409 SURVEY_CHECKLIST_FROZEN
+```
+
+Replaying the same request and payload restores that rejection. A previously
+successful add or receive receipt remains replayable when the current sales
+permission and owner checks still pass, even after the checklist is frozen.
+The database trigger remains as defense in depth.
+
+The sales checklist remains visible in frozen states but hides add/receive
+controls and displays the reason. A `RETURNED` submission restores editable
+behavior.
+
+Isolated R1 acceptance used a new database in PostgreSQL 18.7:
+
+- concurrent submission and checklist add resolved to one valid serialization;
+  the submit retry succeeded only after the concurrent item was received;
+- every item in the submitted snapshot was `RECEIVED` and the snapshot count
+  matched the attendance item count;
+- pending and complete direct add/receive calls and their exact replays all
+  returned `409 SURVEY_CHECKLIST_FROZEN`;
+- successful pre-freeze add and receive request replays returned 200 with the
+  original item IDs;
+- after `RETURNED`, the sales page restored the add control and a new item was
+  accepted, received and submitted as version 2;
+- after `COMPLETE`, the sales page remained visible but read-only;
+- final pending Claim count was 0 and only the two document submissions and
+  two business review audits were retained.

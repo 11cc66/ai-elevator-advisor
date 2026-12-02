@@ -695,6 +695,12 @@ export default async function SalesPage() {
                       handoff.assignedToId === session.user.id ? (
                       <SurveyChecklistManager
                         attendanceId={attendanceState.record.id}
+                        frozenStatus={
+                          documentReviewState?.state === "AVAILABLE"
+                            ? documentReviewState.submissions[0]?.status ??
+                              null
+                            : null
+                        }
                         handoffId={handoff.id}
                         items={checklistState.items}
                         projectId={handoff.projectId}

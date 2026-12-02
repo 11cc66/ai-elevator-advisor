@@ -10,6 +10,7 @@ SET LOCAL statement_timeout = '120s';
 DO $precheck$
 DECLARE
   v_signature text;
+  v_definition text;
 BEGIN
   IF to_regclass('public.survey_attendance_record') IS NULL
      OR to_regclass('public.survey_attendance_checklist_item') IS NULL
@@ -52,6 +53,24 @@ BEGIN
      ) THEN
     RAISE EXCEPTION 'survey checklist prerequisite command is missing or not executable'
       USING ERRCODE='42501';
+  END IF;
+  SELECT pg_get_functiondef(to_regprocedure(
+    'sales_command.app_sales_add_survey_checklist_item_v1(jsonb,bytea,text,text,text,text,text)'
+  )) INTO v_definition;
+  IF position('CHECKLIST_FROZEN' IN v_definition)=0
+     OR position('survey_document_submission' IN v_definition)=0
+     OR position('FOR UPDATE' IN v_definition)=0 THEN
+    RAISE EXCEPTION 'survey checklist add freeze guard must be installed before SQL 30'
+      USING ERRCODE='23514';
+  END IF;
+  SELECT pg_get_functiondef(to_regprocedure(
+    'sales_command.app_sales_mark_survey_checklist_received_v1(jsonb,bytea,text,text,text,text,text)'
+  )) INTO v_definition;
+  IF position('CHECKLIST_FROZEN' IN v_definition)=0
+     OR position('survey_document_submission' IN v_definition)=0
+     OR position('FOR UPDATE' IN v_definition)=0 THEN
+    RAISE EXCEPTION 'survey checklist receive freeze guard must be installed before SQL 30'
+      USING ERRCODE='23514';
   END IF;
   IF NOT EXISTS (
     SELECT 1

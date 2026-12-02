@@ -111,13 +111,14 @@ Customer quote response upgrade order is fixed:
 20. Apply `27-survey-attendance-verification.sql`.
 21. Apply Prisma migration `20261202170000_survey_attendance_checklist`.
 22. Run `02b-database-ownership-post-migration.sql` with expected count `29`.
-23. Apply `28-survey-attendance-checklist-candidate.sql`.
-24. Apply `29-survey-attendance-checklist-verification.sql`.
-25. Apply Prisma migration `20261202190000_survey_document_review`.
-26. Run `pnpm --filter @elevator/web db:seed:mvp-roles`.
-27. Run `pnpm --filter @elevator/web db:seed:permissions`.
-28. Apply `30-survey-document-review-candidate.sql`.
-29. Apply `31-survey-document-review-verification.sql`.
+23. Apply Prisma migration `20261202190000_survey_document_review`.
+24. Run `02b-database-ownership-post-migration.sql` with expected count `30`.
+25. Run `pnpm --filter @elevator/web db:seed:mvp-roles`.
+26. Run `pnpm --filter @elevator/web db:seed:permissions`.
+27. Apply `28-survey-attendance-checklist-candidate.sql`.
+28. Apply `29-survey-attendance-checklist-verification.sql`.
+29. Apply `30-survey-document-review-candidate.sql`.
+30. Apply `31-survey-document-review-verification.sql`.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install

@@ -1628,6 +1628,14 @@ function mapRejectedCommand(
       receipt,
     );
   }
+  if (outcome === "CHECKLIST_FROZEN") {
+    throw new AppError(
+      "SURVEY_CHECKLIST_FROZEN",
+      "当前待补资料清单已随送审冻结，待审核或资料齐全时不能修改。",
+      409,
+      receipt,
+    );
+  }
   if (outcome === "CHECKLIST_INCOMPLETE") {
     throw new AppError(
       "SURVEY_DOCUMENT_CHECKLIST_INCOMPLETE",
