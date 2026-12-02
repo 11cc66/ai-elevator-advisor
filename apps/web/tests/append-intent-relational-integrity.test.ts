@@ -9,6 +9,23 @@ function read(relativePath: string): string {
   return readFileSync(resolve(root, relativePath), "utf8");
 }
 
+function normalizeSql(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function extractFunction(
+  sql: string,
+  startMarker: string,
+  endMarker: string,
+): string {
+  const start = sql.indexOf(startMarker);
+  const end = sql.indexOf(endMarker, start + startMarker.length);
+  if (start < 0 || end < 0) {
+    throw new Error("P13_FUNCTION_BOUNDARY_NOT_FOUND");
+  }
+  return normalizeSql(sql.slice(start, end));
+}
+
 const migration = read(
   "prisma/migrations/20261126140000_phase39_append_intent_relational_integrity/migration.sql",
 );
@@ -92,9 +109,6 @@ describe("R10 append intent relational integrity migration", () => {
       '"p13_append_current_intent_commit_guard"',
     );
     expect(migration).toContain(
-      "FROM \"file\"\n  WHERE id = p_file_id",
-    );
-    expect(migration).toContain(
       '"p13_completed_append_current_guard"',
     );
     expect(migration).toContain(
@@ -129,6 +143,54 @@ describe("R10 append intent relational integrity migration", () => {
     expect(terminalFunction).not.toMatch(
       /SELECT count\(\*\) INTO v_version_count[\s\S]*?IF NOT FOUND/,
     );
+
+    const currentStateHelper = extractFunction(
+      migration,
+      'CREATE OR REPLACE FUNCTION "p13_assert_append_current_for_file"(',
+      'CREATE OR REPLACE FUNCTION "p13_assert_append_current_from_file"()',
+    );
+    expect(currentStateHelper).toContain(
+      'SELECT * INTO f FROM "file" WHERE id = p_file_id;',
+    );
+    expect(currentStateHelper).toContain(
+      'IF NOT FOUND THEN IF EXISTS ( SELECT 1 FROM "file_upload_intent" i WHERE i."existingFileId" = p_file_id AND i.status = \'UPLOADING\' ) THEN RAISE EXCEPTION \'active Append target File is missing\'',
+    );
+    expect(currentStateHelper).toContain(
+      'IF EXISTS ( SELECT 1 FROM "file_upload_intent" i WHERE i."existingFileId" = f.id AND i.status = \'UPLOADING\' AND i."expectedCurrentFileVersionId" IS DISTINCT FROM f."currentVersionId" ) THEN RAISE EXCEPTION \'UPLOADING append lost its expected-current invariant\'',
+    );
+    const fileLookupIndex = currentStateHelper.indexOf(
+      'SELECT * INTO f FROM "file" WHERE id = p_file_id;',
+    );
+    const notFoundIndex = currentStateHelper.indexOf("IF NOT FOUND THEN");
+    const missingTargetIndex = currentStateHelper.indexOf(
+      "'active Append target File is missing'",
+    );
+    const notFoundReturnIndex = currentStateHelper.indexOf(
+      "RETURN;",
+      missingTargetIndex,
+    );
+    const currentVersionGuardIndex = currentStateHelper.indexOf(
+      'i."expectedCurrentFileVersionId" IS DISTINCT FROM f."currentVersionId"',
+    );
+    expect(fileLookupIndex).toBeGreaterThanOrEqual(0);
+    expect(notFoundIndex).toBeGreaterThan(fileLookupIndex);
+    expect(missingTargetIndex).toBeGreaterThan(notFoundIndex);
+    expect(notFoundReturnIndex).toBeGreaterThan(missingTargetIndex);
+    expect(currentVersionGuardIndex).toBeGreaterThan(notFoundReturnIndex);
+
+    const currentStateTrigger = extractFunction(
+      migration,
+      'CREATE OR REPLACE FUNCTION "p13_assert_append_current_from_file"()',
+      'CREATE CONSTRAINT TRIGGER "p13_append_current_file_commit_guard"',
+    );
+    const oldFileGuardIndex = currentStateTrigger.indexOf(
+      'IF v_old_id IS NOT NULL THEN PERFORM "p13_assert_append_current_for_file"(v_old_id);',
+    );
+    const newFileGuardIndex = currentStateTrigger.indexOf(
+      'IF v_new_id IS NOT NULL AND v_new_id IS DISTINCT FROM v_old_id THEN PERFORM "p13_assert_append_current_for_file"(v_new_id);',
+    );
+    expect(oldFileGuardIndex).toBeGreaterThanOrEqual(0);
+    expect(newFileGuardIndex).toBeGreaterThan(oldFileGuardIndex);
   });
 
   it("enforces the full status and NULL relationship matrix", () => {
