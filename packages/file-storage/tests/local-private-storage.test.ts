@@ -93,7 +93,11 @@ describe("private file storage", () => {
     const hookedStorage = new LocalPrivateStorage(root, {
       afterStagingClose: async () => {
         const stagingPath = path.join(root, "staging/replaced.part");
-        await fs.unlink(stagingPath);
+        const preservedPath = path.join(
+          root,
+          "staging/replaced-original.part",
+        );
+        await fs.rename(stagingPath, preservedPath);
         await fs.writeFile(
           stagingPath,
           Buffer.alloc(PDF_BYTES.byteLength, 0x41),
