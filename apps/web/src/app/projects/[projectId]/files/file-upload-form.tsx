@@ -106,6 +106,93 @@ async function fileFingerprint(file: File): Promise<string> {
   });
 }
 
+class UploadApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = "UploadApiError";
+  }
+}
+
+async function responseError(response: Response): Promise<UploadApiError> {
+  try {
+    const body: unknown = await response.json();
+    if (
+      typeof body === "object" &&
+      body !== null &&
+      "error" in body &&
+      typeof body.error === "object" &&
+      body.error !== null
+    ) {
+      const code =
+        "code" in body.error && typeof body.error.code === "string"
+          ? body.error.code
+          : null;
+      const message =
+        "message" in body.error && typeof body.error.message === "string"
+          ? body.error.message
+          : `上传失败（HTTP ${response.status}）。`;
+      return new UploadApiError(response.status, code, message);
+    }
+  } catch {
+    // Use the generic message below when the response is not JSON.
+  }
+  return new UploadApiError(
+    response.status,
+    null,
+    `上传失败（HTTP ${response.status}）。`,
+  );
+}
+
+async function createUploadIntent(input: {
+  projectId: string;
+  idempotencyKey: string;
+  file: File;
+  mimeType: string;
+}): Promise<UploadIntentResponse["uploadIntent"]> {
+  const response = await fetch(
+    `/api/projects/${input.projectId}/files/upload-intents`,
+    {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": input.idempotencyKey,
+      },
+      body: JSON.stringify({
+        displayName: input.file.name,
+        originalFilename: input.file.name,
+        declaredMimeType: input.mimeType,
+        declaredSizeBytes: input.file.size,
+      }),
+    },
+  );
+  if (response.status !== 201) {
+    throw await responseError(response);
+  }
+  return ((await response.json()) as UploadIntentResponse).uploadIntent;
+}
+
+async function putUpload(input: {
+  uploadPath: string;
+  file: File;
+  mimeType: string;
+}): Promise<UploadResponse> {
+  const response = await fetch(input.uploadPath, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": input.mimeType },
+    body: input.file,
+  });
+  if (response.status !== 201) {
+    throw await responseError(response);
+  }
+  return (await response.json()) as UploadResponse;
+}
+
 function declaredMimeType(file: File): string {
   if (
     file.type === "application/pdf" ||
@@ -126,26 +213,6 @@ function declaredMimeType(file: File): string {
     return "image/png";
   }
   return file.type || "application/octet-stream";
-}
-
-async function responseMessage(response: Response): Promise<string> {
-  try {
-    const body: unknown = await response.json();
-    if (
-      typeof body === "object" &&
-      body !== null &&
-      "error" in body &&
-      typeof body.error === "object" &&
-      body.error !== null &&
-      "message" in body.error &&
-      typeof body.error.message === "string"
-    ) {
-      return body.error.message;
-    }
-  } catch {
-    // Use the generic message below when the response is not JSON.
-  }
-  return `上传失败（HTTP ${response.status}）。`;
 }
 
 export function FileUploadForm({ projectId }: FileUploadFormProps) {
@@ -171,6 +238,9 @@ export function FileUploadForm({ projectId }: FileUploadFormProps) {
     try {
       const fingerprint = await fileFingerprint(file);
       const storedDraft = readUploadDraft(projectId);
+      const retryingExistingIntent =
+        storedDraft?.fingerprint === fingerprint &&
+        storedDraft.intent !== undefined;
       let draft =
         storedDraft?.fingerprint === fingerprint
           ? storedDraft
@@ -179,70 +249,78 @@ export function FileUploadForm({ projectId }: FileUploadFormProps) {
               fingerprint,
               idempotencyKey: `web-upload-${crypto.randomUUID()}`,
             };
-      const storedIntentIsUsable =
-        draft.intent !== undefined &&
-        Date.parse(draft.intent.expiresAt) > Date.now();
-      if (draft.intent && !storedIntentIsUsable) {
-        draft = {
-          ...draft,
-          intent: undefined,
-          idempotencyKey: `web-upload-${crypto.randomUUID()}`,
-        };
-      }
       writeUploadDraft(projectId, draft);
 
       if (!draft.intent) {
-        const intentResponse = await fetch(
-          `/api/projects/${projectId}/files/upload-intents`,
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              "Content-Type": "application/json",
-              "Idempotency-Key": draft.idempotencyKey,
-            },
-            body: JSON.stringify({
-              displayName: file.name,
-              originalFilename: file.name,
-              declaredMimeType: mimeType,
-              declaredSizeBytes: file.size,
-            }),
-          },
-        );
-        if (intentResponse.status !== 201) {
-          throw new Error(await responseMessage(intentResponse));
-        }
-        const intent = (await intentResponse.json()) as UploadIntentResponse;
+        const intent = await createUploadIntent({
+          projectId,
+          idempotencyKey: draft.idempotencyKey,
+          file,
+          mimeType,
+        });
         draft = {
           ...draft,
-          intent: intent.uploadIntent,
+          intent,
         };
         writeUploadDraft(projectId, draft);
       }
 
-      setStatus("正在写入私有存储、执行基础校验与病毒扫描…");
-      const uploadResponse = await fetch(draft.intent!.uploadPath, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": mimeType },
-        body: file,
-      });
-      if (uploadResponse.status !== 201) {
-        throw new Error(await responseMessage(uploadResponse));
+      setStatus(
+        retryingExistingIntent
+          ? "正在向服务端确认原上传结果…"
+          : "正在写入私有存储、执行基础校验与病毒扫描…",
+      );
+      let uploaded: UploadResponse;
+      try {
+        uploaded = await putUpload({
+          uploadPath: draft.intent!.uploadPath,
+          file,
+          mimeType,
+        });
+      } catch (uploadError) {
+        if (
+          !(uploadError instanceof UploadApiError) ||
+          uploadError.code !== "UPLOAD_INTENT_RESTART_REQUIRED"
+        ) {
+          throw uploadError;
+        }
+
+        draft = {
+          ...draft,
+          idempotencyKey: `web-upload-${crypto.randomUUID()}`,
+          intent: undefined,
+        };
+        writeUploadDraft(projectId, draft);
+        setStatus("原上传未完成且已不可继续，正在重新创建上传意图…");
+        draft = {
+          ...draft,
+          intent: await createUploadIntent({
+            projectId,
+            idempotencyKey: draft.idempotencyKey,
+            file,
+            mimeType,
+          }),
+        };
+        writeUploadDraft(projectId, draft);
+        setStatus("正在写入私有存储、执行基础校验与病毒扫描…");
+        uploaded = await putUpload({
+          uploadPath: draft.intent!.uploadPath,
+          file,
+          mimeType,
+        });
       }
-      const uploaded = (await uploadResponse.json()) as UploadResponse;
 
       if (uploaded.recognitionQueue.status === "CONFIRMED") {
         setStatus(
-          `上传成功，识别任务已确认入队（${uploaded.recognitionQueue.jobId}）。文件版本 ${uploaded.fileVersion.fileId}`,
+          `上传成功，识别任务已确认入队（${uploaded.recognitionQueue.jobId}）。文件 ${uploaded.fileVersion.fileId}`,
         );
       } else if (uploaded.recognitionQueue.status === "NOT_ATTEMPTED") {
         setStatus(
-          `上传成功，已复用此前完成结果，本次未重复入队。文件版本 ${uploaded.fileVersion.fileId}`,
+          `上传成功，已复用此前完成结果，本次未重复入队。文件 ${uploaded.fileVersion.fileId}`,
         );
       } else {
         setStatus(
-          `上传成功，但识别任务尚未确认入队；维护任务会执行补偿。文件版本 ${uploaded.fileVersion.fileId}`,
+          `上传成功，但识别任务尚未确认入队；维护任务会执行补偿。文件 ${uploaded.fileVersion.fileId}`,
         );
       }
       clearUploadDraft(projectId);

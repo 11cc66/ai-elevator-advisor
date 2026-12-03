@@ -22,6 +22,12 @@ const webEnvSchema = z.object({
       "BETTER_AUTH_SECRET must be replaced locally",
     ),
   PRIVATE_STORAGE_ROOT: z.string().min(1).default("storage/private"),
+  UPLOAD_INTENT_TTL_MS: z.coerce
+    .number()
+    .int()
+    .min(1_000)
+    .max(30 * 60 * 1000)
+    .default(30 * 60 * 1000),
   FILE_ACCESS_MODE: z.enum(["enforce", "test"]).default("enforce"),
   MALWARE_SCANNER_ENGINE: z
     .enum(["NONE", "WINDOWS_DEFENDER", "COMMAND"])

@@ -35,10 +35,16 @@ describe("customer project upload candidate", () => {
 
     expect(form).toContain("sessionStorage");
     expect(form).toContain(
-      '"Idempotency-Key": draft.idempotencyKey',
+      '"Idempotency-Key": input.idempotencyKey',
+    );
+    expect(form).toContain(
+      "idempotencyKey: draft.idempotencyKey",
     );
     expect(form).toContain("draft.intent!.uploadPath");
-    expect(form).toContain("Date.parse(draft.intent.expiresAt)");
+    expect(form).not.toContain("Date.parse(draft.intent.expiresAt)");
+    expect(form).toContain(
+      'uploadError.code !== "UPLOAD_INTENT_RESTART_REQUIRED"',
+    );
   });
 
   it("claims enqueue only from an explicit queue confirmation", () => {
@@ -50,6 +56,12 @@ describe("customer project upload candidate", () => {
       'uploaded.recognitionQueue.status === "CONFIRMED"',
     );
     expect(form).toContain("识别任务已确认入队");
+    expect(form).toContain(
+      "文件 ${uploaded.fileVersion.fileId}",
+    );
+    expect(form).not.toContain(
+      "文件版本 ${uploaded.fileVersion.fileId}",
+    );
     expect(form).not.toContain(
       'uploaded.fileVersion.recognitionStatus === "QUEUED"',
     );

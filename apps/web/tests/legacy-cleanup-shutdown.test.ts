@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 
 import {
   LegacyStorageCleanupDisabledError,
+  type ObjectStorageAdapter,
   type StorageRuntimeCapability,
 } from "@elevator/file-storage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,12 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       create: vi.fn(),
       updateMany: vi.fn(),
+    },
+    fileVersion: {
+      findUniqueOrThrow: vi.fn(),
+    },
+    fileExtraction: {
+      findFirstOrThrow: vi.fn(),
     },
     $transaction: vi.fn(),
   },
@@ -149,7 +156,15 @@ function expectNoDeleteCapability(
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  mocks.appendAuditLog.mockResolvedValue(undefined);
+  mocks.enqueueFileRecognition.mockResolvedValue(
+    "recognition-job-1",
+  );
+  mocks.detectAllowedFileType.mockResolvedValue({
+    mimeType: "application/pdf",
+    extension: "pdf",
+  });
 });
 
 describe("legacy Web cleanup shutdown", () => {
@@ -194,6 +209,112 @@ describe("legacy Web cleanup shutdown", () => {
 });
 
 describe("complete upload cleanup shutdown", () => {
+  it("returns an explicit restart signal for an expired incomplete Intent", async () => {
+    const storage = storageDouble();
+    mocks.prisma.fileUploadIntent.findUnique.mockResolvedValue(
+      uploadIntent({
+        expiresAt: new Date(Date.now() - 1_000),
+      }),
+    );
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 1,
+    });
+
+    await expect(
+      completeUpload({
+        actor,
+        projectId: "project-1",
+        intentId: "intent-1",
+        requestContentLength: pdfBytes.byteLength,
+        requestMimeType: "application/pdf",
+        source: Readable.from([pdfBytes]),
+        requestId: "request-1",
+        storage,
+        nodeEnvironment: "test",
+      }),
+    ).rejects.toMatchObject({
+      code: "UPLOAD_INTENT_RESTART_REQUIRED",
+      status: 410,
+    });
+    expect(
+      mocks.prisma.fileUploadIntent.updateMany,
+    ).toHaveBeenCalledWith({
+      where: {
+        id: "intent-1",
+        status: "PENDING",
+      },
+      data: {
+        status: "EXPIRED",
+        failureCode: "UPLOAD_INTENT_EXPIRED",
+      },
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+  });
+
+  it("replays a completed object-storage Intent without re-enqueueing", async () => {
+    const version = {
+      id: "version-completed",
+      fileId: "file-completed",
+    };
+    mocks.prisma.fileUploadIntent.findUnique.mockResolvedValue(
+      uploadIntent({
+        status: "COMPLETED",
+        completedFileVersionId: version.id,
+      }),
+    );
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-completed",
+    });
+    const readExact = vi.fn();
+    const discoverExact = vi.fn();
+    const writeImmutable = vi.fn();
+    const objectStorage = {
+      provider: {
+        providerKind: "TEST_OBJECT_STORAGE",
+        accountScopeRef: "test-account",
+        region: "test-region",
+        bucketOrContainer: "test-container",
+      },
+      capabilities: {
+        immutableWrite: "SUPPORTED",
+        exactVersionRead: "SUPPORTED",
+        exactVersionIdentity: "SUPPORTED",
+        checksumReadback: "SUPPORTED",
+        exactWriteDiscovery: "SUPPORTED",
+      },
+      readExact,
+      discoverExact,
+      writeImmutable,
+    } satisfies ObjectStorageAdapter;
+
+    await expect(
+      completeUpload({
+        actor,
+        projectId: "project-1",
+        intentId: "intent-1",
+        requestContentLength: pdfBytes.byteLength,
+        requestMimeType: "application/pdf",
+        source: Readable.from([pdfBytes]),
+        requestId: "request-1",
+        storage: storageDouble(),
+        objectStorage,
+        nodeEnvironment: "test",
+      }),
+    ).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-completed",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(readExact).not.toHaveBeenCalled();
+    expect(discoverExact).not.toHaveBeenCalled();
+    expect(writeImmutable).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, "staging", "production", "unknown", "test "])(
     "fails closed without an exact adapter in NODE_ENV=%s",
     async (nodeEnvironment) => {

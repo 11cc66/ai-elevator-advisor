@@ -1732,8 +1732,8 @@ export async function completeObjectUpload(
   }
   if (intent.status !== "PENDING" && intent.status !== "UPLOADING") {
     throw new AppError(
-      "UPLOAD_INTENT_NOT_AVAILABLE",
-      "上传意图已经终止。",
+      "UPLOAD_INTENT_RESTART_REQUIRED",
+      "原上传意图未完成且已不可继续，请重新开始上传。",
       409,
     );
   }
@@ -1741,7 +1741,21 @@ export async function completeObjectUpload(
     intent.status === "PENDING" &&
     intent.expiresAt.getTime() <= Date.now()
   ) {
-    throw new AppError("UPLOAD_INTENT_EXPIRED", "上传意图已过期。", 410);
+    await database.fileUploadIntent.updateMany({
+      where: {
+        id: intent.id,
+        status: "PENDING",
+      },
+      data: {
+        status: "EXPIRED",
+        failureCode: "UPLOAD_INTENT_EXPIRED",
+      },
+    });
+    throw new AppError(
+      "UPLOAD_INTENT_RESTART_REQUIRED",
+      "原上传意图未完成且已过期，请重新开始上传。",
+      410,
+    );
   }
   if (
     input.requestContentLength === null ||

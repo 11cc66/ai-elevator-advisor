@@ -34,7 +34,7 @@ import {
 } from "./malware-scanner";
 
 const MAX_FILE_SIZE_BYTES = 20n * 1024n * 1024n;
-const UPLOAD_INTENT_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_UPLOAD_INTENT_TTL_MS = 30 * 60 * 1000;
 const UPLOAD_TRANSACTION_OPTIONS = {
   isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
 } as const;
@@ -188,6 +188,9 @@ export async function createUploadIntent(
   requestKey: string,
   input: UploadIntentInput,
   _storage: StorageUploadWriteCapability,
+  options?: {
+    ttlMs?: number;
+  },
 ) {
   const target = await validateUploadTarget(projectId, input);
   const sanitizedFilename = sanitizeDisplayFilename(
@@ -223,7 +226,10 @@ export async function createUploadIntent(
     return existing;
   }
 
-  const expiresAt = new Date(Date.now() + UPLOAD_INTENT_TTL_MS);
+  const expiresAt = new Date(
+    Date.now() +
+      (options?.ttlMs ?? DEFAULT_UPLOAD_INTENT_TTL_MS),
+  );
   const stagingKey = `staging/${randomUUID()}.part`;
 
   try {
@@ -347,6 +353,49 @@ async function dispatchRecognitionQueue(input: {
   }
 }
 
+async function loadCompletedIntentReplay(input: {
+  database: PrismaClient;
+  actor: Actor;
+  projectId: string;
+  intentId: string;
+}) {
+  const intent = await input.database.fileUploadIntent.findUnique({
+    where: { id: input.intentId },
+    select: {
+      projectId: true,
+      uploadedById: true,
+      status: true,
+      completedFileVersionId: true,
+    },
+  });
+  if (
+    !intent ||
+    intent.projectId !== input.projectId ||
+    intent.uploadedById !== input.actor.userId ||
+    intent.status !== "COMPLETED" ||
+    !intent.completedFileVersionId
+  ) {
+    return null;
+  }
+
+  const version = await input.database.fileVersion.findUniqueOrThrow({
+    where: { id: intent.completedFileVersionId },
+  });
+  const extraction = await input.database.fileExtraction.findFirstOrThrow({
+    where: { fileVersionId: version.id },
+    orderBy: { extractionVersion: "desc" },
+    select: { id: true },
+  });
+  return {
+    version,
+    extractionId: extraction.id,
+    recognitionQueue: {
+      status: "NOT_ATTEMPTED",
+      reason: "INTENT_ALREADY_COMPLETED",
+    } satisfies RecognitionQueueReceipt,
+  };
+}
+
 type UploadIntentWithProject = Prisma.FileUploadIntentGetPayload<{
   include: {
     project: {
@@ -371,6 +420,22 @@ async function markIntentFailed(
     data: {
       status: "FAILED",
       failureCode,
+    },
+  });
+}
+
+async function markIntentExpired(
+  database: PrismaClient,
+  intentId: string,
+): Promise<void> {
+  await database.fileUploadIntent.updateMany({
+    where: {
+      id: intentId,
+      status: "PENDING",
+    },
+    data: {
+      status: "EXPIRED",
+      failureCode: "UPLOAD_INTENT_EXPIRED",
     },
   });
 }
@@ -1936,6 +2001,15 @@ export async function completeUpload(
   const nodeEnvironment =
     input.nodeEnvironment ?? process.env.NODE_ENV;
   const leaseMs = input.leaseMs ?? 120_000;
+  const completedReplay = await loadCompletedIntentReplay({
+    database,
+    actor: input.actor,
+    projectId: input.projectId,
+    intentId: input.intentId,
+  });
+  if (completedReplay) {
+    return completedReplay;
+  }
 
   if (input.objectStorage) {
     const completed = await completeObjectUpload({
@@ -1998,32 +2072,13 @@ export async function completeUpload(
     );
   }
 
-  if (intent.status === "COMPLETED" && intent.completedFileVersionId) {
-    const version = await database.fileVersion.findUniqueOrThrow({
-      where: { id: intent.completedFileVersionId },
-    });
-    const extraction = await database.fileExtraction.findFirstOrThrow({
-      where: { fileVersionId: version.id },
-      orderBy: { extractionVersion: "desc" },
-      select: { id: true },
-    });
-    return {
-      version,
-      extractionId: extraction.id,
-      recognitionQueue: {
-        status: "NOT_ATTEMPTED",
-        reason: "INTENT_ALREADY_COMPLETED",
-      } satisfies RecognitionQueueReceipt,
-    };
-  }
-
   if (
     intent.status !== "PENDING" &&
     intent.status !== "UPLOADING"
   ) {
     throw new AppError(
-      "UPLOAD_INTENT_NOT_AVAILABLE",
-      "上传意图已过期、正在处理或已失败。",
+      "UPLOAD_INTENT_RESTART_REQUIRED",
+      "原上传意图未完成且已不可继续，请重新开始上传。",
       409,
     );
   }
@@ -2040,10 +2095,10 @@ export async function completeUpload(
     intent.status === "PENDING" &&
     intent.expiresAt.getTime() <= Date.now()
   ) {
-    await markIntentFailed(database, intent.id, "UPLOAD_INTENT_EXPIRED");
+    await markIntentExpired(database, intent.id);
     throw new AppError(
-      "UPLOAD_INTENT_EXPIRED",
-      "上传意图已过期。",
+      "UPLOAD_INTENT_RESTART_REQUIRED",
+      "原上传意图未完成且已过期，请重新开始上传。",
       410,
     );
   }
