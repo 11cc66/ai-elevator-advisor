@@ -40,6 +40,17 @@ Every expected non-null positive privilege and every explicit negative
 privilege must be asserted by a statement that fails with a non-zero client
 status. Eyes-only output review is insufficient.
 
+The Web identity check compares the complete effective UPDATE column set, not
+only individual `has_column_privilege` probes. Worker and Maintenance checks
+also reject column-level or table-level INSERT/UPDATE and table-level
+DELETE/TRUNCATE on all five readable P1-3 chain tables.
+
+For an existing pre-publication-fix ACL, run `09b` rather than the full `09`
+reset. Capture `09c` before and after, normalize/sort the output, and require
+the diff to contain only the reviewed grants. Run
+`10-runtime-identity-verification.sql` separately as Web, Worker and
+Maintenance afterward.
+
 Run `15-project-ownership-acl-verification.sql` as the DBA after Controlled
 ACL closure. It must fail if either the sales definer or Web runtime retains
 table-level or column-level UPDATE on `public."customer"`.

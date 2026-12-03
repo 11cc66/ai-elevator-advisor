@@ -44,7 +44,7 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | product tables | SELECT/INSERT; product_model scoped UPDATE | none | none |
 | `audit_log` | SELECT/INSERT | INSERT | INSERT |
 | `system_metadata` | SELECT | SELECT | SELECT/INSERT/UPDATE |
-| file and upload lifecycle tables | Web upload/finalize path only | read/update processing fields | read/update recovery fields |
+| file and upload lifecycle tables | Web upload/finalize path only; `file` UPDATE limited to `currentVersionId`,`updatedAt`; FileVersion UPDATE limited to integrity/recognition timestamps | read Intent/Attempt and binding/lifecycle/operation invariants; read/update processing fields | read Intent/Attempt and binding/lifecycle/operation invariants; read/update recovery fields |
 | `file_security_event` | SELECT/INSERT | INSERT | INSERT |
 | `sales_handoff`, `sales_follow_up_note` | none | none | none |
 | `sales_security` | no schema USAGE | none | none |
@@ -55,6 +55,13 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `survey_attendance_checklist_item` | no direct table privileges; controlled checklist commands only | none | none |
 | `survey_document_submission`, `survey_document_review` | no direct table privileges; controlled document-review commands only | none | none |
 | `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
+
+For a database already using the earlier formal ACL, apply
+`09b-formal-runtime-acl-upgrade.sql` instead of re-running the full `09` ACL
+reset. It changes only Web UPDATE on `file`/`file_version` and the read-only
+P1-3 chain access of Worker/Maintenance. Use
+`09c-effective-runtime-acl-snapshot.sql` before and after to prove that sales
+commands, schema grants, sequence grants and pg-boss ACLs are unchanged.
 
 The Worker process remains the pg-boss scheduler and consumer. It executes the
 maintenance job through a separate `MAINTENANCE_DATABASE_URL` Prisma

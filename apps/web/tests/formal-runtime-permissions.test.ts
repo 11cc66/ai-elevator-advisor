@@ -169,7 +169,49 @@ describe("formal Web runtime permissions", () => {
     expect(probe).toContain("ROLLBACK;");
   });
 
-  it("checks Web column-level FileVersion updates as column privileges", () => {
+  it("checks Web FileVersion updates as the four required column privileges", () => {
+    const identity = fs.readFileSync(
+      path.join(
+        operationsDirectory,
+        "10-runtime-identity-verification.sql",
+      ),
+      "utf8",
+    );
+
+    for (const column of [
+      "integrityStatus",
+      "lastIntegrityVerifiedAt",
+      "recognitionStatus",
+      "updatedAt",
+    ]) {
+      expect(identity).toMatch(
+        new RegExp(
+          `has_column_privilege\\(\\s+current_user,\\s+'public\\."file_version"',\\s+'${column}',\\s+'UPDATE'\\s+\\)`,
+        ),
+      );
+    }
+    expect(identity).toMatch(
+      /has_table_privilege\(\s+current_user, 'public\."file_version"', 'UPDATE'\s+\)/,
+    );
+    expect(identity).toContain(
+      "'Web FileVersion UPDATE column set mismatch: %'",
+    );
+  });
+
+  it("grants only the File columns needed by the upload pointer CAS", () => {
+    const acl = fs.readFileSync(
+      path.join(operationsDirectory, "09-formal-runtime-acl.sql"),
+      "utf8",
+    );
+    expect(acl).toMatch(
+      /GRANT UPDATE \("currentVersionId", "updatedAt"\) ON public\."file"\s+TO "elevator_web_runtime_v2";/,
+    );
+    expect(acl).not.toMatch(
+      /GRANT UPDATE ON public\."file"\s+TO "elevator_web_runtime_v2"/,
+    );
+  });
+
+  it("verifies the File pointer grant as column privileges and rejects table-wide UPDATE", () => {
     const identity = fs.readFileSync(
       path.join(
         operationsDirectory,
@@ -179,7 +221,141 @@ describe("formal Web runtime permissions", () => {
     );
 
     expect(identity).toMatch(
-      /has_any_column_privilege\(\s+current_user, 'public\."file_version"', 'UPDATE'\s+\)/,
+      /has_column_privilege\(\s+current_user,\s+'public\."file"',\s+'currentVersionId',\s+'UPDATE'\s+\)/,
     );
+    expect(identity).toMatch(
+      /has_column_privilege\(\s+current_user,\s+'public\."file"',\s+'updatedAt',\s+'UPDATE'\s+\)/,
+    );
+    expect(identity).toMatch(
+      /has_table_privilege\(\s+current_user,\s+'public\."file"',\s+'UPDATE'\s+\)/,
+    );
+    expect(identity).toContain(
+      "'Web File UPDATE column set mismatch: %'",
+    );
+  });
+
+  it("lets Worker read lifecycle invariants without lifecycle write access", () => {
+    const acl = fs.readFileSync(
+      path.join(operationsDirectory, "09-formal-runtime-acl.sql"),
+      "utf8",
+    );
+    const identity = fs.readFileSync(
+      path.join(
+        operationsDirectory,
+        "10-runtime-identity-verification.sql",
+      ),
+      "utf8",
+    );
+
+    expect(acl).toMatch(
+      /GRANT SELECT ON\s+public\."user",\s+public\."file",\s+public\."file_upload_intent",\s+public\."file_upload_attempt",\s+public\."storage_object_binding",\s+public\."storage_object_lifecycle",\s+public\."storage_object_operation"\s+TO "elevator_worker_runtime_v2";/,
+    );
+    for (const table of [
+      "file_upload_intent",
+      "file_upload_attempt",
+      "storage_object_lifecycle",
+      "storage_object_operation",
+    ]) {
+      expect(identity).toMatch(
+        new RegExp(
+          `NOT has_table_privilege\\(\\s+current_user,\\s+'public\\."${table}"',\\s+'SELECT'\\s+\\)`,
+        ),
+      );
+    }
+    expect(identity).toContain("has_any_column_privilege(");
+    expect(identity).toMatch(
+      /has_any_column_privilege\([\s\S]*?'INSERT'[\s\S]*?'UPDATE'/,
+    );
+    expect(identity).toMatch(
+      /has_table_privilege\([\s\S]*?'DELETE'[\s\S]*?'TRUNCATE'/,
+    );
+    expect(identity).toContain(
+      "'Worker retains write privileges on P1-3 tables: %'",
+    );
+  });
+
+  it("lets Maintenance read lifecycle invariants without changing them", () => {
+    const acl = fs.readFileSync(
+      path.join(operationsDirectory, "09-formal-runtime-acl.sql"),
+      "utf8",
+    );
+    const identity = fs.readFileSync(
+      path.join(
+        operationsDirectory,
+        "10-runtime-identity-verification.sql",
+      ),
+      "utf8",
+    );
+
+    expect(acl).toMatch(
+      /GRANT SELECT ON\s+public\."file_upload_intent",\s+public\."file_upload_attempt",\s+public\."storage_object_binding",\s+public\."storage_object_lifecycle",\s+public\."storage_object_operation"\s+TO "elevator_maintenance_runtime_v2";/,
+    );
+    for (const table of [
+      "file_upload_intent",
+      "file_upload_attempt",
+      "storage_object_binding",
+      "storage_object_lifecycle",
+      "storage_object_operation",
+    ]) {
+      expect(identity).toMatch(
+        new RegExp(
+          `NOT has_table_privilege\\(\\s+current_user,\\s+'public\\."${table}"',\\s+'SELECT'\\s+\\)`,
+        ),
+      );
+    }
+    expect(identity).toContain("has_any_column_privilege(");
+    expect(identity).toMatch(
+      /has_any_column_privilege\([\s\S]*?'INSERT'[\s\S]*?'UPDATE'/,
+    );
+    expect(identity).toMatch(
+      /has_table_privilege\([\s\S]*?'DELETE'[\s\S]*?'TRUNCATE'/,
+    );
+    expect(identity).toContain(
+      "'Maintenance retains write privileges on P1-3 tables: %'",
+    );
+  });
+
+  it("provides a narrow idempotent ACL upgrade for existing formal roles", () => {
+    const upgrade = readRepositoryFile(
+      "docs/operations/sales-handoff-persistent-binding-r1/09b-formal-runtime-acl-upgrade.sql",
+    );
+
+    expect(upgrade).toContain("BEGIN;");
+    expect(upgrade).toContain(
+      'GRANT UPDATE ("currentVersionId", "updatedAt")',
+    );
+    expect(upgrade).toContain("ON public.\"file_version\"");
+    expect(upgrade).toContain("REVOKE INSERT, UPDATE, DELETE, TRUNCATE");
+    expect(upgrade).toContain(
+      "'upgraded Web File UPDATE set is incorrect: %'",
+    );
+    expect(upgrade).toContain(
+      "'lifecycle ACL upgrade mismatch for %: %'",
+    );
+    expect(upgrade).not.toMatch(
+      /REVOKE ALL ON ALL TABLES IN SCHEMA public/,
+    );
+    expect(upgrade).not.toMatch(/GRANT EXECUTE ON FUNCTION/);
+    expect(upgrade).toContain("COMMIT;");
+  });
+
+  it("provides a normalized effective-permission snapshot for upgrade comparison", () => {
+    const snapshot = readRepositoryFile(
+      "docs/operations/sales-handoff-persistent-binding-r1/09c-effective-runtime-acl-snapshot.sql",
+    );
+
+    for (const role of [
+      "elevator_web_runtime_v2",
+      "elevator_worker_runtime_v2",
+      "elevator_maintenance_runtime_v2",
+    ]) {
+      expect(snapshot).toContain(role);
+    }
+    expect(snapshot).toContain("'SCHEMA' AS object_kind");
+    expect(snapshot).toContain("'TABLE' AS object_kind");
+    expect(snapshot).toContain("'SEQUENCE' AS object_kind");
+    expect(snapshot).toContain("'COLUMN' AS object_kind");
+    expect(snapshot).toContain("'FUNCTION' AS object_kind");
+    expect(snapshot).toContain("'sales_command'");
   });
 });

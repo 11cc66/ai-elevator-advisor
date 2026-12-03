@@ -244,6 +244,14 @@ identity must have membership in both `elevator_owner` and
 09-formal-runtime-acl.sql
 ```
 
+For a database already carrying the earlier formal ACL from `25a94f98`,
+do not rerun the full `09-formal-runtime-acl.sql` merely to add this fix.
+Capture `09c-effective-runtime-acl-snapshot.sql`, run
+`09b-formal-runtime-acl-upgrade.sql`, and capture the snapshot again. The only
+effective additions must be the two Web `updatedAt` column grants and the
+Worker/Maintenance `SELECT` grants on the five P1-3 chain tables. The full
+`09` remains the install path for a new or fully reset formal environment.
+
 Run `09a-legacy-pgboss-ownership.sql` with:
 
 ```text
@@ -272,6 +280,18 @@ After `06`:
   `elevator_pgboss_owner`;
 - the old project-only unique remains present;
 - no exact-context row has been removed or guessed.
+
+After `09b` on an existing formal ACL:
+
+- Web `file` UPDATE is exactly `currentVersionId, updatedAt`;
+- Web `file_version` UPDATE is exactly `integrityStatus,
+  lastIntegrityVerifiedAt, recognitionStatus, updatedAt`;
+- table-wide Web UPDATE remains denied on both tables;
+- Worker/Maintenance can read Intent, Attempt, binding, lifecycle and operation
+  rows required by the P1-3 deferred triggers;
+- Worker/Maintenance retain no INSERT, UPDATE, DELETE or TRUNCATE privilege on
+  those five P1-3 tables;
+- sales-command, schema, sequence and pg-boss grants remain unchanged.
 
 STOP on any signature, owner, search path, trigger or ACL mismatch. Do not
 repair by granting direct table access.
