@@ -223,6 +223,39 @@ describe("legacy Web cleanup shutdown", () => {
 });
 
 describe("complete upload cleanup shutdown", () => {
+  it("replays completed state from the second Intent read without expiry work", async () => {
+    const version = {
+      id: "version-second-read-complete",
+      fileId: "file-second-read-complete",
+    };
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(uploadIntent())
+      .mockResolvedValueOnce(
+        uploadIntent({
+          status: "COMPLETED",
+          completedFileVersionId: version.id,
+        }),
+      );
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-second-read-complete",
+    });
+
+    await expect(runExpiredLocalUpload()).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-second-read-complete",
+      completionDisposition: "REPLAY",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
+    });
+    expect(mocks.prisma.fileUploadIntent.findUnique).toHaveBeenCalledTimes(2);
+    expect(mocks.prisma.fileUploadIntent.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+  });
+
   it("returns the completed result when completion wins between expired CAS reads", async () => {
     const expired = uploadIntent({
       expiresAt: new Date(Date.now() - 1_000),

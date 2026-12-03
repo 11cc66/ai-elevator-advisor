@@ -2168,6 +2168,13 @@ export async function completeUpload(
     );
   }
 
+  if (intent.completedFileVersionId) {
+    return loadCompletedUploadResult({
+      database,
+      completedFileVersionId: intent.completedFileVersionId,
+    });
+  }
+
   if (
     intent.status !== "PENDING" &&
     intent.status !== "UPLOADING"
