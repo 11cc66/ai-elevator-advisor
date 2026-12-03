@@ -80,6 +80,7 @@ export async function PUT(
     return NextResponse.json(
       {
         extractionId: completed.extractionId,
+        recognitionQueue: completed.recognitionQueue,
         fileVersion: {
           id: version.id,
           fileId: version.fileId,

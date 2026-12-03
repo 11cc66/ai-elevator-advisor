@@ -12,6 +12,7 @@ node_modules/
 .next/
 .p13-build/
 .p13-releases/
+.p13-source-map-quarantine/
 out/
 dist/
 coverage/

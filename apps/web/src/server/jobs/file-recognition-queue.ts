@@ -12,6 +12,8 @@ const globalForQueue = globalThis as unknown as {
   fileRecognitionBoss?: Promise<PgBoss>;
 };
 
+const FILE_RECOGNITION_SINGLETON_SECONDS = 365 * 24 * 60 * 60;
+
 async function createBoss(): Promise<PgBoss> {
   const env = readWebEnv();
   const retryOptions = buildFileProcessingRetryOptions({
@@ -58,11 +60,12 @@ async function getBoss(): Promise<PgBoss> {
 
 export async function enqueueFileRecognition(
   job: FileRecognitionJob,
-): Promise<void> {
+): Promise<string | null> {
   const boss = await getBoss();
   const env = readWebEnv();
-  await boss.send(FILE_RECOGNITION_QUEUE, job, {
+  return await boss.send(FILE_RECOGNITION_QUEUE, job, {
     singletonKey: job.extractionId,
+    singletonSeconds: FILE_RECOGNITION_SINGLETON_SECONDS,
     ...buildFileProcessingRetryOptions({
       maxAttempts: env.FILE_PROCESSING_MAX_ATTEMPTS,
       retryDelaySeconds: env.FILE_PROCESSING_RETRY_DELAY_SECONDS,

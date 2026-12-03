@@ -179,6 +179,7 @@ function download(
       BETTER_AUTH_URL: "http://127.0.0.1",
       BETTER_AUTH_SECRET: "x".repeat(32),
       PRIVATE_STORAGE_ROOT: "storage/private",
+      UPLOAD_INTENT_TTL_MS: 30 * 60 * 1000,
       FILE_ACCESS_MODE: "enforce",
       MALWARE_SCANNER_ENGINE: "NONE",
       MALWARE_SCANNER_ARGS_JSON: "[]",

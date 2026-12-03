@@ -34,7 +34,7 @@ import {
 } from "./malware-scanner";
 
 const MAX_FILE_SIZE_BYTES = 20n * 1024n * 1024n;
-const UPLOAD_INTENT_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_UPLOAD_INTENT_TTL_MS = 30 * 60 * 1000;
 const UPLOAD_TRANSACTION_OPTIONS = {
   isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
 } as const;
@@ -188,6 +188,9 @@ export async function createUploadIntent(
   requestKey: string,
   input: UploadIntentInput,
   _storage: StorageUploadWriteCapability,
+  options?: {
+    ttlMs?: number;
+  },
 ) {
   const target = await validateUploadTarget(projectId, input);
   const sanitizedFilename = sanitizeDisplayFilename(
@@ -223,7 +226,10 @@ export async function createUploadIntent(
     return existing;
   }
 
-  const expiresAt = new Date(Date.now() + UPLOAD_INTENT_TTL_MS);
+  const expiresAt = new Date(
+    Date.now() +
+      (options?.ttlMs ?? DEFAULT_UPLOAD_INTENT_TTL_MS),
+  );
   const stagingKey = `staging/${randomUUID()}.part`;
 
   try {
@@ -285,6 +291,140 @@ interface CompleteUploadInput {
   leaseMs?: number;
 }
 
+export type RecognitionQueueReceipt =
+  | {
+      status: "CONFIRMED";
+      jobId: string;
+    }
+  | {
+      status: "DEFERRED";
+      reason: "SEND_REJECTED" | "SEND_FAILED";
+    }
+  | {
+      status: "NOT_ATTEMPTED";
+      reason: "INTENT_ALREADY_COMPLETED";
+    };
+
+async function dispatchRecognitionQueue(input: {
+  extractionId: string;
+  fileVersionId: string;
+  requestedByUserId: string;
+}): Promise<RecognitionQueueReceipt> {
+  try {
+    const jobId = await enqueueFileRecognition({
+      extractionId: input.extractionId,
+      fileVersionId: input.fileVersionId,
+      requestedByUserId: input.requestedByUserId,
+      trigger: "UPLOAD",
+    });
+    if (jobId) {
+      return {
+        status: "CONFIRMED",
+        jobId,
+      };
+    }
+    logger.warn(
+      {
+        event: "file_queue.enqueue_deferred",
+        extractionId: input.extractionId,
+        fileVersionId: input.fileVersionId,
+        reason: "SEND_REJECTED",
+      },
+      "File recognition queue send was not confirmed; recovery is required",
+    );
+    return {
+      status: "DEFERRED",
+      reason: "SEND_REJECTED",
+    };
+  } catch (error) {
+    logger.warn(
+      {
+        err: error,
+        event: "file_queue.enqueue_failed",
+        extractionId: input.extractionId,
+        fileVersionId: input.fileVersionId,
+      },
+      "File recognition queue dispatch failed; recovery is required",
+    );
+    return {
+      status: "DEFERRED",
+      reason: "SEND_FAILED",
+    };
+  }
+}
+
+async function recognitionReceiptForCompletion(input: {
+  completionDisposition: "FIRST_COMMIT" | "REPLAY";
+  extractionId: string;
+  fileVersionId: string;
+  requestedByUserId: string;
+}): Promise<RecognitionQueueReceipt> {
+  if (input.completionDisposition === "REPLAY") {
+    return {
+      status: "NOT_ATTEMPTED",
+      reason: "INTENT_ALREADY_COMPLETED",
+    };
+  }
+  return dispatchRecognitionQueue({
+    extractionId: input.extractionId,
+    fileVersionId: input.fileVersionId,
+    requestedByUserId: input.requestedByUserId,
+  });
+}
+
+async function loadCompletedUploadResult(input: {
+  database: PrismaClient;
+  completedFileVersionId: string;
+}) {
+  const version = await input.database.fileVersion.findUniqueOrThrow({
+    where: { id: input.completedFileVersionId },
+  });
+  const extraction = await input.database.fileExtraction.findFirstOrThrow({
+    where: { fileVersionId: version.id },
+    orderBy: { extractionVersion: "desc" },
+    select: { id: true },
+  });
+  return {
+    version,
+    extractionId: extraction.id,
+    completionDisposition: "REPLAY" as const,
+    recognitionQueue: {
+      status: "NOT_ATTEMPTED",
+      reason: "INTENT_ALREADY_COMPLETED",
+    } satisfies RecognitionQueueReceipt,
+  };
+}
+
+async function loadCompletedIntentReplay(input: {
+  database: PrismaClient;
+  actor: Actor;
+  projectId: string;
+  intentId: string;
+}) {
+  const intent = await input.database.fileUploadIntent.findUnique({
+    where: { id: input.intentId },
+    select: {
+      projectId: true,
+      uploadedById: true,
+      status: true,
+      completedFileVersionId: true,
+    },
+  });
+  if (
+    !intent ||
+    intent.projectId !== input.projectId ||
+    intent.uploadedById !== input.actor.userId ||
+    intent.status !== "COMPLETED" ||
+    !intent.completedFileVersionId
+  ) {
+    return null;
+  }
+  return loadCompletedUploadResult({
+    database: input.database,
+    completedFileVersionId: intent.completedFileVersionId,
+  });
+}
+
 type UploadIntentWithProject = Prisma.FileUploadIntentGetPayload<{
   include: {
     project: {
@@ -311,6 +451,78 @@ async function markIntentFailed(
       failureCode,
     },
   });
+}
+
+async function markIntentExpired(
+  database: PrismaClient,
+  intentId: string,
+): Promise<number> {
+  const updated = await database.fileUploadIntent.updateMany({
+    where: {
+      id: intentId,
+      status: "PENDING",
+    },
+    data: {
+      status: "EXPIRED",
+      failureCode: "UPLOAD_INTENT_EXPIRED",
+    },
+  });
+  return updated.count;
+}
+
+async function resolveExpiredIntentAfterZeroUpdate(input: {
+  database: PrismaClient;
+  actor: Actor;
+  projectId: string;
+  intentId: string;
+}) {
+  const current = await input.database.fileUploadIntent.findUnique({
+    where: { id: input.intentId },
+    select: {
+      projectId: true,
+      uploadedById: true,
+      status: true,
+      completedFileVersionId: true,
+    },
+  });
+  if (
+    !current ||
+    current.projectId !== input.projectId ||
+    current.uploadedById !== input.actor.userId
+  ) {
+    throw new AppError(
+      "UPLOAD_INTENT_NOT_FOUND",
+      "上传意图不存在。",
+      404,
+    );
+  }
+  if (current.completedFileVersionId) {
+    return loadCompletedUploadResult({
+      database: input.database,
+      completedFileVersionId: current.completedFileVersionId,
+    });
+  }
+  if (
+    current.status === "PENDING" ||
+    current.status === "UPLOADING"
+  ) {
+    throw new AppError(
+      "UPLOAD_INTENT_IN_PROGRESS",
+      "原上传意图仍在处理中，请保留当前上传意图后重试。",
+      409,
+    );
+  }
+  if (
+    current.status !== "FAILED" &&
+    current.status !== "EXPIRED"
+  ) {
+    throw new AppError(
+      "UPLOAD_COMPLETION_NOT_AVAILABLE",
+      "原上传意图状态无法确认。",
+      409,
+    );
+  }
+  return null;
 }
 
 interface BufferedLocalUpload {
@@ -1282,6 +1494,7 @@ async function finalizeRecoveredLocalUpload(input: {
         where: { id: createdVersion.id },
       }),
       extractionId: extraction.id,
+      completionDisposition: "FIRST_COMMIT" as const,
     };
   }, UPLOAD_TRANSACTION_OPTIONS);
 }
@@ -1310,7 +1523,11 @@ async function recoverLocalUpload(input: {
       orderBy: { extractionVersion: "desc" },
       select: { id: true },
     });
-    return { version, extractionId: extraction.id };
+    return {
+      version,
+      extractionId: extraction.id,
+      completionDisposition: "REPLAY" as const,
+    };
   }
 
   let loaded = await loadLocalRecoveryChain(input.database, input.intent);
@@ -1643,7 +1860,11 @@ async function loadCompletedLocalUpload(
     orderBy: { extractionVersion: "desc" },
     select: { id: true },
   });
-  return { version, extractionId: extraction.id };
+  return {
+    version,
+    extractionId: extraction.id,
+    completionDisposition: "REPLAY" as const,
+  };
 }
 
 async function claimLocalObjectKey(input: {
@@ -1693,6 +1914,7 @@ async function completeLocalP13Upload(input: {
 }): Promise<{
   version: Prisma.FileVersionGetPayload<Record<string, never>>;
   extractionId: string;
+  completionDisposition: "FIRST_COMMIT" | "REPLAY";
 }> {
   if (input.intent.status !== "PENDING") {
     throw new AppError(
@@ -1874,6 +2096,15 @@ export async function completeUpload(
   const nodeEnvironment =
     input.nodeEnvironment ?? process.env.NODE_ENV;
   const leaseMs = input.leaseMs ?? 120_000;
+  const completedReplay = await loadCompletedIntentReplay({
+    database,
+    actor: input.actor,
+    projectId: input.projectId,
+    intentId: input.intentId,
+  });
+  if (completedReplay) {
+    return completedReplay;
+  }
 
   if (input.objectStorage) {
     const completed = await completeObjectUpload({
@@ -1891,26 +2122,16 @@ export async function completeUpload(
       leaseMs,
     });
 
-    try {
-      await enqueueFileRecognition({
-        extractionId: completed.extractionId,
-        fileVersionId: completed.version.id,
-        requestedByUserId: input.actor.userId,
-        trigger: "UPLOAD",
-      });
-    } catch (error) {
-      logger.warn(
-        {
-          err: error,
-          event: "file_queue.enqueue_failed",
-          extractionId: completed.extractionId,
-          fileVersionId: completed.version.id,
-        },
-        "File recognition queue dispatch failed; recovery is required",
-      );
-    }
-
-    return completed;
+    const recognitionQueue = await recognitionReceiptForCompletion({
+      completionDisposition: completed.completionDisposition,
+      extractionId: completed.extractionId,
+      fileVersionId: completed.version.id,
+      requestedByUserId: input.actor.userId,
+    });
+    return {
+      ...completed,
+      recognitionQueue,
+    };
   }
 
   if (
@@ -1947,16 +2168,11 @@ export async function completeUpload(
     );
   }
 
-  if (intent.status === "COMPLETED" && intent.completedFileVersionId) {
-    const version = await database.fileVersion.findUniqueOrThrow({
-      where: { id: intent.completedFileVersionId },
+  if (intent.completedFileVersionId) {
+    return loadCompletedUploadResult({
+      database,
+      completedFileVersionId: intent.completedFileVersionId,
     });
-    const extraction = await database.fileExtraction.findFirstOrThrow({
-      where: { fileVersionId: version.id },
-      orderBy: { extractionVersion: "desc" },
-      select: { id: true },
-    });
-    return { version, extractionId: extraction.id };
   }
 
   if (
@@ -1964,8 +2180,8 @@ export async function completeUpload(
     intent.status !== "UPLOADING"
   ) {
     throw new AppError(
-      "UPLOAD_INTENT_NOT_AVAILABLE",
-      "上传意图已过期、正在处理或已失败。",
+      "UPLOAD_INTENT_RESTART_REQUIRED",
+      "原上传意图未完成且已不可继续，请重新开始上传。",
       409,
     );
   }
@@ -1982,10 +2198,21 @@ export async function completeUpload(
     intent.status === "PENDING" &&
     intent.expiresAt.getTime() <= Date.now()
   ) {
-    await markIntentFailed(database, intent.id, "UPLOAD_INTENT_EXPIRED");
+    const expiredCount = await markIntentExpired(database, intent.id);
+    if (expiredCount === 0) {
+      const replay = await resolveExpiredIntentAfterZeroUpdate({
+        database,
+        actor: input.actor,
+        projectId: input.projectId,
+        intentId: intent.id,
+      });
+      if (replay) {
+        return replay;
+      }
+    }
     throw new AppError(
-      "UPLOAD_INTENT_EXPIRED",
-      "上传意图已过期。",
+      "UPLOAD_INTENT_RESTART_REQUIRED",
+      "原上传意图未完成且已过期，请重新开始上传。",
       410,
     );
   }
@@ -2064,25 +2291,16 @@ export async function completeUpload(
             leaseMs,
             malwareScan,
           });
-    try {
-      await enqueueFileRecognition({
-        extractionId: completed.extractionId,
-        fileVersionId: completed.version.id,
-        requestedByUserId: input.actor.userId,
-        trigger: "UPLOAD",
-      });
-    } catch (error) {
-      logger.warn(
-        {
-          err: error,
-          event: "file_queue.enqueue_failed",
-          extractionId: completed.extractionId,
-          fileVersionId: completed.version.id,
-        },
-        "File recognition queue dispatch failed; recovery is required",
-      );
-    }
-    return completed;
+    const recognitionQueue = await recognitionReceiptForCompletion({
+      completionDisposition: completed.completionDisposition,
+      extractionId: completed.extractionId,
+      fileVersionId: completed.version.id,
+      requestedByUserId: input.actor.userId,
+    });
+    return {
+      ...completed,
+      recognitionQueue,
+    };
   }
 
   if (intent.status === "UPLOADING") {
@@ -2346,31 +2564,22 @@ export async function completeUpload(
             where: { id: createdVersion.id },
           }),
           extractionId: extraction.id,
+          completionDisposition: "FIRST_COMMIT" as const,
         };
       },
       UPLOAD_TRANSACTION_OPTIONS,
     );
 
-    try {
-      await enqueueFileRecognition({
-        extractionId: completed.extractionId,
-        fileVersionId: completed.version.id,
-        requestedByUserId: input.actor.userId,
-        trigger: "UPLOAD",
-      });
-    } catch (error) {
-      logger.warn(
-        {
-          err: error,
-          event: "file_queue.enqueue_failed",
-          extractionId: completed.extractionId,
-          fileVersionId: completed.version.id,
-        },
-        "File recognition queue dispatch failed; recovery is required",
-      );
-    }
-
-    return completed;
+    const recognitionQueue = await recognitionReceiptForCompletion({
+      completionDisposition: completed.completionDisposition,
+      extractionId: completed.extractionId,
+      fileVersionId: completed.version.id,
+      requestedByUserId: input.actor.userId,
+    });
+    return {
+      ...completed,
+      recognitionQueue,
+    };
   } catch (error) {
     const code =
       error instanceof AppError
