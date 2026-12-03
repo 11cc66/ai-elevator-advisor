@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   executeSalesListCommand: vi.fn(),
   getLatestRequirement: vi.fn(),
+  getRequirementById: vi.fn(),
   listSelectionRuns: vi.fn(),
 }));
 
@@ -14,6 +15,7 @@ vi.mock("../src/modules/mvp/sales-command-claim", () => ({
 
 vi.mock("../src/modules/mvp/store", () => ({
   getLatestRequirement: mocks.getLatestRequirement,
+  getRequirementById: mocks.getRequirementById,
   getLatestSalesHandoff: vi.fn(),
   hasProjectSalesAssignment: vi.fn(),
   listSelectionRuns: mocks.listSelectionRuns,
@@ -28,6 +30,11 @@ const requirement = {
   installationScenario: "OLD_BUILDING_ADDITION",
   fields: {},
   missingFields: [],
+};
+const historicalRequirement = {
+  ...requirement,
+  id: "DEMO-requirement-old",
+  version: 1,
 };
 const currentRun = {
   id: "DEMO-run-current",
@@ -47,6 +54,12 @@ describe("controlled SalesHandoff reads", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getLatestRequirement.mockResolvedValue(requirement);
+    mocks.getRequirementById.mockImplementation(
+      async (input: { requirementId: string }) =>
+        input.requirementId === historicalRequirement.id
+          ? historicalRequirement
+          : requirement,
+    );
     mocks.listSelectionRuns.mockResolvedValue([currentRun]);
   });
 
@@ -58,7 +71,7 @@ describe("controlled SalesHandoff reads", () => {
           id: "DEMO-handoff-history",
           projectId: "DEMO-project-1",
           projectName: "DEMO 项目",
-          boundRequirementId: "DEMO-requirement-old",
+          boundRequirementId: historicalRequirement.id,
           boundSelectionRunId: "DEMO-run-old",
           status: "IN_FOLLOW_UP",
           summary: "DEMO_MOCK history",
@@ -122,6 +135,7 @@ describe("controlled SalesHandoff reads", () => {
         selectionState: "STALE",
         selectionActionable: false,
         handoffRequiresReview: true,
+        requirement: { id: historicalRequirement.id, version: 1 },
       });
   });
 
@@ -166,6 +180,7 @@ describe("controlled SalesHandoff reads", () => {
       selectionState: "REQUIREMENT_NOT_CONFIRMED",
       selectionActionable: false,
       handoffRequiresReview: false,
+      requirement: { id: requirement.id, version: 2 },
     });
   });
 });

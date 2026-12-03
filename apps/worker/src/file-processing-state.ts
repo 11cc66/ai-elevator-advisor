@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { deriveDocumentExtractionFields } from "@elevator/contracts";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 export interface ProcessingClaim {
   extractionId: string;
@@ -154,6 +155,33 @@ export async function completeFileExtraction(
       });
     }
 
+    const derivedFields = deriveDocumentExtractionFields(input.blocks);
+    if (derivedFields.length > 0) {
+      await tx.extractionField.createMany({
+        data: derivedFields.map((field) => ({
+          extractionId: input.claim.extractionId,
+          fieldKey: field.fieldKey,
+          fieldLabel: field.fieldLabel,
+          valueType: field.valueType,
+          originalRawValue:
+            field.originalRawValue as Prisma.InputJsonValue,
+          originalNormalizedValue:
+            field.originalNormalizedValue as Prisma.InputJsonValue,
+          unit: field.unit,
+          pageNumber: field.pageNumber,
+          sourceText: field.sourceText,
+          sourceRefs:
+            field.sourceRefs as Prisma.InputJsonValue,
+          confidence: new Prisma.Decimal(field.confidence),
+          fieldClassification: field.fieldClassification,
+          initialStatus: field.initialStatus,
+          customerConfirmable: field.customerConfirmable,
+          requiresProfessionalReview:
+            field.requiresProfessionalReview,
+        })),
+      });
+    }
+
     await updateLatestRecognitionStatus(
       tx,
       input.claim.fileVersionId,
@@ -171,6 +199,7 @@ export async function completeFileExtraction(
           attempt: input.claim.attempt,
           pageCount: input.pageCount,
           outputCharacterCount: input.outputCharacterCount,
+          derivedFieldCount: derivedFields.length,
         },
       },
     });

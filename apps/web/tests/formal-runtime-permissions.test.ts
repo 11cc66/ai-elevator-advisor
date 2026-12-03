@@ -274,6 +274,75 @@ describe("formal Web runtime permissions", () => {
     );
   });
 
+  it("allows Worker to append derived extraction fields only", () => {
+    const acl = fs.readFileSync(
+      path.join(operationsDirectory, "09-formal-runtime-acl.sql"),
+      "utf8",
+    );
+    const upgrade = fs.readFileSync(
+      path.join(
+        operationsDirectory,
+        "09d-worker-extraction-field-acl-upgrade.sql",
+      ),
+      "utf8",
+    );
+
+    expect(acl).toMatch(
+      /GRANT INSERT ON\s+public\."extraction_text_block",\s+public\."extraction_field",\s+public\."file_security_event"\s+TO "elevator_worker_runtime_v2";/,
+    );
+    expect(upgrade).toContain("BEGIN;");
+    expect(upgrade).toContain(
+      'GRANT INSERT ON public."extraction_field"',
+    );
+    expect(upgrade).toContain("'INSERT'");
+    expect(upgrade).toContain("'UPDATE'");
+    expect(upgrade).toContain("'DELETE'");
+    expect(upgrade).toContain("'TRUNCATE'");
+    expect(upgrade).toContain("COMMIT;");
+  });
+
+  it("grants Web only the parent-field lock column for append-only reviews", () => {
+    const acl = fs.readFileSync(
+      path.join(operationsDirectory, "09-formal-runtime-acl.sql"),
+      "utf8",
+    );
+    const upgrade = fs.readFileSync(
+      path.join(
+        operationsDirectory,
+        "09e-field-review-lock-acl-upgrade.sql",
+      ),
+      "utf8",
+    );
+
+    expect(acl).toMatch(
+      /GRANT UPDATE \("id"\) ON public\."extraction_field"\s+TO "elevator_web_runtime_v2";/,
+    );
+    expect(acl).not.toMatch(
+      /GRANT UPDATE ON public\."extraction_field"\s+TO "elevator_web_runtime_v2"/,
+    );
+    expect(upgrade).toContain('GRANT UPDATE ("id")');
+    expect(upgrade).toContain("has_column_privilege");
+    expect(upgrade).toContain(
+      "array_agg(a.attname::text ORDER BY a.attname)",
+    );
+    expect(upgrade).toContain(
+      "v_web_update_columns IS DISTINCT FROM ARRAY['id']::text[]",
+    );
+    expect(upgrade).toContain(
+      "v_worker_update_columns IS DISTINCT FROM ARRAY[]::text[]",
+    );
+    expect(upgrade).toContain(
+      "'Web extraction_field UPDATE columns mismatch: %'",
+    );
+    expect(upgrade).toContain(
+      "'Worker extraction_field UPDATE columns mismatch: %'",
+    );
+    expect(upgrade).toContain("'UPDATE'");
+    expect(upgrade).toContain("'DELETE'");
+    expect(upgrade).toContain("'TRUNCATE'");
+    expect(upgrade).toContain("COMMIT;");
+  });
+
   it("lets Maintenance read lifecycle invariants without changing them", () => {
     const acl = fs.readFileSync(
       path.join(operationsDirectory, "09-formal-runtime-acl.sql"),

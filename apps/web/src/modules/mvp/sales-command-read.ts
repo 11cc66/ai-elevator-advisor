@@ -13,6 +13,7 @@ import {
 } from "./quote-draft-service";
 import {
   getLatestRequirement,
+  getRequirementById,
   listSelectionRuns,
 } from "./store";
 import type { SalesHandoffRecord } from "./types";
@@ -108,12 +109,22 @@ export async function loadControlledSalesHandoffs(input: {
 
   return Promise.all(
     all.map(async (handoff) => {
-      const [requirement, selectionRuns] = await Promise.all([
+      const [
+        currentRequirement,
+        boundRequirement,
+        selectionRuns,
+      ] = await Promise.all([
         getLatestRequirement(handoff.projectId),
+        handoff.boundRequirementId
+          ? getRequirementById({
+              projectId: handoff.projectId,
+              requirementId: handoff.boundRequirementId,
+            })
+          : Promise.resolve(null),
         listSelectionRuns(handoff.projectId),
       ]);
       const context = resolveSalesHandoffSelection(
-        requirement,
+        currentRequirement,
         selectionRuns,
         {
           boundRequirementId: handoff.boundRequirementId,
@@ -131,7 +142,7 @@ export async function loadControlledSalesHandoffs(input: {
         boundSelectionRunId: handoff.boundSelectionRunId,
         assignedToId: handoff.assignedToId,
         createdAt: handoff.createdAt,
-        requirement,
+        requirement: boundRequirement,
         selectionState: context.state,
         selectionActionable: context.isActionable,
         currentSelectionStatus: context.run?.status ?? null,

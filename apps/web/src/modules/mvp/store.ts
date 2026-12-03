@@ -275,6 +275,23 @@ export async function getLatestRequirement(
   return rows[0] ?? null;
 }
 
+export async function getRequirementById(input: {
+  projectId: string;
+  requirementId: string;
+}): Promise<RequirementRecord | null> {
+  const rows = await prisma.$queryRaw<RequirementRow[]>`
+    SELECT
+      "id", "projectId", "conversationId", "installationScenario",
+      "status", "version", "fields", "missingFields",
+      "professionalReviewRequired", "updatedAt"
+    FROM "building_requirement"
+    WHERE "id" = ${input.requirementId}
+      AND "projectId" = ${input.projectId}
+    LIMIT 1
+  `;
+  return rows[0] ?? null;
+}
+
 export async function createRequirementVersion(input: {
   projectId: string;
   conversationId: string | null;
@@ -1239,7 +1256,12 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
   `;
   return Promise.all(
     rows.map(async (row) => {
-      const [notes, requirement, selectionRuns] = await Promise.all([
+      const [
+        notes,
+        currentRequirement,
+        boundRequirement,
+        selectionRuns,
+      ] = await Promise.all([
         prisma.$queryRaw<Array<{
           id: string;
           contactStatus: string;
@@ -1252,10 +1274,16 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
           ORDER BY "createdAt" DESC, "id" DESC
         `,
         getLatestRequirement(row.projectId),
+        row.boundRequirementId
+          ? getRequirementById({
+              projectId: row.projectId,
+              requirementId: row.boundRequirementId,
+            })
+          : Promise.resolve(null),
         listSelectionRuns(row.projectId),
       ]);
       const selectionContext = resolveSalesHandoffSelection(
-        requirement,
+        currentRequirement,
         selectionRuns,
         {
           boundRequirementId: row.boundRequirementId,
@@ -1264,7 +1292,7 @@ export async function listSalesHandoffs(): Promise<SalesHandoffRecord[]> {
       );
       return {
         ...row,
-        requirement,
+        requirement: boundRequirement,
         selectionState: selectionContext.state,
         selectionActionable: selectionContext.isActionable,
         currentSelectionStatus:
