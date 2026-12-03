@@ -718,40 +718,187 @@ test("customer document facts become a confirmed requirement and sales handoff",
   await signOut(page);
   await signIn(page, salesUsername, salesPassword);
   await page.goto("/admin/sales");
-  const advisorSalesCard = page
+  const oldHandoffSalesCard = page
     .locator("section")
     .filter({ hasText: projectName })
+    .filter({
+      hasText: `客户需求 v${requirementBody.requirement.version}`,
+    })
     .first();
-  await expect(advisorSalesCard).toContainText(
+  await expect(oldHandoffSalesCard).toContainText(
+    `客户需求 v${requirementBody.requirement.version}`,
+  );
+  await expect(oldHandoffSalesCard).not.toContainText(
     `客户需求 v${advisorMessageBody.requirement.version}`,
   );
-  await advisorSalesCard
+  await expect(oldHandoffSalesCard).toContainText("预算上限 ¥520,000");
+  await expect(oldHandoffSalesCard).toContainText(
+    "暂停本交接的销售状态推进",
+  );
+  await expect(
+    oldHandoffSalesCard.getByRole("button", { name: "记录跟进" }),
+  ).toBeDisabled();
+  await oldHandoffSalesCard
     .getByText("资料来源追溯", { exact: true })
     .click();
-  const budgetProvenanceRow = advisorSalesCard
+  const oldBudgetProvenanceRow = oldHandoffSalesCard
     .locator("li")
     .filter({ hasText: "预算上限" })
     .first();
-  await expect(budgetProvenanceRow).toContainText(
+  await expect(oldBudgetProvenanceRow).toContainText("PDF 原值：500000");
+  await expect(oldBudgetProvenanceRow).toContainText(
+    "客户确认值：520000",
+  );
+  await expect(oldBudgetProvenanceRow).toContainText(
+    "客户修正 #1 · 修正为 520000",
+  );
+  await expect(oldBudgetProvenanceRow).not.toContainText(
     "当前顾问消息值：530000",
   );
-  await expect(budgetProvenanceRow).not.toContainText(
-    "PDF 原值：500000",
-  );
-  const floorProvenanceRow = advisorSalesCard
+  const oldFloorProvenanceRow = oldHandoffSalesCard
     .locator("li")
     .filter({ hasText: "楼层数量" })
     .first();
-  await expect(floorProvenanceRow).toContainText("PDF 原值：8");
-  await expect(floorProvenanceRow).toContainText("客户确认值：8");
-  await expect(floorProvenanceRow).toContainText(
+  await expect(oldFloorProvenanceRow).toContainText("PDF 原值：8");
+  await expect(oldFloorProvenanceRow).toContainText("客户确认值：8");
+  await expect(oldFloorProvenanceRow).toContainText(
     "pdf:page:1:item:2",
   );
-  await advisorSalesCard.scrollIntoViewIfNeeded();
+  const blockedOldHandoff = await page.request.post(
+    `/api/admin/sales/${handoffBody.handoffId}/notes`,
+    {
+      data: {
+        projectId,
+        status: "IN_FOLLOW_UP",
+        contactStatus: "DEMO_MOCK blocked",
+        note: "DEMO_MOCK old handoff must not advance",
+      },
+    },
+  );
+  expect(blockedOldHandoff.status()).toBe(409);
+  await oldHandoffSalesCard.scrollIntoViewIfNeeded();
   await page.screenshot({
     path: path.join(
       screenshotRoot,
-      "sales-requirement-advisor-provenance.png",
+      "sales-requirement-bound-v2.png",
+    ),
+    fullPage: true,
+  });
+
+  await signOut(page);
+  await signIn(page, customerUsername, customerPassword);
+  const confirmCurrentRequirement = await page.request.post(
+    `/api/projects/${projectId}/requirements/confirm`,
+    {
+      data: {
+        expectedVersion: currentRequirementBody.requirement.version,
+      },
+    },
+  );
+  expect(confirmCurrentRequirement.status()).toBe(200);
+  const confirmedCurrentRequirementBody =
+    (await confirmCurrentRequirement.json()) as {
+      requirement: {
+        id: string;
+        version: number;
+        status: string;
+      };
+    };
+  expect(confirmedCurrentRequirementBody.requirement.status).toBe(
+    "CUSTOMER_CONFIRMED",
+  );
+
+  const currentSelectionResponse = await page.request.post(
+    `/api/projects/${projectId}/selection-runs`,
+    {
+      data: {
+        requirementVersion:
+          confirmedCurrentRequirementBody.requirement.version,
+      },
+    },
+  );
+  expect(currentSelectionResponse.status()).toBe(201);
+  const currentSelectionBody =
+    (await currentSelectionResponse.json()) as {
+      run: {
+        id: string;
+        requirementId: string;
+        status: string;
+      };
+    };
+  expect(currentSelectionBody.run).toMatchObject({
+    requirementId: confirmedCurrentRequirementBody.requirement.id,
+    status: "COMPLETED",
+  });
+
+  const newHandoffResponse = await page.request.post(
+    `/api/projects/${projectId}/sales-handoff`,
+    {
+      data: {
+        summary:
+          "DEMO_MOCK 顾问更新预算后重新确认并提交的新交接",
+        budgetConcern: "DEMO_MOCK 新版本预算上限 530000",
+      },
+    },
+  );
+  expect(newHandoffResponse.status()).toBe(201);
+  const newHandoffBody = (await newHandoffResponse.json()) as {
+    handoffId: string;
+  };
+  expect(newHandoffBody.handoffId).not.toBe(handoffBody.handoffId);
+
+  await signOut(page);
+  await signIn(page, salesUsername, salesPassword);
+  await page.goto("/admin/sales");
+  const oldCardAfterNewHandoff = page
+    .locator("section")
+    .filter({ hasText: projectName })
+    .filter({
+      hasText: `客户需求 v${requirementBody.requirement.version}`,
+    })
+    .first();
+  await expect(oldCardAfterNewHandoff).toContainText(
+    `客户需求 v${requirementBody.requirement.version}`,
+  );
+  await expect(oldCardAfterNewHandoff).toContainText("预算上限 ¥520,000");
+
+  const newHandoffCard = page
+    .locator("section")
+    .filter({ hasText: projectName })
+    .filter({
+      hasText: `客户需求 v${confirmedCurrentRequirementBody.requirement.version}`,
+    })
+    .first();
+  await expect(newHandoffCard).toContainText(
+    `客户需求 v${confirmedCurrentRequirementBody.requirement.version}`,
+  );
+  await expect(newHandoffCard).toContainText("预算上限 ¥530,000");
+  await newHandoffCard
+    .getByText("资料来源追溯", { exact: true })
+    .click();
+  const newBudgetProvenanceRow = newHandoffCard
+    .locator("li")
+    .filter({ hasText: "预算上限" })
+    .first();
+  await expect(newBudgetProvenanceRow).toContainText(
+    "当前顾问消息值：530000",
+  );
+  const newFloorProvenanceRow = newHandoffCard
+    .locator("li")
+    .filter({ hasText: "楼层数量" })
+    .first();
+  await expect(newFloorProvenanceRow).toContainText("PDF 原值：8");
+  await expect(newFloorProvenanceRow).toContainText(
+    "pdf:page:1:item:2",
+  );
+  await expect(
+    newHandoffCard.getByRole("button", { name: "记录跟进" }),
+  ).toBeEnabled();
+  await newHandoffCard.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: path.join(
+      screenshotRoot,
+      "sales-requirement-new-handoff-v5.png",
     ),
     fullPage: true,
   });

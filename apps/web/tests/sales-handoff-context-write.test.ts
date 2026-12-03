@@ -38,6 +38,12 @@ const currentRequirement = {
   version: 2,
 };
 
+const oldRequirement = {
+  id: "DEMO-requirement-v1",
+  status: "CUSTOMER_CONFIRMED",
+  version: 1,
+};
+
 const oldSelection = {
   id: "DEMO-selection-v1",
   requirementId: "DEMO-requirement-v1",
@@ -435,7 +441,10 @@ describe("SalesHandoff list context", () => {
       createdAt: new Date("2026-11-27T03:00:00.000Z"),
     };
     mocks.prisma.$queryRaw.mockImplementation(
-      async (strings: TemplateStringsArray) => {
+      async (
+        strings: TemplateStringsArray,
+        ...values: unknown[]
+      ) => {
         const sql = strings.join("?");
         if (sql.includes('FROM "sales_handoff" h')) {
           return [
@@ -457,6 +466,12 @@ describe("SalesHandoff list context", () => {
           return [note];
         }
         if (sql.includes('FROM "building_requirement"')) {
+          if (
+            sql.includes('WHERE "id" =') &&
+            values[0] === oldRequirement.id
+          ) {
+            return [oldRequirement];
+          }
           return [currentRequirement];
         }
         if (sql.includes('FROM "selection_run"')) {
@@ -476,6 +491,7 @@ describe("SalesHandoff list context", () => {
       notes: [note],
       followUpNotes: [note],
       selectionRuns: [oldSelection],
+      requirement: oldRequirement,
     });
   });
 
@@ -520,7 +536,10 @@ describe("SalesHandoff list context", () => {
 
   it("lists old and new bound handoffs together without reviving the old context", async () => {
     mocks.prisma.$queryRaw.mockImplementation(
-      async (strings: TemplateStringsArray) => {
+      async (
+        strings: TemplateStringsArray,
+        ...values: unknown[]
+      ) => {
         const sql = strings.join("?");
         if (sql.includes('FROM "sales_handoff" h')) {
           return [
@@ -554,6 +573,12 @@ describe("SalesHandoff list context", () => {
           return [];
         }
         if (sql.includes('FROM "building_requirement"')) {
+          if (
+            sql.includes('WHERE "id" =') &&
+            values[0] === oldRequirement.id
+          ) {
+            return [oldRequirement];
+          }
           return [currentRequirement];
         }
         if (sql.includes('FROM "selection_run"')) {
@@ -568,12 +593,14 @@ describe("SalesHandoff list context", () => {
       id: "DEMO-handoff-new",
       selectionState: "CURRENT_COMPLETED",
       selectionActionable: true,
+      requirement: { id: currentRequirement.id, version: 2 },
     });
     expect(handoffs[1]).toMatchObject({
       id: "DEMO-handoff-old",
       selectionState: "STALE",
       selectionActionable: false,
       handoffRequiresReview: true,
+      requirement: { id: oldRequirement.id, version: 1 },
     });
   });
 });
