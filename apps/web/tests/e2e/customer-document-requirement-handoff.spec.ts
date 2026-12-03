@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -116,6 +117,7 @@ test("customer document facts become a confirmed requirement and sales handoff",
   const suffix = Date.now().toString(36).toUpperCase();
   const projectName = `DEMO_MOCK 广州旧楼加装资料闭环 ${suffix}`;
   const pdf = createGuangzhouSyntheticPdf();
+  const pdfSha256 = createHash("sha256").update(pdf).digest("hex");
   const pdfName = `guangzhou-old-building-${suffix}.pdf`;
 
   await signIn(page, customerUsername, customerPassword);
@@ -156,10 +158,12 @@ test("customer document facts become a confirmed requirement and sales handoff",
   await uploadButton.click();
   const uploadResponse = await uploadResponsePromise;
   expect(uploadResponse.status()).toBe(201);
-  const uploaded = (await uploadResponse.json()) as {
+  const uploadReceipt = (await uploadResponse.json()) as {
     extractionId: string;
     fileVersion: { id: string; fileId: string };
+    [key: string]: unknown;
   };
+  const uploaded = uploadReceipt;
 
   const extractionApiPath =
     `/api/projects/${projectId}/files/${uploaded.fileVersion.fileId}` +
@@ -181,6 +185,83 @@ test("customer document facts become a confirmed requirement and sales handoff",
       { timeout: 120_000 },
     )
     .toBeGreaterThan(0);
+
+  const extractionEvidence = await (async () => {
+    const evidencePrisma = new PrismaClient({
+      datasources: {
+        db: { url: ownerDatabaseUrl },
+      },
+    });
+    try {
+      const fieldRows = await evidencePrisma.extractionField.findMany({
+        where: { extractionId: uploaded.extractionId },
+        select: {
+          fieldKey: true,
+          originalNormalizedValue: true,
+          fieldClassification: true,
+        },
+        orderBy: { fieldKey: "asc" },
+      });
+      const textBlockCount =
+        await evidencePrisma.extractionTextBlock.count({
+          where: { extractionId: uploaded.extractionId },
+        });
+      const completionAudit =
+        await evidencePrisma.auditLog.findFirst({
+          where: {
+            action: "file.extraction.completed",
+            objectType: "FileVersion",
+            objectId: uploaded.fileVersion.id,
+          },
+          orderBy: { createdAt: "desc" },
+          select: {
+            action: true,
+            newValue: true,
+            createdAt: true,
+          },
+        });
+      return { fieldRows, textBlockCount, completionAudit };
+    } finally {
+      await evidencePrisma.$disconnect();
+    }
+  })();
+  const extractionFieldRows = extractionEvidence.fieldRows;
+  const extractionTextBlockCount = extractionEvidence.textBlockCount;
+  const completionAudit = extractionEvidence.completionAudit;
+
+  expect(extractionTextBlockCount).toBeGreaterThan(0);
+  expect(extractionFieldRows.length).toBeGreaterThan(0);
+  expect(completionAudit).not.toBeNull();
+  expect(completionAudit?.newValue).toEqual(
+    expect.objectContaining({
+      extractionId: uploaded.extractionId,
+      derivedFieldCount: extractionFieldRows.length,
+    }),
+  );
+
+  const extractionEvidencePath =
+    process.env.E2E_EXTRACTION_EVIDENCE_PATH;
+  if (extractionEvidencePath) {
+    fs.writeFileSync(
+      path.resolve(extractionEvidencePath),
+      `${JSON.stringify(
+        {
+          projectId,
+          pdfSha256,
+          pdfSizeBytes: pdf.byteLength,
+          uploadHttpStatus: uploadResponse.status(),
+          uploadReceipt,
+          extractionTextBlockCount,
+          extractionFieldCount: extractionFieldRows.length,
+          extractionFields: extractionFieldRows,
+          completionAudit,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+  }
 
   const extractionPagePath =
     `/projects/${projectId}/files/${uploaded.fileVersion.fileId}` +
