@@ -496,6 +496,28 @@ export default async function SalesPage() {
           const fieldProvenanceEntries = Object.entries(
             handoff.requirement?.fields.fieldProvenance ?? {},
           );
+          const boundSelectionRun = handoff.selectionRuns.find(
+            (run) =>
+              run.id === handoff.boundSelectionRunId &&
+              run.requirementId === handoff.boundRequirementId,
+          );
+          const reportAvailable = Boolean(
+            handoff.boundRequirementId &&
+              handoff.boundSelectionRunId &&
+              handoff.requirement?.id ===
+                handoff.boundRequirementId &&
+              boundSelectionRun,
+          );
+          const reportUnavailableReason =
+            !handoff.boundRequirementId ||
+            !handoff.boundSelectionRunId
+              ? "绑定需求或绑定选型缺失，资料核对报告不可用。"
+              : handoff.requirement?.id !==
+                  handoff.boundRequirementId
+                ? "绑定需求记录缺失，资料核对报告不可用。"
+                : !boundSelectionRun
+                  ? "绑定选型缺失或与绑定需求不一致，资料核对报告不可用。"
+                  : null;
           return (
           <section className="rounded-2xl border border-slate-200 bg-white p-6" key={handoff.id}>
             <div className="flex flex-wrap justify-between gap-3">
@@ -527,6 +549,18 @@ export default async function SalesPage() {
             ) : null}
             <p className="mt-3 text-sm text-slate-700">{handoff.summary}</p>
             {handoff.budgetConcern ? <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">预算事项：{handoff.budgetConcern}</p> : null}
+            <div className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
+              {reportAvailable ? (
+                <Link
+                  className="font-medium text-cyan-800 underline underline-offset-4"
+                  href={`/reports/sales/${encodeURIComponent(handoff.id)}?projectId=${encodeURIComponent(handoff.projectId)}`}
+                >
+                  打开资料核对报告
+                </Link>
+              ) : (
+                <p className="text-amber-900">{reportUnavailableReason}</p>
+              )}
+            </div>
             {handoff.requirement ? (
               <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
                 <p className="font-medium">

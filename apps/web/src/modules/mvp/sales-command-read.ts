@@ -142,6 +142,7 @@ export async function loadControlledSalesHandoffs(input: {
         boundSelectionRunId: handoff.boundSelectionRunId,
         assignedToId: handoff.assignedToId,
         createdAt: handoff.createdAt,
+        updatedAt: handoff.updatedAt,
         requirement: boundRequirement,
         selectionState: context.state,
         selectionActionable: context.isActionable,
