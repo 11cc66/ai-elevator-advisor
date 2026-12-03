@@ -585,6 +585,180 @@ test("customer document facts become a confirmed requirement and sales handoff",
     value: "办公",
   });
 
+  const advisorConversationResponse = await page.request.post(
+    `/api/projects/${projectId}/advisor/conversations`,
+    {
+      data: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+      },
+    },
+  );
+  expect(advisorConversationResponse.status()).toBe(201);
+  const advisorConversationBody =
+    (await advisorConversationResponse.json()) as {
+      conversation: { id: string };
+    };
+  const advisorConversationId =
+    advisorConversationBody.conversation.id;
+
+  const advisorMessageResponse = await page.request.post(
+    `/api/projects/${projectId}/advisor/conversations/${advisorConversationId}/messages`,
+    {
+      data: {
+        content: "预算53万",
+      },
+    },
+  );
+  expect(advisorMessageResponse.status()).toBe(201);
+  const advisorMessageBody = (await advisorMessageResponse.json()) as {
+    requirement: {
+      id: string;
+      version: number;
+      fields: {
+        budgetMax?: number;
+        floorCount?: number;
+        fieldSources?: Record<string, string>;
+        fieldProvenance?: Record<
+          string,
+          {
+            kind: string;
+            value?: unknown;
+            messageId?: string;
+            conversationId?: string;
+            provider?: string;
+            originalValue?: unknown;
+            sourceRef?: string | null;
+          }
+        >;
+      };
+    };
+  };
+  expect(advisorMessageBody.requirement.version).toBe(
+    manualEditBody.requirement.version + 1,
+  );
+  expect(advisorMessageBody.requirement.fields.budgetMax).toBe(530_000);
+
+  const advisorConversationResponseGet = await page.request.get(
+    `/api/projects/${projectId}/advisor/conversations/${advisorConversationId}`,
+  );
+  expect(advisorConversationResponseGet.status()).toBe(200);
+  const advisorConversationGetBody =
+    (await advisorConversationResponseGet.json()) as {
+      messages: Array<{
+        id: string;
+        role: "USER" | "ASSISTANT" | "SYSTEM";
+        content: string;
+      }>;
+    };
+  const advisorSourceMessage = advisorConversationGetBody.messages
+    .filter(
+      (message) =>
+        message.role === "USER" && message.content === "预算53万",
+    )
+    .at(-1);
+  expect(advisorSourceMessage).toBeTruthy();
+
+  const currentRequirementResponse =
+    await page.request.get(requirementsPath);
+  expect(currentRequirementResponse.status()).toBe(200);
+  const currentRequirementBody =
+    (await currentRequirementResponse.json()) as {
+      requirement: {
+        id: string;
+        version: number;
+        fields: {
+          budgetMax?: number;
+          floorCount?: number;
+          fieldSources?: Record<string, string>;
+          fieldProvenance?: Record<
+            string,
+            {
+              kind: string;
+              value?: unknown;
+              messageId?: string;
+              conversationId?: string;
+              provider?: string;
+              originalValue?: unknown;
+              sourceRef?: string | null;
+            }
+          >;
+        };
+      };
+    };
+  expect(currentRequirementBody.requirement).toMatchObject({
+    id: advisorMessageBody.requirement.id,
+    version: advisorMessageBody.requirement.version,
+  });
+  expect(currentRequirementBody.requirement.fields.budgetMax).toBe(
+    530_000,
+  );
+  expect(
+    currentRequirementBody.requirement.fields.fieldSources?.budgetMax,
+  ).toBe(`advisor-message:${advisorSourceMessage!.id}`);
+  expect(
+    currentRequirementBody.requirement.fields.fieldProvenance?.budgetMax,
+  ).toMatchObject({
+    kind: "ADVISOR_MESSAGE",
+    value: 530_000,
+    messageId: advisorSourceMessage!.id,
+    conversationId: advisorConversationId,
+    provider: "MOCK",
+  });
+  expect(
+    currentRequirementBody.requirement.fields.fieldProvenance?.floorCount,
+  ).toMatchObject({
+    kind: "DOCUMENT_CONFIRMED",
+    originalValue: 8,
+    sourceRef: "pdf:page:1:item:2",
+  });
+  expect(
+    currentRequirementBody.requirement.fields.fieldSources?.floorCount,
+  ).toContain(`fileVersion:${uploaded.fileVersion.id}`);
+
+  await signOut(page);
+  await signIn(page, salesUsername, salesPassword);
+  await page.goto("/admin/sales");
+  const advisorSalesCard = page
+    .locator("section")
+    .filter({ hasText: projectName })
+    .first();
+  await expect(advisorSalesCard).toContainText(
+    `客户需求 v${advisorMessageBody.requirement.version}`,
+  );
+  await advisorSalesCard
+    .getByText("资料来源追溯", { exact: true })
+    .click();
+  const budgetProvenanceRow = advisorSalesCard
+    .locator("li")
+    .filter({ hasText: "预算上限" })
+    .first();
+  await expect(budgetProvenanceRow).toContainText(
+    "当前顾问消息值：530000",
+  );
+  await expect(budgetProvenanceRow).not.toContainText(
+    "PDF 原值：500000",
+  );
+  const floorProvenanceRow = advisorSalesCard
+    .locator("li")
+    .filter({ hasText: "楼层数量" })
+    .first();
+  await expect(floorProvenanceRow).toContainText("PDF 原值：8");
+  await expect(floorProvenanceRow).toContainText("客户确认值：8");
+  await expect(floorProvenanceRow).toContainText(
+    "pdf:page:1:item:2",
+  );
+  await advisorSalesCard.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: path.join(
+      screenshotRoot,
+      "sales-requirement-advisor-provenance.png",
+    ),
+    fullPage: true,
+  });
+
+  await signOut(page);
+  await signIn(page, customerUsername, customerPassword);
+
   const ownerPrisma = new PrismaClient({
     datasources: {
       db: { url: ownerDatabaseUrl },

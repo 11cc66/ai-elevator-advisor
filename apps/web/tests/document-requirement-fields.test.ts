@@ -1,11 +1,42 @@
 import { describe, expect, it } from "vitest";
 
-import { requirementUpdateSchema } from "@elevator/contracts";
+import {
+  requirementUpdateSchema,
+  type RequirementFieldProvenance,
+} from "@elevator/contracts";
 
 import {
+  applyAdvisorRequirementFieldSources,
   applyManualRequirementFieldSources,
   buildRequirementDraftFromConfirmedDocumentFields,
 } from "../src/modules/files/document-requirement-fields";
+
+function documentProvenance(
+  value: number,
+): RequirementFieldProvenance {
+  return {
+    kind: "DOCUMENT_CONFIRMED",
+    fileId: "file-1",
+    fileVersionId: "version-1",
+    extractionId: "extraction-1",
+    extractionFieldId: `field-${value}`,
+    pageNumber: 1,
+    sourceText: `source-${value}`,
+    sourceRef: "pdf:page:1:item:1",
+    positionData: { x: 10, y: 20 },
+    originalValue: value,
+    confirmedValue: value,
+    review: {
+      id: `review-${value}`,
+      reviewSequence: 1,
+      action: "CONFIRM",
+      correctedValue: null,
+      note: null,
+      actorUserId: "customer-1",
+      reviewedAt: "2026-12-04T00:00:00.000Z",
+    },
+  };
+}
 
 describe("document-backed requirement draft", () => {
   it("uses confirmed ordinary fields and leaves professional fields pending", () => {
@@ -266,5 +297,59 @@ describe("document-backed requirement draft", () => {
       updatedAt: "2026-12-04T01:02:03.000Z",
     });
     expect(result.manualFields).toEqual(["buildingUse"]);
+  });
+
+  it("records only advisor-updated fields and keeps unchanged document sources", () => {
+    const budgetMaxProvenance = documentProvenance(520_000);
+    const floorCountProvenance = documentProvenance(8);
+    const current = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      budgetMax: 520_000,
+      floorCount: 8,
+      fieldSources: {
+        budgetMax: "fileVersion:version-1 · page:1",
+        floorCount: "fileVersion:version-1 · page:1",
+      },
+      fieldProvenance: {
+        budgetMax: budgetMaxProvenance,
+        floorCount: floorCountProvenance,
+      },
+      missingFields: [],
+      professionalReviewRequired: true,
+    };
+
+    const result = applyAdvisorRequirementFieldSources({
+      current,
+      fieldUpdates: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 530_000,
+        floorCount: 8,
+      },
+      messageId: "message-1",
+      conversationId: "conversation-1",
+      provider: "MOCK",
+      actorUserId: "customer-1",
+      updatedAt: new Date("2026-12-04T03:04:05.000Z"),
+    });
+
+    expect(result.fieldSources.budgetMax).toBe(
+      "advisor-message:message-1",
+    );
+    expect(result.fieldProvenance.budgetMax).toEqual({
+      kind: "ADVISOR_MESSAGE",
+      value: 530_000,
+      messageId: "message-1",
+      conversationId: "conversation-1",
+      provider: "MOCK",
+      updatedById: "customer-1",
+      updatedAt: "2026-12-04T03:04:05.000Z",
+    });
+    expect(result.fieldSources.floorCount).toBe(
+      current.fieldSources.floorCount,
+    );
+    expect(result.fieldProvenance.floorCount).toBe(
+      current.fieldProvenance.floorCount,
+    );
+    expect(result.advisorFields).toEqual(["budgetMax"]);
   });
 });

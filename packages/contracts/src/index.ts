@@ -395,6 +395,17 @@ export const requirementFieldProvenanceSchema = z.discriminatedUnion(
         updatedAt: z.string().datetime({ offset: true }),
       })
       .strict(),
+    z
+      .object({
+        kind: z.literal("ADVISOR_MESSAGE"),
+        value: requirementJsonValueSchema,
+        messageId: z.string().min(1),
+        conversationId: z.string().min(1),
+        provider: z.enum(["MOCK", "REAL_PROVIDER"]),
+        updatedById: z.string().min(1),
+        updatedAt: z.string().datetime({ offset: true }),
+      })
+      .strict(),
   ],
 );
 

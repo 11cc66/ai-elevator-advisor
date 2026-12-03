@@ -73,6 +73,10 @@ function reviewActionLabel(action: string): string {
   );
 }
 
+function advisorProviderLabel(provider: string): string {
+  return provider === "MOCK" ? "Mock AI" : "真实模型";
+}
+
 export default async function SalesPage() {
   const session = await requirePageSession("/admin/sales");
   const actor = await loadActor(session.user.id);
@@ -615,6 +619,38 @@ export default async function SalesPage() {
                                     文件版本：
                                     {provenance.fileVersionId} · 识别：
                                     {provenance.extractionId}
+                                  </p>
+                                </div>
+                              ) : provenance.kind ===
+                                "ADVISOR_MESSAGE" ? (
+                                <div className="mt-1 space-y-1">
+                                  <p>
+                                    当前顾问消息值：
+                                    {formatProvenanceValue(
+                                      provenance.value,
+                                    )}
+                                  </p>
+                                  <p className="break-all">
+                                    来源：
+                                    {advisorProviderLabel(
+                                      provenance.provider,
+                                    )}{" "}
+                                    · 消息 {provenance.messageId}
+                                  </p>
+                                  <p className="break-all">
+                                    会话：{provenance.conversationId} ·
+                                    更新账号：
+                                    {provenance.updatedById}
+                                  </p>
+                                  <p>
+                                    更新时间：
+                                    {new Date(
+                                      provenance.updatedAt,
+                                    ).toLocaleString("zh-CN")}
+                                  </p>
+                                  <p className="text-amber-800">
+                                    该字段已由本次顾问消息更新，旧 PDF
+                                    确认来源不再是当前值来源。
                                   </p>
                                 </div>
                               ) : (

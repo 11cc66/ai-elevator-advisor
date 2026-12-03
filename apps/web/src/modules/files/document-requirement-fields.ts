@@ -68,6 +68,67 @@ function equivalentRequirementValue(
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+interface RequirementFieldChangeSource {
+  fieldSource: string;
+  fieldProvenance: RequirementFieldProvenance;
+}
+
+function applyRequirementFieldChangeSources(input: {
+  current: RequirementDraft;
+  fieldUpdates: Readonly<Record<string, unknown>>;
+  sourceFor: (
+    fieldKey: string,
+    value: RequirementJsonValue,
+  ) => RequirementFieldChangeSource;
+}) {
+  const fields: Record<string, unknown> = {
+    ...input.current,
+    ...input.fieldUpdates,
+  };
+  const fieldSources = {
+    ...(input.current.fieldSources ?? {}),
+  };
+  const fieldProvenance = {
+    ...(input.current.fieldProvenance ?? {}),
+  };
+  const changedFields: string[] = [];
+
+  for (const [fieldKey, value] of Object.entries(
+    input.fieldUpdates,
+  )) {
+    if (
+      value === undefined ||
+      fieldKey === "installationScenario" ||
+      !REQUIREMENT_FIELD_KEYS.has(fieldKey)
+    ) {
+      continue;
+    }
+    const previousValue = (
+      input.current as unknown as Record<string, unknown>
+    )[fieldKey];
+    if (equivalentRequirementValue(previousValue, value)) {
+      continue;
+    }
+
+    const source = input.sourceFor(
+      fieldKey,
+      value as RequirementJsonValue,
+    );
+    fieldSources[fieldKey] = source.fieldSource;
+    fieldProvenance[fieldKey] = source.fieldProvenance;
+    changedFields.push(fieldKey);
+  }
+
+  fields.fieldSources = fieldSources;
+  fields.fieldProvenance = fieldProvenance;
+  return {
+    fields,
+    fieldSources,
+    fieldProvenance,
+    changedFields,
+  };
+}
+
 function firstSourceReference(sourceRefs: unknown): {
   sourceRef: string | null;
   positionData: unknown;
@@ -262,54 +323,55 @@ export function applyManualRequirementFieldSources(input: {
   actorUserId: string;
   updatedAt: Date;
 }) {
-  const fields: Record<string, unknown> = {
-    ...input.current,
-    ...input.fieldUpdates,
-  };
-  const fieldSources = {
-    ...(input.current.fieldSources ?? {}),
-  };
-  const fieldProvenance = {
-    ...(input.current.fieldProvenance ?? {}),
-  };
-  const manualFields: string[] = [];
-
-  for (const [fieldKey, value] of Object.entries(
-    input.fieldUpdates,
-  )) {
-    if (
-      value === undefined ||
-      fieldKey === "installationScenario" ||
-      !REQUIREMENT_FIELD_KEYS.has(fieldKey)
-    ) {
-      continue;
-    }
-    const previousValue = (
-      input.current as unknown as Record<string, unknown>
-    )[fieldKey];
-    if (equivalentRequirementValue(previousValue, value)) {
-      continue;
-    }
-
-    fieldSources[fieldKey] =
-      `manual-entry:${input.requestId}:${input.actorUserId}:` +
-      input.updatedAt.toISOString();
-    fieldProvenance[fieldKey] = {
-      kind: "MANUAL_ENTRY",
-      value: value as RequirementJsonValue,
-      requestId: input.requestId,
-      updatedById: input.actorUserId,
-      updatedAt: input.updatedAt.toISOString(),
-    };
-    manualFields.push(fieldKey);
-  }
-
-  fields.fieldSources = fieldSources;
-  fields.fieldProvenance = fieldProvenance;
+  const result = applyRequirementFieldChangeSources({
+    current: input.current,
+    fieldUpdates: input.fieldUpdates,
+    sourceFor: (fieldKey, value) => ({
+      fieldSource:
+        `manual-entry:${input.requestId}:${input.actorUserId}:` +
+        input.updatedAt.toISOString(),
+      fieldProvenance: {
+        kind: "MANUAL_ENTRY",
+        value,
+        requestId: input.requestId,
+        updatedById: input.actorUserId,
+        updatedAt: input.updatedAt.toISOString(),
+      },
+    }),
+  });
   return {
-    fields,
-    fieldSources,
-    fieldProvenance,
-    manualFields,
+    ...result,
+    manualFields: result.changedFields,
+  };
+}
+
+export function applyAdvisorRequirementFieldSources(input: {
+  current: RequirementDraft;
+  fieldUpdates: Readonly<Record<string, unknown>>;
+  messageId: string;
+  conversationId: string;
+  provider: "MOCK" | "REAL_PROVIDER";
+  actorUserId: string;
+  updatedAt: Date;
+}) {
+  const result = applyRequirementFieldChangeSources({
+    current: input.current,
+    fieldUpdates: input.fieldUpdates,
+    sourceFor: (_fieldKey, value) => ({
+      fieldSource: `advisor-message:${input.messageId}`,
+      fieldProvenance: {
+        kind: "ADVISOR_MESSAGE",
+        value,
+        messageId: input.messageId,
+        conversationId: input.conversationId,
+        provider: input.provider,
+        updatedById: input.actorUserId,
+        updatedAt: input.updatedAt.toISOString(),
+      },
+    }),
+  });
+  return {
+    ...result,
+    advisorFields: result.changedFields,
   };
 }
