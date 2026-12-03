@@ -54,7 +54,7 @@ running `03-login-role-bindings.sql`. Passwords are not in the patch.
 | `survey_attendance_record` | no direct table privileges; controlled attendance commands only | none | none |
 | `survey_attendance_checklist_item` | no direct table privileges; controlled checklist commands only | none | none |
 | `survey_document_submission`, `survey_document_review` | no direct table privileges; controlled document-review commands only | none | none |
-| `pgboss` tables/sequences/functions | queue producer DML; no DDL | queue worker DML; no DDL | no access |
+| `pgboss` tables/sequences/functions | queue producer SELECT/INSERT/UPDATE; no instance registration or scheduler; no DELETE/TRUNCATE; no DDL | queue worker DML and scheduler; no DDL | no access |
 
 For a database already using the earlier formal ACL, apply
 `09b-formal-runtime-acl-upgrade.sql` instead of re-running the full `09` ACL
@@ -280,7 +280,8 @@ existing receipt without duplicate rows or audit.
 - The exact legacy `elevator_app` pg-boss owner is migrated by
   `09a-legacy-pgboss-ownership.sql` before `09-formal-runtime-acl.sql`.
 - Web runs with `PGBOSS_MANAGED_EXTERNALLY=true`, `migrate=false`,
-  `createSchema=false` and `supervise=false`.
+  `createSchema=false`, `supervise=false`, `schedule=false` and
+  `registerInstance=false`.
 - Worker runs with schema DDL disabled but keeps scheduling supervision
   enabled so cron-created maintenance jobs are dispatched.
 - Default privileges bind future pg-boss tables, sequences and functions to

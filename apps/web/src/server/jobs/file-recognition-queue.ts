@@ -27,6 +27,8 @@ async function createBoss(): Promise<PgBoss> {
     migrate: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
     createSchema: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
     supervise: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    schedule: false,
+    registerInstance: false,
   });
 
   boss.on("error", (error) => {
@@ -36,6 +38,9 @@ async function createBoss(): Promise<PgBoss> {
     );
   });
 
+  // Web is a producer only. Disabling instance registration and scheduling
+  // avoids producer heartbeat, stale-instance cleanup and cron dispatch,
+  // leaving registration, supervision and queue consumption to the Worker.
   await boss.start({ attempts: 3 });
   await boss.createQueue(FILE_RECOGNITION_QUEUE, {
     ...retryOptions,
