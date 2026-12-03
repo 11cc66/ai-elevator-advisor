@@ -13,6 +13,8 @@ import {
   validateSigningPrivateKeyPath,
 } from "@elevator/build-integrity";
 
+import { archiveWebSourceMaps } from "./p13-build/archive-web-source-maps";
+
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const appDirectory = path.resolve(scriptDirectory, "..");
 const workspaceRoot = path.resolve(appDirectory, "../..");
@@ -187,6 +189,28 @@ async function main(): Promise<void> {
   );
   if (buildResult.status !== 0) {
     throw new Error("WEB_BUILD_FAILED");
+  }
+
+  const sourceMapArchive = await archiveWebSourceMaps({
+    appDirectory,
+    releaseId,
+    releaseRoot: expectedReleaseRoot,
+    quarantineRoot: path.join(
+      appDirectory,
+      ".p13-source-map-quarantine",
+      releaseId,
+    ),
+  });
+  if (sourceMapArchive) {
+    console.log(
+      JSON.stringify({
+        event: "web.source_maps_archived",
+        releaseId,
+        quarantineRoot: sourceMapArchive.quarantineRoot,
+        fileCount: sourceMapArchive.fileCount,
+        totalBytes: sourceMapArchive.totalBytes,
+      }),
+    );
   }
 
   const result = await generateSignedReleaseManifest({

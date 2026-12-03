@@ -1,8 +1,11 @@
 import Link from "next/link";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { listProjectFiles } from "@/modules/files/file-query-service";
+
+import { FileUploadForm } from "./file-upload-form";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +26,15 @@ export default async function ProjectFilesPage({
   params: Promise<{ projectId: string }>;
 }) {
   const { projectId } = await params;
-  await requireProjectPageAccess(projectId, PERMISSIONS.FILE_READ);
+  const { actor } = await requireProjectPageAccess(
+    projectId,
+    PERMISSIONS.FILE_READ,
+  );
+  const canUpload = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_UPLOAD,
+  );
   const files = await listProjectFiles(projectId);
 
   return (
@@ -40,6 +51,8 @@ export default async function ProjectFilesPage({
           返回项目详情
         </Link>
       </header>
+
+      {canUpload ? <FileUploadForm projectId={projectId} /> : null}
 
       <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
         {files.length === 0 ? (

@@ -285,6 +285,68 @@ interface CompleteUploadInput {
   leaseMs?: number;
 }
 
+export type RecognitionQueueReceipt =
+  | {
+      status: "CONFIRMED";
+      jobId: string;
+    }
+  | {
+      status: "DEFERRED";
+      reason: "SEND_REJECTED" | "SEND_FAILED";
+    }
+  | {
+      status: "NOT_ATTEMPTED";
+      reason: "INTENT_ALREADY_COMPLETED";
+    };
+
+async function dispatchRecognitionQueue(input: {
+  extractionId: string;
+  fileVersionId: string;
+  requestedByUserId: string;
+}): Promise<RecognitionQueueReceipt> {
+  try {
+    const jobId = await enqueueFileRecognition({
+      extractionId: input.extractionId,
+      fileVersionId: input.fileVersionId,
+      requestedByUserId: input.requestedByUserId,
+      trigger: "UPLOAD",
+    });
+    if (jobId) {
+      return {
+        status: "CONFIRMED",
+        jobId,
+      };
+    }
+    logger.warn(
+      {
+        event: "file_queue.enqueue_deferred",
+        extractionId: input.extractionId,
+        fileVersionId: input.fileVersionId,
+        reason: "SEND_REJECTED",
+      },
+      "File recognition queue send was not confirmed; recovery is required",
+    );
+    return {
+      status: "DEFERRED",
+      reason: "SEND_REJECTED",
+    };
+  } catch (error) {
+    logger.warn(
+      {
+        err: error,
+        event: "file_queue.enqueue_failed",
+        extractionId: input.extractionId,
+        fileVersionId: input.fileVersionId,
+      },
+      "File recognition queue dispatch failed; recovery is required",
+    );
+    return {
+      status: "DEFERRED",
+      reason: "SEND_FAILED",
+    };
+  }
+}
+
 type UploadIntentWithProject = Prisma.FileUploadIntentGetPayload<{
   include: {
     project: {
@@ -1891,26 +1953,15 @@ export async function completeUpload(
       leaseMs,
     });
 
-    try {
-      await enqueueFileRecognition({
-        extractionId: completed.extractionId,
-        fileVersionId: completed.version.id,
-        requestedByUserId: input.actor.userId,
-        trigger: "UPLOAD",
-      });
-    } catch (error) {
-      logger.warn(
-        {
-          err: error,
-          event: "file_queue.enqueue_failed",
-          extractionId: completed.extractionId,
-          fileVersionId: completed.version.id,
-        },
-        "File recognition queue dispatch failed; recovery is required",
-      );
-    }
-
-    return completed;
+    const recognitionQueue = await dispatchRecognitionQueue({
+      extractionId: completed.extractionId,
+      fileVersionId: completed.version.id,
+      requestedByUserId: input.actor.userId,
+    });
+    return {
+      ...completed,
+      recognitionQueue,
+    };
   }
 
   if (
@@ -1956,7 +2007,14 @@ export async function completeUpload(
       orderBy: { extractionVersion: "desc" },
       select: { id: true },
     });
-    return { version, extractionId: extraction.id };
+    return {
+      version,
+      extractionId: extraction.id,
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      } satisfies RecognitionQueueReceipt,
+    };
   }
 
   if (
@@ -2064,25 +2122,15 @@ export async function completeUpload(
             leaseMs,
             malwareScan,
           });
-    try {
-      await enqueueFileRecognition({
-        extractionId: completed.extractionId,
-        fileVersionId: completed.version.id,
-        requestedByUserId: input.actor.userId,
-        trigger: "UPLOAD",
-      });
-    } catch (error) {
-      logger.warn(
-        {
-          err: error,
-          event: "file_queue.enqueue_failed",
-          extractionId: completed.extractionId,
-          fileVersionId: completed.version.id,
-        },
-        "File recognition queue dispatch failed; recovery is required",
-      );
-    }
-    return completed;
+    const recognitionQueue = await dispatchRecognitionQueue({
+      extractionId: completed.extractionId,
+      fileVersionId: completed.version.id,
+      requestedByUserId: input.actor.userId,
+    });
+    return {
+      ...completed,
+      recognitionQueue,
+    };
   }
 
   if (intent.status === "UPLOADING") {
@@ -2351,26 +2399,15 @@ export async function completeUpload(
       UPLOAD_TRANSACTION_OPTIONS,
     );
 
-    try {
-      await enqueueFileRecognition({
-        extractionId: completed.extractionId,
-        fileVersionId: completed.version.id,
-        requestedByUserId: input.actor.userId,
-        trigger: "UPLOAD",
-      });
-    } catch (error) {
-      logger.warn(
-        {
-          err: error,
-          event: "file_queue.enqueue_failed",
-          extractionId: completed.extractionId,
-          fileVersionId: completed.version.id,
-        },
-        "File recognition queue dispatch failed; recovery is required",
-      );
-    }
-
-    return completed;
+    const recognitionQueue = await dispatchRecognitionQueue({
+      extractionId: completed.extractionId,
+      fileVersionId: completed.version.id,
+      requestedByUserId: input.actor.userId,
+    });
+    return {
+      ...completed,
+      recognitionQueue,
+    };
   } catch (error) {
     const code =
       error instanceof AppError

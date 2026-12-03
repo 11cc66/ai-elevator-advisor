@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
     $transaction: vi.fn(),
   },
   appendAuditLog: vi.fn(async () => undefined),
-  enqueueFileRecognition: vi.fn(async () => undefined),
+  enqueueFileRecognition: vi.fn(async () => "recognition-job-1"),
   logger: {
     warn: vi.fn(),
     error: vi.fn(),
@@ -322,6 +322,10 @@ describe("complete upload cleanup shutdown", () => {
     ).resolves.toMatchObject({
       version,
       extractionId: extraction.id,
+      recognitionQueue: {
+        status: "DEFERRED",
+        reason: "SEND_FAILED",
+      },
     });
 
     expect(storage.finalize).toHaveBeenCalledTimes(1);
