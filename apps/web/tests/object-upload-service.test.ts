@@ -331,8 +331,16 @@ describe("completeObjectUpload service fault injection", () => {
       malwareScanner: cleanScanner(),
       nodeEnvironment: "production",
     });
+    const replay = await upload(adapter, {
+      nodeEnvironment: "production",
+    });
     const state = harness.currentState();
 
+    expect(result.completionDisposition).toBe("FIRST_COMMIT");
+    expect(replay.completionDisposition).toBe("REPLAY");
+    expect(replay.version.id).toBe(result.version.id);
+    expect(replay.extractionId).toBe(result.extractionId);
+    expect(adapter.writeCount).toBe(1);
     expect(result.version.malwareScanStatus).toBe("CLEAN");
     expect(result.version.malwareScanDetail).toEqual(
       expect.objectContaining({

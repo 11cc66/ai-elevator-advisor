@@ -9,7 +9,11 @@ import {
   type ObjectStorageAdapter,
   type ObjectStorageVersionIdentity,
 } from "@elevator/file-storage";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import {
+  Prisma,
+  type FileVersion,
+  type PrismaClient,
+} from "@prisma/client";
 
 import type { Actor } from "@/modules/access/actor";
 import { appendAuditLog } from "@/modules/audit/log";
@@ -297,10 +301,18 @@ async function loadCompletedUpload(
     orderBy: { extractionVersion: "desc" },
     select: { id: true },
   });
-  return { version, extractionId: extraction.id };
+  return {
+    version,
+    extractionId: extraction.id,
+    completionDisposition: "REPLAY" as const,
+  };
 }
 
-type CompletedObjectUpload = Awaited<ReturnType<typeof loadCompletedUpload>>;
+export interface CompletedObjectUpload {
+  version: FileVersion;
+  extractionId: string;
+  completionDisposition: "FIRST_COMMIT" | "REPLAY";
+}
 
 async function prepareObjectChain(input: {
   database: PrismaClient;
@@ -1154,6 +1166,7 @@ async function finalizeObjectChain(input: {
         where: { id: createdVersion.id },
       }),
       extractionId: extraction.id,
+      completionDisposition: "FIRST_COMMIT" as const,
     };
   }, UPLOAD_TRANSACTION_OPTIONS);
 }
@@ -1495,7 +1508,11 @@ async function recoverObjectUpload(input: {
           orderBy: { extractionVersion: "desc" },
           select: { id: true },
         });
-      return { version, extractionId: extraction.id };
+      return {
+        version,
+        extractionId: extraction.id,
+        completionDisposition: "REPLAY" as const,
+      };
     }
     return loadCompletedUpload(input.database, input.intent);
   }
@@ -1741,7 +1758,7 @@ export async function completeObjectUpload(
     intent.status === "PENDING" &&
     intent.expiresAt.getTime() <= Date.now()
   ) {
-    await database.fileUploadIntent.updateMany({
+    const expired = await database.fileUploadIntent.updateMany({
       where: {
         id: intent.id,
         status: "PENDING",
@@ -1751,6 +1768,45 @@ export async function completeObjectUpload(
         failureCode: "UPLOAD_INTENT_EXPIRED",
       },
     });
+    if (expired.count === 0) {
+      const current = await database.fileUploadIntent.findUnique({
+        where: { id: intent.id },
+        select: {
+          status: true,
+          completedFileVersionId: true,
+        },
+      });
+      if (!current) {
+        throw new AppError(
+          "UPLOAD_INTENT_NOT_FOUND",
+          "上传意图不存在。",
+          404,
+        );
+      }
+      if (current.completedFileVersionId) {
+        return loadCompletedUpload(database, current);
+      }
+      if (
+        current.status === "PENDING" ||
+        current.status === "UPLOADING"
+      ) {
+        throw new AppError(
+          "UPLOAD_INTENT_IN_PROGRESS",
+          "原上传意图仍在处理中，请保留当前上传意图后重试。",
+          409,
+        );
+      }
+      if (
+        current.status !== "FAILED" &&
+        current.status !== "EXPIRED"
+      ) {
+        throw new AppError(
+          "UPLOAD_COMPLETION_NOT_AVAILABLE",
+          "原上传意图状态无法确认。",
+          409,
+        );
+      }
+    }
     throw new AppError(
       "UPLOAD_INTENT_RESTART_REQUIRED",
       "原上传意图未完成且已过期，请重新开始上传。",

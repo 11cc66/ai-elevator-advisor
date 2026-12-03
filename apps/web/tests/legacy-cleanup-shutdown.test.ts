@@ -116,6 +116,20 @@ function uploadIntent(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function runExpiredLocalUpload() {
+  return completeUpload({
+    actor,
+    projectId: "project-1",
+    intentId: "intent-1",
+    requestContentLength: pdfBytes.byteLength,
+    requestMimeType: "application/pdf",
+    source: Readable.from([pdfBytes]),
+    requestId: "request-1",
+    storage: storageDouble(),
+    nodeEnvironment: "test",
+  });
+}
+
 function storageDouble() {
   return {
     writeToStaging: vi.fn(async () => ({
@@ -209,6 +223,96 @@ describe("legacy Web cleanup shutdown", () => {
 });
 
 describe("complete upload cleanup shutdown", () => {
+  it("returns the completed result when completion wins between expired CAS reads", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const version = {
+      id: "version-raced-complete",
+      fileId: "file-raced-complete",
+    };
+    const completed = uploadIntent({
+      status: "COMPLETED",
+      completedFileVersionId: version.id,
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(completed);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-raced-complete",
+    });
+
+    await expect(runExpiredLocalUpload()).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-raced-complete",
+      completionDisposition: "REPLAY",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original Intent when expiry CAS loses to processing", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const processing = uploadIntent({
+      status: "UPLOADING",
+      currentAttemptId: "attempt-1",
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(processing)
+      .mockResolvedValueOnce(processing);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+
+    await expect(runExpiredLocalUpload()).rejects.toMatchObject({
+      code: "UPLOAD_INTENT_IN_PROGRESS",
+      status: 409,
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+  });
+
+  it("allows restart only when the re-read Intent is terminated and incomplete", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const terminated = uploadIntent({
+      status: "EXPIRED",
+      failureCode: "UPLOAD_INTENT_EXPIRED",
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(terminated)
+      .mockResolvedValueOnce(terminated);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+
+    await expect(runExpiredLocalUpload()).rejects.toMatchObject({
+      code: "UPLOAD_INTENT_RESTART_REQUIRED",
+      status: 410,
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+  });
+
   it("returns an explicit restart signal for an expired incomplete Intent", async () => {
     const storage = storageDouble();
     mocks.prisma.fileUploadIntent.findUnique.mockResolvedValue(
@@ -443,6 +547,7 @@ describe("complete upload cleanup shutdown", () => {
     ).resolves.toMatchObject({
       version,
       extractionId: extraction.id,
+      completionDisposition: "FIRST_COMMIT",
       recognitionQueue: {
         status: "DEFERRED",
         reason: "SEND_FAILED",

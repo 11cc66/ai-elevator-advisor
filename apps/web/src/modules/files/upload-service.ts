@@ -353,6 +353,25 @@ async function dispatchRecognitionQueue(input: {
   }
 }
 
+async function recognitionReceiptForCompletion(input: {
+  completionDisposition: "FIRST_COMMIT" | "REPLAY";
+  extractionId: string;
+  fileVersionId: string;
+  requestedByUserId: string;
+}): Promise<RecognitionQueueReceipt> {
+  if (input.completionDisposition === "REPLAY") {
+    return {
+      status: "NOT_ATTEMPTED",
+      reason: "INTENT_ALREADY_COMPLETED",
+    };
+  }
+  return dispatchRecognitionQueue({
+    extractionId: input.extractionId,
+    fileVersionId: input.fileVersionId,
+    requestedByUserId: input.requestedByUserId,
+  });
+}
+
 async function loadCompletedIntentReplay(input: {
   database: PrismaClient;
   actor: Actor;
@@ -389,6 +408,7 @@ async function loadCompletedIntentReplay(input: {
   return {
     version,
     extractionId: extraction.id,
+    completionDisposition: "REPLAY" as const,
     recognitionQueue: {
       status: "NOT_ATTEMPTED",
       reason: "INTENT_ALREADY_COMPLETED",
@@ -427,8 +447,8 @@ async function markIntentFailed(
 async function markIntentExpired(
   database: PrismaClient,
   intentId: string,
-): Promise<void> {
-  await database.fileUploadIntent.updateMany({
+): Promise<number> {
+  const updated = await database.fileUploadIntent.updateMany({
     where: {
       id: intentId,
       status: "PENDING",
@@ -438,6 +458,54 @@ async function markIntentExpired(
       failureCode: "UPLOAD_INTENT_EXPIRED",
     },
   });
+  return updated.count;
+}
+
+async function resolveExpiredIntentAfterZeroUpdate(input: {
+  database: PrismaClient;
+  actor: Actor;
+  projectId: string;
+  intentId: string;
+}) {
+  const completedReplay = await loadCompletedIntentReplay(input);
+  if (completedReplay) {
+    return completedReplay;
+  }
+  const current = await input.database.fileUploadIntent.findUnique({
+    where: { id: input.intentId },
+    select: {
+      status: true,
+      completedFileVersionId: true,
+    },
+  });
+  if (!current) {
+    throw new AppError(
+      "UPLOAD_INTENT_NOT_FOUND",
+      "上传意图不存在。",
+      404,
+    );
+  }
+  if (
+    current.status === "PENDING" ||
+    current.status === "UPLOADING"
+  ) {
+    throw new AppError(
+      "UPLOAD_INTENT_IN_PROGRESS",
+      "原上传意图仍在处理中，请保留当前上传意图后重试。",
+      409,
+    );
+  }
+  if (
+    current.status !== "FAILED" &&
+    current.status !== "EXPIRED"
+  ) {
+    throw new AppError(
+      "UPLOAD_COMPLETION_NOT_AVAILABLE",
+      "原上传意图状态无法确认。",
+      409,
+    );
+  }
+  return null;
 }
 
 interface BufferedLocalUpload {
@@ -1409,6 +1477,7 @@ async function finalizeRecoveredLocalUpload(input: {
         where: { id: createdVersion.id },
       }),
       extractionId: extraction.id,
+      completionDisposition: "FIRST_COMMIT" as const,
     };
   }, UPLOAD_TRANSACTION_OPTIONS);
 }
@@ -1437,7 +1506,11 @@ async function recoverLocalUpload(input: {
       orderBy: { extractionVersion: "desc" },
       select: { id: true },
     });
-    return { version, extractionId: extraction.id };
+    return {
+      version,
+      extractionId: extraction.id,
+      completionDisposition: "REPLAY" as const,
+    };
   }
 
   let loaded = await loadLocalRecoveryChain(input.database, input.intent);
@@ -1770,7 +1843,11 @@ async function loadCompletedLocalUpload(
     orderBy: { extractionVersion: "desc" },
     select: { id: true },
   });
-  return { version, extractionId: extraction.id };
+  return {
+    version,
+    extractionId: extraction.id,
+    completionDisposition: "REPLAY" as const,
+  };
 }
 
 async function claimLocalObjectKey(input: {
@@ -1820,6 +1897,7 @@ async function completeLocalP13Upload(input: {
 }): Promise<{
   version: Prisma.FileVersionGetPayload<Record<string, never>>;
   extractionId: string;
+  completionDisposition: "FIRST_COMMIT" | "REPLAY";
 }> {
   if (input.intent.status !== "PENDING") {
     throw new AppError(
@@ -2027,7 +2105,8 @@ export async function completeUpload(
       leaseMs,
     });
 
-    const recognitionQueue = await dispatchRecognitionQueue({
+    const recognitionQueue = await recognitionReceiptForCompletion({
+      completionDisposition: completed.completionDisposition,
       extractionId: completed.extractionId,
       fileVersionId: completed.version.id,
       requestedByUserId: input.actor.userId,
@@ -2095,7 +2174,18 @@ export async function completeUpload(
     intent.status === "PENDING" &&
     intent.expiresAt.getTime() <= Date.now()
   ) {
-    await markIntentExpired(database, intent.id);
+    const expiredCount = await markIntentExpired(database, intent.id);
+    if (expiredCount === 0) {
+      const replay = await resolveExpiredIntentAfterZeroUpdate({
+        database,
+        actor: input.actor,
+        projectId: input.projectId,
+        intentId: intent.id,
+      });
+      if (replay) {
+        return replay;
+      }
+    }
     throw new AppError(
       "UPLOAD_INTENT_RESTART_REQUIRED",
       "原上传意图未完成且已过期，请重新开始上传。",
@@ -2177,7 +2267,8 @@ export async function completeUpload(
             leaseMs,
             malwareScan,
           });
-    const recognitionQueue = await dispatchRecognitionQueue({
+    const recognitionQueue = await recognitionReceiptForCompletion({
+      completionDisposition: completed.completionDisposition,
       extractionId: completed.extractionId,
       fileVersionId: completed.version.id,
       requestedByUserId: input.actor.userId,
@@ -2449,12 +2540,14 @@ export async function completeUpload(
             where: { id: createdVersion.id },
           }),
           extractionId: extraction.id,
+          completionDisposition: "FIRST_COMMIT" as const,
         };
       },
       UPLOAD_TRANSACTION_OPTIONS,
     );
 
-    const recognitionQueue = await dispatchRecognitionQueue({
+    const recognitionQueue = await recognitionReceiptForCompletion({
+      completionDisposition: completed.completionDisposition,
       extractionId: completed.extractionId,
       fileVersionId: completed.version.id,
       requestedByUserId: input.actor.userId,
