@@ -49,6 +49,30 @@ import { SurveyDocumentReviewManager } from "./survey-document-review-manager";
 
 export const dynamic = "force-dynamic";
 
+function formatProvenanceValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "未提供";
+  }
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
+function reviewActionLabel(action: string): string {
+  return (
+    {
+      CONFIRM: "客户确认",
+      CORRECT: "客户修正",
+      REJECT: "客户标记不准确",
+    }[action] ?? action
+  );
+}
+
 export default async function SalesPage() {
   const session = await requirePageSession("/admin/sales");
   const actor = await loadActor(session.user.id);
@@ -465,6 +489,9 @@ export default async function SalesPage() {
             documentReviewByHandoff.get(handoff.id) ?? null;
           const canViewAppointments =
             handoff.assignedToId === session.user.id || canAssignSales;
+          const fieldProvenanceEntries = Object.entries(
+            handoff.requirement?.fields.fieldProvenance ?? {},
+          );
           return (
           <section className="rounded-2xl border border-slate-200 bg-white p-6" key={handoff.id}>
             <div className="flex flex-wrap justify-between gap-3">
@@ -519,27 +546,117 @@ export default async function SalesPage() {
                     ).join("、")}
                   </p>
                 ) : null}
-                {Object.entries(
+                {fieldProvenanceEntries.length > 0 ||
+                Object.entries(
                   handoff.requirement.fields.fieldSources ?? {},
                 ).filter(([key]) => !key.startsWith("_")).length > 0 ? (
                   <details className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
                     <summary className="cursor-pointer font-medium">
                       资料来源追溯
                     </summary>
-                    <ul className="mt-2 space-y-2 text-xs leading-5 text-slate-600">
-                      {Object.entries(
-                        handoff.requirement.fields.fieldSources ?? {},
-                      )
-                        .filter(([key]) => !key.startsWith("_"))
-                        .map(([key, source]) => (
-                          <li key={key}>
-                            <span className="font-medium text-slate-800">
-                              {getRequirementFieldLabel(key)}：
-                            </span>
-                            <span className="break-all">{source}</span>
-                          </li>
-                        ))}
-                    </ul>
+                    {fieldProvenanceEntries.length > 0 ? (
+                      <ul className="mt-2 space-y-3 text-xs leading-5 text-slate-600">
+                        {fieldProvenanceEntries.map(
+                          ([key, provenance]) => (
+                            <li
+                              className="rounded-md border border-slate-100 bg-slate-50 p-2"
+                              key={key}
+                            >
+                              <p className="font-medium text-slate-800">
+                                {getRequirementFieldLabel(key)}
+                              </p>
+                              {provenance.kind ===
+                              "DOCUMENT_CONFIRMED" ? (
+                                <div className="mt-1 space-y-1">
+                                  <p>
+                                    PDF 原值：
+                                    {formatProvenanceValue(
+                                      provenance.originalValue,
+                                    )}
+                                  </p>
+                                  <p>
+                                    客户确认值：
+                                    {formatProvenanceValue(
+                                      provenance.confirmedValue,
+                                    )}
+                                  </p>
+                                  <p>
+                                    审核记录：
+                                    {reviewActionLabel(
+                                      provenance.review.action,
+                                    )}{" "}
+                                    #{provenance.review.reviewSequence}
+                                    {provenance.review.correctedValue !==
+                                    null
+                                      ? ` · 修正为 ${formatProvenanceValue(
+                                          provenance.review
+                                            .correctedValue,
+                                        )}`
+                                      : ""}
+                                    {provenance.review.note
+                                      ? ` · ${provenance.review.note}`
+                                      : ""}
+                                  </p>
+                                  <p className="break-all">
+                                    原文位置：第{" "}
+                                    {provenance.pageNumber ?? "未知"} 页 ·{" "}
+                                    {provenance.sourceRef ??
+                                      "sourceRef 未提供"}{" "}
+                                    ·{" "}
+                                    {formatProvenanceValue(
+                                      provenance.positionData,
+                                    )}
+                                  </p>
+                                  <p>
+                                    原文：
+                                    {provenance.sourceText ?? "未提供"}
+                                  </p>
+                                  <p className="break-all">
+                                    文件版本：
+                                    {provenance.fileVersionId} · 识别：
+                                    {provenance.extractionId}
+                                  </p>
+                                </div>
+                              ) : (
+                                <div className="mt-1 space-y-1">
+                                  <p>
+                                    人工录入值：
+                                    {formatProvenanceValue(
+                                      provenance.value,
+                                    )}
+                                  </p>
+                                  <p>
+                                    更新账号：
+                                    {provenance.updatedById} ·{" "}
+                                    {new Date(
+                                      provenance.updatedAt,
+                                    ).toLocaleString("zh-CN")}
+                                  </p>
+                                  <p className="text-amber-800">
+                                    该字段已由人工修改，旧文档来源不再作为当前值来源。
+                                  </p>
+                                </div>
+                              )}
+                            </li>
+                          ),
+                        )}
+                      </ul>
+                    ) : (
+                      <ul className="mt-2 space-y-2 text-xs leading-5 text-slate-600">
+                        {Object.entries(
+                          handoff.requirement.fields.fieldSources ?? {},
+                        )
+                          .filter(([key]) => !key.startsWith("_"))
+                          .map(([key, source]) => (
+                            <li key={key}>
+                              <span className="font-medium text-slate-800">
+                                {getRequirementFieldLabel(key)}：
+                              </span>
+                              <span className="break-all">{source}</span>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
                   </details>
                 ) : null}
               </div>

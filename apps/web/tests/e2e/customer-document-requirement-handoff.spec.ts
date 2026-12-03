@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { PrismaClient } from "@prisma/client";
 import { expect, test, type Page } from "@playwright/test";
 
 function requiredEnv(name: string): string {
@@ -103,6 +104,9 @@ test("customer document facts become a confirmed requirement and sales handoff",
   const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
   const salesUsername = requiredEnv("E2E_SALES_USERNAME");
   const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const ownerDatabaseUrl = requiredEnv(
+    "E2E_DATABASE_OWNER_URL",
+  );
   const screenshotRoot = path.resolve(
     process.env.E2E_SCREENSHOT_DIR ??
       "test-results/customer-document-requirement-handoff",
@@ -476,13 +480,156 @@ test("customer document facts become a confirmed requirement and sales handoff",
   await salesCard
     .getByText("资料来源追溯", { exact: true })
     .click();
+  await expect(salesCard).toContainText("PDF 原值：500000");
+  await expect(salesCard).toContainText("客户确认值：520000");
   await expect(salesCard).toContainText(
-    `fileVersion:${uploaded.fileVersion.id}`,
+    `文件版本：${uploaded.fileVersion.id}`,
   );
-  await expect(salesCard).toContainText("page:1");
+  await expect(salesCard).toContainText("第 1 页");
   await salesCard.scrollIntoViewIfNeeded();
   await page.screenshot({
     path: path.join(screenshotRoot, "sales-requirement-handoff.png"),
     fullPage: true,
   });
+
+  await signOut(page);
+  await signIn(page, customerUsername, customerPassword);
+  const requirementsPath =
+    `/api/projects/${projectId}/requirements`;
+  const beforeSourceWrite = await page.request.get(requirementsPath);
+  const beforeSourceBody = (await beforeSourceWrite.json()) as {
+    requirement: {
+      fields: {
+        buildingUse?: string;
+        fieldSources?: Record<string, string>;
+      };
+    };
+  };
+  for (const forgedSource of [
+    {
+      fieldSources: {
+        buildingUse: "forged-client-source",
+      },
+    },
+    {
+      fieldProvenance: {
+        buildingUse: {
+          kind: "MANUAL_ENTRY",
+          value: "办公",
+          requestId: "forged-request",
+          updatedById: "forged-actor",
+          updatedAt: "2026-12-04T01:02:03.000Z",
+        },
+      },
+    },
+  ]) {
+    const sourceWriteRejection = await page.request.patch(
+      requirementsPath,
+      {
+        data: {
+          buildingUse: "办公",
+          ...forgedSource,
+        },
+      },
+    );
+    expect(sourceWriteRejection.status()).toBe(400);
+  }
+  const afterSourceWrite = await page.request.get(requirementsPath);
+  const afterSourceBody = (await afterSourceWrite.json()) as {
+    requirement: {
+      fields: {
+        buildingUse?: string;
+        fieldSources?: Record<string, string>;
+      };
+    };
+  };
+  expect(afterSourceBody.requirement.fields.buildingUse).toBe(
+    beforeSourceBody.requirement.fields.buildingUse,
+  );
+  expect(
+    afterSourceBody.requirement.fields.fieldSources?.buildingUse,
+  ).toBe(
+    beforeSourceBody.requirement.fields.fieldSources?.buildingUse,
+  );
+
+  const manualEdit = await page.request.patch(requirementsPath, {
+    data: { buildingUse: "办公" },
+  });
+  expect(manualEdit.status()).toBe(200);
+  const manualEditBody = (await manualEdit.json()) as {
+    requirement: {
+      version: number;
+      fields: {
+        buildingUse?: string;
+        fieldSources?: Record<string, string>;
+        fieldProvenance?: Record<
+          string,
+          { kind: string; value?: unknown }
+        >;
+      };
+    };
+  };
+  expect(manualEditBody.requirement.version).toBe(
+    requirementBody.requirement.version + 1,
+  );
+  expect(
+    manualEditBody.requirement.fields.fieldSources?.buildingUse,
+  ).toContain("manual-entry:");
+  expect(
+    manualEditBody.requirement.fields.fieldSources?.buildingUse,
+  ).not.toContain(`fileVersion:${uploaded.fileVersion.id}`);
+  expect(
+    manualEditBody.requirement.fields.fieldProvenance?.buildingUse,
+  ).toMatchObject({
+    kind: "MANUAL_ENTRY",
+    value: "办公",
+  });
+
+  const ownerPrisma = new PrismaClient({
+    datasources: {
+      db: { url: ownerDatabaseUrl },
+    },
+  });
+  const customerRole = await ownerPrisma.role.findUnique({
+    where: { code: "CUSTOMER" },
+    select: { id: true },
+  });
+  expect(customerRole).toBeTruthy();
+  try {
+    await ownerPrisma.rolePermission.deleteMany({
+      where: {
+        roleId: customerRole!.id,
+        permissionCode: "file.read",
+      },
+    });
+
+    await page.goto(extractionPagePath);
+    await expect(page).toHaveURL(/\/admin\/forbidden$/);
+    const revokedImport = await page.request.post(
+      `/api/projects/${projectId}/requirements/from-extraction`,
+      {
+        data: {
+          fileId: uploaded.fileVersion.fileId,
+          versionId: uploaded.fileVersion.id,
+          extractionId: uploaded.extractionId,
+        },
+      },
+    );
+    expect(revokedImport.status()).toBe(403);
+  } finally {
+    await ownerPrisma.rolePermission.upsert({
+      where: {
+        roleId_permissionCode: {
+          roleId: customerRole!.id,
+          permissionCode: "file.read",
+        },
+      },
+      create: {
+        roleId: customerRole!.id,
+        permissionCode: "file.read",
+      },
+      update: {},
+    });
+    await ownerPrisma.$disconnect();
+  }
 });

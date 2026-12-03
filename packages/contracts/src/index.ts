@@ -342,6 +342,62 @@ export const requirementMissingFieldKeySchema = z.enum(
   requirementMissingFieldKeys,
 );
 
+export const requirementJsonValueSchema = z.json();
+export type RequirementJsonValue = z.infer<
+  typeof requirementJsonValueSchema
+>;
+
+const requirementFieldSourceRefSchema = z.object({
+  pageNumber: z.number().int().positive().nullable().optional(),
+  blockIndex: z.number().int().nonnegative().optional(),
+  sourceRef: z.string().max(500).nullable().optional(),
+  positionData: requirementJsonValueSchema.nullable().optional(),
+});
+
+const requirementFieldReviewSnapshotSchema = z
+  .object({
+    id: z.string().min(1),
+    reviewSequence: z.number().int().positive(),
+    action: z.enum(["CONFIRM", "CORRECT", "REJECT"]),
+    correctedValue: requirementJsonValueSchema.nullable(),
+    note: z.string().max(1_000).nullable(),
+    actorUserId: z.string().min(1),
+    reviewedAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+
+export const requirementFieldProvenanceSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z
+      .object({
+        kind: z.literal("DOCUMENT_CONFIRMED"),
+        fileId: z.string().min(1),
+        fileVersionId: z.string().min(1),
+        extractionId: z.string().min(1),
+        extractionFieldId: z.string().min(1),
+        pageNumber: z.number().int().positive().nullable(),
+        sourceText: z.string().nullable(),
+        sourceRef: z.string().max(500).nullable(),
+        positionData: requirementJsonValueSchema.nullable(),
+        originalValue: requirementJsonValueSchema,
+        confirmedValue: requirementJsonValueSchema,
+        review: requirementFieldReviewSnapshotSchema,
+        sourceRefs: z.array(requirementFieldSourceRefSchema).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("MANUAL_ENTRY"),
+        value: requirementJsonValueSchema,
+        requestId: z.string().min(1),
+        updatedById: z.string().min(1),
+        updatedAt: z.string().datetime({ offset: true }),
+      })
+      .strict(),
+  ],
+);
+
 export const requirementDraftSchema = z.object({
   installationScenario: installationScenarioSchema,
   buildingUse: z.string().trim().max(80).optional(),
@@ -362,6 +418,9 @@ export const requirementDraftSchema = z.object({
   existingElevatorDescription: z.string().trim().max(4_000).optional(),
   renovationGoal: z.string().trim().max(2_000).optional(),
   fieldSources: z.record(z.string(), z.string()).optional(),
+  fieldProvenance: z
+    .record(z.string(), requirementFieldProvenanceSchema)
+    .optional(),
   missingFields: z.array(requirementMissingFieldKeySchema).default([]),
   professionalReviewRequired: z.boolean().default(true),
 });
@@ -375,11 +434,17 @@ export const advisorMessageRequestSchema = z.object({
 });
 
 export const requirementUpdateSchema = requirementDraftSchema
-  .omit({ missingFields: true, professionalReviewRequired: true })
+  .omit({
+    fieldSources: true,
+    fieldProvenance: true,
+    missingFields: true,
+    professionalReviewRequired: true,
+  })
   .partial()
   .extend({
     installationScenario: installationScenarioSchema.optional(),
-  });
+  })
+  .strict();
 
 export const requirementConfirmSchema = z.object({
   expectedVersion: z.number().int().positive(),
@@ -766,6 +831,9 @@ export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
 export type RequirementDraft = z.infer<typeof requirementDraftSchema>;
+export type RequirementFieldProvenance = z.infer<
+  typeof requirementFieldProvenanceSchema
+>;
 export type RequirementMissingFieldKey = z.infer<
   typeof requirementMissingFieldKeySchema
 >;

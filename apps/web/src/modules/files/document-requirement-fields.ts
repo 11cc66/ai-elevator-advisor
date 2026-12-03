@@ -2,6 +2,8 @@ import {
   requirementDraftSchema,
   type InstallationScenario,
   type RequirementDraft,
+  type RequirementFieldProvenance,
+  type RequirementJsonValue,
 } from "@elevator/contracts";
 
 import { deriveMissingRequirementFields } from "@/modules/advisor/missing-fields";
@@ -26,7 +28,9 @@ export interface ConfirmedDocumentField {
   customerConfirmable: boolean;
   requiresProfessionalReview: boolean;
   reviews: Array<{
+    id: string;
     reviewSequence: number;
+    action: "CONFIRM" | "CORRECT" | "REJECT";
     statusAfterReview:
       | "EXTRACTED"
       | "CUSTOMER_CONFIRMED"
@@ -35,6 +39,9 @@ export interface ConfirmedDocumentField {
       | "INVALIDATED";
     correctedRawValue: unknown;
     correctedNormalizedValue: unknown;
+    note: string | null;
+    actorUserId: string;
+    createdAt: Date;
   }>;
 }
 
@@ -53,6 +60,13 @@ const REQUIREMENT_FIELD_KEYS = new Set([
   "existingElevatorDescription",
   "renovationGoal",
 ]);
+
+function equivalentRequirementValue(
+  left: unknown,
+  right: unknown,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
 
 function firstSourceReference(sourceRefs: unknown): {
   sourceRef: string | null;
@@ -109,6 +123,10 @@ export function buildRequirementDraftFromConfirmedDocumentFields(input: {
   const values: Partial<RequirementDraft> = {
     installationScenario: input.projectType,
   };
+  const fieldProvenance: Record<
+    string,
+    RequirementFieldProvenance
+  > = {};
   const fieldSources: Record<string, string> = {
     _documentFileId: input.fileId,
     _documentFileVersionId: input.versionId,
@@ -144,11 +162,12 @@ export function buildRequirementDraftFromConfirmedDocumentFields(input: {
       continue;
     }
 
+    const originalValue =
+      field.originalNormalizedValue ?? field.originalRawValue;
     const value =
       latestReview?.correctedNormalizedValue ??
       latestReview?.correctedRawValue ??
-      field.originalNormalizedValue ??
-      field.originalRawValue;
+      originalValue;
     if (
       typeof value !== "string" &&
       typeof value !== "number" &&
@@ -156,8 +175,47 @@ export function buildRequirementDraftFromConfirmedDocumentFields(input: {
     ) {
       continue;
     }
+    if (!latestReview) {
+      continue;
+    }
 
     (values as Record<string, unknown>)[field.fieldKey] = value;
+    const source = firstSourceReference(field.sourceRefs);
+    fieldProvenance[field.fieldKey] = {
+      kind: "DOCUMENT_CONFIRMED",
+      fileId: input.fileId,
+      fileVersionId: input.versionId,
+      extractionId: input.extractionId,
+      extractionFieldId: field.id,
+      pageNumber: field.pageNumber,
+      sourceText: field.sourceText,
+      sourceRef: source.sourceRef,
+      positionData:
+        source.positionData as RequirementJsonValue | null,
+      originalValue: originalValue as RequirementJsonValue,
+      confirmedValue: value,
+      review: {
+        id: latestReview.id,
+        reviewSequence: latestReview.reviewSequence,
+        action: latestReview.action,
+        correctedValue:
+          (latestReview.correctedNormalizedValue ??
+            latestReview.correctedRawValue) as
+            | RequirementJsonValue
+            | null,
+        note: latestReview.note,
+        actorUserId: latestReview.actorUserId,
+        reviewedAt: latestReview.createdAt.toISOString(),
+      },
+      sourceRefs: Array.isArray(field.sourceRefs)
+        ? (field.sourceRefs as Array<{
+            pageNumber?: number | null;
+            blockIndex?: number;
+            sourceRef?: string | null;
+            positionData?: RequirementJsonValue;
+          }>)
+        : undefined,
+    };
     fieldSources[field.fieldKey] = sourceString({
       fileId: input.fileId,
       versionId: input.versionId,
@@ -176,6 +234,7 @@ export function buildRequirementDraftFromConfirmedDocumentFields(input: {
   fieldSources._documentReviewFingerprint =
     fingerprintParts.sort().join(",");
   values.fieldSources = fieldSources;
+  values.fieldProvenance = fieldProvenance;
 
   const missingFields = deriveMissingRequirementFields(
     input.projectType,
@@ -193,5 +252,64 @@ export function buildRequirementDraftFromConfirmedDocumentFields(input: {
     confirmedOrdinaryCount,
     professionalPendingCount,
     fingerprint: fieldSources._documentReviewFingerprint,
+  };
+}
+
+export function applyManualRequirementFieldSources(input: {
+  current: RequirementDraft;
+  fieldUpdates: Readonly<Record<string, unknown>>;
+  requestId: string;
+  actorUserId: string;
+  updatedAt: Date;
+}) {
+  const fields: Record<string, unknown> = {
+    ...input.current,
+    ...input.fieldUpdates,
+  };
+  const fieldSources = {
+    ...(input.current.fieldSources ?? {}),
+  };
+  const fieldProvenance = {
+    ...(input.current.fieldProvenance ?? {}),
+  };
+  const manualFields: string[] = [];
+
+  for (const [fieldKey, value] of Object.entries(
+    input.fieldUpdates,
+  )) {
+    if (
+      value === undefined ||
+      fieldKey === "installationScenario" ||
+      !REQUIREMENT_FIELD_KEYS.has(fieldKey)
+    ) {
+      continue;
+    }
+    const previousValue = (
+      input.current as unknown as Record<string, unknown>
+    )[fieldKey];
+    if (equivalentRequirementValue(previousValue, value)) {
+      continue;
+    }
+
+    fieldSources[fieldKey] =
+      `manual-entry:${input.requestId}:${input.actorUserId}:` +
+      input.updatedAt.toISOString();
+    fieldProvenance[fieldKey] = {
+      kind: "MANUAL_ENTRY",
+      value: value as RequirementJsonValue,
+      requestId: input.requestId,
+      updatedById: input.actorUserId,
+      updatedAt: input.updatedAt.toISOString(),
+    };
+    manualFields.push(fieldKey);
+  }
+
+  fields.fieldSources = fieldSources;
+  fields.fieldProvenance = fieldProvenance;
+  return {
+    fields,
+    fieldSources,
+    fieldProvenance,
+    manualFields,
   };
 }

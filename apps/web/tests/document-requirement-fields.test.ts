@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { buildRequirementDraftFromConfirmedDocumentFields } from "../src/modules/files/document-requirement-fields";
+import { requirementUpdateSchema } from "@elevator/contracts";
+
+import {
+  applyManualRequirementFieldSources,
+  buildRequirementDraftFromConfirmedDocumentFields,
+} from "../src/modules/files/document-requirement-fields";
 
 describe("document-backed requirement draft", () => {
   it("uses confirmed ordinary fields and leaves professional fields pending", () => {
@@ -29,10 +34,15 @@ describe("document-backed requirement draft", () => {
           requiresProfessionalReview: false,
           reviews: [
             {
+              id: "review-use",
               reviewSequence: 1,
+              action: "CONFIRM",
               statusAfterReview: "CUSTOMER_CONFIRMED",
               correctedRawValue: null,
               correctedNormalizedValue: null,
+              note: null,
+              actorUserId: "customer-1",
+              createdAt: new Date("2026-12-04T00:00:00.000Z"),
             },
           ],
         },
@@ -55,10 +65,15 @@ describe("document-backed requirement draft", () => {
           requiresProfessionalReview: false,
           reviews: [
             {
+              id: "review-floors",
               reviewSequence: 1,
+              action: "CONFIRM",
               statusAfterReview: "CUSTOMER_CONFIRMED",
               correctedRawValue: null,
               correctedNormalizedValue: null,
+              note: null,
+              actorUserId: "customer-1",
+              createdAt: new Date("2026-12-04T00:00:00.000Z"),
             },
           ],
         },
@@ -76,10 +91,15 @@ describe("document-backed requirement draft", () => {
           requiresProfessionalReview: false,
           reviews: [
             {
+              id: "review-floor-height",
               reviewSequence: 1,
+              action: "CONFIRM",
               statusAfterReview: "CUSTOMER_CONFIRMED",
               correctedRawValue: null,
               correctedNormalizedValue: null,
+              note: null,
+              actorUserId: "customer-1",
+              createdAt: new Date("2026-12-04T00:00:00.000Z"),
             },
           ],
         },
@@ -97,10 +117,15 @@ describe("document-backed requirement draft", () => {
           requiresProfessionalReview: false,
           reviews: [
             {
+              id: "review-budget",
               reviewSequence: 1,
+              action: "CORRECT",
               statusAfterReview: "CUSTOMER_CONFIRMED",
-              correctedRawValue: null,
-              correctedNormalizedValue: null,
+              correctedRawValue: 520000,
+              correctedNormalizedValue: 520000,
+              note: "客户确认预算调整",
+              actorUserId: "customer-1",
+              createdAt: new Date("2026-12-04T00:00:00.000Z"),
             },
           ],
         },
@@ -118,10 +143,15 @@ describe("document-backed requirement draft", () => {
           requiresProfessionalReview: false,
           reviews: [
             {
+              id: "review-external",
               reviewSequence: 1,
+              action: "CONFIRM",
               statusAfterReview: "CUSTOMER_CONFIRMED",
               correctedRawValue: null,
               correctedNormalizedValue: null,
+              note: null,
+              actorUserId: "customer-1",
+              createdAt: new Date("2026-12-04T00:00:00.000Z"),
             },
           ],
         },
@@ -150,7 +180,7 @@ describe("document-backed requirement draft", () => {
       buildingUse: "住宅",
       floorCount: 8,
       floorHeight: 3,
-      budgetMax: 500000,
+      budgetMax: 520000,
       externalInstallationAllowed: true,
       professionalReviewRequired: true,
     });
@@ -162,7 +192,79 @@ describe("document-backed requirement draft", () => {
       "pdf:page:1:item:0",
     );
     expect(
+      result.fields.fieldProvenance?.budgetMax,
+    ).toMatchObject({
+      kind: "DOCUMENT_CONFIRMED",
+      originalValue: 500000,
+      confirmedValue: 520000,
+      review: {
+        action: "CORRECT",
+        correctedValue: 520000,
+      },
+    });
+    expect(
       result.fields.fieldSources?._documentExtractionId,
     ).toBe("extraction-1");
+  });
+
+  it("rejects client source writes and replaces a changed field source with manual entry", () => {
+    expect(
+      requirementUpdateSchema.safeParse({
+        buildingUse: "办公",
+        fieldSources: {
+          buildingUse: "forged-client-source",
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      requirementUpdateSchema.safeParse({
+        buildingUse: "办公",
+        fieldProvenance: {
+          buildingUse: {
+            kind: "MANUAL_ENTRY",
+            value: "办公",
+            requestId: "forged-request",
+            updatedById: "forged-actor",
+            updatedAt: "2026-12-04T01:02:03.000Z",
+          },
+        },
+      }).success,
+    ).toBe(false);
+
+    const current = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      buildingUse: "住宅",
+      budgetMax: 500000,
+      fieldSources: {
+        buildingUse: "fileVersion:version-1 · page:1",
+        budgetMax: "fileVersion:version-1 · page:1",
+        _documentExtractionId: "extraction-1",
+      },
+      missingFields: [],
+      professionalReviewRequired: true,
+    };
+    const result = applyManualRequirementFieldSources({
+      current,
+      fieldUpdates: { buildingUse: "办公" },
+      requestId: "request-1",
+      actorUserId: "customer-1",
+      updatedAt: new Date("2026-12-04T01:02:03.000Z"),
+    });
+
+    expect(result.fieldSources.buildingUse).toContain("manual-entry:");
+    expect(result.fieldSources.buildingUse).not.toContain(
+      "fileVersion:version-1",
+    );
+    expect(result.fieldSources.budgetMax).toContain(
+      "fileVersion:version-1",
+    );
+    expect(result.fieldProvenance.buildingUse).toEqual({
+      kind: "MANUAL_ENTRY",
+      value: "办公",
+      requestId: "request-1",
+      updatedById: "customer-1",
+      updatedAt: "2026-12-04T01:02:03.000Z",
+    });
+    expect(result.manualFields).toEqual(["buildingUse"]);
   });
 });

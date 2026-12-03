@@ -24,6 +24,11 @@ export async function POST(
       projectId,
       PERMISSIONS.ADVISOR_USE,
     );
+    requireProjectPermission(
+      actor,
+      projectId,
+      PERMISSIONS.FILE_READ,
+    );
     const input = await parseJsonBody(
       request,
       requirementFromExtractionSchema,

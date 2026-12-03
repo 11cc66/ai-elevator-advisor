@@ -322,6 +322,21 @@ describe("formal Web runtime permissions", () => {
     );
     expect(upgrade).toContain('GRANT UPDATE ("id")');
     expect(upgrade).toContain("has_column_privilege");
+    expect(upgrade).toContain(
+      "array_agg(a.attname::text ORDER BY a.attname)",
+    );
+    expect(upgrade).toContain(
+      "v_web_update_columns IS DISTINCT FROM ARRAY['id']::text[]",
+    );
+    expect(upgrade).toContain(
+      "v_worker_update_columns IS DISTINCT FROM ARRAY[]::text[]",
+    );
+    expect(upgrade).toContain(
+      "'Web extraction_field UPDATE columns mismatch: %'",
+    );
+    expect(upgrade).toContain(
+      "'Worker extraction_field UPDATE columns mismatch: %'",
+    );
     expect(upgrade).toContain("'UPDATE'");
     expect(upgrade).toContain("'DELETE'");
     expect(upgrade).toContain("'TRUNCATE'");

@@ -82,10 +82,15 @@ export async function createRequirementFromExtraction(input: {
           reviews: {
             orderBy: [{ reviewSequence: "asc" }],
             select: {
+              id: true,
               reviewSequence: true,
+              action: true,
               statusAfterReview: true,
               correctedRawValue: true,
               correctedNormalizedValue: true,
+              note: true,
+              actorUserId: true,
+              createdAt: true,
             },
           },
         },
