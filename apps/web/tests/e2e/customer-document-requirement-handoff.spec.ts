@@ -785,6 +785,48 @@ test("customer document facts become a confirmed requirement and sales handoff",
     fullPage: true,
   });
 
+  const oldReportLink = oldHandoffSalesCard.getByRole("link", {
+    name: "打开资料核对报告",
+  });
+  await expect(oldReportLink).toBeVisible();
+  const oldReportHref = await oldReportLink.getAttribute("href");
+  expect(oldReportHref).toBeTruthy();
+  const oldReportResponse = await page.goto(oldReportHref!);
+  expect(oldReportResponse?.status()).toBe(200);
+  await expect(page.getByText("报告受众：销售")).toBeVisible();
+  const oldReportBudget = page.locator(
+    '[data-report-field="budgetMax"]',
+  );
+  await expect(oldReportBudget).toContainText("当前值：520000");
+  await expect(oldReportBudget).toContainText("PDF 原值：500000");
+  await expect(oldReportBudget).toContainText("客户确认值：520000");
+  await expect(oldReportBudget).toContainText(
+    "客户修正 #1 · 修正为 520000",
+  );
+  const oldReportFloor = page.locator(
+    '[data-report-field="floorCount"]',
+  );
+  await expect(oldReportFloor).toContainText("PDF 原值：8");
+  await expect(oldReportFloor).toContainText("pdf:page:1:item:2");
+  await page.emulateMedia({ media: "print" });
+  await page.screenshot({
+    path: path.join(screenshotRoot, "sales-report-v2-print.png"),
+    fullPage: true,
+  });
+  await page.emulateMedia({ media: "screen" });
+
+  const otherProjectId = adminSalesBody.handoffs.find(
+    (handoff) => handoff.projectId !== projectId,
+  )?.projectId;
+  expect(otherProjectId).toBeTruthy();
+  const crossProjectResponse = await page.goto(
+    `/reports/sales/${handoffBody.handoffId}?projectId=${otherProjectId}`,
+  );
+  if (!page.url().endsWith("/admin/forbidden")) {
+    expect(crossProjectResponse?.status()).toBe(404);
+  }
+  await page.goto("/admin/sales");
+
   await signOut(page);
   await signIn(page, customerUsername, customerPassword);
   const confirmCurrentRequirement = await page.request.post(
@@ -902,9 +944,68 @@ test("customer document facts become a confirmed requirement and sales handoff",
     ),
     fullPage: true,
   });
+  const newReportLink = newHandoffCard.getByRole("link", {
+    name: "打开资料核对报告",
+  });
+  await expect(newReportLink).toBeVisible();
+  const newReportHref = await newReportLink.getAttribute("href");
+  expect(newReportHref).toBeTruthy();
+  const newReportResponse = await page.goto(newReportHref!);
+  expect(newReportResponse?.status()).toBe(200);
+  await expect(page.getByText("报告受众：销售")).toBeVisible();
+  const newReportBudget = page.locator(
+    '[data-report-field="budgetMax"]',
+  );
+  await expect(newReportBudget).toContainText("当前值：530000");
+  await expect(newReportBudget).toContainText(
+    "顾问消息值：530000",
+  );
+  await expect(newReportBudget).not.toContainText("PDF 原值：500000");
+  const newReportFloor = page.locator(
+    '[data-report-field="floorCount"]',
+  );
+  await expect(newReportFloor).toContainText("PDF 原值：8");
+  await expect(newReportFloor).toContainText("pdf:page:1:item:2");
+  await page.emulateMedia({ media: "print" });
+  await page.screenshot({
+    path: path.join(screenshotRoot, "sales-report-v5-print.png"),
+    fullPage: true,
+  });
+  await page.emulateMedia({ media: "screen" });
 
   await signOut(page);
   await signIn(page, customerUsername, customerPassword);
+  await page.goto(`/projects/${projectId}`);
+  const customerReportLink = page.getByRole("link", {
+    name: "资料核对报告",
+  });
+  await expect(customerReportLink).toBeVisible();
+  await customerReportLink.click();
+  await expect(page).toHaveURL(
+    new RegExp(`/reports/customer/${projectId}$`),
+  );
+  await expect(page.getByText("报告受众：客户")).toBeVisible();
+  const customerReportBudget = page.locator(
+    '[data-report-field="budgetMax"]',
+  );
+  await expect(customerReportBudget).toContainText("当前值：530000");
+  await expect(customerReportBudget).toContainText(
+    "顾问消息值：530000",
+  );
+  await expect(page.getByText("交接摘要")).toHaveCount(0);
+  await expect(page.getByText("预算关注事项")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "DEMO_MOCK 广州旧楼资料已确认，请销售基于当前需求继续跟进。",
+    ),
+  ).toHaveCount(0);
+  const customerReportUrl = page.url();
+  await page.emulateMedia({ media: "print" });
+  await page.screenshot({
+    path: path.join(screenshotRoot, "customer-report-v5-print.png"),
+    fullPage: true,
+  });
+  await page.emulateMedia({ media: "screen" });
 
   const ownerPrisma = new PrismaClient({
     datasources: {
@@ -916,6 +1017,25 @@ test("customer document facts become a confirmed requirement and sales handoff",
     select: { id: true },
   });
   expect(customerRole).toBeTruthy();
+  const salesUser = await ownerPrisma.user.findUnique({
+    where: { username: salesUsername },
+    select: { id: true },
+  });
+  const salesRole = await ownerPrisma.role.findUnique({
+    where: { code: "SALES" },
+    select: { id: true },
+  });
+  expect(salesUser).toBeTruthy();
+  expect(salesRole).toBeTruthy();
+  const salesAssignment = await ownerPrisma.userRole.findFirst({
+    where: {
+      userId: salesUser!.id,
+      roleId: salesRole!.id,
+      scope: "PROJECT",
+      projectId,
+    },
+  });
+  expect(salesAssignment).toBeTruthy();
   try {
     await ownerPrisma.rolePermission.deleteMany({
       where: {
@@ -923,6 +1043,23 @@ test("customer document facts become a confirmed requirement and sales handoff",
         permissionCode: "file.read",
       },
     });
+
+    const reportWithoutFileRead = await page.goto(customerReportUrl);
+    expect(reportWithoutFileRead?.status()).toBe(200);
+    const redactedFloor = page.locator(
+      '[data-report-field="floorCount"]',
+    );
+    await expect(redactedFloor).toContainText("当前值：8");
+    await expect(redactedFloor).toContainText(
+      "来源不可用：当前账号缺少项目级 file.read",
+    );
+    await expect(redactedFloor).not.toContainText("PDF 原值：8");
+    await expect(redactedFloor).not.toContainText(
+      "pdf:page:1:item:2",
+    );
+    await expect(
+      page.getByText(/当前账号缺少项目级 file.read/).first(),
+    ).toBeVisible();
 
     await page.goto(extractionPagePath);
     await expect(page).toHaveURL(/\/admin\/forbidden$/);
@@ -937,7 +1074,23 @@ test("customer document facts become a confirmed requirement and sales handoff",
       },
     );
     expect(revokedImport.status()).toBe(403);
+
+    await ownerPrisma.userRole.delete({
+      where: { id: salesAssignment!.id },
+    });
+    await signOut(page);
+    await signIn(page, salesUsername, salesPassword);
+    await page.goto(oldReportHref!);
+    await expect(page).toHaveURL(/\/admin\/forbidden$/);
   } finally {
+    const restoredAssignment = await ownerPrisma.userRole.findUnique({
+      where: { id: salesAssignment!.id },
+    });
+    if (!restoredAssignment) {
+      await ownerPrisma.userRole.create({
+        data: salesAssignment!,
+      });
+    }
     await ownerPrisma.rolePermission.upsert({
       where: {
         roleId_permissionCode: {

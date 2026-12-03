@@ -352,6 +352,12 @@ export default async function CustomerProjectPage({
             <Link className="admin-button" href={`/projects/${projectId}/advisor`}>AI 需求顾问</Link>
           ) : null}
           <Link className="admin-button-secondary" href={`/projects/${projectId}/files`}>项目资料</Link>
+          <Link
+            className="admin-button-secondary"
+            href={`/reports/customer/${projectId}`}
+          >
+            资料核对报告
+          </Link>
         </div>
       </header>
 

@@ -72,6 +72,7 @@ export interface SalesHandoffRecord {
   boundSelectionRunId: string | null;
   assignedToId: string | null;
   createdAt: Date;
+  updatedAt: Date;
   requirement: RequirementRecord | null;
   selectionState: SalesHandoffSelectionState;
   selectionActionable: boolean;
@@ -80,7 +81,12 @@ export interface SalesHandoffRecord {
   selectionRuns: Array<
     Pick<
       SelectionRunRecord,
-      "id" | "requirementId" | "status" | "result" | "createdAt"
+      | "id"
+      | "requirementId"
+      | "status"
+      | "rulesVersion"
+      | "result"
+      | "createdAt"
     >
   >;
   selectionRun: Pick<
