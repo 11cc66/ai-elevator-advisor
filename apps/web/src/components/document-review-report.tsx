@@ -32,64 +32,73 @@ function reviewActionLabel(action: string): string {
 }
 
 function fieldSource(field: DocumentReviewReportField) {
-  const provenance = field.provenance;
-  if (!provenance) {
+  const source = field.source;
+  if (!source) {
     return (
-      <p className="text-xs leading-5 text-slate-500">
-        来源：{field.fieldSource ?? "未记录"}
+      <p className="mt-2 text-xs leading-5 text-amber-800">
+        来源不可用：未记录可验证的来源，原文和位置未载入。
       </p>
     );
   }
-  if (provenance.kind === "DOCUMENT_CONFIRMED") {
+  if (source.kind === "DOCUMENT_CONFIRMED") {
+    if (source.state !== "AVAILABLE") {
+      return (
+        <p className="mt-2 text-xs leading-5 text-amber-800">
+          {source.state === "REDACTED_PERMISSION"
+            ? "来源不可用：当前账号缺少项目级 file.read，PDF 摘录和原文位置未载入。"
+            : "来源不可用：历史资料来源不属于当前项目或归属链不完整，原文和位置未载入。"}
+        </p>
+      );
+    }
     return (
       <div className="mt-2 space-y-1 text-xs leading-5 text-slate-600">
-        <p>PDF 原值：{valueText(provenance.originalValue)}</p>
-        <p>客户确认值：{valueText(provenance.confirmedValue)}</p>
+        <p>PDF 原值：{valueText(source.originalValue)}</p>
+        <p>客户确认值：{valueText(source.confirmedValue)}</p>
         <p>
           审核记录：
-          {reviewActionLabel(provenance.review.action)} #
-          {provenance.review.reviewSequence}
-          {provenance.review.correctedValue !== null
-            ? ` · 修正为 ${valueText(provenance.review.correctedValue)}`
+          {reviewActionLabel(source.review.action)} #
+          {source.review.reviewSequence}
+          {source.review.correctedValue !== null
+            ? ` · 修正为 ${valueText(source.review.correctedValue)}`
             : ""}
-          {provenance.review.note
-            ? ` · ${provenance.review.note}`
+          {source.review.note
+            ? ` · ${source.review.note}`
             : ""}
         </p>
         <p className="break-all">
-          文件版本：{provenance.fileVersionId} · 页码：
-          {provenance.pageNumber ?? "未知"} · sourceRef：
-          {provenance.sourceRef ?? "未提供"}
+          文件版本：{source.fileVersionId} · 页码：
+          {source.pageNumber ?? "未知"} · sourceRef：
+          {source.sourceRef ?? "未提供"}
         </p>
         <p className="break-all">
-          坐标：{valueText(provenance.positionData)}
+          坐标：{valueText(source.positionData)}
         </p>
-        <p>原文：{provenance.sourceText ?? "未提供"}</p>
+        <p>原文：{source.sourceText ?? "未提供"}</p>
       </div>
     );
   }
-  if (provenance.kind === "ADVISOR_MESSAGE") {
+  if (source.kind === "ADVISOR_MESSAGE") {
     return (
       <div className="mt-2 space-y-1 text-xs leading-5 text-slate-600">
-        <p>顾问消息值：{valueText(provenance.value)}</p>
+        <p>顾问消息值：{valueText(source.value)}</p>
         <p className="break-all">
-          来源：{provenance.provider === "MOCK" ? "Mock AI" : "真实模型"} ·
-          消息 {provenance.messageId}
+          来源：{source.provider === "MOCK" ? "Mock AI" : "真实模型"} ·
+          消息 {source.messageId}
         </p>
         <p className="break-all">
-          会话：{provenance.conversationId}
+          会话：{source.conversationId}
         </p>
         <p>
-          更新时间：{new Date(provenance.updatedAt).toLocaleString("zh-CN")}
+          更新时间：{new Date(source.updatedAt).toLocaleString("zh-CN")}
         </p>
       </div>
     );
   }
   return (
     <div className="mt-2 space-y-1 text-xs leading-5 text-slate-600">
-      <p>人工录入值：{valueText(provenance.value)}</p>
+      <p>人工录入值：{valueText(source.value)}</p>
       <p>
-        更新时间：{new Date(provenance.updatedAt).toLocaleString("zh-CN")}
+        更新时间：{new Date(source.updatedAt).toLocaleString("zh-CN")}
       </p>
     </div>
   );
@@ -219,6 +228,11 @@ export function DocumentReviewReportView({
         </div>
         <div className="rounded-xl border border-cyan-300 p-4">
           <h2 className="text-lg font-semibold">待专业核实项</h2>
+          {report.professionalReviewNotice ? (
+            <p className="mt-2 text-sm leading-6 text-amber-800">
+              {report.professionalReviewNotice}
+            </p>
+          ) : null}
           {report.professionalReviewItems.length > 0 ? (
             <ul className="mt-2 space-y-2 text-sm">
               {report.professionalReviewItems.map((field) => (
@@ -234,11 +248,11 @@ export function DocumentReviewReportView({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : !report.professionalReviewNotice ? (
             <p className="mt-2 text-sm text-slate-600">
               当前没有可识别的专业字段来源。
             </p>
-          )}
+          ) : null}
         </div>
       </section>
 

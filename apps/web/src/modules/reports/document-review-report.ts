@@ -41,9 +41,25 @@ export interface DocumentReviewReportField {
   fieldKey: string;
   label: string;
   currentValue: unknown;
-  fieldSource: string | null;
-  provenance: RequirementFieldProvenance | null;
+  source: ReportFieldSource;
 }
+
+type DocumentConfirmedSource = Extract<
+  RequirementFieldProvenance,
+  { kind: "DOCUMENT_CONFIRMED" }
+>;
+
+export type ReportFieldSource =
+  | (DocumentConfirmedSource & { state: "AVAILABLE" })
+  | {
+      kind: "DOCUMENT_CONFIRMED";
+      state: "REDACTED_PERMISSION" | "UNAVAILABLE";
+    }
+  | Exclude<
+      RequirementFieldProvenance,
+      { kind: "DOCUMENT_CONFIRMED" }
+    >
+  | null;
 
 export interface ProfessionalReviewReportItem {
   fieldKey: string;
@@ -84,6 +100,7 @@ export interface DocumentReviewReport {
   };
   fields: DocumentReviewReportField[];
   professionalReviewItems: ProfessionalReviewReportItem[];
+  professionalReviewNotice: string | null;
   selection: {
     id: string;
     status: "COMPLETED";
@@ -125,6 +142,20 @@ interface ProfessionalFieldRow {
   sourceRefs: unknown;
 }
 
+interface SourceChain {
+  projectId: string;
+  expectedFileId: string | null;
+  versions: Map<
+    string,
+    {
+      fileId: string;
+      projectId: string;
+    }
+  >;
+  extractions: Map<string, { fileVersionId: string }>;
+  fields: Map<string, { extractionId: string; fieldKey: string }>;
+}
+
 function unavailable(
   title: string,
   message: string,
@@ -152,6 +183,8 @@ function firstSourceRef(sourceRefs: unknown): {
 
 function reportFields(
   requirement: RequirementRecord,
+  sourceChain: SourceChain | null,
+  includeFileSourceText: boolean,
 ): DocumentReviewReportField[] {
   const current = requirement.fields as unknown as Record<
     string,
@@ -167,12 +200,140 @@ function reportFields(
         fieldKey,
         label: getRequirementFieldLabel(fieldKey),
         currentValue: value,
-        fieldSource: requirement.fields.fieldSources?.[fieldKey] ?? null,
-        provenance:
-          requirement.fields.fieldProvenance?.[fieldKey] ?? null,
+        source: reportFieldSource({
+          fieldKey,
+          provenance:
+            requirement.fields.fieldProvenance?.[fieldKey] ?? null,
+          sourceChain,
+          includeFileSourceText,
+        }),
       },
     ];
   });
+}
+
+function reportFieldSource(input: {
+  fieldKey: string;
+  provenance: RequirementFieldProvenance | null;
+  sourceChain: SourceChain | null;
+  includeFileSourceText: boolean;
+}): ReportFieldSource {
+  const provenance = input.provenance;
+  if (!provenance) {
+    return null;
+  }
+  if (provenance.kind !== "DOCUMENT_CONFIRMED") {
+    return provenance;
+  }
+  if (!input.includeFileSourceText) {
+    return {
+      kind: "DOCUMENT_CONFIRMED",
+      state: "REDACTED_PERMISSION",
+    };
+  }
+  const version = input.sourceChain?.versions.get(
+    provenance.fileVersionId,
+  );
+  const extraction = input.sourceChain?.extractions.get(
+    provenance.extractionId,
+  );
+  const field = input.sourceChain?.fields.get(
+    provenance.extractionFieldId,
+  );
+  const available =
+    version?.fileId === provenance.fileId &&
+    version.projectId === input.sourceChain?.projectId &&
+    extraction?.fileVersionId === provenance.fileVersionId &&
+    field?.extractionId === provenance.extractionId &&
+    field.fieldKey === input.fieldKey;
+  return available
+    ? {
+        ...provenance,
+        state: "AVAILABLE",
+      }
+    : {
+        kind: "DOCUMENT_CONFIRMED",
+        state: "UNAVAILABLE",
+      };
+}
+
+async function loadSourceChain(
+  requirement: RequirementRecord,
+): Promise<SourceChain> {
+  const documentSources = Object.values(
+    requirement.fields.fieldProvenance ?? {},
+  ).filter(
+    (
+      source,
+    ): source is Extract<
+      RequirementFieldProvenance,
+      { kind: "DOCUMENT_CONFIRMED" }
+    > => source.kind === "DOCUMENT_CONFIRMED",
+  );
+  const extractionId =
+    requirement.fields.fieldSources?._documentExtractionId;
+  const fileVersionId =
+    requirement.fields.fieldSources?._documentFileVersionId;
+  const fileId = requirement.fields.fieldSources?._documentFileId;
+
+  const versionIds = new Set(
+    documentSources.map((source) => source.fileVersionId),
+  );
+  const extractionIds = new Set(
+    documentSources.map((source) => source.extractionId),
+  );
+  const fieldIds = new Set(
+    documentSources.map((source) => source.extractionFieldId),
+  );
+  if (extractionId) extractionIds.add(extractionId);
+  if (fileVersionId) versionIds.add(fileVersionId);
+
+  const [versions, extractions, fields] = await Promise.all([
+    prisma.fileVersion.findMany({
+      where: { id: { in: [...versionIds] } },
+      select: {
+        id: true,
+        fileId: true,
+        file: { select: { projectId: true } },
+      },
+    }),
+    prisma.fileExtraction.findMany({
+      where: { id: { in: [...extractionIds] } },
+      select: { id: true, fileVersionId: true },
+    }),
+    prisma.extractionField.findMany({
+      where: { id: { in: [...fieldIds] } },
+      select: { id: true, extractionId: true, fieldKey: true },
+    }),
+  ]);
+  return {
+    projectId: requirement.projectId,
+    expectedFileId: fileId ?? null,
+    versions: new Map(
+      versions.map((version) => [
+        version.id,
+        {
+          fileId: version.fileId,
+          projectId: version.file.projectId,
+        },
+      ]),
+    ),
+    extractions: new Map(
+      extractions.map((extraction) => [
+        extraction.id,
+        { fileVersionId: extraction.fileVersionId },
+      ]),
+    ),
+    fields: new Map(
+      fields.map((field) => [
+        field.id,
+        {
+          extractionId: field.extractionId,
+          fieldKey: field.fieldKey,
+        },
+      ]),
+    ),
+  };
 }
 
 function primarySelection(
@@ -216,13 +377,8 @@ async function projectForReport(
 }
 
 async function professionalReviewItems(
-  requirement: RequirementRecord,
+  extractionId: string,
 ): Promise<ProfessionalReviewReportItem[]> {
-  const extractionId =
-    requirement.fields.fieldSources?._documentExtractionId;
-  if (!extractionId) {
-    return [];
-  }
   const fields = await prisma.extractionField.findMany({
     where: {
       extractionId,
@@ -246,10 +402,31 @@ async function professionalReviewItems(
   }));
 }
 
+function hasValidProfessionalSource(
+  requirement: RequirementRecord,
+  sourceChain: SourceChain,
+): boolean {
+  const extractionId =
+    requirement.fields.fieldSources?._documentExtractionId;
+  const fileVersionId =
+    requirement.fields.fieldSources?._documentFileVersionId;
+  if (!extractionId || !fileVersionId || !sourceChain.expectedFileId) {
+    return false;
+  }
+  const version = sourceChain.versions.get(fileVersionId);
+  const extraction = sourceChain.extractions.get(extractionId);
+  return (
+    version?.fileId === sourceChain.expectedFileId &&
+    version.projectId === sourceChain.projectId &&
+    extraction?.fileVersionId === fileVersionId
+  );
+}
+
 async function buildReport(input: {
   audience: "CUSTOMER" | "SALES";
   project: ProjectRow;
   requirement: RequirementRecord;
+  includeFileSourceText: boolean;
   selection: {
     id: string;
     status: "COMPLETED";
@@ -259,6 +436,23 @@ async function buildReport(input: {
   };
   handoff?: DocumentReviewReport["handoff"];
 }): Promise<DocumentReviewReport> {
+  const sourceChain = input.includeFileSourceText
+    ? await loadSourceChain(input.requirement)
+    : null;
+  const extractionId =
+    input.requirement.fields.fieldSources?._documentExtractionId;
+  const professionalSourceAvailable =
+    Boolean(sourceChain && extractionId) &&
+    hasValidProfessionalSource(input.requirement, sourceChain!);
+  const professionalReviewItemsResult =
+    professionalSourceAvailable && extractionId
+      ? await professionalReviewItems(extractionId)
+      : [];
+  const professionalReviewNotice = !input.includeFileSourceText
+    ? "当前账号缺少项目级 file.read，PDF 摘录和原文位置未载入。"
+    : !professionalSourceAvailable
+      ? "历史资料来源不属于当前项目或归属链不完整，原文未载入。"
+      : null;
   return {
     audience: input.audience,
     generatedAt: new Date(),
@@ -272,10 +466,13 @@ async function buildReport(input: {
         input.requirement.missingFields,
       ),
     },
-    fields: reportFields(input.requirement),
-    professionalReviewItems: await professionalReviewItems(
+    fields: reportFields(
       input.requirement,
+      sourceChain,
+      input.includeFileSourceText,
     ),
+    professionalReviewItems: professionalReviewItemsResult,
+    professionalReviewNotice,
     selection: {
       id: input.selection.id,
       status: "COMPLETED",
@@ -289,6 +486,7 @@ async function buildReport(input: {
 
 export async function loadCustomerDocumentReviewReport(
   projectId: string,
+  includeFileSourceText: boolean,
 ): Promise<DocumentReviewReportResult> {
   const [project, requirement, selectionRuns] = await Promise.all([
     projectForReport(projectId),
@@ -323,6 +521,7 @@ export async function loadCustomerDocumentReviewReport(
       audience: "CUSTOMER",
       project,
       requirement,
+      includeFileSourceText,
       selection: {
         id: current.run.id,
         status: "COMPLETED",
@@ -395,6 +594,7 @@ export async function loadSalesHandoffDocumentReviewReport(input: {
       audience: "SALES",
       project,
       requirement,
+      includeFileSourceText: true,
       selection: {
         id: selection.id,
         status: "COMPLETED",

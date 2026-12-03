@@ -9,6 +9,8 @@ import type {
 const mocks = vi.hoisted(() => ({
   prisma: {
     project: { findUnique: vi.fn() },
+    fileVersion: { findMany: vi.fn() },
+    fileExtraction: { findMany: vi.fn() },
     extractionField: { findMany: vi.fn() },
   },
   getLatestRequirement: vi.fn(),
@@ -99,6 +101,8 @@ function requirement(version: number, budgetMax: number): RequirementRecord {
       fieldSources: {
         budgetMax: `fileVersion:DEMO-file-v${version}`,
         floorCount: "fileVersion:DEMO-file-v1 · page:1",
+        _documentFileId: "DEMO-file-1",
+        _documentFileVersionId: "DEMO-file-v1",
         _documentExtractionId: "DEMO-extraction-1",
       },
       fieldProvenance: {
@@ -182,15 +186,44 @@ function selectionRun(requirementRecord: RequirementRecord) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.project.findUnique.mockResolvedValue(project);
-  mocks.prisma.extractionField.findMany.mockResolvedValue([
+  mocks.prisma.fileVersion.findMany.mockResolvedValue([
     {
-      fieldKey: "shaftWidthMm",
-      fieldLabel: "井道宽度",
-      pageNumber: 1,
-      sourceText: "Shaft width: 2200 mm",
-      sourceRefs: [{ sourceRef: "pdf:page:1:item:9" }],
+      id: "DEMO-file-v1",
+      fileId: "DEMO-file-1",
+      file: { projectId: project.id },
     },
   ]);
+  mocks.prisma.fileExtraction.findMany.mockResolvedValue([
+    {
+      id: "DEMO-extraction-1",
+      fileVersionId: "DEMO-file-v1",
+    },
+  ]);
+  mocks.prisma.extractionField.findMany.mockImplementation(
+    async (input: { where?: { id?: unknown } }) =>
+      input.where?.id
+        ? [
+            {
+              id: "DEMO-field-budget",
+              extractionId: "DEMO-extraction-1",
+              fieldKey: "budgetMax",
+            },
+            {
+              id: "DEMO-field-floor",
+              extractionId: "DEMO-extraction-1",
+              fieldKey: "floorCount",
+            },
+          ]
+        : [
+            {
+              fieldKey: "shaftWidthMm",
+              fieldLabel: "井道宽度",
+              pageNumber: 1,
+              sourceText: "Shaft width: 2200 mm",
+              sourceRefs: [{ sourceRef: "pdf:page:1:item:9" }],
+            },
+          ],
+  );
 });
 
 describe("document review report", () => {
@@ -199,7 +232,10 @@ describe("document review report", () => {
     mocks.getLatestRequirement.mockResolvedValue(current);
     mocks.listSelectionRuns.mockResolvedValue([selectionRun(current)]);
 
-    const result = await loadCustomerDocumentReviewReport(project.id);
+    const result = await loadCustomerDocumentReviewReport(
+      project.id,
+      true,
+    );
     expect(result.available).toBe(true);
     if (!result.available) {
       throw new Error("REPORT_UNAVAILABLE");
@@ -219,7 +255,7 @@ describe("document review report", () => {
       result.report.fields.find((field) => field.fieldKey === "budgetMax"),
     ).toMatchObject({
       currentValue: 530000,
-      provenance: {
+      source: {
         kind: "ADVISOR_MESSAGE",
         messageId: "DEMO-message-1",
       },
@@ -233,6 +269,68 @@ describe("document review report", () => {
         sourceText: "Shaft width: 2200 mm",
       },
     ]);
+  });
+
+  it("keeps project data but hides PDF excerpts without project file.read", async () => {
+    const current = requirement(5, 530000);
+    mocks.getLatestRequirement.mockResolvedValue(current);
+    mocks.listSelectionRuns.mockResolvedValue([selectionRun(current)]);
+
+    const result = await loadCustomerDocumentReviewReport(
+      project.id,
+      false,
+    );
+    expect(result.available).toBe(true);
+    if (!result.available) {
+      throw new Error("REPORT_UNAVAILABLE");
+    }
+    expect(
+      result.report.fields.find((field) => field.fieldKey === "floorCount"),
+    ).toMatchObject({
+      currentValue: 8,
+      source: {
+        kind: "DOCUMENT_CONFIRMED",
+        state: "REDACTED_PERMISSION",
+      },
+    });
+    expect(
+      result.report.fields.find((field) => field.fieldKey === "budgetMax"),
+    ).toMatchObject({
+      currentValue: 530000,
+      source: { kind: "ADVISOR_MESSAGE" },
+    });
+    expect(result.report.professionalReviewItems).toEqual([]);
+    expect(result.report.professionalReviewNotice).toContain("file.read");
+    const serialized = JSON.stringify(result.report);
+    expect(serialized).not.toContain("pdf:page:1:item:2");
+    expect(serialized).not.toContain("Shaft width: 2200 mm");
+    expect(serialized).not.toContain("DEMO-file-v1");
+  });
+
+  it("keeps the current value but hides excerpts when provenance is missing", async () => {
+    const current = requirement(5, 530000);
+    delete current.fields.fieldProvenance?.floorCount;
+    mocks.getLatestRequirement.mockResolvedValue(current);
+    mocks.listSelectionRuns.mockResolvedValue([selectionRun(current)]);
+
+    const result = await loadCustomerDocumentReviewReport(
+      project.id,
+      true,
+    );
+    expect(result.available).toBe(true);
+    if (!result.available) {
+      throw new Error("REPORT_UNAVAILABLE");
+    }
+    expect(
+      result.report.fields.find((field) => field.fieldKey === "floorCount"),
+    ).toMatchObject({
+      currentValue: 8,
+      source: null,
+    });
+    const serialized = JSON.stringify(result.report);
+    expect(serialized).not.toContain("pdf:page:1:item:2");
+    expect(serialized).not.toContain("Floors: 8");
+    expect(serialized).not.toContain("DEMO-file-v1");
   });
 
   it("uses the exact bound requirement and selection for a sales report", async () => {
@@ -278,8 +376,9 @@ describe("document review report", () => {
       result.report.fields.find((field) => field.fieldKey === "budgetMax"),
     ).toMatchObject({
       currentValue: 520000,
-      provenance: {
+      source: {
         kind: "DOCUMENT_CONFIRMED",
+        state: "AVAILABLE",
         originalValue: 500000,
         confirmedValue: 520000,
       },
@@ -288,6 +387,67 @@ describe("document review report", () => {
       id: "DEMO-handoff-old",
       summary: "DEMO_MOCK old internal summary",
     });
+  });
+
+  it("hides excerpts when a historical source does not belong to the current project", async () => {
+    const bound = requirement(2, 520000);
+    const run = selectionRun(bound);
+    const handoff: SalesHandoffRecord = {
+      id: "DEMO-handoff-cross-project-source",
+      projectId: project.id,
+      projectName: project.name,
+      status: "IN_FOLLOW_UP",
+      summary: null,
+      budgetConcern: null,
+      createdAt: new Date("2026-12-04T01:30:00.000Z"),
+      updatedAt: new Date("2026-12-04T03:00:00.000Z"),
+      boundRequirementId: bound.id,
+      boundSelectionRunId: run.id,
+      assignedToId: null,
+      requirement: bound,
+      selectionState: "CURRENT_COMPLETED",
+      selectionActionable: true,
+      currentSelectionStatus: "COMPLETED",
+      handoffRequiresReview: false,
+      selectionRuns: [run],
+      selectionRun: run,
+      notes: [],
+      followUpNotes: [],
+    };
+    mocks.prisma.fileVersion.findMany.mockResolvedValue([
+      {
+        id: "DEMO-file-v1",
+        fileId: "DEMO-file-1",
+        file: { projectId: "DEMO-other-project" },
+      },
+    ]);
+
+    const result = await loadSalesHandoffDocumentReviewReport({
+      projectId: project.id,
+      handoffId: handoff.id,
+      handoff,
+    });
+    expect(result.available).toBe(true);
+    if (!result.available) {
+      throw new Error("REPORT_UNAVAILABLE");
+    }
+    expect(
+      result.report.fields.find((field) => field.fieldKey === "budgetMax"),
+    ).toMatchObject({
+      currentValue: 520000,
+      source: {
+        kind: "DOCUMENT_CONFIRMED",
+        state: "UNAVAILABLE",
+      },
+    });
+    expect(result.report.professionalReviewItems).toEqual([]);
+    expect(result.report.professionalReviewNotice).toContain(
+      "不属于当前项目",
+    );
+    const serialized = JSON.stringify(result.report);
+    expect(serialized).not.toContain("Budget: 400000-500000 CNY");
+    expect(serialized).not.toContain("pdf:page:1:item:4");
+    expect(serialized).not.toContain("DEMO-file-v1");
   });
 
   it("reports a clear unavailable state for missing or inconsistent bindings", async () => {

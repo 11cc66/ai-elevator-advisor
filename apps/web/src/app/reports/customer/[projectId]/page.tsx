@@ -3,6 +3,7 @@ import {
   ReportUnavailableView,
 } from "@/components/document-review-report";
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { loadCustomerDocumentReviewReport } from "@/modules/reports/document-review-report";
 
@@ -14,8 +15,14 @@ export default async function CustomerDocumentReviewReportPage({
   params: Promise<{ projectId: string }>;
 }) {
   const { projectId } = await params;
-  await requireProjectPageAccess(projectId, PERMISSIONS.PROJECT_READ);
-  const result = await loadCustomerDocumentReviewReport(projectId);
+  const { actor } = await requireProjectPageAccess(
+    projectId,
+    PERMISSIONS.PROJECT_READ,
+  );
+  const result = await loadCustomerDocumentReviewReport(
+    projectId,
+    canAccessProject(actor, projectId, PERMISSIONS.FILE_READ),
+  );
   const backHref = `/projects/${projectId}`;
 
   if (!result.available) {

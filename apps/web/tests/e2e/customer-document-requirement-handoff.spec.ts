@@ -999,6 +999,7 @@ test("customer document facts become a confirmed requirement and sales handoff",
       "DEMO_MOCK 广州旧楼资料已确认，请销售基于当前需求继续跟进。",
     ),
   ).toHaveCount(0);
+  const customerReportUrl = page.url();
   await page.emulateMedia({ media: "print" });
   await page.screenshot({
     path: path.join(screenshotRoot, "customer-report-v5-print.png"),
@@ -1042,6 +1043,23 @@ test("customer document facts become a confirmed requirement and sales handoff",
         permissionCode: "file.read",
       },
     });
+
+    const reportWithoutFileRead = await page.goto(customerReportUrl);
+    expect(reportWithoutFileRead?.status()).toBe(200);
+    const redactedFloor = page.locator(
+      '[data-report-field="floorCount"]',
+    );
+    await expect(redactedFloor).toContainText("当前值：8");
+    await expect(redactedFloor).toContainText(
+      "来源不可用：当前账号缺少项目级 file.read",
+    );
+    await expect(redactedFloor).not.toContainText("PDF 原值：8");
+    await expect(redactedFloor).not.toContainText(
+      "pdf:page:1:item:2",
+    );
+    await expect(
+      page.getByText(/当前账号缺少项目级 file.read/).first(),
+    ).toBeVisible();
 
     await page.goto(extractionPagePath);
     await expect(page).toHaveURL(/\/admin\/forbidden$/);
