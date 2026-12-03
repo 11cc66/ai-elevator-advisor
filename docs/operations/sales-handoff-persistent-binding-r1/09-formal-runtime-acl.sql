@@ -294,6 +294,11 @@ GRANT SELECT ON
   public."extraction_text_block",
   public."extraction_field"
 TO "elevator_web_runtime_v2";
+-- The append-only field-review trigger takes a row lock on the parent field.
+-- Grant only the key column needed for that lock; the immutable-row trigger
+-- still rejects every UPDATE.
+GRANT UPDATE ("id") ON public."extraction_field"
+TO "elevator_web_runtime_v2";
 GRANT SELECT, INSERT ON public."extraction_field_review"
 TO "elevator_web_runtime_v2";
 GRANT SELECT, INSERT ON public."file_security_event"
@@ -315,6 +320,7 @@ GRANT SELECT, UPDATE ON
 TO "elevator_worker_runtime_v2";
 GRANT INSERT ON
   public."extraction_text_block",
+  public."extraction_field",
   public."file_security_event"
 TO "elevator_worker_runtime_v2";
 

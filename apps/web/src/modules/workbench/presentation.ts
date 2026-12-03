@@ -449,6 +449,10 @@ export function getMissingFieldLabels(
   );
 }
 
+export function getRequirementFieldLabel(field: string): string {
+  return MISSING_FIELD_LABELS[field] ?? field;
+}
+
 export type WorkbenchStepState =
   | "COMPLETE"
   | "CURRENT"

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./document-extraction.js";
+
 export const healthStatusSchema = z.enum(["ok", "degraded"]);
 
 export const healthCheckSchema = z.object({
@@ -383,6 +385,14 @@ export const requirementConfirmSchema = z.object({
   expectedVersion: z.number().int().positive(),
 });
 
+export const requirementFromExtractionSchema = z
+  .object({
+    fileId: z.string().trim().min(1).max(128),
+    versionId: z.string().trim().min(1).max(128),
+    extractionId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
 export const mvpProjectCreateSchema = z.object({
   name: z.string().trim().min(1).max(160),
   address: z.string().trim().min(1).max(300),
@@ -763,6 +773,9 @@ export type AdvisorMessageRequest = z.infer<
   typeof advisorMessageRequestSchema
 >;
 export type RequirementUpdate = z.infer<typeof requirementUpdateSchema>;
+export type RequirementFromExtractionInput = z.infer<
+  typeof requirementFromExtractionSchema
+>;
 export type MvpProjectCreateInput = z.infer<
   typeof mvpProjectCreateSchema
 >;

@@ -31,6 +31,7 @@ import { listSalesHandoffs } from "@/modules/mvp/store";
 import {
   getDataClassificationPresentation,
   getMissingFieldLabels,
+  getRequirementFieldLabel,
   getSalesHandoffSelectionPresentation,
   getSalesStatusPresentation,
   getScenarioPresentation,
@@ -517,6 +518,29 @@ export default async function SalesPage() {
                       handoff.requirement.missingFields,
                     ).join("、")}
                   </p>
+                ) : null}
+                {Object.entries(
+                  handoff.requirement.fields.fieldSources ?? {},
+                ).filter(([key]) => !key.startsWith("_")).length > 0 ? (
+                  <details className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+                    <summary className="cursor-pointer font-medium">
+                      资料来源追溯
+                    </summary>
+                    <ul className="mt-2 space-y-2 text-xs leading-5 text-slate-600">
+                      {Object.entries(
+                        handoff.requirement.fields.fieldSources ?? {},
+                      )
+                        .filter(([key]) => !key.startsWith("_"))
+                        .map(([key, source]) => (
+                          <li key={key}>
+                            <span className="font-medium text-slate-800">
+                              {getRequirementFieldLabel(key)}：
+                            </span>
+                            <span className="break-all">{source}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </details>
                 ) : null}
               </div>
             ) : (
