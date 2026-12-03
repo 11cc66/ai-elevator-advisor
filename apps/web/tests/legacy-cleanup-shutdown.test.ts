@@ -259,6 +259,7 @@ describe("complete upload cleanup shutdown", () => {
     });
     expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
     expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.findUnique).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the original Intent when expiry CAS loses to processing", async () => {
@@ -273,7 +274,6 @@ describe("complete upload cleanup shutdown", () => {
     mocks.prisma.fileUploadIntent.findUnique
       .mockResolvedValueOnce(expired)
       .mockResolvedValueOnce(expired)
-      .mockResolvedValueOnce(processing)
       .mockResolvedValueOnce(processing);
     mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
       count: 0,
@@ -299,7 +299,6 @@ describe("complete upload cleanup shutdown", () => {
     mocks.prisma.fileUploadIntent.findUnique
       .mockResolvedValueOnce(expired)
       .mockResolvedValueOnce(expired)
-      .mockResolvedValueOnce(terminated)
       .mockResolvedValueOnce(terminated);
     mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
       count: 0,
@@ -308,6 +307,44 @@ describe("complete upload cleanup shutdown", () => {
     await expect(runExpiredLocalUpload()).rejects.toMatchObject({
       code: "UPLOAD_INTENT_RESTART_REQUIRED",
       status: 410,
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+  });
+
+  it("replays when a terminated-looking second read still has a completed version", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const version = {
+      id: "version-terminal-with-completion",
+      fileId: "file-terminal-with-completion",
+    };
+    const terminalWithCompletion = uploadIntent({
+      status: "FAILED",
+      completedFileVersionId: version.id,
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(terminalWithCompletion);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-terminal-with-completion",
+    });
+
+    await expect(runExpiredLocalUpload()).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-terminal-with-completion",
+      completionDisposition: "REPLAY",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
     });
     expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
     expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();

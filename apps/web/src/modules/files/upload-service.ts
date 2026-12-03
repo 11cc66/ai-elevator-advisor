@@ -372,6 +372,29 @@ async function recognitionReceiptForCompletion(input: {
   });
 }
 
+async function loadCompletedUploadResult(input: {
+  database: PrismaClient;
+  completedFileVersionId: string;
+}) {
+  const version = await input.database.fileVersion.findUniqueOrThrow({
+    where: { id: input.completedFileVersionId },
+  });
+  const extraction = await input.database.fileExtraction.findFirstOrThrow({
+    where: { fileVersionId: version.id },
+    orderBy: { extractionVersion: "desc" },
+    select: { id: true },
+  });
+  return {
+    version,
+    extractionId: extraction.id,
+    completionDisposition: "REPLAY" as const,
+    recognitionQueue: {
+      status: "NOT_ATTEMPTED",
+      reason: "INTENT_ALREADY_COMPLETED",
+    } satisfies RecognitionQueueReceipt,
+  };
+}
+
 async function loadCompletedIntentReplay(input: {
   database: PrismaClient;
   actor: Actor;
@@ -396,24 +419,10 @@ async function loadCompletedIntentReplay(input: {
   ) {
     return null;
   }
-
-  const version = await input.database.fileVersion.findUniqueOrThrow({
-    where: { id: intent.completedFileVersionId },
+  return loadCompletedUploadResult({
+    database: input.database,
+    completedFileVersionId: intent.completedFileVersionId,
   });
-  const extraction = await input.database.fileExtraction.findFirstOrThrow({
-    where: { fileVersionId: version.id },
-    orderBy: { extractionVersion: "desc" },
-    select: { id: true },
-  });
-  return {
-    version,
-    extractionId: extraction.id,
-    completionDisposition: "REPLAY" as const,
-    recognitionQueue: {
-      status: "NOT_ATTEMPTED",
-      reason: "INTENT_ALREADY_COMPLETED",
-    } satisfies RecognitionQueueReceipt,
-  };
 }
 
 type UploadIntentWithProject = Prisma.FileUploadIntentGetPayload<{
@@ -467,23 +476,31 @@ async function resolveExpiredIntentAfterZeroUpdate(input: {
   projectId: string;
   intentId: string;
 }) {
-  const completedReplay = await loadCompletedIntentReplay(input);
-  if (completedReplay) {
-    return completedReplay;
-  }
   const current = await input.database.fileUploadIntent.findUnique({
     where: { id: input.intentId },
     select: {
+      projectId: true,
+      uploadedById: true,
       status: true,
       completedFileVersionId: true,
     },
   });
-  if (!current) {
+  if (
+    !current ||
+    current.projectId !== input.projectId ||
+    current.uploadedById !== input.actor.userId
+  ) {
     throw new AppError(
       "UPLOAD_INTENT_NOT_FOUND",
       "上传意图不存在。",
       404,
     );
+  }
+  if (current.completedFileVersionId) {
+    return loadCompletedUploadResult({
+      database: input.database,
+      completedFileVersionId: current.completedFileVersionId,
+    });
   }
   if (
     current.status === "PENDING" ||
