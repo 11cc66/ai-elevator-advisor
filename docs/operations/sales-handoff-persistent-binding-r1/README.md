@@ -42,6 +42,8 @@ until the independent acceptance is repeated.
 | `08-forward-fix-template.sql` | `docs/operations/sales-handoff-persistent-binding-r1/08-forward-fix-template.sql` | Incident-only template |
 | `09-formal-runtime-acl.sql` | `docs/operations/sales-handoff-persistent-binding-r1/09-formal-runtime-acl.sql` | Web/Worker/Maintenance and pg-boss ACL |
 | `09a-legacy-pgboss-ownership.sql` | `docs/operations/sales-handoff-persistent-binding-r1/09a-legacy-pgboss-ownership.sql` | Exact legacy pg-boss owner transfer |
+| `09b-formal-runtime-acl-upgrade.sql` | `docs/operations/sales-handoff-persistent-binding-r1/09b-formal-runtime-acl-upgrade.sql` | Narrow upgrade from the pre-publication-fix formal ACL |
+| `09c-effective-runtime-acl-snapshot.sql` | `docs/operations/sales-handoff-persistent-binding-r1/09c-effective-runtime-acl-snapshot.sql` | Read-only normalized effective-permission snapshot |
 | `10-runtime-identity-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/10-runtime-identity-verification.sql` | Read-only identity/ACL proof |
 | `11-pgboss-installation-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/11-pgboss-installation-verification.sql` | Empty/populated pg-boss ownership and ACL proof |
 | `11a-pgboss-pre-bootstrap-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/11a-pgboss-pre-bootstrap-verification.sql` | Pre-bootstrap verification |

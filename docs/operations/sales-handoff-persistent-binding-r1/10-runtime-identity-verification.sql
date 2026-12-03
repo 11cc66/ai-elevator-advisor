@@ -25,6 +25,9 @@ SELECT
   current_setting('elevator.expected_runtime_role') AS expected_runtime_role;
 
 DO $identity$
+DECLARE
+  v_actual_columns text[];
+  v_forbidden_tables text[];
 BEGIN
   IF session_user IS DISTINCT FROM
        current_setting('elevator.expected_session_role')
@@ -58,13 +61,79 @@ BEGIN
   END IF;
 
   IF current_user = 'elevator_web_runtime_v2' THEN
+    SELECT COALESCE(
+      array_agg(a.attname::text ORDER BY a.attname),
+      ARRAY[]::text[]
+    )
+    INTO v_actual_columns
+    FROM pg_class AS c
+    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    JOIN pg_attribute AS a ON a.attrelid = c.oid
+    WHERE n.nspname = 'public'
+      AND c.relname = 'file'
+      AND a.attnum > 0
+      AND NOT a.attisdropped
+      AND has_column_privilege(
+        current_user, c.oid, a.attname, 'UPDATE'
+      );
+    IF v_actual_columns IS DISTINCT FROM
+         ARRAY['currentVersionId', 'updatedAt']::text[] THEN
+      RAISE EXCEPTION
+        'Web File UPDATE column set mismatch: %',
+        v_actual_columns
+        USING ERRCODE = '42501';
+    END IF;
+
+    SELECT COALESCE(
+      array_agg(a.attname::text ORDER BY a.attname),
+      ARRAY[]::text[]
+    )
+    INTO v_actual_columns
+    FROM pg_class AS c
+    JOIN pg_namespace AS n ON n.oid = c.relnamespace
+    JOIN pg_attribute AS a ON a.attrelid = c.oid
+    WHERE n.nspname = 'public'
+      AND c.relname = 'file_version'
+      AND a.attnum > 0
+      AND NOT a.attisdropped
+      AND has_column_privilege(
+        current_user, c.oid, a.attname, 'UPDATE'
+      );
+    IF v_actual_columns IS DISTINCT FROM
+         ARRAY[
+           'integrityStatus',
+           'lastIntegrityVerifiedAt',
+           'recognitionStatus',
+           'updatedAt'
+         ]::text[] THEN
+      RAISE EXCEPTION
+        'Web FileVersion UPDATE column set mismatch: %',
+        v_actual_columns
+        USING ERRCODE = '42501';
+    END IF;
+
     IF NOT has_table_privilege(
          current_user, 'public."session"', 'INSERT'
        )
        OR NOT has_table_privilege(
          current_user, 'public."building_requirement"', 'INSERT'
        )
-       OR NOT has_any_column_privilege(
+       OR NOT has_column_privilege(
+         current_user, 'public."file_version"', 'integrityStatus', 'UPDATE'
+       )
+       OR NOT has_column_privilege(
+         current_user,
+         'public."file_version"',
+         'lastIntegrityVerifiedAt',
+         'UPDATE'
+       )
+       OR NOT has_column_privilege(
+         current_user, 'public."file_version"', 'recognitionStatus', 'UPDATE'
+       )
+       OR NOT has_column_privilege(
+         current_user, 'public."file_version"', 'updatedAt', 'UPDATE'
+       )
+       OR has_table_privilege(
          current_user, 'public."file_version"', 'UPDATE'
        )
        OR has_table_privilege(
@@ -76,20 +145,130 @@ BEGIN
        OR has_any_column_privilege(
          current_user, 'public."customer"', 'UPDATE'
        )
+       OR NOT has_column_privilege(
+         current_user,
+         'public."file"',
+         'currentVersionId',
+         'UPDATE'
+       )
+       OR NOT has_column_privilege(
+         current_user,
+         'public."file"',
+         'updatedAt',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user, 'public."file"', 'UPDATE'
+       )
        OR NOT has_schema_privilege(current_user, 'pgboss', 'USAGE')
        OR has_schema_privilege(current_user, 'pgboss', 'CREATE') THEN
       RAISE EXCEPTION 'Web runtime ACL contract mismatch'
         USING ERRCODE = '42501';
     END IF;
   ELSIF current_user = 'elevator_worker_runtime_v2' THEN
+    SELECT COALESCE(array_agg(table_name ORDER BY table_name), ARRAY[]::text[])
+    INTO v_forbidden_tables
+    FROM unnest(
+      ARRAY[
+        'file_upload_intent',
+        'file_upload_attempt',
+        'storage_object_binding',
+        'storage_object_lifecycle',
+        'storage_object_operation'
+      ]::text[]
+    ) AS table_name
+    WHERE has_any_column_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'INSERT'
+          )
+       OR has_any_column_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'UPDATE'
+          )
+       OR has_table_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'DELETE'
+          )
+       OR has_table_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'TRUNCATE'
+          );
+    IF cardinality(v_forbidden_tables) > 0 THEN
+      RAISE EXCEPTION
+        'Worker retains write privileges on P1-3 tables: %',
+        v_forbidden_tables
+        USING ERRCODE = '42501';
+    END IF;
+
     IF NOT has_table_privilege(
          current_user, 'public."file_extraction"', 'UPDATE'
        )
        OR NOT has_table_privilege(
          current_user, 'public."audit_log"', 'INSERT'
        )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."storage_object_lifecycle"',
+         'SELECT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."file_upload_intent"',
+         'SELECT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."file_upload_attempt"',
+         'SELECT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."storage_object_operation"',
+         'SELECT'
+       )
        OR has_table_privilege(
-         current_user, 'public."file_upload_intent"', 'INSERT'
+         current_user,
+         'public."storage_object_lifecycle"',
+         'INSERT'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."storage_object_lifecycle"',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."storage_object_operation"',
+         'INSERT'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."storage_object_operation"',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_intent"',
+         'INSERT'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_attempt"',
+         'INSERT'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_intent"',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_attempt"',
+         'UPDATE'
        )
        OR has_table_privilege(
          current_user, 'public."sales_handoff"', 'SELECT'
@@ -100,6 +279,44 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
   ELSIF current_user = 'elevator_maintenance_runtime_v2' THEN
+    SELECT COALESCE(array_agg(table_name ORDER BY table_name), ARRAY[]::text[])
+    INTO v_forbidden_tables
+    FROM unnest(
+      ARRAY[
+        'file_upload_intent',
+        'file_upload_attempt',
+        'storage_object_binding',
+        'storage_object_lifecycle',
+        'storage_object_operation'
+      ]::text[]
+    ) AS table_name
+    WHERE has_any_column_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'INSERT'
+          )
+       OR has_any_column_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'UPDATE'
+          )
+       OR has_table_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'DELETE'
+          )
+       OR has_table_privilege(
+            current_user,
+            format('public.%I', table_name),
+            'TRUNCATE'
+          );
+    IF cardinality(v_forbidden_tables) > 0 THEN
+      RAISE EXCEPTION
+        'Maintenance retains write privileges on P1-3 tables: %',
+        v_forbidden_tables
+        USING ERRCODE = '42501';
+    END IF;
+
     IF NOT has_table_privilege(
          current_user, 'public."system_metadata"', 'UPDATE'
        )
@@ -108,6 +325,66 @@ BEGIN
        )
        OR NOT has_table_privilege(
          current_user, 'public."audit_log"', 'INSERT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."storage_object_binding"',
+         'SELECT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."storage_object_lifecycle"',
+         'SELECT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."storage_object_operation"',
+         'SELECT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."file_upload_intent"',
+         'SELECT'
+       )
+       OR NOT has_table_privilege(
+         current_user,
+         'public."file_upload_attempt"',
+         'SELECT'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."storage_object_binding"',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."storage_object_lifecycle"',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."storage_object_operation"',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_intent"',
+         'INSERT'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_attempt"',
+         'INSERT'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_intent"',
+         'UPDATE'
+       )
+       OR has_table_privilege(
+         current_user,
+         'public."file_upload_attempt"',
+         'UPDATE'
        )
        OR has_table_privilege(
          current_user, 'public."sales_handoff"', 'SELECT'
@@ -180,6 +457,38 @@ END;
 $identity$;
 
 SELECT
+  CASE WHEN current_user = 'elevator_web_runtime_v2' THEN
+    ARRAY(
+      SELECT a.attname::text
+      FROM pg_class AS c
+      JOIN pg_namespace AS n ON n.oid = c.relnamespace
+      JOIN pg_attribute AS a ON a.attrelid = c.oid
+      WHERE n.nspname = 'public'
+        AND c.relname = 'file'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+        AND has_column_privilege(
+          current_user, c.oid, a.attname, 'UPDATE'
+        )
+      ORDER BY a.attname
+    )
+  ELSE ARRAY[]::text[] END AS web_file_update_columns,
+  CASE WHEN current_user = 'elevator_web_runtime_v2' THEN
+    ARRAY(
+      SELECT a.attname::text
+      FROM pg_class AS c
+      JOIN pg_namespace AS n ON n.oid = c.relnamespace
+      JOIN pg_attribute AS a ON a.attrelid = c.oid
+      WHERE n.nspname = 'public'
+        AND c.relname = 'file_version'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+        AND has_column_privilege(
+          current_user, c.oid, a.attname, 'UPDATE'
+        )
+      ORDER BY a.attname
+    )
+  ELSE ARRAY[]::text[] END AS web_file_version_update_columns,
   has_any_column_privilege(
     current_user, 'public."customer"', 'UPDATE'
   ) AS customer_column_update,

@@ -272,12 +272,13 @@ TO "elevator_maintenance_runtime_v2";
 -- File lifecycle paths actually exercised by Web.
 GRANT SELECT, INSERT ON public."file"
 TO "elevator_web_runtime_v2";
-GRANT UPDATE ("currentVersionId") ON public."file"
+GRANT UPDATE ("currentVersionId", "updatedAt") ON public."file"
 TO "elevator_web_runtime_v2";
 GRANT SELECT, INSERT ON public."file_version"
 TO "elevator_web_runtime_v2";
 GRANT UPDATE (
-  "integrityStatus", "lastIntegrityVerifiedAt", "recognitionStatus"
+  "integrityStatus", "lastIntegrityVerifiedAt", "recognitionStatus",
+  "updatedAt"
 ) ON public."file_version"
 TO "elevator_web_runtime_v2";
 GRANT SELECT, INSERT, UPDATE ON
@@ -302,7 +303,11 @@ TO "elevator_web_runtime_v2";
 GRANT SELECT ON
   public."user",
   public."file",
-  public."storage_object_binding"
+  public."file_upload_intent",
+  public."file_upload_attempt",
+  public."storage_object_binding",
+  public."storage_object_lifecycle",
+  public."storage_object_operation"
 TO "elevator_worker_runtime_v2";
 GRANT SELECT, UPDATE ON
   public."file_version",
@@ -317,6 +322,13 @@ TO "elevator_worker_runtime_v2";
 GRANT SELECT, UPDATE ON
   public."file_version",
   public."file_extraction"
+TO "elevator_maintenance_runtime_v2";
+GRANT SELECT ON
+  public."file_upload_intent",
+  public."file_upload_attempt",
+  public."storage_object_binding",
+  public."storage_object_lifecycle",
+  public."storage_object_operation"
 TO "elevator_maintenance_runtime_v2";
 GRANT INSERT ON public."audit_log"
 TO "elevator_maintenance_runtime_v2";
