@@ -32,6 +32,10 @@ import {
   completeObjectUpload,
   type CompleteObjectUploadInput,
 } from "../src/modules/files/object-upload-service";
+import {
+  MalwareScannerError,
+  type MalwareScanner,
+} from "../src/modules/files/malware-scanner";
 import { sharedObjectUploadPrismaHarness as harness } from "./helpers/object-upload-prisma-harness";
 
 const PDF_BYTES = Buffer.from(
@@ -267,7 +271,10 @@ function upload(
   overrides: Partial<
     Pick<
       CompleteObjectUploadInput,
-      "nodeEnvironment" | "leaseMs" | "leaseRenewIntervalMs"
+      | "nodeEnvironment"
+      | "leaseMs"
+      | "leaseRenewIntervalMs"
+      | "malwareScanner"
     >
   > = {},
 ): ReturnType<typeof completeObjectUpload> {
@@ -284,6 +291,7 @@ function upload(
     leaseMs: overrides.leaseMs ?? 120_000,
     leaseRenewIntervalMs:
       overrides.leaseRenewIntervalMs ?? 60_000,
+    malwareScanner: overrides.malwareScanner,
   };
   return completeObjectUpload(input);
 }
@@ -299,6 +307,136 @@ beforeEach(() => {
 });
 
 describe("completeObjectUpload service fault injection", () => {
+  function cleanScanner(
+    checksumSha256 = PDF_HASH,
+    sizeBytes = PDF_SIZE,
+  ): MalwareScanner {
+    return {
+      engine: "COMMAND",
+      scan: vi.fn(async () => ({
+        verdict: "CLEAN" as const,
+        engine: "COMMAND" as const,
+        detectionName: null,
+        scannedSizeBytes: sizeBytes,
+        scannedChecksumSha256: checksumSha256,
+        scannedAt: "2026-12-03T00:00:00.000Z",
+        durationMs: 12,
+      })),
+    };
+  }
+
+  it("binds a clean scan result to the uploaded version checksum", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+    const result = await upload(adapter, {
+      malwareScanner: cleanScanner(),
+      nodeEnvironment: "production",
+    });
+    const state = harness.currentState();
+
+    expect(result.version.malwareScanStatus).toBe("CLEAN");
+    expect(result.version.malwareScanDetail).toEqual(
+      expect.objectContaining({
+        scannerConfigured: true,
+        engine: "COMMAND",
+        scannedChecksumSha256: PDF_HASH,
+        scannedSizeBytes: String(PDF_SIZE),
+      }),
+    );
+    expect(state.fileVersions).toHaveLength(1);
+    expect(adapter.writeCount).toBe(1);
+  });
+
+  it("rejects an infected scanner result before Provider write or FileVersion creation", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+    const scanner: MalwareScanner = {
+      engine: "COMMAND",
+      scan: vi.fn(async () => ({
+        verdict: "INFECTED" as const,
+        engine: "COMMAND" as const,
+        detectionName: "Test.EICAR",
+        scannedSizeBytes: PDF_SIZE,
+        scannedChecksumSha256: PDF_HASH,
+        scannedAt: "2026-12-03T00:00:00.000Z",
+        durationMs: 8,
+      })),
+    };
+
+    await expect(
+      upload(adapter, {
+        malwareScanner: scanner,
+        nodeEnvironment: "production",
+      }),
+    ).rejects.toMatchObject({ code: "MALWARE_DETECTED", status: 422 });
+    expect(adapter.writeCount).toBe(0);
+    expect(harness.currentState().fileVersions).toHaveLength(0);
+    expect(harness.files.size).toBe(0);
+  });
+
+  it("rejects an unavailable or timed-out scanner before Provider write", async () => {
+    for (const [failure, code] of [
+      ["UNAVAILABLE", "MALWARE_SCANNER_UNAVAILABLE"],
+      ["TIMEOUT", "MALWARE_SCANNER_TIMEOUT"],
+      ["PROTOCOL_ERROR", "MALWARE_SCANNER_PROTOCOL_ERROR"],
+    ] as const) {
+      harness.reset();
+      harness.seedProject("project-1", "customer-1");
+      harness.seedPendingIntent({
+        id: "intent-1",
+        projectId: "project-1",
+        uploadedById: actor.userId,
+      });
+      const adapter = new StrictObjectStorageAdapter();
+      const scanner: MalwareScanner = {
+        engine: "COMMAND",
+        scan: vi.fn(async () => {
+          throw new MalwareScannerError(failure, failure);
+        }),
+      };
+
+      await expect(
+        upload(adapter, {
+          malwareScanner: scanner,
+          nodeEnvironment: "production",
+        }),
+      ).rejects.toMatchObject({ code, status: 503 });
+      expect(adapter.writeCount).toBe(0);
+      expect(harness.currentState().fileVersions).toHaveLength(0);
+      expect(harness.files.size).toBe(0);
+    }
+  });
+
+  it("rejects a missing production scanner before Provider write", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+
+    await expect(
+      upload(adapter, {
+        nodeEnvironment: "production",
+        malwareScanner: undefined,
+      }),
+    ).rejects.toMatchObject({
+      code: "MALWARE_SCANNER_NOT_CONFIGURED",
+      status: 503,
+    });
+    expect(adapter.writeCount).toBe(0);
+    expect(harness.currentState().fileVersions).toHaveLength(0);
+  });
+
+  it("rejects a scan result that is not bound to the upload digest", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+
+    await expect(
+      upload(adapter, {
+        malwareScanner: cleanScanner("f".repeat(64)),
+        nodeEnvironment: "production",
+      }),
+    ).rejects.toMatchObject({
+      code: "MALWARE_SCANNER_CONTENT_CHANGED",
+      status: 409,
+    });
+    expect(adapter.writeCount).toBe(0);
+    expect(harness.currentState().fileVersions).toHaveLength(0);
+  });
+
   it("publishes one exact object and persists the same write identity", async () => {
     const adapter = new StrictObjectStorageAdapter();
     const result = await upload(adapter);

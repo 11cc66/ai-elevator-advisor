@@ -23,6 +23,21 @@ const webEnvSchema = z.object({
     ),
   PRIVATE_STORAGE_ROOT: z.string().min(1).default("storage/private"),
   FILE_ACCESS_MODE: z.enum(["enforce", "test"]).default("enforce"),
+  MALWARE_SCANNER_ENGINE: z
+    .enum(["NONE", "WINDOWS_DEFENDER", "COMMAND"])
+    .default("NONE"),
+  MALWARE_SCANNER_COMMAND: z.string().min(1).optional(),
+  MALWARE_SCANNER_ARGS_JSON: z.string().default("[]"),
+  MALWARE_SCANNER_HIT_EXIT_CODES: z
+    .string()
+    .regex(/^\d+(?:,\d+)*$/, "Malware scanner hit exit codes are invalid")
+    .default("1"),
+  MALWARE_SCANNER_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(120_000)
+    .default(15_000),
   FILE_PROCESSING_MAX_ATTEMPTS: z.coerce
     .number()
     .int()
