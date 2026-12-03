@@ -358,4 +358,33 @@ describe("formal Web runtime permissions", () => {
     expect(snapshot).toContain("'FUNCTION' AS object_kind");
     expect(snapshot).toContain("'sales_command'");
   });
+
+  it("keeps the Web pg-boss producer unregistered and delete-free", () => {
+    const source = readRepositoryFile(
+      "apps/web/src/server/jobs/file-recognition-queue.ts",
+    );
+    const acl = fs.readFileSync(
+      path.join(operationsDirectory, "09-formal-runtime-acl.sql"),
+      "utf8",
+    );
+    const verification = fs.readFileSync(
+      path.join(
+        operationsDirectory,
+        "11-pgboss-installation-verification.sql",
+      ),
+      "utf8",
+    );
+
+    expect(source).toContain("registerInstance: false");
+    expect(source).toContain("schedule: false");
+    expect(source).toContain(
+      '"elevator-web-file-queue"',
+    );
+    expect(acl).not.toMatch(
+      /GRANT (?:ALL|DELETE|TRUNCATE).*pgboss[\s\S]{0,100}elevator_web_runtime_v2/i,
+    );
+    expect(verification).toMatch(
+      /has_table_privilege\(\s+'elevator_web_runtime_v2',[\s\S]*?'DELETE'/,
+    );
+  });
 });

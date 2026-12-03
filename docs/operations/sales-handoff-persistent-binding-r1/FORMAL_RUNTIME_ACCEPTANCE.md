@@ -80,6 +80,10 @@ Using synthetic roles/data only, require:
 - Maintenance has no `pgboss` schema/table/sequence/function access.
 - Current and future pg-boss tables, sequences and functions grant nothing to
   `PUBLIC`; future-function default `PUBLIC EXECUTE` is revoked.
+- Web queue clients set `registerInstance=false` and `schedule=false`;
+  producer registration, heartbeat, stale-instance cleanup and cron dispatch
+  remain Worker responsibilities.
+  Web has no DELETE or TRUNCATE privilege on pg-boss objects.
 - The dedicated pg-boss owner has a global function default ACL that removes
   `PUBLIC EXECUTE`, while pgboss Schema defaults still grant Web/Worker
   execution only.
