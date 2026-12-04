@@ -89,23 +89,47 @@ export interface DocumentDiffReport {
   summary: DocumentDiffSummary;
 }
 
-function normalizedValueKey(value: unknown): string {
-  if (value === null || value === undefined) {
-    return "null";
+function canonicalValue(value: unknown): unknown {
+  if (value === null) {
+    return ["null"];
   }
-  if (typeof value !== "object") {
-    return `${typeof value}:${String(value)}`;
+  if (value === undefined) {
+    return ["undefined"];
+  }
+  if (typeof value === "string") {
+    return ["string", value];
+  }
+  if (typeof value === "boolean") {
+    return ["boolean", value];
+  }
+  if (typeof value === "number") {
+    return [
+      "number",
+      Object.is(value, -0) ? "-0" : String(value),
+    ];
+  }
+  if (typeof value === "bigint") {
+    return ["bigint", value.toString()];
   }
   if (Array.isArray(value)) {
-    return `array:[${value.map(normalizedValueKey).join(",")}]`;
+    return ["array", value.map(canonicalValue)];
   }
-  return `object:{${Object.entries(value)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(
-      ([key, entryValue]) =>
-        `${JSON.stringify(key)}:${normalizedValueKey(entryValue)}`,
-    )
-    .join(",")}}`;
+  if (typeof value === "object") {
+    return [
+      "object",
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, entryValue]) => [
+          key,
+          canonicalValue(entryValue),
+        ]),
+    ];
+  }
+  return ["unsupported", typeof value];
+}
+
+function normalizedValueKey(value: unknown): string {
+  return JSON.stringify(canonicalValue(value));
 }
 
 function firstSourceRef(sourceRefs: unknown): string | null {
@@ -201,11 +225,15 @@ function compareStatus(input: {
     if (baseline.valueType !== comparison.valueType) {
       pendingReasons.push("两侧字段类型不一致");
     }
-    if (
-      baseline.unit &&
-      comparison.unit &&
-      baseline.unit.toLocaleLowerCase() !==
-        comparison.unit.toLocaleLowerCase()
+    const baselineUnit = baseline.unit?.trim() ?? "";
+    const comparisonUnit = comparison.unit?.trim() ?? "";
+    if (Boolean(baselineUnit) !== Boolean(comparisonUnit)) {
+      pendingReasons.push("至少一侧缺少单位");
+    } else if (
+      baselineUnit &&
+      comparisonUnit &&
+      baselineUnit.toLocaleLowerCase() !==
+        comparisonUnit.toLocaleLowerCase()
     ) {
       pendingReasons.push("两侧单位不同，未自动换算");
     }

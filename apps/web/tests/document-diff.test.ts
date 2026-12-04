@@ -287,4 +287,118 @@ describe("document diff", () => {
     );
     expect(shaft?.baseline[0]?.professionalReviewRequired).toBe(true);
   });
+
+  it.each([
+    { baseline: 3, comparison: 3 },
+    { baseline: 3, comparison: 3000 },
+  ])(
+    "marks a missing unit for review: $baseline m vs $comparison",
+    ({ baseline, comparison }) => {
+      const report = compareDocumentExtractions({
+        baselineFields: [
+          field({
+            id: "unit-baseline",
+            fieldKey: "floorHeight",
+            fieldLabel: "层高",
+            originalNormalizedValue: baseline,
+            unit: "m",
+          }),
+        ],
+        comparisonFields: [
+          field({
+            id: "unit-comparison",
+            fieldKey: "floorHeight",
+            fieldLabel: "层高",
+            originalNormalizedValue: comparison,
+            unit: null,
+          }),
+        ],
+        baselineIncomplete: false,
+        comparisonIncomplete: false,
+      });
+
+      expect(report.rows).toHaveLength(1);
+      expect(report.rows[0]?.status).toBe("NEEDS_REVIEW");
+      expect(report.rows[0]?.pendingReasons).toContain(
+        "至少一侧缺少单位",
+      );
+    },
+  );
+
+  it("uses an unambiguous structured value representation", () => {
+    const report = compareDocumentExtractions({
+      baselineFields: [
+        field({
+          id: "structured-baseline",
+          fieldKey: "buildingDescription",
+          fieldLabel: "结构化值",
+          valueType: "TEXT",
+          originalNormalizedValue: ["a,string:b"],
+        }),
+      ],
+      comparisonFields: [
+        field({
+          id: "structured-comparison",
+          fieldKey: "buildingDescription",
+          fieldLabel: "结构化值",
+          valueType: "TEXT",
+          originalNormalizedValue: ["a", "b"],
+        }),
+      ],
+      baselineIncomplete: false,
+      comparisonIncomplete: false,
+    });
+
+    expect(report.rows[0]?.status).toBe("CHANGED");
+  });
+
+  it("preserves array order and ignores object key order", () => {
+    const arrayReport = compareDocumentExtractions({
+      baselineFields: [
+        field({
+          id: "array-baseline",
+          fieldKey: "buildingDescription",
+          fieldLabel: "数组值",
+          valueType: "TEXT",
+          originalNormalizedValue: ["a", "b"],
+        }),
+      ],
+      comparisonFields: [
+        field({
+          id: "array-comparison",
+          fieldKey: "buildingDescription",
+          fieldLabel: "数组值",
+          valueType: "TEXT",
+          originalNormalizedValue: ["b", "a"],
+        }),
+      ],
+      baselineIncomplete: false,
+      comparisonIncomplete: false,
+    });
+    expect(arrayReport.rows[0]?.status).toBe("CHANGED");
+
+    const objectReport = compareDocumentExtractions({
+      baselineFields: [
+        field({
+          id: "object-baseline",
+          fieldKey: "buildingDescription",
+          fieldLabel: "对象值",
+          valueType: "TEXT",
+          originalNormalizedValue: { first: "a", second: "b" },
+        }),
+      ],
+      comparisonFields: [
+        field({
+          id: "object-comparison",
+          fieldKey: "buildingDescription",
+          fieldLabel: "对象值",
+          valueType: "TEXT",
+          originalNormalizedValue: { second: "b", first: "a" },
+        }),
+      ],
+      baselineIncomplete: false,
+      comparisonIncomplete: false,
+    });
+    expect(objectReport.rows[0]?.status).toBe("UNCHANGED");
+  });
 });
