@@ -47,9 +47,20 @@ export default async function ProjectFilesPage({
             仅展示数据库记录的安全状态。未扫描文件不会显示为已清洁。
           </p>
         </div>
-        <Link className="text-sm text-cyan-800" href={`/admin/projects/${projectId}`}>
-          返回项目详情
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            className="admin-button-secondary"
+            href={`/projects/${projectId}/files/diff`}
+          >
+            两版 PDF 差异核对
+          </Link>
+          <Link
+            className="text-sm text-cyan-800"
+            href={`/admin/projects/${projectId}`}
+          >
+            返回项目详情
+          </Link>
+        </div>
       </header>
 
       {canUpload ? <FileUploadForm projectId={projectId} /> : null}
