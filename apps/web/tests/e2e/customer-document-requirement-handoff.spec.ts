@@ -522,10 +522,16 @@ test("customer document facts become a confirmed requirement and sales handoff",
   await pendingArticle
     .locator('select[name="salesUserId"]')
     .selectOption(assignmentValue!);
+  const assignmentResponsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/api/admin/sales/assignments"),
+  );
   await pendingArticle
     .getByRole("button", { name: "确认分配" })
     .click();
-  await expect(page.getByText("销售分配已完成。")).toBeVisible();
+  const assignmentResponse = await assignmentResponsePromise;
+  expect(assignmentResponse.status()).toBe(201);
   await page.reload();
 
   const adminSalesResponse = await page.request.get("/api/admin/sales");
