@@ -363,12 +363,55 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(
       page.locator('[data-diff-field="shaftWidthMm"]'),
     ).toContainText("工程字段，待专业核实");
+    const filters = page.getByRole("region", { name: "差异筛选" });
+    const unchanged = page.locator('[data-diff-field="floorCount"]');
+    await expect(filters.getByRole("button", { name: /^重点核对/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(budget).toBeVisible();
+    await expect(unchanged).toBeHidden();
+    await filters.getByRole("button", { name: /^全部/ }).click();
+    await expect(unchanged).toBeVisible();
+    await filters.getByRole("button", { name: /^待核对/ }).click();
+    await expect(budget).toBeHidden();
+    await expect(
+      page.locator('[data-diff-field="buildingType"]'),
+    ).toBeVisible();
+    const search = filters.getByRole("searchbox", { name: "搜索字段" });
+    await search.fill("budgetMax");
+    await expect(page.getByText("没有符合当前筛选的字段。")).toBeVisible();
+    await filters.getByRole("button", { name: /^变更/ }).click();
+    await expect(budget).toBeVisible();
+    await expect(unchanged).toBeHidden();
+    await search.clear();
+    await search.fill("预算上限");
+    await expect(budget).toBeVisible();
+    await expect(unchanged).toBeHidden();
+    await search.clear();
+    await filters.getByRole("button", { name: /^重点核对/ }).click();
     await page.screenshot({
       path: path.join(screenshotRoot, "document-diff-page.png"),
       fullPage: true,
     });
 
+    const printedRows = page.locator(
+      'section[aria-label="识别字段差异"] > div',
+    );
+    const printedRowCount = await printedRows.count();
     await page.emulateMedia({ media: "print" });
+    await expect(filters).toBeHidden();
+    await expect(unchanged).toBeVisible();
+    await expect
+      .poll(() =>
+        printedRows.evaluateAll(
+          (nodes) =>
+            nodes.filter(
+              (node) => window.getComputedStyle(node).display !== "none",
+            ).length,
+        ),
+      )
+      .toBe(printedRowCount);
     await page.screenshot({
       path: path.join(screenshotRoot, "document-diff-print.png"),
       fullPage: true,
