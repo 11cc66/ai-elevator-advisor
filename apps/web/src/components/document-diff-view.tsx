@@ -10,6 +10,7 @@ import type {
   DocumentDiffDocument,
 } from "@/modules/files/document-diff-service";
 
+import { DocumentDiffFilters } from "./document-diff-filters";
 import { PrintReportButton } from "./print-report-button";
 
 const statusPresentation: Record<
@@ -253,6 +254,17 @@ export function DocumentDiffReportView({
   comparison: DocumentDiffDocument;
   report: DocumentDiffReport;
 }) {
+  const statuses = ([
+    ["ADDED", report.summary.added],
+    ["MISSING", report.summary.missing],
+    ["CHANGED", report.summary.changed],
+    ["UNCHANGED", report.summary.unchanged],
+    ["NEEDS_REVIEW", report.summary.needsReview],
+  ] satisfies [DocumentDiffStatus, number][]).map(([id, count]) => ({
+    id,
+    count,
+    label: statusPresentation[id].label,
+  }));
   return (
     <article className="report-document mt-6 rounded-2xl border border-slate-200 bg-white p-6">
       <style>{`
@@ -330,78 +342,75 @@ export function DocumentDiffReportView({
         ))}
       </section>
 
-      <section className="mt-5 grid grid-cols-2 gap-2 text-center text-sm md:grid-cols-5">
-        {[
-          ["新增", report.summary.added],
-          ["缺失", report.summary.missing],
-          ["变更", report.summary.changed],
-          ["未变", report.summary.unchanged],
-          ["待核对", report.summary.needsReview],
-        ].map(([label, count]) => (
-          <div
-            className="rounded-lg bg-slate-50 p-3"
-            key={String(label)}
-          >
+      <section className="mt-5 hidden grid-cols-5 gap-2 text-center text-sm print:grid">
+        {statuses.map(({ id, label, count }) => (
+          <div className="rounded-lg bg-slate-50 p-3" key={id}>
             <p className="text-xs text-slate-500">{label}</p>
             <p className="mt-1 text-xl font-semibold">{count}</p>
           </div>
         ))}
       </section>
 
-      <section className="mt-5 space-y-3">
-        {report.rows.map((row) => {
+      <DocumentDiffFilters
+        key={JSON.stringify([baseline.extractionId, comparison.extractionId])}
+        statuses={statuses}
+        rows={report.rows.map((row) => {
           const presentation = statusPresentation[row.status];
-          return (
-            <div
-              className="diff-row rounded-xl border border-slate-300 p-4"
-              data-diff-field={row.fieldKey}
-              data-diff-status={row.status}
-              key={row.fieldKey}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-semibold">{row.fieldLabel}</h2>
-                  <p className="text-xs text-slate-500">
-                    {row.fieldKey}
-                  </p>
+          return {
+            fieldKey: row.fieldKey,
+            fieldLabel: row.fieldLabel,
+            status: row.status,
+            content: (
+              <div
+                className="diff-row rounded-xl border border-slate-300 p-4"
+                data-diff-field={row.fieldKey}
+                data-diff-status={row.status}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-semibold">{row.fieldLabel}</h2>
+                    <p className="text-xs text-slate-500">
+                      {row.fieldKey}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${presentation.className}`}
+                  >
+                    {presentation.label}
+                  </span>
                 </div>
-                <span
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${presentation.className}`}
-                >
-                  {presentation.label}
-                </span>
+                {row.pendingReasons.length > 0 ? (
+                  <ul className="mt-2 list-disc space-y-1 rounded-lg bg-orange-50 px-5 py-2 text-xs text-orange-950">
+                    {row.pendingReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div className="mt-3 grid gap-4 md:grid-cols-2">
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="text-xs font-semibold text-slate-500">
+                      基准
+                    </p>
+                    <SideFields
+                      fields={row.baseline}
+                      side="baseline"
+                    />
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="text-xs font-semibold text-slate-500">
+                      对照
+                    </p>
+                    <SideFields
+                      fields={row.comparison}
+                      side="comparison"
+                    />
+                  </div>
+                </div>
               </div>
-              {row.pendingReasons.length > 0 ? (
-                <ul className="mt-2 list-disc space-y-1 rounded-lg bg-orange-50 px-5 py-2 text-xs text-orange-950">
-                  {row.pendingReasons.map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-                </ul>
-              ) : null}
-              <div className="mt-3 grid gap-4 md:grid-cols-2">
-                <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs font-semibold text-slate-500">
-                    基准
-                  </p>
-                  <SideFields
-                    fields={row.baseline}
-                    side="baseline"
-                  />
-                </div>
-                <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs font-semibold text-slate-500">
-                    对照
-                  </p>
-                  <SideFields
-                    fields={row.comparison}
-                    side="comparison"
-                  />
-                </div>
-              </div>
-            </div>
-          );
+            ),
+          };
         })}
-      </section>
+      />
 
       <footer className="mt-6 border-t border-slate-300 pt-4 text-xs leading-5 text-slate-500">
         本清单仅用于人工核对识别差异，不自动写回需求、选型或销售交接，不替代客户确认、现场勘察、专业工程审核或正式报价。
