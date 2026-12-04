@@ -12,6 +12,8 @@ const globalForQueue = globalThis as unknown as {
   fileRecognitionBoss?: Promise<PgBoss>;
 };
 
+const FILE_RECOGNITION_SINGLETON_SECONDS = 365 * 24 * 60 * 60;
+
 async function createBoss(): Promise<PgBoss> {
   const env = readWebEnv();
   const retryOptions = buildFileProcessingRetryOptions({
@@ -24,6 +26,11 @@ async function createBoss(): Promise<PgBoss> {
     connectionString: env.DATABASE_URL,
     application_name: "elevator-web-file-queue",
     max: 1,
+    migrate: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    createSchema: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    supervise: env.PGBOSS_MANAGED_EXTERNALLY !== "true",
+    schedule: false,
+    registerInstance: false,
   });
 
   boss.on("error", (error) => {
@@ -33,6 +40,9 @@ async function createBoss(): Promise<PgBoss> {
     );
   });
 
+  // Web is a producer only. Disabling instance registration and scheduling
+  // avoids producer heartbeat, stale-instance cleanup and cron dispatch,
+  // leaving registration, supervision and queue consumption to the Worker.
   await boss.start({ attempts: 3 });
   await boss.createQueue(FILE_RECOGNITION_QUEUE, {
     ...retryOptions,
@@ -50,11 +60,12 @@ async function getBoss(): Promise<PgBoss> {
 
 export async function enqueueFileRecognition(
   job: FileRecognitionJob,
-): Promise<void> {
+): Promise<string | null> {
   const boss = await getBoss();
   const env = readWebEnv();
-  await boss.send(FILE_RECOGNITION_QUEUE, job, {
+  return await boss.send(FILE_RECOGNITION_QUEUE, job, {
     singletonKey: job.extractionId,
+    singletonSeconds: FILE_RECOGNITION_SINGLETON_SECONDS,
     ...buildFileProcessingRetryOptions({
       maxAttempts: env.FILE_PROCESSING_MAX_ATTEMPTS,
       retryDelaySeconds: env.FILE_PROCESSING_RETRY_DELAY_SECONDS,

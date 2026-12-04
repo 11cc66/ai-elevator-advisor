@@ -48,6 +48,7 @@ export async function runPreliminarySelection(input: {
   return createSelectionRun({
     projectId: input.projectId,
     requirementId: requirement.id,
+    expectedRequirementVersion: requirement.version,
     createdById: input.userId,
     inputSnapshot: {
       requirementId: requirement.id,

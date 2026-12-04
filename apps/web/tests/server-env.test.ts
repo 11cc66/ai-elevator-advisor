@@ -44,6 +44,7 @@ describe("web runtime environment", () => {
       readWebEnv({
         ...baseEnvironment,
         NODE_ENV: "production",
+        PGBOSS_MANAGED_EXTERNALLY: "true",
       }).NODE_ENV,
     ).toBe("production");
 
@@ -53,5 +54,14 @@ describe("web runtime environment", () => {
         NODE_ENV: 123,
       }).NODE_ENV,
     ).toBeUndefined();
+  });
+
+  it("requires externally managed pg-boss in production", () => {
+    expect(() =>
+      readWebEnv({
+        ...baseEnvironment,
+        NODE_ENV: "production",
+      }),
+    ).toThrow("PGBOSS_MANAGED_EXTERNALLY");
   });
 });

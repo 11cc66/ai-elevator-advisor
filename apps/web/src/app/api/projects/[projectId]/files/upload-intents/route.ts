@@ -13,6 +13,7 @@ import { AppError, errorResponse } from "@/server/http/errors";
 import { getRequestId } from "@/server/http/request-id";
 import { getPrivateStorage } from "@/server/files/storage";
 import { assertSameOrigin } from "@/server/http/origin";
+import { readWebEnv } from "@/server/env";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -58,6 +59,9 @@ export async function POST(
       requestKey,
       input,
       getPrivateStorage(),
+      {
+        ttlMs: readWebEnv().UPLOAD_INTENT_TTL_MS,
+      },
     );
 
     return NextResponse.json(

@@ -17,12 +17,20 @@ if (process.env.NODE_ENV !== "test") {
 }
 
 const workerEnvSchema = z.object({
+  NODE_ENV: z.string().min(1).optional(),
   DATABASE_URL: z
     .string()
     .regex(
       /^postgres(?:ql)?:\/\//,
       "DATABASE_URL must use a PostgreSQL connection URL",
     ),
+  MAINTENANCE_DATABASE_URL: z
+    .string()
+    .regex(
+      /^postgres(?:ql)?:\/\//,
+      "MAINTENANCE_DATABASE_URL must use a PostgreSQL connection URL",
+    )
+    .optional(),
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .default("info"),
@@ -105,6 +113,9 @@ const workerEnvSchema = z.object({
     .min(1_000)
     .max(1_800_000)
     .default(60_000),
+  PGBOSS_MANAGED_EXTERNALLY: z
+    .enum(["true", "false"])
+    .default("false"),
   TEMP_RETENTION_MS: z.coerce
     .number()
     .int()
@@ -134,6 +145,39 @@ const workerEnvSchema = z.object({
       path: ["FILE_MAINTENANCE_RENEW_INTERVAL_MS"],
       message:
         "FILE_MAINTENANCE_RENEW_INTERVAL_MS must be less than the lease",
+    });
+  }
+  if (
+    value.NODE_ENV === "production" &&
+    value.PGBOSS_MANAGED_EXTERNALLY !== "true"
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["PGBOSS_MANAGED_EXTERNALLY"],
+      message:
+        "PGBOSS_MANAGED_EXTERNALLY must be true in production",
+    });
+  }
+  if (
+    value.NODE_ENV === "production" &&
+    !value.MAINTENANCE_DATABASE_URL
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["MAINTENANCE_DATABASE_URL"],
+      message:
+        "MAINTENANCE_DATABASE_URL is required in production",
+    });
+  }
+  if (
+    value.MAINTENANCE_DATABASE_URL &&
+    value.MAINTENANCE_DATABASE_URL === value.DATABASE_URL
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["MAINTENANCE_DATABASE_URL"],
+      message:
+        "MAINTENANCE_DATABASE_URL must use a distinct database identity",
     });
   }
 });

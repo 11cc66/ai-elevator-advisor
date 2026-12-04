@@ -47,6 +47,7 @@ const SOURCE_EXCLUDED_DIRECTORIES = new Set([
   ".next",
   ".p13-build",
   ".p13-releases",
+  ".p13-source-map-quarantine",
   ".turbo",
   ".vercel",
   "build",

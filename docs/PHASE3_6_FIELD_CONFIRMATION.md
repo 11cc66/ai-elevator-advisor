@@ -90,7 +90,10 @@ initialStatus IN (EXTRACTED, CUSTOMER_CONFIRMED, CUSTOMER_REJECTED)
 Review 提交在单个 PostgreSQL 事务中完成：
 
 1. 校验项目范围 CUSTOMER 角色。
-2. 使用完整 file/version/extraction/field 链路查询并锁定字段行。
+2. 先按字段身份取得事务级 advisory lock，再用完整
+   file/version/extraction/field 链路查询字段当前状态。该锁避免 Web
+   运行角色因 `extraction_field` 为 append-only 而需要整表 UPDATE 或行锁
+   UPDATE 权限。
 3. 校验 `expectedReviewSequence`。
 4. 服务端计算字段分类规则和 Review 序号。
 5. 追加 `ExtractionFieldReview`。
