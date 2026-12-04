@@ -118,7 +118,15 @@ function canonicalValue(value: unknown): unknown {
     return [
       "object",
       Object.entries(value)
-        .sort(([left], [right]) => left.localeCompare(right))
+        .sort(([left], [right]) => {
+          if (left < right) {
+            return -1;
+          }
+          if (left > right) {
+            return 1;
+          }
+          return 0;
+        })
         .map(([key, entryValue]) => [
           key,
           canonicalValue(entryValue),

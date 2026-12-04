@@ -401,4 +401,37 @@ describe("document diff", () => {
     });
     expect(objectReport.rows[0]?.status).toBe("UNCHANGED");
   });
+
+  it("uses deterministic key ordering for canonically equivalent accents", () => {
+    const report = compareDocumentExtractions({
+      baselineFields: [
+        field({
+          id: "unicode-object-baseline",
+          fieldKey: "buildingDescription",
+          fieldLabel: "Unicode 对象值",
+          valueType: "TEXT",
+          originalNormalizedValue: {
+            "\u00e9": "precomposed",
+            "e\u0301": "decomposed",
+          },
+        }),
+      ],
+      comparisonFields: [
+        field({
+          id: "unicode-object-comparison",
+          fieldKey: "buildingDescription",
+          fieldLabel: "Unicode 对象值",
+          valueType: "TEXT",
+          originalNormalizedValue: {
+            "e\u0301": "decomposed",
+            "\u00e9": "precomposed",
+          },
+        }),
+      ],
+      baselineIncomplete: false,
+      comparisonIncomplete: false,
+    });
+
+    expect(report.rows[0]?.status).toBe("UNCHANGED");
+  });
 });
