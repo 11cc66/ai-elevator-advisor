@@ -5,13 +5,22 @@ import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { getExtractionDetails } from "@/modules/files/file-query-service";
-import { documentDiffFieldAnchorId } from "@/modules/files/document-diff-source-link";
+import {
+  buildDocumentDiffReturnHref,
+  documentDiffFieldAnchorId,
+} from "@/modules/files/document-diff-source-link";
 import { AppError } from "@/server/http/errors";
 
 import { FieldReviewForm } from "./field-review-form";
 import { RequirementFromExtractionForm } from "./requirement-from-extraction-form";
 
 export const dynamic = "force-dynamic";
+
+function firstQueryValue(
+  value: string | string[] | undefined,
+): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
 
 function formatFieldValue(value: unknown, unit?: string | null): string {
   if (value === null) {
@@ -94,6 +103,11 @@ export default async function ExtractionDetailPage({
   }>;
   searchParams: Promise<{
     field?: string | string[];
+    returnBaseline?: string | string[];
+    returnComparison?: string | string[];
+    returnView?: string | string[];
+    returnQuery?: string | string[];
+    returnField?: string | string[];
   }>;
 }) {
   const { projectId, fileId, versionId, extractionId } = await params;
@@ -101,6 +115,14 @@ export default async function ExtractionDetailPage({
   const targetFieldId = Array.isArray(query.field)
     ? query.field[0]
     : query.field;
+  const returnHref = buildDocumentDiffReturnHref({
+    projectId,
+    baselineExtractionId: firstQueryValue(query.returnBaseline),
+    comparisonExtractionId: firstQueryValue(query.returnComparison),
+    view: firstQueryValue(query.returnView),
+    query: firstQueryValue(query.returnQuery),
+    fieldKey: firstQueryValue(query.returnField),
+  });
   const { actor } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.FILE_READ,
@@ -150,12 +172,23 @@ export default async function ExtractionDetailPage({
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
-      <Link
-        className="text-sm text-cyan-800"
-        href={`/projects/${projectId}/files/${fileId}`}
-      >
-        ← 返回文件详情
-      </Link>
+      <div className="flex flex-wrap items-center gap-3">
+        <Link
+          className="text-sm text-cyan-800"
+          href={`/projects/${projectId}/files/${fileId}`}
+        >
+          ← 返回文件详情
+        </Link>
+        {returnHref ? (
+          <Link
+            className="inline-flex rounded-lg bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+            data-diff-return="true"
+            href={returnHref}
+          >
+            ← 返回差异报告
+          </Link>
+        ) : null}
+      </div>
 
       <header className="mt-4 rounded-2xl border border-slate-200 bg-white p-6">
         <p className="text-sm font-medium text-cyan-800">

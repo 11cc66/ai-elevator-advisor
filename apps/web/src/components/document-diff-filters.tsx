@@ -1,14 +1,27 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 
 import type { DocumentDiffStatus } from "@/modules/files/document-diff";
+import {
+  normalizeDocumentDiffQuery,
+  parseDocumentDiffView,
+  type DocumentDiffView,
+} from "@/modules/files/document-diff-source-link";
 
-type Filter = "FOCUS" | "ALL" | DocumentDiffStatus;
+type Filter = DocumentDiffView;
 
 export function DocumentDiffFilters({
   rows,
   statuses,
+  initialView = "FOCUS",
+  initialQuery = "",
+  targetFieldKey,
 }: {
   rows: {
     fieldKey: string;
@@ -17,9 +30,16 @@ export function DocumentDiffFilters({
     content: ReactNode;
   }[];
   statuses: { id: DocumentDiffStatus; label: string; count: number }[];
+  initialView?: Filter;
+  initialQuery?: string;
+  targetFieldKey?: string;
 }) {
-  const [filter, setFilter] = useState<Filter>("FOCUS");
-  const [query, setQuery] = useState("");
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const paramsString = searchParams.toString();
+  const [filter, setFilter] = useState<Filter>(initialView);
+  const [query, setQuery] = useState(initialQuery);
   const search = query.trim().toLowerCase();
   const matches = rows.map(({ status, fieldLabel, fieldKey }) => {
     const matchesStatus =
@@ -37,6 +57,49 @@ export function DocumentDiffFilters({
     { id: "ALL", label: "全部", count: rows.length },
     ...statuses,
   ];
+
+  useEffect(() => {
+    const currentView = parseDocumentDiffView(
+      new URLSearchParams(paramsString).get("view"),
+    );
+    const currentQuery = normalizeDocumentDiffQuery(
+      new URLSearchParams(paramsString).get("q"),
+    );
+    const nextQuery = normalizeDocumentDiffQuery(query);
+    if (filter === currentView && nextQuery === currentQuery) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(paramsString);
+      params.set("view", filter);
+      if (nextQuery) {
+        params.set("q", nextQuery);
+      } else {
+        params.delete("q");
+      }
+      router.replace(`${pathname}?${params.toString()}`, {
+        scroll: false,
+      });
+    }, query === initialQuery ? 0 : 180);
+    return () => window.clearTimeout(timer);
+  }, [
+    filter,
+    initialQuery,
+    paramsString,
+    pathname,
+    query,
+    router,
+  ]);
+
+  useEffect(() => {
+    if (!targetFieldKey) {
+      return;
+    }
+    const row = document.getElementById(
+      `document-diff-row-${encodeURIComponent(targetFieldKey)}`,
+    );
+    row?.scrollIntoView({ block: "center" });
+  }, [filter, query, targetFieldKey]);
 
   return (
     <>
@@ -81,11 +144,27 @@ export function DocumentDiffFilters({
       )}
 
       <section className="mt-5 flex flex-col gap-3" aria-label="识别字段差异">
-        {rows.map(({ fieldKey, content }, index) => (
-          <div className={matches[index] ? undefined : "hidden print:block"} key={fieldKey}>
-            {content}
-          </div>
-        ))}
+        {rows.map(({ fieldKey, content }, index) => {
+          const isReturnTarget = fieldKey === targetFieldKey;
+          return (
+            <div
+              className={`${
+                matches[index] ? "" : "hidden print:block"
+              } ${
+                isReturnTarget
+                  ? "scroll-mt-6 rounded-2xl ring-2 ring-cyan-700 ring-offset-2 print:ring-0 print:ring-offset-0"
+                  : ""
+              }`}
+              data-diff-return-target={
+                isReturnTarget ? "true" : undefined
+              }
+              id={`document-diff-row-${encodeURIComponent(fieldKey)}`}
+              key={fieldKey}
+            >
+              {content}
+            </div>
+          );
+        })}
       </section>
     </>
   );

@@ -362,19 +362,41 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     const baselineSourceHref = await baselineSource.getAttribute("href");
     const comparisonSourceHref =
       await comparisonSource.getAttribute("href");
-    expect(baselineSourceHref).toBe(
+    const baselineSourceUrl = new URL(
+      baselineSourceHref!,
+      "http://localhost",
+    );
+    const comparisonSourceUrl = new URL(
+      comparisonSourceHref!,
+      "http://localhost",
+    );
+    expect(baselineSourceUrl.pathname).toBe(
       `/projects/${projectId}/files/${baseline.fileVersion.fileId}` +
         `/versions/${baseline.fileVersion.id}` +
-        `/extractions/${baseline.extractionId}` +
-        `?field=${baselineBudget!.id}` +
-        `#extraction-field-${baselineBudget!.id}`,
+        `/extractions/${baseline.extractionId}`,
     );
-    expect(comparisonSourceHref).toBe(
+    expect(baselineSourceUrl.searchParams.get("field")).toBe(
+      baselineBudget!.id,
+    );
+    expect(
+      baselineSourceUrl.searchParams.get("returnBaseline"),
+    ).toBe(baseline.extractionId);
+    expect(
+      baselineSourceUrl.searchParams.get("returnComparison"),
+    ).toBe(comparison.extractionId);
+    expect(
+      baselineSourceUrl.searchParams.get("returnView"),
+    ).toBe("FOCUS");
+    expect(
+      baselineSourceUrl.searchParams.get("returnField"),
+    ).toBe("budgetMax");
+    expect(comparisonSourceUrl.pathname).toBe(
       `/projects/${projectId}/files/${comparison.fileVersion.fileId}` +
         `/versions/${comparison.fileVersion.id}` +
-        `/extractions/${comparison.extractionId}` +
-        `?field=${comparisonBudget!.id}` +
-        `#extraction-field-${comparisonBudget!.id}`,
+        `/extractions/${comparison.extractionId}`,
+    );
+    expect(comparisonSourceUrl.searchParams.get("field")).toBe(
+      comparisonBudget!.id,
     );
     await Promise.all([
       page.waitForURL((url) =>
@@ -387,6 +409,17 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         `[data-extraction-field-id="${baselineBudget!.id}"]`,
       ),
     ).toHaveAttribute("data-source-target", "true");
+    const returnLink = page.getByRole("link", {
+      name: /返回差异报告/,
+    });
+    await expect(returnLink).toBeVisible();
+    await Promise.all([
+      page.waitForURL(/\/files\/diff\?/),
+      returnLink.click(),
+    ]);
+    await expect(
+      page.locator('[data-diff-return-target="true"]'),
+    ).toContainText("预算上限");
     await page.goto(
       `/projects/${projectId}/files/${baseline.fileVersion.fileId}` +
         `/versions/${baseline.fileVersion.id}` +
@@ -407,7 +440,14 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         `[data-extraction-field-id="${comparisonBudget!.id}"]`,
       ),
     ).toHaveAttribute("data-source-target", "true");
-    await page.goto(diffUrl);
+    await expect(returnLink).toBeVisible();
+    await Promise.all([
+      page.waitForURL(/\/files\/diff\?/),
+      returnLink.click(),
+    ]);
+    await expect(
+      page.locator('[data-diff-return-target="true"]'),
+    ).toContainText("预算上限");
 
     await expect(
       page.locator('[data-diff-field="floorCount"]'),
@@ -452,10 +492,54 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await search.fill("预算上限");
     await expect(budget).toBeVisible();
     await expect(unchanged).toBeHidden();
-    await search.clear();
-    await filters.getByRole("button", { name: /^重点核对/ }).click();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("view"))
+      .toBe("CHANGED");
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("q"))
+      .toBe("预算上限");
+    await expect(baselineSource).toHaveAttribute(
+      "href",
+      /returnView=CHANGED/,
+    );
+    await expect(baselineSource).toHaveAttribute(
+      "href",
+      /returnQuery=/,
+    );
+    const statefulBaselineSourceHref =
+      await baselineSource.getAttribute("href");
+    await Promise.all([
+      page.waitForURL((url) =>
+        url.toString().includes(statefulBaselineSourceHref!),
+      ),
+      baselineSource.click(),
+    ]);
+    await expect(returnLink).toBeVisible();
+    await Promise.all([
+      page.waitForURL(/\/files\/diff\?/),
+      returnLink.click(),
+    ]);
+    await expect(
+      filters.getByRole("button", { name: /^变更/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveValue("预算上限");
+    await expect(
+      page.locator('[data-diff-return-target="true"]'),
+    ).toContainText("预算上限");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await filters.waitFor({ state: "visible" });
+    await expect(
+      filters.getByRole("button", { name: /^变更/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveValue("预算上限");
+    await expect(
+      page.locator('[data-diff-return-target="true"]'),
+    ).toContainText("预算上限");
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("field"))
+      .toBe("budgetMax");
     await page.screenshot({
-      path: path.join(screenshotRoot, "document-diff-page.png"),
+      path: path.join(screenshotRoot, "document-diff-returned.png"),
       fullPage: true,
     });
 
