@@ -8,6 +8,10 @@ import {
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { loadDocumentDiff } from "@/modules/files/document-diff-service";
+import {
+  normalizeDocumentDiffQuery,
+  parseDocumentDiffView,
+} from "@/modules/files/document-diff-source-link";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +29,9 @@ export default async function ProjectDocumentDiffPage({
   searchParams: Promise<{
     baseline?: string | string[];
     comparison?: string | string[];
+    view?: string | string[];
+    q?: string | string[];
+    field?: string | string[];
   }>;
 }) {
   const { projectId } = await params;
@@ -32,6 +39,10 @@ export default async function ProjectDocumentDiffPage({
   await requireProjectPageAccess(projectId, PERMISSIONS.FILE_READ);
   const baselineExtractionId = firstValue(query.baseline);
   const comparisonExtractionId = firstValue(query.comparison);
+  const initialView = parseDocumentDiffView(firstValue(query.view));
+  const initialQuery = normalizeDocumentDiffQuery(firstValue(query.q));
+  const targetFieldKey =
+    firstValue(query.field)?.trim().slice(0, 120) || undefined;
   const result = await loadDocumentDiff({
     projectId,
     baselineExtractionId,
@@ -83,8 +94,11 @@ export default async function ProjectDocumentDiffPage({
         <DocumentDiffReportView
           baseline={result.baseline}
           comparison={result.comparison}
+          initialQuery={initialQuery}
+          initialView={initialView}
           projectId={projectId}
           report={result.report}
+          targetFieldKey={targetFieldKey}
         />
       ) : null}
     </main>

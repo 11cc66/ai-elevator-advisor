@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildDocumentDiffReturnHref,
   documentDiffFieldAnchorId,
   documentDiffFieldSourceHref,
   documentDiffFieldSourceLabel,
+  normalizeDocumentDiffQuery,
+  parseDocumentDiffView,
 } from "@/modules/files/document-diff-source-link";
 
 const source = {
@@ -54,5 +57,63 @@ describe("document diff field source link", () => {
         fieldId: "   ",
       }),
     ).toBeNull();
+  });
+
+  it("carries structured return context with the source link", () => {
+    const href = documentDiffFieldSourceHref({
+      ...source,
+      returnBaselineExtractionId: "baseline-1",
+      returnComparisonExtractionId: "comparison-1",
+      returnView: "CHANGED",
+      returnQuery: "  budget  ",
+      returnFieldKey: "budgetMax",
+    });
+    expect(href).toBe(
+      "/projects/project-1/files/file-1/versions/version-1" +
+        "/extractions/extraction-1?field=field-1" +
+        "&returnBaseline=baseline-1" +
+        "&returnComparison=comparison-1" +
+        "&returnView=CHANGED" +
+        "&returnQuery=budget" +
+        "&returnField=budgetMax" +
+        "#extraction-field-field-1",
+    );
+  });
+
+  it("builds an internal structured return route", () => {
+    expect(
+      buildDocumentDiffReturnHref({
+        projectId: "project-1",
+        baselineExtractionId: "baseline-1",
+        comparisonExtractionId: "comparison-1",
+        view: "NEEDS_REVIEW",
+        query: "预算上限",
+        fieldKey: "budgetMax",
+      }),
+    ).toBe(
+      "/projects/project-1/files/diff" +
+        "?baseline=baseline-1" +
+        "&comparison=comparison-1" +
+        "&view=NEEDS_REVIEW" +
+        "&field=budgetMax" +
+        "&q=%E9%A2%84%E7%AE%97%E4%B8%8A%E9%99%90",
+    );
+    expect(
+      buildDocumentDiffReturnHref({
+        projectId: "project-1",
+        baselineExtractionId: "baseline-1",
+        comparisonExtractionId: "comparison-1",
+        view: "CHANGED",
+        query: "",
+        fieldKey: null,
+      }),
+    ).toBeNull();
+  });
+
+  it("normalizes view and query values", () => {
+    expect(parseDocumentDiffView("changed")).toBe("CHANGED");
+    expect(parseDocumentDiffView("unexpected")).toBe("FOCUS");
+    expect(normalizeDocumentDiffQuery("  budget  ")).toBe("budget");
+    expect(normalizeDocumentDiffQuery("x".repeat(140))).toHaveLength(120);
   });
 });
