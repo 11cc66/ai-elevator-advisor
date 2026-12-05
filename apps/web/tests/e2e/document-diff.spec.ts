@@ -207,6 +207,13 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     },
     select: { id: true },
   });
+  const comparisonBudget = await ownerPrisma.extractionField.findFirst({
+    where: {
+      extractionId: comparison.extractionId,
+      fieldKey: "budgetMax",
+    },
+    select: { id: true },
+  });
   const comparisonBuildingType =
     await ownerPrisma.extractionField.findFirst({
       where: {
@@ -216,6 +223,7 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     });
   expect(baselineBudget).toBeTruthy();
   expect(baselineFloors).toBeTruthy();
+  expect(comparisonBudget).toBeTruthy();
   expect(comparisonBuildingType).toBeTruthy();
 
   const reviewBase =
@@ -344,6 +352,62 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(budget).toContainText("原始识别值：600000 CNY");
     await expect(budget).toContainText("pdf:page:1:item:");
     await expect(budget).toContainText("原文：");
+    const diffUrl = page.url();
+    const baselineSource = budget.locator(
+      '[data-diff-source-side="baseline"]',
+    );
+    const comparisonSource = budget.locator(
+      '[data-diff-source-side="comparison"]',
+    );
+    const baselineSourceHref = await baselineSource.getAttribute("href");
+    const comparisonSourceHref =
+      await comparisonSource.getAttribute("href");
+    expect(baselineSourceHref).toBe(
+      `/projects/${projectId}/files/${baseline.fileVersion.fileId}` +
+        `/versions/${baseline.fileVersion.id}` +
+        `/extractions/${baseline.extractionId}` +
+        `?field=${baselineBudget!.id}` +
+        `#extraction-field-${baselineBudget!.id}`,
+    );
+    expect(comparisonSourceHref).toBe(
+      `/projects/${projectId}/files/${comparison.fileVersion.fileId}` +
+        `/versions/${comparison.fileVersion.id}` +
+        `/extractions/${comparison.extractionId}` +
+        `?field=${comparisonBudget!.id}` +
+        `#extraction-field-${comparisonBudget!.id}`,
+    );
+    await Promise.all([
+      page.waitForURL((url) =>
+        url.toString().includes(baselineSourceHref!),
+      ),
+      baselineSource.click(),
+    ]);
+    await expect(
+      page.locator(
+        `[data-extraction-field-id="${baselineBudget!.id}"]`,
+      ),
+    ).toHaveAttribute("data-source-target", "true");
+    await page.goto(
+      `/projects/${projectId}/files/${baseline.fileVersion.fileId}` +
+        `/versions/${baseline.fileVersion.id}` +
+        `/extractions/${baseline.extractionId}` +
+        `?field=${comparisonBudget!.id}` +
+        `#extraction-field-${comparisonBudget!.id}`,
+    );
+    await expect(page.locator('[data-source-target="true"]')).toHaveCount(0);
+    await page.goto(diffUrl);
+    await Promise.all([
+      page.waitForURL((url) =>
+        url.toString().includes(comparisonSourceHref!),
+      ),
+      comparisonSource.click(),
+    ]);
+    await expect(
+      page.locator(
+        `[data-extraction-field-id="${comparisonBudget!.id}"]`,
+      ),
+    ).toHaveAttribute("data-source-target", "true");
+    await page.goto(diffUrl);
 
     await expect(
       page.locator('[data-diff-field="floorCount"]'),
@@ -436,7 +500,15 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
             file: { projectId: { not: projectId } },
           },
         },
-        select: { id: true },
+        select: {
+          id: true,
+          fileVersionId: true,
+          fileVersion: {
+            select: {
+              fileId: true,
+            },
+          },
+        },
       });
     expect(foreignExtraction).toBeTruthy();
     await page.goto(
@@ -449,6 +521,15 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         "所选资料不存在、不属于当前项目或不是 PDF 文件。",
       ),
     ).toBeVisible();
+    await page.goto(
+      `/projects/${projectId}/files/${foreignExtraction!.fileVersion.fileId}` +
+        `/versions/${foreignExtraction!.fileVersionId}` +
+        `/extractions/${foreignExtraction!.id}` +
+        "?field=foreign-field#extraction-field-foreign-field",
+    );
+    await expect(
+      page.getByRole("heading", { name: "页面不存在" }),
+    ).toBeVisible();
 
     await ownerPrisma.rolePermission.deleteMany({
       where: {
@@ -456,6 +537,8 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         permissionCode: "file.read",
       },
     });
+    await page.goto(baselineSourceHref!);
+    await expect(page).toHaveURL(/\/admin\/forbidden$/);
     await page.goto(
       `/projects/${projectId}/files/diff` +
         `?baseline=${baseline.extractionId}` +

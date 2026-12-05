@@ -1,9 +1,12 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { getExtractionDetails } from "@/modules/files/file-query-service";
+import { documentDiffFieldAnchorId } from "@/modules/files/document-diff-source-link";
+import { AppError } from "@/server/http/errors";
 
 import { FieldReviewForm } from "./field-review-form";
 import { RequirementFromExtractionForm } from "./requirement-from-extraction-form";
@@ -81,6 +84,7 @@ function blockPositionLabel(positionData: unknown): string | null {
 
 export default async function ExtractionDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{
     projectId: string;
@@ -88,8 +92,15 @@ export default async function ExtractionDetailPage({
     versionId: string;
     extractionId: string;
   }>;
+  searchParams: Promise<{
+    field?: string | string[];
+  }>;
 }) {
   const { projectId, fileId, versionId, extractionId } = await params;
+  const query = await searchParams;
+  const targetFieldId = Array.isArray(query.field)
+    ? query.field[0]
+    : query.field;
   const { actor } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.FILE_READ,
@@ -99,12 +110,20 @@ export default async function ExtractionDetailPage({
     projectId,
     PERMISSIONS.ADVISOR_USE,
   );
-  const extraction = await getExtractionDetails(
-    projectId,
-    fileId,
-    versionId,
-    extractionId,
-  );
+  let extraction: Awaited<ReturnType<typeof getExtractionDetails>>;
+  try {
+    extraction = await getExtractionDetails(
+      projectId,
+      fileId,
+      versionId,
+      extractionId,
+    );
+  } catch (error) {
+    if (error instanceof AppError && error.status === 404) {
+      notFound();
+    }
+    throw error;
+  }
   const groups = new Map<number | null, typeof extraction.textBlocks>();
 
   for (const block of extraction.textBlocks) {
@@ -205,7 +224,16 @@ export default async function ExtractionDetailPage({
 
               return (
                 <article
-                  className="rounded-2xl border border-slate-200 p-5"
+                  className={`scroll-mt-8 rounded-2xl border border-slate-200 p-5 ${
+                    field.id === targetFieldId
+                      ? "ring-2 ring-cyan-700 ring-offset-4"
+                      : ""
+                  }`}
+                  data-extraction-field-id={field.id}
+                  data-source-target={
+                    field.id === targetFieldId ? "true" : undefined
+                  }
+                  id={documentDiffFieldAnchorId(field.id)}
                   key={field.id}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
