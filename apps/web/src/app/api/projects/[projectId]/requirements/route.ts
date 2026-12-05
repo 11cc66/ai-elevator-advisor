@@ -12,6 +12,7 @@ import {
   createRequirementVersion,
   getLatestRequirement,
 } from "@/modules/mvp/store";
+import { applyManualRequirementFieldSources } from "@/modules/files/document-requirement-fields";
 import { parseJsonBody } from "@/server/http/body";
 import { AppError, errorResponse } from "@/server/http/errors";
 import { getRequestId } from "@/server/http/request-id";
@@ -50,9 +51,15 @@ export async function PATCH(
       throw new AppError("REQUIREMENT_NOT_FOUND", "需求草稿不存在。", 404);
     }
     const input = await parseJsonBody(request, requirementUpdateSchema);
+    const sourceAdjusted = applyManualRequirementFieldSources({
+      current: current.fields,
+      fieldUpdates: input,
+      requestId,
+      actorUserId: actor.userId,
+      updatedAt: new Date(),
+    });
     const mergedFields = {
-      ...current.fields,
-      ...input,
+      ...sourceAdjusted.fields,
       installationScenario:
         input.installationScenario ?? current.installationScenario,
       professionalReviewRequired: true,

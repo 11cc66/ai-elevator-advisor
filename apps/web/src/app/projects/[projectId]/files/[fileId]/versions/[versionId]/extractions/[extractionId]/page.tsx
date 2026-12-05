@@ -1,10 +1,15 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { getExtractionDetails } from "@/modules/files/file-query-service";
+import { documentDiffFieldAnchorId } from "@/modules/files/document-diff-source-link";
+import { AppError } from "@/server/http/errors";
 
 import { FieldReviewForm } from "./field-review-form";
+import { RequirementFromExtractionForm } from "./requirement-from-extraction-form";
 
 export const dynamic = "force-dynamic";
 
@@ -41,8 +46,45 @@ function actionLabel(action: string): string {
   return labels[action] ?? action;
 }
 
+function sourcePositionLabel(sourceRefs: unknown): string | null {
+  if (!Array.isArray(sourceRefs) || sourceRefs.length === 0) {
+    return null;
+  }
+  const first = sourceRefs[0];
+  if (!first || typeof first !== "object") {
+    return null;
+  }
+  const sourceRef =
+    "sourceRef" in first && typeof first.sourceRef === "string"
+      ? first.sourceRef
+      : null;
+  const positionData =
+    "positionData" in first ? first.positionData : null;
+  if (!sourceRef && !positionData) {
+    return null;
+  }
+  return [
+    sourceRef,
+    positionData ? JSON.stringify(positionData) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function blockPositionLabel(positionData: unknown): string | null {
+  if (!positionData || typeof positionData !== "object") {
+    return null;
+  }
+  const values = positionData as Record<string, unknown>;
+  const parts = ["x", "y", "width", "height"]
+    .filter((key) => typeof values[key] === "number")
+    .map((key) => `${key}=${values[key]}`);
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
 export default async function ExtractionDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{
     projectId: string;
@@ -50,15 +92,38 @@ export default async function ExtractionDetailPage({
     versionId: string;
     extractionId: string;
   }>;
+  searchParams: Promise<{
+    field?: string | string[];
+  }>;
 }) {
   const { projectId, fileId, versionId, extractionId } = await params;
-  await requireProjectPageAccess(projectId, PERMISSIONS.FILE_READ);
-  const extraction = await getExtractionDetails(
+  const query = await searchParams;
+  const targetFieldId = Array.isArray(query.field)
+    ? query.field[0]
+    : query.field;
+  const { actor } = await requireProjectPageAccess(
     projectId,
-    fileId,
-    versionId,
-    extractionId,
+    PERMISSIONS.FILE_READ,
   );
+  const canUseAdvisor = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.ADVISOR_USE,
+  );
+  let extraction: Awaited<ReturnType<typeof getExtractionDetails>>;
+  try {
+    extraction = await getExtractionDetails(
+      projectId,
+      fileId,
+      versionId,
+      extractionId,
+    );
+  } catch (error) {
+    if (error instanceof AppError && error.status === 404) {
+      notFound();
+    }
+    throw error;
+  }
   const groups = new Map<number | null, typeof extraction.textBlocks>();
 
   for (const block of extraction.textBlocks) {
@@ -67,6 +132,21 @@ export default async function ExtractionDetailPage({
     pageBlocks.push(block);
     groups.set(pageNumber, pageBlocks);
   }
+  const confirmedOrdinaryCount = extraction.fields.filter(
+    (field) =>
+      field.fieldClassification === "ORDINARY" &&
+      field.effectiveStatus === "CUSTOMER_CONFIRMED",
+  ).length;
+  const requirementDisabledReason =
+    extraction.status !== "COMPLETED"
+      ? "文件识别尚未完成。"
+      : extraction.fields.length === 0
+        ? "当前识别版本没有可生成需求的结构化字段。"
+        : extraction.fieldSummary.awaitingCustomerConfirmation > 0
+          ? "请先逐项确认或修正普通资料字段。"
+          : confirmedOrdinaryCount === 0
+            ? "至少确认一项普通资料字段后才能生成需求草稿。"
+            : null;
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
@@ -144,7 +224,16 @@ export default async function ExtractionDetailPage({
 
               return (
                 <article
-                  className="rounded-2xl border border-slate-200 p-5"
+                  className={`scroll-mt-8 rounded-2xl border border-slate-200 p-5 ${
+                    field.id === targetFieldId
+                      ? "ring-2 ring-cyan-700 ring-offset-4"
+                      : ""
+                  }`}
+                  data-extraction-field-id={field.id}
+                  data-source-target={
+                    field.id === targetFieldId ? "true" : undefined
+                  }
+                  id={documentDiffFieldAnchorId(field.id)}
                   key={field.id}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -193,6 +282,22 @@ export default async function ExtractionDetailPage({
                       </dd>
                     </div>
                   </dl>
+                  {field.sourceText ? (
+                    <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+                      <p className="text-xs font-medium text-slate-500">
+                        来源原文
+                      </p>
+                      <p className="mt-1 break-words text-sm leading-6 text-slate-700">
+                        {field.sourceText}
+                      </p>
+                      {sourcePositionLabel(field.sourceRefs) ? (
+                        <p className="mt-2 break-all text-xs text-slate-500">
+                          原文位置：
+                          {sourcePositionLabel(field.sourceRefs)}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   {professional ? (
                     <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
@@ -265,6 +370,16 @@ export default async function ExtractionDetailPage({
         )}
       </section>
 
+      {canUseAdvisor ? (
+        <RequirementFromExtractionForm
+          disabledReason={requirementDisabledReason}
+          extractionId={extraction.id}
+          fileId={fileId}
+          projectId={projectId}
+          versionId={versionId}
+        />
+      ) : null}
+
       <section className="mt-6 space-y-5">
         {[...groups.entries()].map(([pageNumber, blocks]) => (
           <article
@@ -281,12 +396,23 @@ export default async function ExtractionDetailPage({
             ) : (
               <div className="mt-4 space-y-3">
                 {blocks.map((block) => (
-                  <p
-                    className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm leading-7"
+                  <div
+                    className="rounded-lg bg-slate-50 p-3"
                     key={block.id}
                   >
-                    {block.text}
-                  </p>
+                    <p className="whitespace-pre-wrap text-sm leading-7">
+                      {block.text}
+                    </p>
+                    {block.sourceRef ||
+                    blockPositionLabel(block.positionData) ? (
+                      <p className="mt-2 break-all text-xs text-slate-500">
+                        {block.sourceRef ?? "sourceRef 未提供"}
+                        {blockPositionLabel(block.positionData)
+                          ? ` · ${blockPositionLabel(block.positionData)}`
+                          : ""}
+                      </p>
+                    ) : null}
+                  </div>
                 ))}
               </div>
             )}

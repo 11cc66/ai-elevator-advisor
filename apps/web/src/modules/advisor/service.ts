@@ -15,6 +15,7 @@ import {
   listConversations,
   listMessages,
 } from "../mvp/store";
+import { applyAdvisorRequirementFieldSources } from "@/modules/files/document-requirement-fields";
 import { MockAIProvider } from "./mock-provider";
 
 const provider = new MockAIProvider();
@@ -24,31 +25,34 @@ export async function startAdvisorConversation(input: {
   userId: string;
   installationScenario: InstallationScenario;
 }) {
+  const current = await getLatestRequirement(input.projectId);
   const conversation = await createConversation({
     projectId: input.projectId,
     userId: input.userId,
   });
-  const initialFields = requirementDraftSchema.parse({
-    installationScenario: input.installationScenario,
-    missingFields: [
-      "buildingUse",
-      "floorCount",
-      "buildingHeightOrFloorHeight",
-      "budgetMax",
-      "externalInstallationAllowed",
-    ],
-    professionalReviewRequired: true,
-    fieldSources: {},
-  });
-  await createRequirementVersion({
-    projectId: input.projectId,
-    conversationId: conversation.id,
-    installationScenario: input.installationScenario,
-    fields: initialFields,
-    missingFields: initialFields.missingFields,
-    createdById: input.userId,
-    source: "MOCK_AI",
-  });
+  if (!current) {
+    const initialFields = requirementDraftSchema.parse({
+      installationScenario: input.installationScenario,
+      missingFields: [
+        "buildingUse",
+        "floorCount",
+        "buildingHeightOrFloorHeight",
+        "budgetMax",
+        "externalInstallationAllowed",
+      ],
+      professionalReviewRequired: true,
+      fieldSources: {},
+    });
+    await createRequirementVersion({
+      projectId: input.projectId,
+      conversationId: conversation.id,
+      installationScenario: input.installationScenario,
+      fields: initialFields,
+      missingFields: initialFields.missingFields,
+      createdById: input.userId,
+      source: "MOCK_AI",
+    });
+  }
   await appendMessage({
     conversationId: conversation.id,
     role: "ASSISTANT",
@@ -80,10 +84,14 @@ export async function sendAdvisorMessage(input: {
   }
 
   const current = await getLatestRequirement(input.projectId);
-  const currentFields: Partial<RequirementDraft> =
-    current?.conversationId === input.conversationId
-      ? current.fields
-      : { installationScenario: input.installationScenario };
+  const currentFields: RequirementDraft =
+    current?.fields ??
+    requirementDraftSchema.parse({
+      installationScenario: input.installationScenario,
+      missingFields: [],
+      professionalReviewRequired: true,
+      fieldSources: {},
+    });
 
   const userMessage = await appendMessage({
     conversationId: input.conversationId,
@@ -97,20 +105,20 @@ export async function sendAdvisorMessage(input: {
     userMessage: userMessage.content,
   });
 
+  const sourceAdjusted = applyAdvisorRequirementFieldSources({
+    current: currentFields,
+    fieldUpdates: reply.requirementPatch,
+    messageId: userMessage.id,
+    conversationId: input.conversationId,
+    provider: reply.provider,
+    actorUserId: input.userId,
+    updatedAt: userMessage.createdAt,
+  });
   const fields = requirementDraftSchema.parse({
-    ...currentFields,
-    ...reply.requirementPatch,
+    ...sourceAdjusted.fields,
     installationScenario: input.installationScenario,
     missingFields: reply.missingFields,
     professionalReviewRequired: true,
-    fieldSources: {
-      ...currentFields.fieldSources,
-      ...Object.fromEntries(
-        Object.keys(reply.requirementPatch)
-          .filter((key) => key !== "installationScenario")
-          .map((key) => [key, `advisor-message:${userMessage.id}`]),
-      ),
-    },
   });
   const requirement = await createRequirementVersion({
     projectId: input.projectId,

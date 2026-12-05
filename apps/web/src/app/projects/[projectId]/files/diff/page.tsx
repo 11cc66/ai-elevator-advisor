@@ -1,0 +1,92 @@
+import Link from "next/link";
+
+import {
+  DocumentDiffReportView,
+  DocumentDiffSelector,
+  DocumentDiffUnavailable,
+} from "@/components/document-diff-view";
+import { PERMISSIONS } from "@/modules/access/permissions";
+import { requireProjectPageAccess } from "@/modules/auth/page-session";
+import { loadDocumentDiff } from "@/modules/files/document-diff-service";
+
+export const dynamic = "force-dynamic";
+
+function firstValue(
+  value: string | string[] | undefined,
+): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function ProjectDocumentDiffPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ projectId: string }>;
+  searchParams: Promise<{
+    baseline?: string | string[];
+    comparison?: string | string[];
+  }>;
+}) {
+  const { projectId } = await params;
+  const query = await searchParams;
+  await requireProjectPageAccess(projectId, PERMISSIONS.FILE_READ);
+  const baselineExtractionId = firstValue(query.baseline);
+  const comparisonExtractionId = firstValue(query.comparison);
+  const result = await loadDocumentDiff({
+    projectId,
+    baselineExtractionId,
+    comparisonExtractionId,
+  });
+
+  return (
+    <main className="mx-auto min-h-screen w-full max-w-7xl px-6 py-10">
+      <Link
+        className="report-no-print text-sm text-cyan-800"
+        href={`/projects/${projectId}/files`}
+      >
+        ← 返回项目资料
+      </Link>
+      <header className="report-no-print mt-4">
+        <p className="text-sm font-medium text-cyan-800">
+          项目资料 · 只读比较
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold">
+          两版 PDF 资料差异核对
+        </h1>
+        <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">
+          使用两份已完成识别的 PDF，对比原始字段。页面与打印视图共用项目级
+          file.read 授权。
+        </p>
+      </header>
+
+      <DocumentDiffSelector
+        baselineExtractionId={baselineExtractionId}
+        candidates={result.candidates}
+        comparisonExtractionId={comparisonExtractionId}
+        projectId={projectId}
+      />
+
+      {result.state === "SELECT" ? (
+        <section className="mt-5 rounded-2xl border border-cyan-200 bg-cyan-50 p-5 text-sm leading-6 text-cyan-950">
+          选择基准和对照 PDF 后生成差异清单。
+        </section>
+      ) : null}
+
+      {result.state === "UNAVAILABLE" ? (
+        <DocumentDiffUnavailable
+          message={result.message}
+          projectId={projectId}
+        />
+      ) : null}
+
+      {result.state === "READY" ? (
+        <DocumentDiffReportView
+          baseline={result.baseline}
+          comparison={result.comparison}
+          projectId={projectId}
+          report={result.report}
+        />
+      ) : null}
+    </main>
+  );
+}

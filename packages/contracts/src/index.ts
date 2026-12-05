@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./document-extraction.js";
+
 export const healthStatusSchema = z.enum(["ok", "degraded"]);
 
 export const healthCheckSchema = z.object({
@@ -18,6 +20,7 @@ export const apiErrorSchema = z.object({
     message: z.string().min(1),
     requestId: z.string().min(1),
     timestamp: z.string().datetime({ offset: true }),
+    details: z.record(z.string(), z.unknown()).optional(),
   }),
 });
 
@@ -339,6 +342,73 @@ export const requirementMissingFieldKeySchema = z.enum(
   requirementMissingFieldKeys,
 );
 
+export const requirementJsonValueSchema = z.json();
+export type RequirementJsonValue = z.infer<
+  typeof requirementJsonValueSchema
+>;
+
+const requirementFieldSourceRefSchema = z.object({
+  pageNumber: z.number().int().positive().nullable().optional(),
+  blockIndex: z.number().int().nonnegative().optional(),
+  sourceRef: z.string().max(500).nullable().optional(),
+  positionData: requirementJsonValueSchema.nullable().optional(),
+});
+
+const requirementFieldReviewSnapshotSchema = z
+  .object({
+    id: z.string().min(1),
+    reviewSequence: z.number().int().positive(),
+    action: z.enum(["CONFIRM", "CORRECT", "REJECT"]),
+    correctedValue: requirementJsonValueSchema.nullable(),
+    note: z.string().max(1_000).nullable(),
+    actorUserId: z.string().min(1),
+    reviewedAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+
+export const requirementFieldProvenanceSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z
+      .object({
+        kind: z.literal("DOCUMENT_CONFIRMED"),
+        fileId: z.string().min(1),
+        fileVersionId: z.string().min(1),
+        extractionId: z.string().min(1),
+        extractionFieldId: z.string().min(1),
+        pageNumber: z.number().int().positive().nullable(),
+        sourceText: z.string().nullable(),
+        sourceRef: z.string().max(500).nullable(),
+        positionData: requirementJsonValueSchema.nullable(),
+        originalValue: requirementJsonValueSchema,
+        confirmedValue: requirementJsonValueSchema,
+        review: requirementFieldReviewSnapshotSchema,
+        sourceRefs: z.array(requirementFieldSourceRefSchema).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("MANUAL_ENTRY"),
+        value: requirementJsonValueSchema,
+        requestId: z.string().min(1),
+        updatedById: z.string().min(1),
+        updatedAt: z.string().datetime({ offset: true }),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("ADVISOR_MESSAGE"),
+        value: requirementJsonValueSchema,
+        messageId: z.string().min(1),
+        conversationId: z.string().min(1),
+        provider: z.enum(["MOCK", "REAL_PROVIDER"]),
+        updatedById: z.string().min(1),
+        updatedAt: z.string().datetime({ offset: true }),
+      })
+      .strict(),
+  ],
+);
+
 export const requirementDraftSchema = z.object({
   installationScenario: installationScenarioSchema,
   buildingUse: z.string().trim().max(80).optional(),
@@ -359,6 +429,9 @@ export const requirementDraftSchema = z.object({
   existingElevatorDescription: z.string().trim().max(4_000).optional(),
   renovationGoal: z.string().trim().max(2_000).optional(),
   fieldSources: z.record(z.string(), z.string()).optional(),
+  fieldProvenance: z
+    .record(z.string(), requirementFieldProvenanceSchema)
+    .optional(),
   missingFields: z.array(requirementMissingFieldKeySchema).default([]),
   professionalReviewRequired: z.boolean().default(true),
 });
@@ -372,21 +445,35 @@ export const advisorMessageRequestSchema = z.object({
 });
 
 export const requirementUpdateSchema = requirementDraftSchema
-  .omit({ missingFields: true, professionalReviewRequired: true })
+  .omit({
+    fieldSources: true,
+    fieldProvenance: true,
+    missingFields: true,
+    professionalReviewRequired: true,
+  })
   .partial()
   .extend({
     installationScenario: installationScenarioSchema.optional(),
-  });
+  })
+  .strict();
 
 export const requirementConfirmSchema = z.object({
   expectedVersion: z.number().int().positive(),
 });
 
+export const requirementFromExtractionSchema = z
+  .object({
+    fileId: z.string().trim().min(1).max(128),
+    versionId: z.string().trim().min(1).max(128),
+    extractionId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
 export const mvpProjectCreateSchema = z.object({
   name: z.string().trim().min(1).max(160),
   address: z.string().trim().min(1).max(300),
   installationScenario: installationScenarioSchema,
-});
+}).strict();
 
 export const productSpecSchema = z.object({
   capacityKg: z.number().int().positive().max(100_000).optional(),
@@ -504,6 +591,7 @@ export const salesHandoffCreateSchema = z.object({
 });
 
 export const salesFollowUpSchema = z.object({
+  projectId: z.string().trim().min(1).max(128),
   status: z.enum([
     "PENDING_FOLLOW_UP",
     "IN_FOLLOW_UP",
@@ -512,12 +600,251 @@ export const salesFollowUpSchema = z.object({
   ]),
   contactStatus: z.string().trim().min(1).max(80),
   note: z.string().trim().min(1).max(4_000),
+  quoteResponseId: z.string().trim().min(1).max(128).optional(),
+  quotePublicationId: z.string().trim().min(1).max(128).optional(),
+}).superRefine((value, context) => {
+  if (
+    (value.quoteResponseId === undefined) !==
+    (value.quotePublicationId === undefined)
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["quoteResponseId"],
+      message: "客户回应与报价发布记录必须同时提供",
+    });
+  }
 });
+
+export const salesAssignmentSchema = z.object({
+  projectId: z.string().trim().min(1).max(128),
+  handoffId: z.string().trim().min(1).max(128),
+  salesUserId: z.string().trim().min(1).max(128),
+});
+
+export const salesQualificationSchema = z.object({
+  salesUserId: z.string().trim().min(1).max(128),
+});
+
+export const projectReviewerRoleSchema = z.enum([
+  "QUOTE_REVIEWER",
+  "SURVEY_REVIEWER",
+]);
+
+export const projectReviewerAssignmentSchema = z.object({
+  reviewerRole: projectReviewerRoleSchema,
+  userId: z.string().trim().min(1).max(128),
+});
+
+export const quoteDraftLineCategorySchema = z.enum([
+  "EQUIPMENT",
+  "INSTALLATION",
+  "CIVIL_SHAFT",
+  "TAX",
+]);
+
+export const quoteDraftLineInputSchema = z.object({
+  category: quoteDraftLineCategorySchema,
+  description: z.string().trim().min(1).max(500),
+  amountYuan: z
+    .string()
+    .trim()
+    .regex(
+      /^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/,
+      "金额必须是最多两位小数的非负人民币金额",
+    ),
+});
+
+export const quoteDraftSaveSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    scope: z.string().trim().min(1).max(4_000),
+    lines: z.array(quoteDraftLineInputSchema).length(4),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const categories = new Set(value.lines.map((line) => line.category));
+    if (categories.size !== 4) {
+      context.addIssue({
+        code: "custom",
+        path: ["lines"],
+        message: "设备、安装、土建或井道、税费必须各提供一项",
+      });
+    }
+  });
+
+export const quoteDraftSubmitSchema = z.object({
+  projectId: z.string().trim().min(1).max(128),
+  handoffId: z.string().trim().min(1).max(128),
+  draftVersionId: z.string().trim().min(1).max(128),
+}).strict();
+
+export const quoteReviewDecisionSchema = z.enum([
+  "APPROVED",
+  "REJECTED",
+]);
+
+export const quoteReviewInputSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    versionId: z.string().trim().min(1).max(128),
+    decision: quoteReviewDecisionSchema,
+    reason: z
+      .string()
+      .trim()
+      .max(4_000, "审核原因不能超过 4000 个字符")
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.decision === "REJECTED" && !value.reason) {
+      context.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "退回报价草稿时必须填写原因",
+      });
+    }
+  });
+
+export const quotePublishSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    versionId: z.string().trim().min(1).max(128),
+    validUntil: z
+      .string()
+      .datetime({ offset: true, message: "报价有效期必须包含时区" })
+      .transform((value) => new Date(value).toISOString()),
+  })
+  .strict();
+
+export const quoteResponseTypeSchema = z.enum([
+  "INTERESTED",
+  "CONTACT_REQUESTED",
+]);
+
+export const quoteResponseSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    publicationId: z.string().trim().min(1).max(128),
+    responseType: quoteResponseTypeSchema,
+  })
+  .strict();
+
+export const surveyAppointmentProposalSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    proposedAt: z
+      .string()
+      .datetime({ offset: true, message: "预约时间必须包含时区" })
+      .transform((value) => new Date(value).toISOString()),
+  })
+  .strict();
+
+export const surveyAppointmentActionSchema = z.enum([
+  "CONFIRM",
+  "RESCHEDULE_REQUEST",
+]);
+
+export const surveyAppointmentResponseSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    appointmentId: z.string().trim().min(1).max(128),
+    action: surveyAppointmentActionSchema,
+    note: z
+      .string()
+      .trim()
+      .max(1_000)
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict();
+
+export const surveyAttendanceRecordSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    appointmentId: z.string().trim().min(1).max(128),
+    arrivedAt: z
+      .string()
+      .datetime({ offset: true, message: "到场时间必须包含时区" })
+      .transform((value) => new Date(value).toISOString()),
+    pendingMaterials: z.string().trim().max(2_000).default(""),
+    nextStep: z
+      .string()
+      .trim()
+      .min(1, "请填写下一步安排")
+      .max(2_000),
+  })
+  .strict();
+
+export const surveyChecklistAddSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    attendanceId: z.string().trim().min(1).max(128),
+    label: z
+      .string()
+      .trim()
+      .min(1, "请填写待补资料")
+      .max(500),
+  })
+  .strict();
+
+export const surveyChecklistReceiveSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    attendanceId: z.string().trim().min(1).max(128),
+    itemId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export const surveyDocumentReviewSubmitSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    attendanceId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export const surveyDocumentReviewDecisionSchema = z.enum([
+  "CONFIRMED",
+  "RETURNED",
+]);
+
+export const surveyDocumentReviewInputSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    submissionId: z.string().trim().min(1).max(128),
+    decision: surveyDocumentReviewDecisionSchema,
+    publicRequirement: z
+      .string()
+      .trim()
+      .max(4_000, "补充要求不能超过 4000 个字符")
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.decision === "RETURNED" && !value.publicRequirement) {
+      context.addIssue({
+        code: "custom",
+        path: ["publicRequirement"],
+        message: "退回时必须填写客户可见的补充要求",
+      });
+    }
+  });
 
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
 export type RequirementDraft = z.infer<typeof requirementDraftSchema>;
+export type RequirementFieldProvenance = z.infer<
+  typeof requirementFieldProvenanceSchema
+>;
 export type RequirementMissingFieldKey = z.infer<
   typeof requirementMissingFieldKeySchema
 >;
@@ -525,6 +852,9 @@ export type AdvisorMessageRequest = z.infer<
   typeof advisorMessageRequestSchema
 >;
 export type RequirementUpdate = z.infer<typeof requirementUpdateSchema>;
+export type RequirementFromExtractionInput = z.infer<
+  typeof requirementFromExtractionSchema
+>;
 export type MvpProjectCreateInput = z.infer<
   typeof mvpProjectCreateSchema
 >;
@@ -536,3 +866,55 @@ export type SalesHandoffCreateInput = z.infer<
   typeof salesHandoffCreateSchema
 >;
 export type SalesFollowUpInput = z.infer<typeof salesFollowUpSchema>;
+export type SalesAssignmentInput = z.infer<
+  typeof salesAssignmentSchema
+>;
+export type SalesQualificationInput = z.infer<
+  typeof salesQualificationSchema
+>;
+export type ProjectReviewerRole = z.infer<
+  typeof projectReviewerRoleSchema
+>;
+export type ProjectReviewerAssignmentInput = z.infer<
+  typeof projectReviewerAssignmentSchema
+>;
+export type QuoteDraftLineCategory = z.infer<
+  typeof quoteDraftLineCategorySchema
+>;
+export type QuoteDraftLineInput = z.infer<typeof quoteDraftLineInputSchema>;
+export type QuoteDraftSaveInput = z.infer<typeof quoteDraftSaveSchema>;
+export type QuoteDraftSubmitInput = z.infer<typeof quoteDraftSubmitSchema>;
+export type QuoteReviewDecision = z.infer<
+  typeof quoteReviewDecisionSchema
+>;
+export type QuoteReviewInput = z.infer<typeof quoteReviewInputSchema>;
+export type QuotePublishInput = z.infer<typeof quotePublishSchema>;
+export type QuoteResponseType = z.infer<typeof quoteResponseTypeSchema>;
+export type QuoteResponseInput = z.infer<typeof quoteResponseSchema>;
+export type SurveyAppointmentProposalInput = z.infer<
+  typeof surveyAppointmentProposalSchema
+>;
+export type SurveyAppointmentAction = z.infer<
+  typeof surveyAppointmentActionSchema
+>;
+export type SurveyAppointmentResponseInput = z.infer<
+  typeof surveyAppointmentResponseSchema
+>;
+export type SurveyAttendanceRecordInput = z.infer<
+  typeof surveyAttendanceRecordSchema
+>;
+export type SurveyChecklistAddInput = z.infer<
+  typeof surveyChecklistAddSchema
+>;
+export type SurveyChecklistReceiveInput = z.infer<
+  typeof surveyChecklistReceiveSchema
+>;
+export type SurveyDocumentReviewSubmitInput = z.infer<
+  typeof surveyDocumentReviewSubmitSchema
+>;
+export type SurveyDocumentReviewDecision = z.infer<
+  typeof surveyDocumentReviewDecisionSchema
+>;
+export type SurveyDocumentReviewInput = z.infer<
+  typeof surveyDocumentReviewInputSchema
+>;

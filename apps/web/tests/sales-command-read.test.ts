@@ -1,0 +1,186 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  executeSalesListCommand: vi.fn(),
+  getLatestRequirement: vi.fn(),
+  getRequirementById: vi.fn(),
+  listSelectionRuns: vi.fn(),
+}));
+
+vi.mock("../src/modules/mvp/sales-command-claim", () => ({
+  executeSalesListCommand: mocks.executeSalesListCommand,
+  executeSalesCurrentHandoffReadCommand: vi.fn(),
+  executeCustomerSalesHandoffProgressReadCommand: vi.fn(),
+}));
+
+vi.mock("../src/modules/mvp/store", () => ({
+  getLatestRequirement: mocks.getLatestRequirement,
+  getRequirementById: mocks.getRequirementById,
+  getLatestSalesHandoff: vi.fn(),
+  hasProjectSalesAssignment: vi.fn(),
+  listSelectionRuns: mocks.listSelectionRuns,
+}));
+
+import { loadControlledSalesHandoffs } from "../src/modules/mvp/sales-command-read";
+
+const requirement = {
+  id: "DEMO-requirement-current",
+  status: "CUSTOMER_CONFIRMED",
+  version: 2,
+  installationScenario: "OLD_BUILDING_ADDITION",
+  fields: {},
+  missingFields: [],
+};
+const historicalRequirement = {
+  ...requirement,
+  id: "DEMO-requirement-old",
+  version: 1,
+};
+const currentRun = {
+  id: "DEMO-run-current",
+  requirementId: requirement.id,
+  status: "COMPLETED",
+  rulesVersion: "DEMO_MOCK",
+  result: {
+    status: "COMPLETED",
+    recommendations: [],
+    alternatives: [],
+    improvementCandidates: [],
+  },
+  createdAt: new Date("2026-11-27T01:00:00.000Z"),
+};
+
+describe("controlled SalesHandoff reads", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getLatestRequirement.mockResolvedValue(requirement);
+    mocks.getRequirementById.mockImplementation(
+      async (input: { requirementId: string }) =>
+        input.requirementId === historicalRequirement.id
+          ? historicalRequirement
+          : requirement,
+    );
+    mocks.listSelectionRuns.mockResolvedValue([currentRun]);
+  });
+
+  it("uses exact bound IDs even when a historical handoff is newer", async () => {
+    mocks.executeSalesListCommand.mockResolvedValue({
+      total: 2,
+      handoffs: [
+        {
+          id: "DEMO-handoff-history",
+          projectId: "DEMO-project-1",
+          projectName: "DEMO 项目",
+          boundRequirementId: historicalRequirement.id,
+          boundSelectionRunId: "DEMO-run-old",
+          status: "IN_FOLLOW_UP",
+          summary: "DEMO_MOCK history",
+          budgetConcern: null,
+          createdAt: new Date("2026-11-27T01:00:00.000Z"),
+          updatedAt: new Date("2026-11-27T05:00:00.000Z"),
+          currentSelectionStatus: "COMPLETED",
+          notes: [],
+          contextState: "HISTORICAL",
+          currentRequirementId: requirement.id,
+          currentSelectionRunId: currentRun.id,
+        },
+        {
+          id: "DEMO-handoff-current",
+          projectId: "DEMO-project-1",
+          projectName: "DEMO 项目",
+          boundRequirementId: requirement.id,
+          boundSelectionRunId: currentRun.id,
+          status: "PENDING_FOLLOW_UP",
+          summary: "DEMO_MOCK current",
+          budgetConcern: null,
+          createdAt: new Date("2026-11-27T01:30:00.000Z"),
+          updatedAt: new Date("2026-11-27T02:00:00.000Z"),
+          currentSelectionStatus: "COMPLETED",
+          notes: [{
+            id: "DEMO-note-sales",
+            contactStatus: "已联系",
+            note: "DEMO_MOCK authorized sales note",
+            statusAfter: "IN_FOLLOW_UP",
+            createdAt: new Date("2026-11-27T02:10:00.000Z"),
+          }],
+          contextState: "ACTIONABLE",
+          currentRequirementId: requirement.id,
+          currentSelectionRunId: currentRun.id,
+        },
+      ],
+    });
+
+    const handoffs = await loadControlledSalesHandoffs({
+      actorUserId: "DEMO-user-sales",
+      authSessionId: "DEMO-session-0001",
+      requestId: "DEMO-request-00000001",
+      config: {
+        keyId: "test-sales-v2-r1",
+        secret: Buffer.alloc(32, 1),
+      },
+    });
+
+    expect(handoffs.find((row) => row.id === "DEMO-handoff-current"))
+      .toMatchObject({
+        selectionState: "CURRENT_COMPLETED",
+        selectionActionable: true,
+        handoffRequiresReview: false,
+        notes: [{
+          id: "DEMO-note-sales",
+          note: "DEMO_MOCK authorized sales note",
+        }],
+      });
+    expect(handoffs.find((row) => row.id === "DEMO-handoff-history"))
+      .toMatchObject({
+        selectionState: "STALE",
+        selectionActionable: false,
+        handoffRequiresReview: true,
+        requirement: { id: historicalRequirement.id, version: 1 },
+      });
+  });
+
+  it("does not fall back to an older confirmed requirement when the latest is draft", async () => {
+    mocks.getLatestRequirement.mockResolvedValue({
+      ...requirement,
+      id: "DEMO-requirement-draft",
+      status: "DRAFT",
+      version: 3,
+    });
+    mocks.executeSalesListCommand.mockResolvedValue({
+      total: 1,
+      handoffs: [{
+        id: "DEMO-handoff-old",
+        projectId: "DEMO-project-1",
+        projectName: "DEMO 项目",
+        boundRequirementId: requirement.id,
+        boundSelectionRunId: currentRun.id,
+        status: "IN_FOLLOW_UP",
+        summary: "DEMO_MOCK old context",
+        budgetConcern: null,
+        createdAt: new Date("2026-11-27T01:00:00.000Z"),
+        updatedAt: new Date("2026-11-27T02:00:00.000Z"),
+        currentSelectionStatus: "COMPLETED",
+        notes: [],
+        contextState: "ACTIONABLE",
+        currentRequirementId: requirement.id,
+        currentSelectionRunId: currentRun.id,
+      }],
+    });
+
+    const [handoff] = await loadControlledSalesHandoffs({
+      actorUserId: "DEMO-user-sales",
+      authSessionId: "DEMO-session-0001",
+      requestId: "DEMO-request-00000002",
+      config: {
+        keyId: "test-sales-v2-r1",
+        secret: Buffer.alloc(32, 1),
+      },
+    });
+    expect(handoff).toMatchObject({
+      selectionState: "REQUIREMENT_NOT_CONFIRMED",
+      selectionActionable: false,
+      handoffRequiresReview: false,
+      requirement: { id: requirement.id, version: 2 },
+    });
+  });
+});
