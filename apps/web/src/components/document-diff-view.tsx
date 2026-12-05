@@ -9,6 +9,10 @@ import type {
   DocumentDiffCandidate,
   DocumentDiffDocument,
 } from "@/modules/files/document-diff-service";
+import {
+  documentDiffFieldSourceHref,
+  documentDiffFieldSourceLabel,
+} from "@/modules/files/document-diff-source-link";
 
 import { DocumentDiffFilters } from "./document-diff-filters";
 import { PrintReportButton } from "./print-report-button";
@@ -71,8 +75,12 @@ function documentLabel(document: DocumentDiffDocument): string {
 
 function SourceView({
   field,
+  sourceHref,
+  side,
 }: {
   field: DocumentDiffFieldValue;
+  sourceHref: string | null;
+  side: "baseline" | "comparison";
 }) {
   return (
     <div className="mt-2 space-y-1 text-xs leading-5 text-slate-600">
@@ -101,14 +109,38 @@ function SourceView({
       <p className="whitespace-pre-wrap rounded-md bg-slate-50 px-2 py-1">
         原文：{field.sourceText ?? "未提供"}
       </p>
+      <div className="report-no-print pt-1">
+        {sourceHref ? (
+          <Link
+            className="inline-flex rounded-md border border-cyan-700 px-2 py-1 font-medium text-cyan-800 hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+            data-diff-source-field={field.id}
+            data-diff-source-side={side}
+            href={sourceHref}
+          >
+            {documentDiffFieldSourceLabel(sourceHref)}
+          </Link>
+        ) : (
+          <span
+            className="text-slate-500"
+            data-diff-source-side={side}
+            data-diff-source-unavailable="true"
+          >
+            {documentDiffFieldSourceLabel(sourceHref)}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
 
 function SideFields({
+  projectId,
+  document,
   fields,
   side,
 }: {
+  projectId: string;
+  document: DocumentDiffDocument;
   fields: DocumentDiffFieldValue[];
   side: "baseline" | "comparison";
 }) {
@@ -131,7 +163,17 @@ function SideFields({
               重复字段 {index + 1}
             </p>
           ) : null}
-          <SourceView field={field} />
+          <SourceView
+            field={field}
+            side={side}
+            sourceHref={documentDiffFieldSourceHref({
+              projectId,
+              fileId: document.fileId,
+              fileVersionId: document.fileVersionId,
+              extractionId: document.extractionId,
+              fieldId: field.id,
+            })}
+          />
         </div>
       ))}
     </div>
@@ -392,7 +434,9 @@ export function DocumentDiffReportView({
                       基准
                     </p>
                     <SideFields
+                      document={baseline}
                       fields={row.baseline}
+                      projectId={projectId}
                       side="baseline"
                     />
                   </div>
@@ -401,7 +445,9 @@ export function DocumentDiffReportView({
                       对照
                     </p>
                     <SideFields
+                      document={comparison}
                       fields={row.comparison}
+                      projectId={projectId}
                       side="comparison"
                     />
                   </div>
