@@ -1,16 +1,10 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  usePathname,
-  useRouter,
-  useSearchParams,
-} from "next/navigation";
 
 import type { DocumentDiffStatus } from "@/modules/files/document-diff";
 import {
   normalizeDocumentDiffQuery,
-  parseDocumentDiffView,
   type DocumentDiffView,
 } from "@/modules/files/document-diff-source-link";
 
@@ -36,10 +30,6 @@ export function DocumentDiffFilters({
   initialQuery?: string;
   targetFieldKey?: string;
 }) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const paramsString = searchParams.toString();
   const [filter, setFilter] = useState<Filter>(initialView);
   const [query, setQuery] = useState(initialQuery);
   const normalizedQuery = normalizeDocumentDiffQuery(query);
@@ -62,37 +52,27 @@ export function DocumentDiffFilters({
   ];
 
   useEffect(() => {
-    const currentView = parseDocumentDiffView(
-      new URLSearchParams(paramsString).get("view"),
-    );
-    const currentQuery = normalizeDocumentDiffQuery(
-      new URLSearchParams(paramsString).get("q"),
-    );
-    const nextQuery = normalizeDocumentDiffQuery(query);
-    if (filter === currentView && nextQuery === currentQuery) {
-      return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("view", filter);
+    if (normalizedQuery) {
+      params.set("q", normalizedQuery);
+    } else {
+      params.delete("q");
     }
-    const timer = window.setTimeout(() => {
-      const params = new URLSearchParams(paramsString);
-      params.set("view", filter);
-      if (nextQuery) {
-        params.set("q", nextQuery);
-      } else {
-        params.delete("q");
-      }
-      router.replace(`${pathname}?${params.toString()}`, {
-        scroll: false,
-      });
-    }, query === initialQuery ? 0 : 180);
-    return () => window.clearTimeout(timer);
-  }, [
-    filter,
-    initialQuery,
-    paramsString,
-    pathname,
-    query,
-    router,
-  ]);
+    const nextUrl =
+      `${window.location.pathname}?${params.toString()}` +
+      window.location.hash;
+    const currentUrl =
+      `${window.location.pathname}${window.location.search}` +
+      window.location.hash;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        nextUrl,
+      );
+    }
+  }, [filter, normalizedQuery]);
 
   useEffect(() => {
     if (!targetFieldKey) {
