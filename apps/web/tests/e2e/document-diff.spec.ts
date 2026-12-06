@@ -485,34 +485,36 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     const search = filters.getByRole("searchbox", { name: "搜索字段" });
     await search.fill("budgetMax");
     await expect(page.getByText("没有符合当前筛选的字段。")).toBeVisible();
-    await filters.getByRole("button", { name: /^变更/ }).click();
-    await expect(budget).toBeVisible();
-    await expect(unchanged).toBeHidden();
     await search.clear();
-    await search.fill("预算上限");
-    await expect(budget).toBeVisible();
-    await expect(unchanged).toBeHidden();
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get("view"))
-      .toBe("CHANGED");
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get("q"))
-      .toBe("预算上限");
-    await expect(baselineSource).toHaveAttribute(
-      "href",
-      /returnView=CHANGED/,
-    );
-    await expect(baselineSource).toHaveAttribute(
-      "href",
-      /returnQuery=/,
-    );
-    const statefulBaselineSourceHref =
-      await baselineSource.getAttribute("href");
+    await filters.getByRole("button", { name: /^变更/ }).click();
     await Promise.all([
-      page.waitForURL((url) =>
-        url.toString().includes(statefulBaselineSourceHref!),
+      page.waitForURL(
+        (url) =>
+          url.searchParams.get("returnView") === "CHANGED" &&
+          !url.searchParams.has("returnQuery"),
       ),
       baselineSource.click(),
+    ]);
+    await expect(returnLink).toBeVisible();
+    await Promise.all([
+      page.waitForURL(/\/files\/diff\?/),
+      returnLink.click(),
+    ]);
+    await expect(
+      filters.getByRole("button", { name: /^变更/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.locator('[data-diff-return-target="true"]'),
+    ).toContainText("预算上限");
+
+    await search.fill("预算上限");
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.searchParams.get("returnView") === "CHANGED" &&
+          url.searchParams.get("returnQuery") === "预算上限",
+      ),
+      comparisonSource.click(),
     ]);
     await expect(returnLink).toBeVisible();
     await Promise.all([

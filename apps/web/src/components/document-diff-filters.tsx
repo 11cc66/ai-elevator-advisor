@@ -14,6 +14,8 @@ import {
   type DocumentDiffView,
 } from "@/modules/files/document-diff-source-link";
 
+import { DocumentDiffFilterProvider } from "./document-diff-filter-context";
+
 type Filter = DocumentDiffView;
 
 export function DocumentDiffFilters({
@@ -40,7 +42,8 @@ export function DocumentDiffFilters({
   const paramsString = searchParams.toString();
   const [filter, setFilter] = useState<Filter>(initialView);
   const [query, setQuery] = useState(initialQuery);
-  const search = query.trim().toLowerCase();
+  const normalizedQuery = normalizeDocumentDiffQuery(query);
+  const search = normalizedQuery.toLowerCase();
   const matches = rows.map(({ status, fieldLabel, fieldKey }) => {
     const matchesStatus =
       filter === "ALL" ||
@@ -102,7 +105,10 @@ export function DocumentDiffFilters({
   }, [filter, query, targetFieldKey]);
 
   return (
-    <>
+    <DocumentDiffFilterProvider
+      query={normalizedQuery}
+      view={filter}
+    >
       <section className="report-no-print mt-5 space-y-3" aria-label="差异筛选">
         <div className="flex flex-wrap gap-2" role="group" aria-label="按字段状态筛选">
           {filters.map(({ id, label, count }) => (
@@ -166,6 +172,6 @@ export function DocumentDiffFilters({
           );
         })}
       </section>
-    </>
+    </DocumentDiffFilterProvider>
   );
 }
