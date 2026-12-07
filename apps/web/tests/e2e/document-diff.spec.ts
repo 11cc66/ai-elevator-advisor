@@ -211,6 +211,19 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     "Pit depth: 1500 mm",
     "Overhead: 4500 mm",
   ]);
+  const revisionPdf = createSyntheticPdf([
+    "Project: Guangzhou Yuexiu Revision",
+    "Building use: Residential",
+    "Floors: 8",
+    "Budget: 550000-650000 CNY",
+    "External installation: Allowed",
+    "Building type: Masonry-concrete",
+    "Building height: 24.0 m",
+    "Shaft width: 2200 mm",
+    "Shaft depth: 1800 mm",
+    "Pit depth: 1500 mm",
+    "Overhead: 4500 mm",
+  ]);
 
   await signIn(page, customerUsername, customerPassword);
   const projectResponse = await page.request.post("/api/projects", {
@@ -237,6 +250,12 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     projectId,
     name: "guangzhou-comparison.pdf",
     buffer: comparisonPdf,
+  });
+  const revision = await uploadPdf({
+    page,
+    projectId,
+    name: "guangzhou-revision.pdf",
+    buffer: revisionPdf,
   });
 
   const ownerPrisma = new PrismaClient({
@@ -402,6 +421,150 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(budget).toContainText("pdf:page:1:item:");
     await expect(budget).toContainText("原文：");
     const diffUrl = page.url();
+    const manualReview = budget.locator(
+      '[data-diff-manual-review="budgetMax"]',
+    );
+    await expect(
+      manualReview.getByText("尚未人工核对。"),
+    ).toBeVisible();
+    await manualReview
+      .getByLabel("核对状态")
+      .selectOption("FOLLOW_UP_REQUIRED");
+    await manualReview
+      .getByLabel("备注")
+      .fill("DEMO_MOCK 预算原文差异需继续核对，并与客户修正值复核。");
+    const reviewSaveResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/projects/${projectId}/files/diff/reviews`,
+        ),
+    );
+    await manualReview
+      .getByRole("button", { name: "保存人工核对" })
+      .click();
+    expect((await reviewSaveResponse).status()).toBe(201);
+    await expect(
+      manualReview.locator('[data-diff-manual-review-status]'),
+    ).toHaveAttribute(
+      "data-diff-manual-review-status",
+      "FOLLOW_UP_REQUIRED",
+    );
+    await expect(manualReview).toContainText("需继续核对");
+    await expect(manualReview).toContainText(
+      "DEMO_MOCK 预算原文差异需继续核对，并与客户修正值复核。",
+    );
+    const savedManualReview =
+      await ownerPrisma.documentDiffManualReview.findFirstOrThrow({
+        where: {
+          projectId,
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "budgetMax",
+        },
+        orderBy: { revision: "desc" },
+      });
+    expect(savedManualReview.revision).toBe(1);
+    expect(savedManualReview.actorUserId).toBeTruthy();
+    const staleManualReviewResponse = await page.request.post(
+      `/api/projects/${projectId}/files/diff/reviews`,
+      {
+        data: {
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "budgetMax",
+          reviewStatus: "REVIEWED",
+          note: "DEMO_MOCK 旧修订号应被拒绝",
+          expectedRevision: 0,
+        },
+      },
+    );
+    expect(staleManualReviewResponse.status()).toBe(409);
+    expect(
+      await ownerPrisma.documentDiffManualReview.count({
+        where: {
+          projectId,
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "budgetMax",
+        },
+      }),
+    ).toBe(1);
+    expect(
+      await ownerPrisma.extractionFieldReview.count({
+        where: {
+          extractionField: {
+            extractionId: {
+              in: [
+                baseline.extractionId,
+                comparison.extractionId,
+              ],
+            },
+            fieldKey: "budgetMax",
+          },
+        },
+      }),
+    ).toBe(1);
+    expect(
+      await ownerPrisma.auditLog.count({
+        where: {
+          action: "document_diff.manual_review.recorded",
+          objectType: "DocumentDiffManualReview",
+          objectId: savedManualReview.id,
+        },
+      }),
+    ).toBe(1);
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "document-diff-manual-review.png",
+      ),
+      fullPage: true,
+    });
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(
+      page
+        .locator('[data-diff-manual-review="budgetMax"]')
+        .locator('[data-diff-manual-review-status]'),
+    ).toHaveAttribute(
+      "data-diff-manual-review-status",
+      "FOLLOW_UP_REQUIRED",
+    );
+    await expect(
+      page.locator('[data-diff-manual-review="budgetMax"]'),
+    ).toContainText(
+      "DEMO_MOCK 预算原文差异需继续核对，并与客户修正值复核。",
+    );
+
+    await page.goto(
+      `/projects/${projectId}/files/diff` +
+        `?baseline=${baseline.extractionId}` +
+        `&comparison=${revision.extractionId}`,
+    );
+    const alternateBudget = page.locator(
+      '[data-diff-field="budgetMax"]',
+    );
+    await expect(alternateBudget).toBeVisible();
+    await expect(
+      alternateBudget.locator(
+        '[data-diff-manual-review-status]',
+      ),
+    ).toHaveCount(0);
+    await expect(
+      alternateBudget.locator(
+        '[data-diff-manual-review="budgetMax"]',
+      ),
+    ).toContainText("尚未人工核对。");
+    await page.goto(diffUrl);
+    await expect(
+      page
+        .locator('[data-diff-manual-review="budgetMax"]')
+        .locator('[data-diff-manual-review-status]'),
+    ).toHaveAttribute(
+      "data-diff-manual-review-status",
+      "FOLLOW_UP_REQUIRED",
+    );
     const baselineSource = budget.locator(
       '[data-diff-source-side="baseline"]',
     );
@@ -652,8 +815,19 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       'section[aria-label="识别字段差异"] > div',
     );
     const printedRowCount = await printedRows.count();
+    const printedManualReview = page.locator(
+      '[data-diff-manual-review="budgetMax"]',
+    );
+    const printedManualReviewForm = printedManualReview.locator(
+      '[data-diff-manual-review-form="true"]',
+    );
     await page.emulateMedia({ media: "print" });
     await expect(filters).toBeHidden();
+    await expect(printedManualReviewForm).toBeHidden();
+    await expect(printedManualReview).toBeVisible();
+    await expect(printedManualReview).toContainText(
+      "DEMO_MOCK 预算原文差异需继续核对，并与客户修正值复核。",
+    );
     await expect(unchanged).toBeVisible();
     await expect
       .poll(() =>
@@ -716,6 +890,20 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         `&comparison=${foreignExtraction!.id}`,
     );
     expect(foreignExportResponse.status()).toBe(404);
+    const foreignReviewResponse = await page.request.post(
+      `/api/projects/${projectId}/files/diff/reviews`,
+      {
+        data: {
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: foreignExtraction!.id,
+          fieldKey: "budgetMax",
+          reviewStatus: "REVIEWED",
+          note: "DEMO_MOCK 跨项目写入应被拒绝",
+          expectedRevision: 0,
+        },
+      },
+    );
+    expect(foreignReviewResponse.status()).toBe(404);
     await page.goto(
       `/projects/${projectId}/files/${foreignExtraction!.fileVersion.fileId}` +
         `/versions/${foreignExtraction!.fileVersionId}` +
@@ -725,6 +913,50 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(
       page.getByRole("heading", { name: "页面不存在" }),
     ).toBeVisible();
+
+    await ownerPrisma.rolePermission.deleteMany({
+      where: {
+        roleId: role!.id,
+        permissionCode: "file.confirm",
+      },
+    });
+    const revokedReviewResponse = await page.request.post(
+      `/api/projects/${projectId}/files/diff/reviews`,
+      {
+        data: {
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "budgetMax",
+          reviewStatus: "REVIEWED",
+          note: "DEMO_MOCK 撤权后不应保存",
+          expectedRevision: 1,
+        },
+      },
+    );
+    expect(revokedReviewResponse.status()).toBe(403);
+    await page.goto(diffUrl);
+    await expect(page.getByRole("heading", {
+      name: "识别字段差异清单",
+    })).toBeVisible();
+    await expect(
+      page.locator('[data-diff-manual-review-form="true"]'),
+    ).toHaveCount(0);
+    await expect(page.getByText(
+      "当前账号没有项目级资料确认权限，只能查看已有核对记录。",
+    ).first()).toBeVisible();
+    await ownerPrisma.rolePermission.upsert({
+      where: {
+        roleId_permissionCode: {
+          roleId: role!.id,
+          permissionCode: "file.confirm",
+        },
+      },
+      create: {
+        roleId: role!.id,
+        permissionCode: "file.confirm",
+      },
+      update: {},
+    });
 
     await ownerPrisma.rolePermission.deleteMany({
       where: {
@@ -753,6 +985,19 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       create: {
         roleId: role!.id,
         permissionCode: "file.read",
+      },
+      update: {},
+    });
+    await ownerPrisma.rolePermission.upsert({
+      where: {
+        roleId_permissionCode: {
+          roleId: role!.id,
+          permissionCode: "file.confirm",
+        },
+      },
+      create: {
+        roleId: role!.id,
+        permissionCode: "file.confirm",
       },
       update: {},
     });

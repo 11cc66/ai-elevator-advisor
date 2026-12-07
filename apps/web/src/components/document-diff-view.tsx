@@ -9,9 +9,11 @@ import type {
   DocumentDiffCandidate,
   DocumentDiffDocument,
 } from "@/modules/files/document-diff-service";
+import type { DocumentDiffManualReviewView } from "@/modules/files/document-diff-manual-review-service";
 import type { DocumentDiffView } from "@/modules/files/document-diff-source-link";
 
 import { DocumentDiffFilters } from "./document-diff-filters";
+import { DocumentDiffManualReviewForm } from "./document-diff-manual-review-form";
 import { DocumentDiffSourceLink } from "./document-diff-source-link-control";
 import { PrintReportButton } from "./print-report-button";
 
@@ -293,6 +295,8 @@ export function DocumentDiffReportView({
   baseline,
   comparison,
   report,
+  manualReviews,
+  canReview,
   initialView,
   initialQuery,
   targetFieldKey,
@@ -301,6 +305,8 @@ export function DocumentDiffReportView({
   baseline: DocumentDiffDocument;
   comparison: DocumentDiffDocument;
   report: DocumentDiffReport;
+  manualReviews: Record<string, DocumentDiffManualReviewView>;
+  canReview: boolean;
   initialView: DocumentDiffView;
   initialQuery: string;
   targetFieldKey?: string;
@@ -454,6 +460,15 @@ export function DocumentDiffReportView({
                     ))}
                   </ul>
                 ) : null}
+                <DocumentDiffManualReviewForm
+                  baselineExtractionId={baseline.extractionId}
+                  canReview={canReview}
+                  comparisonExtractionId={comparison.extractionId}
+                  fieldKey={row.fieldKey}
+                  key={`${row.fieldKey}:${manualReviews[row.fieldKey]?.revision ?? 0}`}
+                  projectId={projectId}
+                  review={manualReviews[row.fieldKey]}
+                />
                 <div className="mt-3 grid gap-4 md:grid-cols-2">
                   <div className="rounded-lg bg-slate-50 p-3">
                     <p className="text-xs font-semibold text-slate-500">

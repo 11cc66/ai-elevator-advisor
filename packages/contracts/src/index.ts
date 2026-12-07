@@ -211,6 +211,45 @@ export type FieldReviewInput = z.infer<
   typeof fieldReviewInputSchema
 >;
 
+export const documentDiffManualReviewStatusSchema = z.enum([
+  "REVIEWED",
+  "FOLLOW_UP_REQUIRED",
+]);
+
+export const documentDiffManualReviewInputSchema = z
+  .object({
+    baselineExtractionId: z.string().trim().min(1).max(128),
+    comparisonExtractionId: z.string().trim().min(1).max(128),
+    fieldKey: z.string().trim().min(1).max(100),
+    reviewStatus: documentDiffManualReviewStatusSchema,
+    note: z
+      .string()
+      .trim()
+      .max(4_000, "核对备注不能超过 4000 个字符")
+      .optional()
+      .transform((value) => value || undefined),
+    expectedRevision: z
+      .number()
+      .int()
+      .min(0, "人工核对修订序号无效"),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.baselineExtractionId !== value.comparisonExtractionId,
+    {
+      path: ["comparisonExtractionId"],
+      message: "基准和对照识别版本必须不同",
+    },
+  );
+
+export type DocumentDiffManualReviewStatus = z.infer<
+  typeof documentDiffManualReviewStatusSchema
+>;
+export type DocumentDiffManualReviewInput = z.infer<
+  typeof documentDiffManualReviewInputSchema
+>;
+
 export const FILE_RECOGNITION_QUEUE = "file-recognition";
 export const FILE_MAINTENANCE_QUEUE = "file-maintenance";
 

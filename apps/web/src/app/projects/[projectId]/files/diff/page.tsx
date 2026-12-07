@@ -6,6 +6,7 @@ import {
   DocumentDiffUnavailable,
 } from "@/components/document-diff-view";
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { loadDocumentDiff } from "@/modules/files/document-diff-service";
 import {
@@ -36,7 +37,15 @@ export default async function ProjectDocumentDiffPage({
 }) {
   const { projectId } = await params;
   const query = await searchParams;
-  await requireProjectPageAccess(projectId, PERMISSIONS.FILE_READ);
+  const { actor } = await requireProjectPageAccess(
+    projectId,
+    PERMISSIONS.FILE_READ,
+  );
+  const canReview = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_CONFIRM,
+  );
   const baselineExtractionId = firstValue(query.baseline);
   const comparisonExtractionId = firstValue(query.comparison);
   const initialView = parseDocumentDiffView(firstValue(query.view));
@@ -94,8 +103,10 @@ export default async function ProjectDocumentDiffPage({
         <DocumentDiffReportView
           baseline={result.baseline}
           comparison={result.comparison}
+          canReview={canReview}
           initialQuery={initialQuery}
           initialView={initialView}
+          manualReviews={result.manualReviews}
           projectId={projectId}
           report={result.report}
           targetFieldKey={targetFieldKey}
