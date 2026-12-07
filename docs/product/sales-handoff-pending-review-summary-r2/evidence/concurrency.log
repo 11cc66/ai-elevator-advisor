@@ -1,21 +1,21 @@
 === Connection B: review transaction ===
 Timing is on.
 BEGIN
-Time: 0.208 ms
+Time: 0.490 ms
  committed_revision
 --------------------
                   2
 (1 row)
 
-Time: 28.324 ms
+Time: 27.921 ms
  pg_sleep
 ----------
 
 (1 row)
 
-Time: 6000.968 ms (00:06.001)
+Time: 6015.384 ms (00:06.015)
 COMMIT
-Time: 2.630 ms
+Time: 3.239 ms
 
 === Connection A: handoff snapshot submit ===
 Timing is on.
@@ -24,4 +24,4 @@ Timing is on.
  SNAPSHOT_STALE |            |             | f        |          0
 (1 row)
 
-Time: 4519.926 ms (00:04.520)
+Time: 4672.326 ms (00:04.672)

@@ -1,10 +1,10 @@
 {
   "result": "PASS",
   "baseline": "c235c22cc37fe51003eeececa106d8739f9824cc",
-  "database": "elevator_sales_handoff_review_r2_a379cd73da",
+  "database": "elevator_sales_handoff_review_r2_0b8257ed91",
   "databaseRetained": false,
-  "startedAt": "2026-12-07T18:23:19.5203267+00:00",
-  "completedAt": "2026-12-07T18:23:34.5482282+00:00",
+  "startedAt": "2026-12-07T18:45:24.3316542+00:00",
+  "completedAt": "2026-12-07T18:45:39.5095842+00:00",
   "evidence": [
     "verification-setup.log",
     "candidate-install.log",

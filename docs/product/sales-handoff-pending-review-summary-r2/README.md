@@ -1,11 +1,11 @@
-# 销售交接“待核对事项”摘要设计与最小验证 R2
+# 销售交接“待核对事项”摘要设计与最小验证 R2.1
 
 ## 文档信息
 
 - 基线与远端目标：`c235c22cc37fe51003eeececa106d8739f9824cc`
 - 目标分支：`codex/latest-local-sync-20261128`
 - 验收工作树：`codex/mvp-acceptance-c235c22-20261208`
-- 状态：`R2 CANDIDATE / ISOLATED MINIMAL VERIFIED / FORMAL IMPLEMENTATION NOT AUTHORIZED`
+- 状态：`R2.1 CANDIDATE / SNAPSHOT SEALING VERIFIED / FORMAL IMPLEMENTATION NOT AUTHORIZED`
 - 本轮数据边界：合成数据、隔离数据库、只读共享数据库
 
 本文记录已确认的关系、候选约束、并发协议和一次性 PostgreSQL 最小验证结果，不构成正式 Migration、ACL、Contract、部署或共享数据库授权。
@@ -92,6 +92,7 @@ shareMode
 baselineExtractionId
 comparisonExtractionId
 snapshotDigest
+creationTransactionId
 createdAt
 ```
 
@@ -110,6 +111,9 @@ BOUND_PAIR:
   comparisonExtractionId IS NOT NULL
   baselineExtractionId <> comparisonExtractionId
   snapshotDigest 为 64 位小写 SHA-256 十六进制
+
+creationTransactionId:
+  默认 txid_current()，不可更新，不进入任何客户或销售响应
 
 FOREIGN KEY(handoffId, projectId)
   -> sales_handoff(id, projectId)
@@ -181,6 +185,28 @@ File.projectId = snapshot.projectId
 
 两侧都必须满足。该检查只证明快照可以引用此版本对，不向销售授予文件读取能力。
 
+### 3.4 快照封存
+
+快照头创建时由数据库写入 `creationTransactionId = txid_current()`。快照项 INSERT Trigger 只有在：
+
+```text
+父快照存在
+shareMode = BOUND_PAIR
+父快照 creationTransactionId = txid_current()
+```
+
+时才允许插入。
+
+因此：
+
+- 受控创建事务可在同一事务内写快照头和任意数量明细。
+- 事务提交后，快照自动封存；新事务即使引用真实的同项目、同有序版本对、同字段且状态为 `FOLLOW_UP_REQUIRED` 的 revision，也会收到 `42501`。
+- 明确共享但零事项的 `SNAPSHOT_EMPTY` 同样在提交时封存，之后不能晚到追加。
+- 不需要为封口更新快照头，因此快照头仍保持完全不可变。
+- 创建事务任一步失败时，交接、快照头和已插入明细全部回滚。
+
+`creationTransactionId` 只用于数据库封存判定，不返回给客户或销售，也不参与业务 DTO。
+
 ## 4. 创建时的准确语义
 
 客户提交交接时必须显式提供：
@@ -221,6 +247,42 @@ SALES_HANDOFF_REVIEW_SNAPSHOT_STALE
 
 相同 Claim 请求重放返回原 `handoffId` 和原快照回执。同一需求与 SelectionRun 若已有交接但摘要不同，继续返回明确的上下文冲突，不能静默替换。
 
+### 4.1 测试回执模型
+
+隔离验收不实现真实签名 Claim，只模拟真实入口需要满足的回执语义。回执键和内容必须核对：
+
+```text
+requestId
+actorUserId
+projectId
+operationType = SALES_HANDOFF_REVIEW_SNAPSHOT_CREATE
+payloadDigest
+response
+```
+
+规范化载荷摘要覆盖：
+
+```text
+actorUserId
+projectId
+requirementId
+selectionRunId
+shareMode
+baselineExtractionId
+comparisonExtractionId
+previewDigest
+```
+
+处理顺序：
+
+1. 在读取回执前检查当前 `sales.handoff.create`；共享路径同时检查当前 `file.read`。
+2. 若同 requestId 已存在，核对操作人、项目、命令类型和规范化载荷摘要。
+3. 任一不一致返回 `REQUEST_REUSE_MISMATCH`，不返回历史 handoffId 或 snapshotId。
+4. 完全一致才返回原回执，即使人工核对台账已有新 revision。
+5. 当前权限已撤销时先返回 `FORBIDDEN`，不进入历史回执返回。
+
+该模型的证据仅属于“测试回执”。真实签名 Claim 的签名验证、Claim 表、防篡改和 Web 入口尚未实施，不能把这里的通过结果外推为 Claim 已验收。
+
 ## 5. 并发与锁顺序
 
 人工核对写入和共享快照提交使用同一规范化锁顺序：
@@ -245,6 +307,7 @@ comparisonExtractionId
 
 - 人工核对写入：Project 行锁 → 版本对锁 → 字段锁 → 读取最新 revision → 插入 revision。
 - 共享快照提交：Project 行锁 → 版本对锁 → 读取所有字段最新 revision、重算摘要并插入交接/快照。
+- 快照头与全部明细必须在同一个受控创建事务中完成；事务中的 `creationTransactionId` 相同，提交后自动封存。
 - 交接快照持有版本对排他锁时不再取得字段锁；新核对写入必须等待该版本对锁。
 - 预览不持久化，不替代提交校验。预览后若有新 revision 提交，交接提交在取得锁后重算摘要并返回 `SNAPSHOT_STALE`。
 - `NOT_SHARED` 只沿用现有 Project 锁，不取得版本对或字段锁。
@@ -381,6 +444,10 @@ storageKey
 | DB-06 | 快照为空 | 保留快照头，明确显示本次无事项 |
 | DB-07 | 修改/删除/TRUNCATE 快照 | 数据库拒绝 |
 | DB-08 | 子项 revision 与快照头版本对不一致 | 复合外键拒绝 |
+| DB-09 | 提交后向已有非空快照追加合法 revision | `42501`，快照不变 |
+| DB-10 | 提交后向 SNAPSHOT_EMPTY 追加后来产生的合法 revision | `42501`，仍为空快照 |
+| DB-11 | 同一创建事务写多个明细 | 正常提交，全部属于同一 `creationTransactionId` |
+| DB-12 | 创建事务中一个明细失败 | 交接、快照头、已插入明细整体回滚 |
 
 ### 9.3 幂等、并发和回滚
 
@@ -393,6 +460,9 @@ storageKey
 | TX-05 | 审计写入失败 | 交接与快照一并回滚 |
 | TX-06 | 并发创建同一上下文 | 唯一约束保证只产生一个交接 |
 | TX-07 | 跨项目 extraction ID | 拒绝且不泄露项目信息 |
+| TX-08 | 成功回执后台账增加 revision | 完全相同的成功请求仍返回原快照 |
+| TX-09 | 同 requestId 但操作人、项目、命令或载荷不同 | `REQUEST_REUSE_MISMATCH`，不返回原标识 |
+| TX-10 | 撤权后重放成功请求 | `FORBIDDEN`，不返回原标识 |
 
 ### 9.4 E2E
 
@@ -444,7 +514,15 @@ PASS  明细拒绝不同 fieldKey
 PASS  明细拒绝不存在的 revision
 PASS  明细拒绝 REVIEWED revision 伪装为 FOLLOW_UP_REQUIRED
 PASS  快照 UPDATE、明细 DELETE、两张表 TRUNCATE 均被拒绝
+PASS  同一创建事务正常写入两个快照明细
+PASS  快照提交后向非空快照追加合法 FOLLOW_UP_REQUIRED revision 被 42501 拒绝
+PASS  SNAPSHOT_EMPTY 提交后出现合法 revision 仍不能晚到追加
+PASS  创建事务中明细失败时交接、快照头和已插入明细整体回滚
 PASS  sales_handoff 同需求/选型唯一约束保持
+PASS  测试回执保存并校验操作人、项目、命令类型和规范化载荷摘要
+PASS  成功回执后台账新增 revision，完全相同的成功请求仍返回原 handoff/snapshot
+PASS  同 requestId 但上下文不同返回 REQUEST_REUSE_MISMATCH，且不返回原标识
+PASS  撤权后重放返回 FORBIDDEN，且不返回原 handoff/snapshot 标识
 PASS  已分配销售读取只得到 fieldLabel + reviewStatus
 PASS  未分配销售读取被拒绝
 PASS  管理员沿用 project.manage 只读
@@ -463,11 +541,13 @@ PASS  一次性数据库在验证完成后删除
 并发原始日志显示：
 
 ```text
-连接 B：budgetMax revision 2 已插入，持有 Project、版本对、字段锁并休眠
-连接 A：同一版本对的交接快照提交等待约 4.5 秒
+连接 B：siteConditions revision 2 / REVIEWED 已插入，持有 Project、版本对、字段锁并休眠
+连接 A：同一版本对的交接快照提交等待约 4.7 秒
 连接 B：COMMIT
 连接 A：SNAPSHOT_STALE
 ```
+
+这里的回执是隔离测试模型，不是正式签名 Claim。验证覆盖回执键、规范化载荷、当前权限复核和重放行为；Ed25519 签名、Claim 表、Claim consume/finalize 和真实 Web 入口仍未接线。
 
 原始证据：
 
@@ -498,7 +578,7 @@ NOT VERIFIED  正式 Migration、Contract 或共享数据库升级
 NOT VERIFIED  历史生产数据数量和分布
 ```
 
-最小验证只证明候选关系、Trigger/FK/CHECK、锁顺序语义、重放拒绝/恢复和读取 DTO 行为，不证明完整应用已实现。
+最小验证只证明候选关系、Trigger/FK/CHECK、快照封存、锁顺序语义、测试回执的拒绝/恢复和读取 DTO 行为，不证明完整应用或真实 Claim 已实现。
 
 ## 12. 已固定的设计决定
 
@@ -508,14 +588,18 @@ NOT VERIFIED  历史生产数据数量和分布
 4. 销售只读取 `fieldLabel` 与 `reviewStatus`，不授予 `file.read`。
 5. 历史无快照不回填，统一显示 `LEGACY_NO_SNAPSHOT`。
 6. 明确共享且零事项写快照头，响应状态为 `SNAPSHOT_EMPTY`。
+7. 快照头与明细必须在同一创建事务写入，提交后通过数据库事务标识自动封存。
+8. 回执必须核对操作人、项目、命令类型和规范化载荷摘要；权限检查先于历史结果返回。
 
 ## 13. 本轮状态
 
 ```text
-R2 DESIGN: COMPLETE
+R2.1 DESIGN: COMPLETE
+SNAPSHOT SEALING: VERIFIED IN MINIMAL DB
 ISOLATED CANDIDATE SQL: VERIFIED
 CONCURRENCY PROTOCOL: VERIFIED IN MINIMAL DB
 REPLAY/REAUTHORIZATION: VERIFIED IN MINIMAL DB
+TEST RECEIPT MODEL: VERIFIED / NOT A SIGNED CLAIM
 RUNTIME IMPLEMENTATION: NOT AUTHORIZED
 NEW MIGRATION: NOT CREATED
 ACL CHANGE: NOT EXECUTED

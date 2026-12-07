@@ -92,6 +92,8 @@ CREATE TABLE public."test_command_receipt" (
   "requestId" text PRIMARY KEY,
   "actorUserId" text NOT NULL,
   "projectId" text NOT NULL,
+  "operationType" text NOT NULL,
+  "payloadDigest" char(64) NOT NULL,
   "response" jsonb NOT NULL,
   "createdAt" timestamptz(6) NOT NULL DEFAULT clock_timestamp()
 );
@@ -105,6 +107,10 @@ INSERT INTO public."file" ("id", "projectId") VALUES
   ('file-a-compare', 'project-a'),
   ('file-a-other-base', 'project-a'),
   ('file-a-other-compare', 'project-a'),
+  ('file-a-seal-base', 'project-a'),
+  ('file-a-seal-compare', 'project-a'),
+  ('file-a-empty-seal-base', 'project-a'),
+  ('file-a-empty-seal-compare', 'project-a'),
   ('file-b-base', 'project-b'),
   ('file-b-compare', 'project-b');
 
@@ -115,6 +121,10 @@ VALUES
   ('version-a-compare', 'file-a-compare', 'application/pdf'),
   ('version-a-other-base', 'file-a-other-base', 'application/pdf'),
   ('version-a-other-compare', 'file-a-other-compare', 'application/pdf'),
+  ('version-a-seal-base', 'file-a-seal-base', 'application/pdf'),
+  ('version-a-seal-compare', 'file-a-seal-compare', 'application/pdf'),
+  ('version-a-empty-seal-base', 'file-a-empty-seal-base', 'application/pdf'),
+  ('version-a-empty-seal-compare', 'file-a-empty-seal-compare', 'application/pdf'),
   ('version-b-base', 'file-b-base', 'application/pdf'),
   ('version-b-compare', 'file-b-compare', 'application/pdf');
 
@@ -125,6 +135,10 @@ VALUES
   ('extract-a-compare', 'version-a-compare', 'COMPLETED'),
   ('extract-a-other-base', 'version-a-other-base', 'COMPLETED'),
   ('extract-a-other-compare', 'version-a-other-compare', 'COMPLETED'),
+  ('extract-a-seal-base', 'version-a-seal-base', 'COMPLETED'),
+  ('extract-a-seal-compare', 'version-a-seal-compare', 'COMPLETED'),
+  ('extract-a-empty-seal-base', 'version-a-empty-seal-base', 'COMPLETED'),
+  ('extract-a-empty-seal-compare', 'version-a-empty-seal-compare', 'COMPLETED'),
   ('extract-b-base', 'version-b-base', 'COMPLETED'),
   ('extract-b-compare', 'version-b-compare', 'COMPLETED');
 
@@ -164,6 +178,28 @@ VALUES
     'customer-a'
   ),
   (
+    'review-a-site-1',
+    'project-a',
+    'extract-a-base',
+    'extract-a-compare',
+    'siteConditions',
+    1,
+    'FOLLOW_UP_REQUIRED',
+    'INTERNAL_SITE_NOTE',
+    'customer-a'
+  ),
+  (
+    'review-a-seal-existing-1',
+    'project-a',
+    'extract-a-seal-base',
+    'extract-a-seal-compare',
+    'budgetMax',
+    1,
+    'FOLLOW_UP_REQUIRED',
+    'SEAL_EXISTING_NOTE',
+    'customer-a'
+  ),
+  (
     'review-b-budget-1',
     'project-b',
     'extract-b-base',
@@ -197,6 +233,20 @@ VALUES
     'extract-a-compare',
     'floorCount',
     '楼层数量'
+  ),
+  (
+    'project-a',
+    'extract-a-base',
+    'extract-a-compare',
+    'siteConditions',
+    '现场条件'
+  ),
+  (
+    'project-a',
+    'extract-a-seal-base',
+    'extract-a-seal-compare',
+    'budgetMax',
+    '预算上限'
   ),
   (
     'project-b',

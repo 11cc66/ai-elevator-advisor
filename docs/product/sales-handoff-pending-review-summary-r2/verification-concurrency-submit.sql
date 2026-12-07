@@ -14,7 +14,5 @@ SELECT * FROM public.test_create_handoff_snapshot(
     SELECT "snapshotDigest"::text
     FROM public."test_preview_cache"
     WHERE "requestId" = 'r-concurrency'
-  ),
-  true,
-  true
+  )
 ) AS stale_submit;

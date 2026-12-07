@@ -31,6 +31,7 @@ CREATE TABLE public."sales_handoff_review_snapshot" (
   "baselineExtractionId" text,
   "comparisonExtractionId" text,
   "snapshotDigest" char(64),
+  "creationTransactionId" bigint NOT NULL DEFAULT txid_current(),
   "createdAt" timestamptz(6) NOT NULL DEFAULT clock_timestamp(),
 
   CONSTRAINT "sales_handoff_review_snapshot_handoff_key"
@@ -203,6 +204,9 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $fn$
+DECLARE
+  v_creation_transaction_id bigint;
+  v_share_mode public."SalesHandoffReviewShareMode";
 BEGIN
   IF TG_OP IN ('UPDATE', 'DELETE', 'TRUNCATE') THEN
     RAISE EXCEPTION 'sales handoff review snapshot items are append-only'
@@ -219,14 +223,27 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public."sales_handoff_review_snapshot" AS snapshot
-    WHERE snapshot.id = NEW."snapshotId"
-      AND snapshot."shareMode" = 'BOUND_PAIR'
-  ) THEN
+  SELECT
+    snapshot."creationTransactionId",
+    snapshot."shareMode"
+  INTO
+    v_creation_transaction_id,
+    v_share_mode
+  FROM public."sales_handoff_review_snapshot" AS snapshot
+  WHERE snapshot.id = NEW."snapshotId";
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'snapshot item requires an existing snapshot'
+      USING ERRCODE = '23503';
+  END IF;
+
+  IF v_share_mode <> 'BOUND_PAIR' THEN
     RAISE EXCEPTION 'snapshot item requires a BOUND_PAIR snapshot'
       USING ERRCODE = '23514';
+  END IF;
+
+  IF v_creation_transaction_id IS DISTINCT FROM txid_current() THEN
+    RAISE EXCEPTION 'snapshot is sealed after its creation transaction commits'
+      USING ERRCODE = '42501';
   END IF;
 
   RETURN NEW;

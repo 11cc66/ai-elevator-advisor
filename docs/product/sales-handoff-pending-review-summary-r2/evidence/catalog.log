@@ -1,6 +1,7 @@
               relation              |                             conname                             | contype |                                                                                                                                                                                                                    definition
 ------------------------------------+-----------------------------------------------------------------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  sales_handoff_review_snapshot      | sales_handoff_review_snapshot_createdAt_not_null                | n       | NOT NULL "createdAt"
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_creationTransactionId_not_null    | n       | NOT NULL "creationTransactionId"
  sales_handoff_review_snapshot      | sales_handoff_review_snapshot_handoffId_not_null                | n       | NOT NULL "handoffId"
  sales_handoff_review_snapshot      | sales_handoff_review_snapshot_handoff_key                       | u       | UNIQUE ("handoffId")
  sales_handoff_review_snapshot      | sales_handoff_review_snapshot_handoff_project_fkey              | f       | FOREIGN KEY ("handoffId", "projectId") REFERENCES sales_handoff(id, "projectId") ON UPDATE RESTRICT ON DELETE RESTRICT
@@ -30,7 +31,7 @@
  sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_snapshot_field_key           | u       | UNIQUE ("snapshotId", "fieldKey")
  sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_snapshot_fkey                | f       | FOREIGN KEY ("snapshotId", "handoffId", "projectId", "baselineExtractionId", "comparisonExtractionId") REFERENCES sales_handoff_review_snapshot(id, "handoffId", "projectId", "baselineExtractionId", "comparisonExtractionId") ON UPDATE RESTRICT ON DELETE RESTRICT
  sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_status_check                 | c       | CHECK (("reviewStatus" = 'FOLLOW_UP_REQUIRED'::"DocumentDiffManualReviewStatus"))
-(30 rows)
+(31 rows)
 
  schemaname |             tablename              |                            indexname                            |                                                                                                             indexdef
 ------------+------------------------------------+-----------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

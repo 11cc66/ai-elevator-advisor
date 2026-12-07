@@ -42,7 +42,7 @@ BEGIN
   WHERE "projectId" = 'project-a'
     AND "baselineExtractionId" = 'extract-a-base'
     AND "comparisonExtractionId" = 'extract-a-compare'
-    AND "fieldKey" = 'budgetMax'
+    AND "fieldKey" = 'siteConditions'
   ORDER BY "revision" DESC
   LIMIT 1;
   IF v_latest_revision <> 2 OR v_latest_status <> 'REVIEWED' THEN
@@ -74,10 +74,23 @@ SELECT * FROM public.test_create_handoff_snapshot(
     'project-a',
     'extract-a-base',
     'extract-a-compare'
-  )::text,
-  true,
-  true
+  )::text
 ) AS refreshed_submit;
+
+DO $assert_refreshed$
+DECLARE
+  v_item_count integer;
+BEGIN
+  SELECT count(*)
+  INTO v_item_count
+  FROM public."sales_handoff_review_snapshot_item"
+  WHERE "snapshotId" = 'snapshot-r-concurrency-retry';
+  IF v_item_count <> 0 THEN
+    RAISE EXCEPTION 'refreshed snapshot item count %, expected 0',
+      v_item_count;
+  END IF;
+END;
+$assert_refreshed$;
 
 SELECT
   'CONCURRENCY_STALE_PASS' AS result,

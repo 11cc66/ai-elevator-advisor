@@ -20,7 +20,7 @@
 
                 shared_create
 ---------------------------------------------
- (OK,handoff-r-shared,snapshot-r-shared,f,1)
+ (OK,handoff-r-shared,snapshot-r-shared,f,2)
 (1 row)
 
   outcome   | payload
@@ -33,9 +33,9 @@
  OK      | {"items": []}
 (1 row)
 
- outcome |                                    payload
----------+-------------------------------------------------------------------------------
- OK      | {"items": [{"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
+ outcome |                                                                     payload
+---------+-------------------------------------------------------------------------------------------------------------------------------------------------
+ OK      | {"items": [{"fieldLabel": "现场条件", "reviewStatus": "FOLLOW_UP_REQUIRED"}, {"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
 (1 row)
 
   outcome  | payload
@@ -43,19 +43,31 @@
  FORBIDDEN |
 (1 row)
 
- outcome |                                    payload
----------+-------------------------------------------------------------------------------
- OK      | {"items": [{"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
+ outcome |                                                                     payload
+---------+-------------------------------------------------------------------------------------------------------------------------------------------------
+ OK      | {"items": [{"fieldLabel": "现场条件", "reviewStatus": "FOLLOW_UP_REQUIRED"}, {"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
 (1 row)
 
+        outcome         | handoff_id | snapshot_id | replayed | item_count
+------------------------+------------+-------------+----------+------------
+ REQUEST_REUSE_MISMATCH |            |             | f        |          0
+(1 row)
+
+DELETE 1
   outcome  | handoff_id | snapshot_id | replayed | item_count
 -----------+------------+-------------+----------+------------
  FORBIDDEN |            |             | f        |          0
 (1 row)
 
+INSERT 0 1
+ later_revision
+----------------
+              2
+(1 row)
+
  outcome |    handoff_id    |    snapshot_id    | replayed | item_count
 ---------+------------------+-------------------+----------+------------
- OK      | handoff-r-shared | snapshot-r-shared | t        |          1
+ OK      | handoff-r-shared | snapshot-r-shared | t        |          2
 (1 row)
 
     outcome     |    handoff_id    |    snapshot_id    | replayed | item_count
@@ -74,9 +86,9 @@ UPDATE 1
  FORBIDDEN |
 (1 row)
 
- outcome |                                    payload
----------+-------------------------------------------------------------------------------
- OK      | {"items": [{"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
+ outcome |                                                                     payload
+---------+-------------------------------------------------------------------------------------------------------------------------------------------------
+ OK      | {"items": [{"fieldLabel": "现场条件", "reviewStatus": "FOLLOW_UP_REQUIRED"}, {"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
 (1 row)
 
 DELETE 1
@@ -86,9 +98,9 @@ DELETE 1
 (1 row)
 
 INSERT 0 1
- outcome |                                    payload
----------+-------------------------------------------------------------------------------
- OK      | {"items": [{"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
+ outcome |                                                                     payload
+---------+-------------------------------------------------------------------------------------------------------------------------------------------------
+ OK      | {"items": [{"fieldLabel": "现场条件", "reviewStatus": "FOLLOW_UP_REQUIRED"}, {"fieldLabel": "预算上限", "reviewStatus": "FOLLOW_UP_REQUIRED"}]}
 (1 row)
 
 INSERT 0 1
@@ -98,8 +110,8 @@ INSERT 0 1
 (1 row)
 
 DO
-        result        | shared_snapshot_count | shared_item_count
-----------------------+-----------------------+-------------------
- REPLAY_AND_READ_PASS |                     1 |                 1
+        result        | shared_snapshot_count | shared_item_count | receipt_count
+----------------------+-----------------------+-------------------+---------------
+ REPLAY_AND_READ_PASS |                     1 |                 2 |             1
 (1 row)
 

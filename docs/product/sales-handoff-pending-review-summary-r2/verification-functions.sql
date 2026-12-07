@@ -71,6 +71,67 @@ AS $fn$
   FROM canonical;
 $fn$;
 
+CREATE FUNCTION public.test_handoff_snapshot_payload(
+  p_actor_user_id text,
+  p_project_id text,
+  p_requirement_id text,
+  p_selection_run_id text,
+  p_share_mode public."SalesHandoffReviewShareMode",
+  p_baseline_extraction_id text,
+  p_comparison_extraction_id text,
+  p_preview_digest text
+)
+RETURNS jsonb
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $fn$
+  SELECT jsonb_build_object(
+    'operationType', 'SALES_HANDOFF_REVIEW_SNAPSHOT_CREATE',
+    'actorUserId', p_actor_user_id,
+    'projectId', p_project_id,
+    'requirementId', p_requirement_id,
+    'selectionRunId', p_selection_run_id,
+    'shareMode', p_share_mode::text,
+    'baselineExtractionId', p_baseline_extraction_id,
+    'comparisonExtractionId', p_comparison_extraction_id,
+    'previewDigest', p_preview_digest
+  );
+$fn$;
+
+CREATE FUNCTION public.test_handoff_snapshot_payload_digest(
+  p_actor_user_id text,
+  p_project_id text,
+  p_requirement_id text,
+  p_selection_run_id text,
+  p_share_mode public."SalesHandoffReviewShareMode",
+  p_baseline_extraction_id text,
+  p_comparison_extraction_id text,
+  p_preview_digest text
+)
+RETURNS char(64)
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $fn$
+  SELECT encode(
+    sha256(convert_to(
+      public.test_handoff_snapshot_payload(
+        p_actor_user_id,
+        p_project_id,
+        p_requirement_id,
+        p_selection_run_id,
+        p_share_mode,
+        p_baseline_extraction_id,
+        p_comparison_extraction_id,
+        p_preview_digest
+      )::text,
+      'UTF8'
+    )),
+    'hex'
+  )::char(64);
+$fn$;
+
 CREATE FUNCTION public.test_create_handoff_snapshot(
   p_request_id text,
   p_actor_user_id text,
@@ -80,9 +141,7 @@ CREATE FUNCTION public.test_create_handoff_snapshot(
   p_assigned_to_id text,
   p_baseline_extraction_id text,
   p_comparison_extraction_id text,
-  p_expected_digest text,
-  p_base_allowed boolean,
-  p_file_read_allowed boolean
+  p_expected_digest text
 )
 RETURNS TABLE (
   outcome text,
@@ -97,7 +156,12 @@ SET search_path = pg_catalog
 AS $fn$
 DECLARE
   v_receipt jsonb;
+  v_receipt_actor_user_id text;
+  v_receipt_project_id text;
+  v_receipt_operation_type text;
+  v_receipt_payload_digest text;
   v_share_mode public."SalesHandoffReviewShareMode";
+  v_payload_digest char(64);
   v_digest char(64);
   v_handoff_id text;
   v_snapshot_id text;
@@ -131,28 +195,35 @@ BEGIN
     RETURN;
   END IF;
 
-  IF NOT p_base_allowed
-     OR NOT public.test_has_permission(
-       p_project_id,
-       p_actor_user_id,
-       'sales.handoff.create'
-     ) THEN
+  IF NOT public.test_has_permission(
+    p_project_id,
+    p_actor_user_id,
+    'sales.handoff.create'
+  ) THEN
     RETURN QUERY SELECT 'FORBIDDEN', NULL::text, NULL::text, false, 0;
     RETURN;
   END IF;
 
   IF v_share_mode = 'BOUND_PAIR'
-     AND (
-       NOT p_file_read_allowed
-       OR NOT public.test_has_permission(
-         p_project_id,
-         p_actor_user_id,
-         'file.read'
-       )
+     AND NOT public.test_has_permission(
+       p_project_id,
+       p_actor_user_id,
+       'file.read'
      ) THEN
     RETURN QUERY SELECT 'FORBIDDEN', NULL::text, NULL::text, false, 0;
     RETURN;
   END IF;
+
+  v_payload_digest := public.test_handoff_snapshot_payload_digest(
+    p_actor_user_id,
+    p_project_id,
+    p_requirement_id,
+    p_selection_run_id,
+    v_share_mode,
+    p_baseline_extraction_id,
+    p_comparison_extraction_id,
+    p_expected_digest
+  );
 
   PERFORM sales_security.lock_sales_handoff_review_context_v1(
     p_project_id,
@@ -160,6 +231,23 @@ BEGIN
     p_comparison_extraction_id,
     NULL
   );
+
+  -- Re-check permissions after waiting for the project/pair locks.
+  IF NOT public.test_has_permission(
+    p_project_id,
+    p_actor_user_id,
+    'sales.handoff.create'
+  ) OR (
+    v_share_mode = 'BOUND_PAIR'
+    AND NOT public.test_has_permission(
+      p_project_id,
+      p_actor_user_id,
+      'file.read'
+    )
+  ) THEN
+    RETURN QUERY SELECT 'FORBIDDEN', NULL::text, NULL::text, false, 0;
+    RETURN;
+  END IF;
 
   IF v_share_mode = 'BOUND_PAIR' THEN
     v_digest := public.test_snapshot_digest(
@@ -169,11 +257,35 @@ BEGIN
     );
   END IF;
 
-  SELECT receipt.response
-  INTO v_receipt
+  SELECT
+    receipt.response,
+    receipt."actorUserId",
+    receipt."projectId",
+    receipt."operationType",
+    receipt."payloadDigest"
+  INTO
+    v_receipt,
+    v_receipt_actor_user_id,
+    v_receipt_project_id,
+    v_receipt_operation_type,
+    v_receipt_payload_digest
   FROM public."test_command_receipt" AS receipt
   WHERE receipt."requestId" = p_request_id;
   IF FOUND THEN
+    IF v_receipt_actor_user_id IS DISTINCT FROM p_actor_user_id
+       OR v_receipt_project_id IS DISTINCT FROM p_project_id
+       OR v_receipt_operation_type IS DISTINCT FROM
+          'SALES_HANDOFF_REVIEW_SNAPSHOT_CREATE'
+       OR v_receipt_payload_digest IS DISTINCT FROM v_payload_digest THEN
+      RETURN QUERY SELECT
+        'REQUEST_REUSE_MISMATCH',
+        NULL::text,
+        NULL::text,
+        false,
+        0;
+      RETURN;
+    END IF;
+
     RETURN QUERY SELECT
       v_receipt->>'outcome',
       v_receipt->>'handoffId',
@@ -192,9 +304,23 @@ BEGIN
       'itemCount', 0
     );
     INSERT INTO public."test_command_receipt"
-      ("requestId", "actorUserId", "projectId", "response")
+      (
+        "requestId",
+        "actorUserId",
+        "projectId",
+        "operationType",
+        "payloadDigest",
+        "response"
+      )
     VALUES
-      (p_request_id, p_actor_user_id, p_project_id, v_response);
+      (
+        p_request_id,
+        p_actor_user_id,
+        p_project_id,
+        'SALES_HANDOFF_REVIEW_SNAPSHOT_CREATE',
+        v_payload_digest,
+        v_response
+      );
     RETURN QUERY SELECT 'SNAPSHOT_STALE', NULL::text, NULL::text, false, 0;
     RETURN;
   END IF;
@@ -237,9 +363,23 @@ BEGIN
         'itemCount', v_item_count
       );
       INSERT INTO public."test_command_receipt"
-        ("requestId", "actorUserId", "projectId", "response")
+        (
+          "requestId",
+          "actorUserId",
+          "projectId",
+          "operationType",
+          "payloadDigest",
+          "response"
+        )
       VALUES
-        (p_request_id, p_actor_user_id, p_project_id, v_response);
+        (
+          p_request_id,
+          p_actor_user_id,
+          p_project_id,
+          'SALES_HANDOFF_REVIEW_SNAPSHOT_CREATE',
+          v_payload_digest,
+          v_response
+        );
       RETURN QUERY SELECT
         'OK',
         v_existing_handoff_id,
@@ -256,9 +396,23 @@ BEGIN
       'itemCount', NULL
     );
     INSERT INTO public."test_command_receipt"
-      ("requestId", "actorUserId", "projectId", "response")
+      (
+        "requestId",
+        "actorUserId",
+        "projectId",
+        "operationType",
+        "payloadDigest",
+        "response"
+      )
     VALUES
-      (p_request_id, p_actor_user_id, p_project_id, v_response);
+      (
+        p_request_id,
+        p_actor_user_id,
+        p_project_id,
+        'SALES_HANDOFF_REVIEW_SNAPSHOT_CREATE',
+        v_payload_digest,
+        v_response
+      );
     RETURN QUERY SELECT
       'CONTEXT_EXISTS',
       v_existing_handoff_id,
@@ -369,9 +523,23 @@ BEGIN
     'itemCount', v_item_count
   );
   INSERT INTO public."test_command_receipt"
-    ("requestId", "actorUserId", "projectId", "response")
+    (
+      "requestId",
+      "actorUserId",
+      "projectId",
+      "operationType",
+      "payloadDigest",
+      "response"
+    )
   VALUES
-    (p_request_id, p_actor_user_id, p_project_id, v_response);
+    (
+      p_request_id,
+      p_actor_user_id,
+      p_project_id,
+      'SALES_HANDOFF_REVIEW_SNAPSHOT_CREATE',
+      v_payload_digest,
+      v_response
+    );
 
   RETURN QUERY SELECT
     'OK',
