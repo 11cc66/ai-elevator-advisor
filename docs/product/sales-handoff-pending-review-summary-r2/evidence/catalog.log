@@ -1,0 +1,55 @@
+              relation              |                             conname                             | contype |                                                                                                                                                                                                                    definition
+------------------------------------+-----------------------------------------------------------------+---------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_createdAt_not_null                | n       | NOT NULL "createdAt"
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_creationTransactionId_not_null    | n       | NOT NULL "creationTransactionId"
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_handoffId_not_null                | n       | NOT NULL "handoffId"
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_handoff_key                       | u       | UNIQUE ("handoffId")
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_handoff_project_fkey              | f       | FOREIGN KEY ("handoffId", "projectId") REFERENCES sales_handoff(id, "projectId") ON UPDATE RESTRICT ON DELETE RESTRICT
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_id_not_null                       | n       | NOT NULL id
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_identity_key                      | u       | UNIQUE (id, "handoffId", "projectId", "baselineExtractionId", "comparisonExtractionId")
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_mode_check                        | c       | CHECK (((("shareMode" = 'NOT_SHARED'::"SalesHandoffReviewShareMode") AND ("baselineExtractionId" IS NULL) AND ("comparisonExtractionId" IS NULL) AND ("snapshotDigest" IS NULL)) OR (("shareMode" = 'BOUND_PAIR'::"SalesHandoffReviewShareMode") AND ("baselineExtractionId" IS NOT NULL) AND ("comparisonExtractionId" IS NOT NULL) AND ("baselineExtractionId" <> "comparisonExtractionId") AND ("snapshotDigest" ~ '^[0-9a-f]{64}$'::text))))
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_pkey                              | p       | PRIMARY KEY (id)
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_projectId_not_null                | n       | NOT NULL "projectId"
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_shareMode_not_null                | n       | NOT NULL "shareMode"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_i_comparisonExtractionId_not_null | n       | NOT NULL "comparisonExtractionId"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_ite_baselineExtractionId_not_null | n       | NOT NULL "baselineExtractionId"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_createdAt_not_null           | n       | NOT NULL "createdAt"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_fieldKey_not_null            | n       | NOT NULL "fieldKey"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_fieldLabelSnapshot_not_null  | n       | NOT NULL "fieldLabelSnapshot"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_field_key_check              | c       | CHECK ((length(btrim(("fieldKey")::text)) > 0))
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_field_label_check            | c       | CHECK ((length(btrim(("fieldLabelSnapshot")::text)) > 0))
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_handoffId_not_null           | n       | NOT NULL "handoffId"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_id_not_null                  | n       | NOT NULL id
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_manualReviewId_not_null      | n       | NOT NULL "manualReviewId"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_pkey                         | p       | PRIMARY KEY (id)
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_projectId_not_null           | n       | NOT NULL "projectId"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_reviewRevision_not_null      | n       | NOT NULL "reviewRevision"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_reviewStatus_not_null        | n       | NOT NULL "reviewStatus"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_review_fkey                  | f       | FOREIGN KEY ("manualReviewId", "projectId", "baselineExtractionId", "comparisonExtractionId", "fieldKey", "reviewRevision", "reviewStatus") REFERENCES document_diff_manual_review(id, "projectId", "baselineExtractionId", "comparisonExtractionId", "fieldKey", revision, "reviewStatus") ON UPDATE RESTRICT ON DELETE RESTRICT
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_revision_check               | c       | CHECK (("reviewRevision" > 0))
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_snapshotId_not_null          | n       | NOT NULL "snapshotId"
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_snapshot_field_key           | u       | UNIQUE ("snapshotId", "fieldKey")
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_snapshot_fkey                | f       | FOREIGN KEY ("snapshotId", "handoffId", "projectId", "baselineExtractionId", "comparisonExtractionId") REFERENCES sales_handoff_review_snapshot(id, "handoffId", "projectId", "baselineExtractionId", "comparisonExtractionId") ON UPDATE RESTRICT ON DELETE RESTRICT
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_status_check                 | c       | CHECK (("reviewStatus" = 'FOLLOW_UP_REQUIRED'::"DocumentDiffManualReviewStatus"))
+(31 rows)
+
+ schemaname |             tablename              |                            indexname                            |                                                                                                             indexdef
+------------+------------------------------------+-----------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ public     | document_diff_manual_review        | document_diff_manual_review_pkey                                | CREATE UNIQUE INDEX document_diff_manual_review_pkey ON public.document_diff_manual_review USING btree (id)
+ public     | document_diff_manual_review        | document_diff_manual_review_projectId_baselineExtractionId__key | CREATE UNIQUE INDEX "document_diff_manual_review_projectId_baselineExtractionId__key" ON public.document_diff_manual_review USING btree ("projectId", "baselineExtractionId", "comparisonExtractionId", "fieldKey", revision)
+ public     | document_diff_manual_review        | document_diff_manual_review_snapshot_binding_key                | CREATE UNIQUE INDEX document_diff_manual_review_snapshot_binding_key ON public.document_diff_manual_review USING btree (id, "projectId", "baselineExtractionId", "comparisonExtractionId", "fieldKey", revision, "reviewStatus")
+ public     | sales_handoff_review_snapshot      | sales_handoff_review_snapshot_handoff_key                       | CREATE UNIQUE INDEX sales_handoff_review_snapshot_handoff_key ON public.sales_handoff_review_snapshot USING btree ("handoffId")
+ public     | sales_handoff_review_snapshot      | sales_handoff_review_snapshot_identity_key                      | CREATE UNIQUE INDEX sales_handoff_review_snapshot_identity_key ON public.sales_handoff_review_snapshot USING btree (id, "handoffId", "projectId", "baselineExtractionId", "comparisonExtractionId")
+ public     | sales_handoff_review_snapshot      | sales_handoff_review_snapshot_pkey                              | CREATE UNIQUE INDEX sales_handoff_review_snapshot_pkey ON public.sales_handoff_review_snapshot USING btree (id)
+ public     | sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_pkey                         | CREATE UNIQUE INDEX sales_handoff_review_snapshot_item_pkey ON public.sales_handoff_review_snapshot_item USING btree (id)
+ public     | sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_snapshot_field_key           | CREATE UNIQUE INDEX sales_handoff_review_snapshot_item_snapshot_field_key ON public.sales_handoff_review_snapshot_item USING btree ("snapshotId", "fieldKey")
+(8 rows)
+
+         event_object_table         |                  trigger_name                  |                                                                                                            definition
+------------------------------------+------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_guard            | CREATE TRIGGER sales_handoff_review_snapshot_guard BEFORE INSERT OR DELETE OR UPDATE ON public.sales_handoff_review_snapshot FOR EACH ROW EXECUTE FUNCTION sales_security.guard_sales_handoff_review_snapshot_v1()
+ sales_handoff_review_snapshot      | sales_handoff_review_snapshot_no_truncate      | CREATE TRIGGER sales_handoff_review_snapshot_no_truncate BEFORE TRUNCATE ON public.sales_handoff_review_snapshot FOR EACH STATEMENT EXECUTE FUNCTION sales_security.guard_sales_handoff_review_snapshot_v1()
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_guard       | CREATE TRIGGER sales_handoff_review_snapshot_item_guard BEFORE INSERT OR DELETE OR UPDATE ON public.sales_handoff_review_snapshot_item FOR EACH ROW EXECUTE FUNCTION sales_security.guard_sales_handoff_review_snapshot_item_v1()
+ sales_handoff_review_snapshot_item | sales_handoff_review_snapshot_item_no_truncate | CREATE TRIGGER sales_handoff_review_snapshot_item_no_truncate BEFORE TRUNCATE ON public.sales_handoff_review_snapshot_item FOR EACH STATEMENT EXECUTE FUNCTION sales_security.guard_sales_handoff_review_snapshot_item_v1()
+(4 rows)
+
