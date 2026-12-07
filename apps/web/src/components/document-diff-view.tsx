@@ -9,12 +9,10 @@ import type {
   DocumentDiffCandidate,
   DocumentDiffDocument,
 } from "@/modules/files/document-diff-service";
-import {
-  documentDiffFieldSourceHref,
-  documentDiffFieldSourceLabel,
-} from "@/modules/files/document-diff-source-link";
+import type { DocumentDiffView } from "@/modules/files/document-diff-source-link";
 
 import { DocumentDiffFilters } from "./document-diff-filters";
+import { DocumentDiffSourceLink } from "./document-diff-source-link-control";
 import { PrintReportButton } from "./print-report-button";
 
 const statusPresentation: Record<
@@ -75,12 +73,20 @@ function documentLabel(document: DocumentDiffDocument): string {
 
 function SourceView({
   field,
-  sourceHref,
   side,
+  projectId,
+  document,
+  baselineExtractionId,
+  comparisonExtractionId,
+  returnFieldKey,
 }: {
   field: DocumentDiffFieldValue;
-  sourceHref: string | null;
   side: "baseline" | "comparison";
+  projectId: string;
+  document: DocumentDiffDocument;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  returnFieldKey: string;
 }) {
   return (
     <div className="mt-2 space-y-1 text-xs leading-5 text-slate-600">
@@ -110,24 +116,17 @@ function SourceView({
         原文：{field.sourceText ?? "未提供"}
       </p>
       <div className="report-no-print pt-1">
-        {sourceHref ? (
-          <Link
-            className="inline-flex rounded-md border border-cyan-700 px-2 py-1 font-medium text-cyan-800 hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
-            data-diff-source-field={field.id}
-            data-diff-source-side={side}
-            href={sourceHref}
-          >
-            {documentDiffFieldSourceLabel(sourceHref)}
-          </Link>
-        ) : (
-          <span
-            className="text-slate-500"
-            data-diff-source-side={side}
-            data-diff-source-unavailable="true"
-          >
-            {documentDiffFieldSourceLabel(sourceHref)}
-          </span>
-        )}
+        <DocumentDiffSourceLink
+          baselineExtractionId={baselineExtractionId}
+          comparisonExtractionId={comparisonExtractionId}
+          extractionId={document.extractionId}
+          fieldId={field.id}
+          fileId={document.fileId}
+          fileVersionId={document.fileVersionId}
+          projectId={projectId}
+          returnFieldKey={returnFieldKey}
+          side={side}
+        />
       </div>
     </div>
   );
@@ -138,11 +137,17 @@ function SideFields({
   document,
   fields,
   side,
+  baselineExtractionId,
+  comparisonExtractionId,
+  returnFieldKey,
 }: {
   projectId: string;
   document: DocumentDiffDocument;
   fields: DocumentDiffFieldValue[];
   side: "baseline" | "comparison";
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  returnFieldKey: string;
 }) {
   if (fields.length === 0) {
     return (
@@ -164,15 +169,13 @@ function SideFields({
             </p>
           ) : null}
           <SourceView
+            baselineExtractionId={baselineExtractionId}
+            comparisonExtractionId={comparisonExtractionId}
+            document={document}
             field={field}
+            projectId={projectId}
+            returnFieldKey={returnFieldKey}
             side={side}
-            sourceHref={documentDiffFieldSourceHref({
-              projectId,
-              fileId: document.fileId,
-              fileVersionId: document.fileVersionId,
-              extractionId: document.extractionId,
-              fieldId: field.id,
-            })}
           />
         </div>
       ))}
@@ -290,11 +293,17 @@ export function DocumentDiffReportView({
   baseline,
   comparison,
   report,
+  initialView,
+  initialQuery,
+  targetFieldKey,
 }: {
   projectId: string;
   baseline: DocumentDiffDocument;
   comparison: DocumentDiffDocument;
   report: DocumentDiffReport;
+  initialView: DocumentDiffView;
+  initialQuery: string;
+  targetFieldKey?: string;
 }) {
   const statuses = ([
     ["ADDED", report.summary.added],
@@ -394,8 +403,11 @@ export function DocumentDiffReportView({
       </section>
 
       <DocumentDiffFilters
+        initialQuery={initialQuery}
+        initialView={initialView}
         key={JSON.stringify([baseline.extractionId, comparison.extractionId])}
         statuses={statuses}
+        targetFieldKey={targetFieldKey}
         rows={report.rows.map((row) => {
           const presentation = statusPresentation[row.status];
           return {
@@ -434,9 +446,12 @@ export function DocumentDiffReportView({
                       基准
                     </p>
                     <SideFields
+                      baselineExtractionId={baseline.extractionId}
+                      comparisonExtractionId={comparison.extractionId}
                       document={baseline}
                       fields={row.baseline}
                       projectId={projectId}
+                      returnFieldKey={row.fieldKey}
                       side="baseline"
                     />
                   </div>
@@ -445,9 +460,12 @@ export function DocumentDiffReportView({
                       对照
                     </p>
                     <SideFields
+                      baselineExtractionId={baseline.extractionId}
+                      comparisonExtractionId={comparison.extractionId}
                       document={comparison}
                       fields={row.comparison}
                       projectId={projectId}
+                      returnFieldKey={row.fieldKey}
                       side="comparison"
                     />
                   </div>
