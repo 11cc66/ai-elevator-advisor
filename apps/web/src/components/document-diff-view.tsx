@@ -316,6 +316,10 @@ export function DocumentDiffReportView({
     count,
     label: statusPresentation[id].label,
   }));
+  const exportHref =
+    `/api/projects/${encodeURIComponent(projectId)}/files/diff/export` +
+    `?baseline=${encodeURIComponent(baseline.extractionId)}` +
+    `&comparison=${encodeURIComponent(comparison.extractionId)}`;
   return (
     <article className="report-document mt-6 rounded-2xl border border-slate-200 bg-white p-6">
       <style>{`
@@ -338,7 +342,17 @@ export function DocumentDiffReportView({
         >
           ← 返回项目资料
         </Link>
-        <PrintReportButton />
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            className="inline-flex rounded-lg border border-cyan-800 px-3 py-2 text-sm font-semibold text-cyan-900 hover:bg-cyan-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+            data-diff-export="true"
+            download
+            href={exportHref}
+          >
+            导出完整差异 CSV
+          </a>
+          <PrintReportButton />
+        </div>
       </div>
 
       <header className="mt-4 border-b-2 border-slate-900 pb-4">

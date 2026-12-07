@@ -55,6 +55,52 @@ function createSyntheticPdf(lines: string[]): Buffer {
   return Buffer.from(pdf);
 }
 
+function parseCsv(input: string): string[][] {
+  const text = input.replace(/^\uFEFF/, "");
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index]!;
+    if (quoted) {
+      if (character === '"' && text[index + 1] === '"') {
+        cell += '"';
+        index += 1;
+      } else if (character === '"') {
+        quoted = false;
+      } else {
+        cell += character;
+      }
+      continue;
+    }
+    if (character === '"') {
+      quoted = true;
+    } else if (character === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (character === "\r" && text[index + 1] === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+      index += 1;
+    } else if (character === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += character;
+    }
+  }
+  if (cell || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((entry) => entry.some((value) => value !== ""));
+}
+
 async function signIn(
   page: Page,
   username: string,
@@ -157,7 +203,7 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     "Floors: 8",
     "Budget: 500000-600000 CNY",
     "External installation: Allowed",
-    "Building description: New comparison-only description",
+    "Building description: =SUM(1,2)",
     "Building type: Masonry-concrete",
     "Building height: 24.0 m",
     "Shaft width: 2200 mm",
@@ -531,6 +577,60 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(
       page.locator('[data-diff-return-target="true"]'),
     ).toContainText("预算上限");
+
+    const exportLink = page.getByRole("link", {
+      name: "导出完整差异 CSV",
+    });
+    await expect(exportLink).toBeVisible();
+    const exportPath =
+      `/api/projects/${projectId}/files/diff/export` +
+      `?baseline=${baseline.extractionId}` +
+      `&comparison=${comparison.extractionId}`;
+    const exportResponse = await page.request.get(exportPath);
+    expect(exportResponse.status()).toBe(200);
+    expect(exportResponse.headers()["content-type"]).toContain(
+      "text/csv",
+    );
+    expect(exportResponse.headers()["content-disposition"]).toContain(
+      "attachment",
+    );
+    const csvText = await exportResponse.text();
+    if (process.env.E2E_CSV_EXPORT_PATH) {
+      fs.writeFileSync(
+        path.resolve(process.env.E2E_CSV_EXPORT_PATH),
+        csvText,
+        "utf8",
+      );
+    }
+    expect(csvText.startsWith("\uFEFF")).toBe(true);
+    const csvRows = parseCsv(csvText);
+    expect(csvRows).toHaveLength(15);
+    expect(csvRows[0]).toEqual([
+      "字段名称",
+      "字段键",
+      "差异状态",
+      "基准识别值",
+      "对照识别值",
+      "基准客户确认/修正值",
+      "对照客户确认/修正值",
+      "基准来源页码",
+      "对照来源页码",
+      "待核对原因",
+    ]);
+    const exportedBudget = csvRows.find(
+      (row) => row[1] === "budgetMax",
+    );
+    expect(exportedBudget).toBeTruthy();
+    expect(exportedBudget![3]).toContain("500000 CNY");
+    expect(exportedBudget![4]).toContain("600000 CNY");
+    expect(exportedBudget![5]).toContain("客户修正值：520000");
+    expect(exportedBudget![7]).toBe("1");
+    const exportedFormula = csvRows.find(
+      (row) => row[1] === "buildingDescription",
+    );
+    expect(exportedFormula).toBeTruthy();
+    expect(exportedFormula![4]).toBe("'=SUM(1,2)");
+
     await page.reload({ waitUntil: "domcontentloaded" });
     await filters.waitFor({ state: "visible" });
     await expect(
@@ -610,6 +710,12 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         "所选资料不存在、不属于当前项目或不是 PDF 文件。",
       ),
     ).toBeVisible();
+    const foreignExportResponse = await page.request.get(
+      `/api/projects/${projectId}/files/diff/export` +
+        `?baseline=${baseline.extractionId}` +
+        `&comparison=${foreignExtraction!.id}`,
+    );
+    expect(foreignExportResponse.status()).toBe(404);
     await page.goto(
       `/projects/${projectId}/files/${foreignExtraction!.fileVersion.fileId}` +
         `/versions/${foreignExtraction!.fileVersionId}` +
@@ -626,6 +732,8 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         permissionCode: "file.read",
       },
     });
+    const revokedExportResponse = await page.request.get(exportPath);
+    expect(revokedExportResponse.status()).toBe(403);
     await page.goto(baselineSourceHref!);
     await expect(page).toHaveURL(/\/admin\/forbidden$/);
     await page.goto(
