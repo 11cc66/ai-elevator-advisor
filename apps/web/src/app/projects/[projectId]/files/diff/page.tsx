@@ -8,6 +8,7 @@ import {
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
+import { loadDocumentDiffManualReviews } from "@/modules/files/document-diff-manual-review-service";
 import { loadDocumentDiff } from "@/modules/files/document-diff-service";
 import {
   normalizeDocumentDiffQuery,
@@ -57,6 +58,17 @@ export default async function ProjectDocumentDiffPage({
     baselineExtractionId,
     comparisonExtractionId,
   });
+  const manualReviews =
+    result.state === "READY"
+      ? Object.fromEntries(
+          await loadDocumentDiffManualReviews({
+            projectId,
+            baselineExtractionId: result.baseline.extractionId,
+            comparisonExtractionId:
+              result.comparison.extractionId,
+          }),
+        )
+      : {};
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-7xl px-6 py-10">
@@ -106,7 +118,7 @@ export default async function ProjectDocumentDiffPage({
           canReview={canReview}
           initialQuery={initialQuery}
           initialView={initialView}
-          manualReviews={result.manualReviews}
+          manualReviews={manualReviews}
           projectId={projectId}
           report={result.report}
           targetFieldKey={targetFieldKey}

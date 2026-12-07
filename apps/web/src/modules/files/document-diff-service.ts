@@ -5,10 +5,6 @@ import {
   type DocumentDiffFieldInput,
   type DocumentDiffReport,
 } from "./document-diff";
-import {
-  loadDocumentDiffManualReviews,
-  type DocumentDiffManualReviewView,
-} from "./document-diff-manual-review-service";
 
 export interface DocumentDiffCandidate {
   extractionId: string;
@@ -50,7 +46,6 @@ type DocumentDiffLoadResult =
       baseline: DocumentDiffDocument;
       comparison: DocumentDiffDocument;
       report: DocumentDiffReport;
-      manualReviews: Record<string, DocumentDiffManualReviewView>;
     };
 
 const extractionSummarySelect = {
@@ -293,11 +288,6 @@ export async function loadDocumentDiff(input: {
       comparison.fields.length === 0 ||
       comparison.outputCharacterCount === 0,
   });
-  const manualReviews = await loadDocumentDiffManualReviews({
-    projectId: input.projectId,
-    baselineExtractionId: input.baselineExtractionId,
-    comparisonExtractionId: input.comparisonExtractionId,
-  });
 
   return {
     state: "READY",
@@ -305,6 +295,5 @@ export async function loadDocumentDiff(input: {
     baseline: documentIdentity(baseline),
     comparison: documentIdentity(comparison),
     report,
-    manualReviews: Object.fromEntries(manualReviews),
   };
 }

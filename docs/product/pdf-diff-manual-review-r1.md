@@ -78,6 +78,11 @@ docs/operations/sales-handoff-persistent-binding-r1/09f-document-diff-manual-rev
 1. 应用 Prisma forward migration。
 2. 执行 `09f` ACL 候选。
 3. 验证 Web 仅有 `SELECT/INSERT`，Worker 和 Maintenance 无表权限。
+4. 最后切换或重启应用。
+
+CSV 导出直接调用原始差异服务，不读取人工核对台账。因此台账表尚未安装或
+Web 尚无台账 `SELECT` 时，原有完整 CSV 导出仍必须工作。页面的人工核对记录
+由独立加载步骤读取，只有完成 migration 和 ACL 后再切换页面应用。
 
 当前只允许在隔离数据库执行。共享数据库、正式 ACL、部署和切换需另行授权。
 
