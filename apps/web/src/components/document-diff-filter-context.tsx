@@ -2,28 +2,36 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { DocumentDiffView } from "@/modules/files/document-diff-source-link";
+import type {
+  DocumentDiffReviewFilter,
+  DocumentDiffView,
+} from "@/modules/files/document-diff-source-link";
 
 interface DocumentDiffFilterState {
   view: DocumentDiffView;
   query: string;
+  reviewFilter: DocumentDiffReviewFilter;
 }
 
 const DocumentDiffFilterContext =
   createContext<DocumentDiffFilterState>({
     view: "FOCUS",
     query: "",
+    reviewFilter: "ALL",
   });
 
 export function DocumentDiffFilterProvider({
   view,
   query,
+  reviewFilter,
   children,
 }: DocumentDiffFilterState & {
   children: ReactNode;
 }) {
   return (
-    <DocumentDiffFilterContext.Provider value={{ view, query }}>
+    <DocumentDiffFilterContext.Provider
+      value={{ view, query, reviewFilter }}
+    >
       {children}
     </DocumentDiffFilterContext.Provider>
   );

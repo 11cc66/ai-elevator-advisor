@@ -30,7 +30,8 @@ export function DocumentDiffSourceLink({
   comparisonExtractionId: string;
   returnFieldKey: string;
 }) {
-  const { view, query } = useDocumentDiffFilterState();
+  const { view, query, reviewFilter } =
+    useDocumentDiffFilterState();
   const sourceHref = documentDiffFieldSourceHref({
     projectId,
     fileId,
@@ -41,6 +42,7 @@ export function DocumentDiffSourceLink({
     returnComparisonExtractionId: comparisonExtractionId,
     returnView: view,
     returnQuery: query,
+    returnReviewFilter: reviewFilter,
     returnFieldKey,
   });
   return sourceHref ? (

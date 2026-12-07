@@ -6,6 +6,7 @@ import {
   documentDiffFieldSourceHref,
   documentDiffFieldSourceLabel,
   normalizeDocumentDiffQuery,
+  parseDocumentDiffReviewFilter,
   parseDocumentDiffView,
 } from "@/modules/files/document-diff-source-link";
 
@@ -75,6 +76,7 @@ describe("document diff field source link", () => {
         "&returnComparison=comparison-1" +
         "&returnView=CHANGED" +
         "&returnQuery=budget" +
+        "&returnReview=ALL" +
         "&returnField=budgetMax" +
         "#extraction-field-field-1",
     );
@@ -87,6 +89,7 @@ describe("document diff field source link", () => {
         baselineExtractionId: "baseline-1",
         comparisonExtractionId: "comparison-1",
         view: "NEEDS_REVIEW",
+        reviewFilter: "FOLLOW_UP_REQUIRED",
         query: "预算上限",
         fieldKey: "budgetMax",
       }),
@@ -95,6 +98,7 @@ describe("document diff field source link", () => {
         "?baseline=baseline-1" +
         "&comparison=comparison-1" +
         "&view=NEEDS_REVIEW" +
+        "&review=FOLLOW_UP_REQUIRED" +
         "&field=budgetMax" +
         "&q=%E9%A2%84%E7%AE%97%E4%B8%8A%E9%99%90",
     );
@@ -113,6 +117,10 @@ describe("document diff field source link", () => {
   it("normalizes view and query values", () => {
     expect(parseDocumentDiffView("changed")).toBe("CHANGED");
     expect(parseDocumentDiffView("unexpected")).toBe("FOCUS");
+    expect(parseDocumentDiffReviewFilter("reviewed")).toBe(
+      "REVIEWED",
+    );
+    expect(parseDocumentDiffReviewFilter("unexpected")).toBe("ALL");
     expect(normalizeDocumentDiffQuery("  budget  ")).toBe("budget");
     expect(normalizeDocumentDiffQuery("x".repeat(140))).toHaveLength(120);
   });

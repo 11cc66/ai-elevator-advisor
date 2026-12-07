@@ -12,6 +12,7 @@ import { loadDocumentDiffManualReviews } from "@/modules/files/document-diff-man
 import { loadDocumentDiff } from "@/modules/files/document-diff-service";
 import {
   normalizeDocumentDiffQuery,
+  parseDocumentDiffReviewFilter,
   parseDocumentDiffView,
 } from "@/modules/files/document-diff-source-link";
 
@@ -33,6 +34,7 @@ export default async function ProjectDocumentDiffPage({
     comparison?: string | string[];
     view?: string | string[];
     q?: string | string[];
+    review?: string | string[];
     field?: string | string[];
   }>;
 }) {
@@ -51,6 +53,9 @@ export default async function ProjectDocumentDiffPage({
   const comparisonExtractionId = firstValue(query.comparison);
   const initialView = parseDocumentDiffView(firstValue(query.view));
   const initialQuery = normalizeDocumentDiffQuery(firstValue(query.q));
+  const initialReviewFilter = parseDocumentDiffReviewFilter(
+    firstValue(query.review),
+  );
   const targetFieldKey =
     firstValue(query.field)?.trim().slice(0, 120) || undefined;
   const result = await loadDocumentDiff({
@@ -117,6 +122,7 @@ export default async function ProjectDocumentDiffPage({
           comparison={result.comparison}
           canReview={canReview}
           initialQuery={initialQuery}
+          initialReviewFilter={initialReviewFilter}
           initialView={initialView}
           manualReviews={manualReviews}
           projectId={projectId}

@@ -355,8 +355,10 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       extractionVersion: 2,
       provider: "DEMO_MOCK",
       providerVersion: "fixture",
-      status: "QUEUED",
+      status: "FAILED",
       dataClassification: "DEMO_MOCK",
+      safeErrorCode: "DEMO_MOCK_INCOMPLETE",
+      safeErrorMessage: "合成夹具：识别未完成",
     },
     select: { id: true, fileVersionId: true, extractionVersion: true },
   });
@@ -421,6 +423,27 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(budget).toContainText("pdf:page:1:item:");
     await expect(budget).toContainText("原文：");
     const diffUrl = page.url();
+    const reviewFilters = page.getByRole("group", {
+      name: "按人工核对状态筛选",
+    });
+    const statusFilters = page.getByRole("group", {
+      name: "按字段状态筛选",
+    });
+    await expect(
+      reviewFilters.getByRole("button", { name: /^全部/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^全部/ }),
+    ).toContainText("14");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^未核对/ }),
+    ).toContainText("14");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^需继续核对/ }),
+    ).toContainText("0");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
+    ).toContainText("0");
     const manualReview = budget.locator(
       '[data-diff-manual-review="budgetMax"]',
     );
@@ -454,6 +477,15 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(manualReview).toContainText(
       "DEMO_MOCK 预算原文差异需继续核对，并与客户修正值复核。",
     );
+    await expect(
+      reviewFilters.getByRole("button", { name: /^未核对/ }),
+    ).toContainText("13");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^需继续核对/ }),
+    ).toContainText("1");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
+    ).toContainText("0");
     const savedManualReview =
       await ownerPrisma.documentDiffManualReview.findFirstOrThrow({
         where: {
@@ -583,6 +615,69 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     ).toContainText(
       "DEMO_MOCK 第二次核对：预算值已复核。",
     );
+    await expect(
+      reviewFilters.getByRole("button", { name: /^未核对/ }),
+    ).toContainText("13");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^需继续核对/ }),
+    ).toContainText("0");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
+    ).toContainText("1");
+
+    const floorFollowUpResponse = await page.request.post(
+      `/api/projects/${projectId}/files/diff/reviews`,
+      {
+        data: {
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "floorCount",
+          reviewStatus: "FOLLOW_UP_REQUIRED",
+          note: "DEMO_MOCK 楼层数仍需与现场资料继续核对。",
+          expectedRevision: 0,
+        },
+      },
+    );
+    expect(floorFollowUpResponse.status()).toBe(201);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(
+      reviewFilters.getByRole("button", { name: /^未核对/ }),
+    ).toContainText("12");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^需继续核对/ }),
+    ).toContainText("1");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
+    ).toContainText("1");
+
+    await statusFilters.getByRole("button", { name: /^全部/ }).click();
+    await reviewFilters
+      .getByRole("button", { name: /^需继续核对/ })
+      .click();
+    await expect(
+      page.locator('[data-diff-field="floorCount"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-diff-field="budgetMax"]'),
+    ).toBeHidden();
+    await reviewFilters
+      .getByRole("button", { name: /^已核对/ })
+      .click();
+    await expect(
+      page.locator('[data-diff-field="budgetMax"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-diff-field="floorCount"]'),
+    ).toBeHidden();
+    await reviewFilters
+      .getByRole("button", { name: /^未核对/ })
+      .click();
+    await expect(
+      page.getByText("显示 12 / 14 个字段"),
+    ).toBeVisible();
+    await reviewFilters
+      .getByRole("button", { name: /^全部/ })
+      .click();
 
     const historyLink = page.locator(
       '[data-diff-manual-review="budgetMax"] [data-diff-review-history-link="true"]',
@@ -819,29 +914,99 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     ).toContainText("工程字段，待专业核实");
     const filters = page.getByRole("region", { name: "差异筛选" });
     const unchanged = page.locator('[data-diff-field="floorCount"]');
-    await expect(filters.getByRole("button", { name: /^重点核对/ })).toHaveAttribute(
+    const search = filters.getByRole("searchbox", { name: "搜索字段" });
+    await statusFilters
+      .getByRole("button", { name: /^重点核对/ })
+      .click();
+    await expect(
+      statusFilters.getByRole("button", { name: /^重点核对/ }),
+    ).toHaveAttribute(
       "aria-pressed",
       "true",
     );
     await expect(budget).toBeVisible();
     await expect(unchanged).toBeHidden();
-    await filters.getByRole("button", { name: /^全部/ }).click();
+    await statusFilters.getByRole("button", { name: /^全部/ }).click();
     await expect(unchanged).toBeVisible();
-    await filters.getByRole("button", { name: /^待核对/ }).click();
+    await statusFilters.getByRole("button", { name: /^待核对/ }).click();
     await expect(budget).toBeHidden();
     await expect(
       page.locator('[data-diff-field="buildingType"]'),
     ).toBeVisible();
-    const search = filters.getByRole("searchbox", { name: "搜索字段" });
     await search.fill("budgetMax");
     await expect(page.getByText("没有符合当前筛选的字段。")).toBeVisible();
     await search.clear();
-    await filters.getByRole("button", { name: /^变更/ }).click();
+
+    await statusFilters.getByRole("button", { name: /^全部/ }).click();
+    await reviewFilters
+      .getByRole("button", { name: /^已核对/ })
+      .click();
+    await statusFilters.getByRole("button", { name: /^变更/ }).click();
+    await search.fill("budgetMax");
+    await expect(budget).toBeVisible();
+    await expect(unchanged).toBeHidden();
+    await expect(
+      page.getByText("显示 1 / 14 个字段"),
+    ).toBeVisible();
+    await reviewFilters
+      .getByRole("button", { name: /^需继续核对/ })
+      .click();
+    await expect(
+      page.getByText("没有符合当前筛选的字段。"),
+    ).toBeVisible();
+    await statusFilters.getByRole("button", { name: /^全部/ }).click();
+    await search.fill("floorCount");
+    await reviewFilters
+      .getByRole("button", { name: /^已核对/ })
+      .click();
+    await expect(unchanged).toBeHidden();
+    await reviewFilters
+      .getByRole("button", { name: /^需继续核对/ })
+      .click();
+    await expect(unchanged).toBeVisible();
+
+    const floorHistoryLink = unchanged.locator(
+      '[data-diff-review-history-link="true"]',
+    );
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.pathname.endsWith("/files/diff/history") &&
+          url.searchParams.get("returnReview") ===
+            "FOLLOW_UP_REQUIRED" &&
+          url.searchParams.get("returnView") === "ALL" &&
+          url.searchParams.get("returnQuery") === "floorCount",
+      ),
+      floorHistoryLink.click(),
+    ]);
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.pathname.endsWith("/files/diff") &&
+          url.searchParams.get("review") ===
+            "FOLLOW_UP_REQUIRED" &&
+          url.searchParams.get("view") === "ALL" &&
+          url.searchParams.get("q") === "floorCount",
+      ),
+      page.getByRole("link", { name: "返回差异报告" }).click(),
+    ]);
+    await expect(
+      reviewFilters.getByRole("button", { name: /^需继续核对/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveValue("floorCount");
+
+    await reviewFilters
+      .getByRole("button", { name: /^已核对/ })
+      .click();
+    await search.fill("budgetMax");
+    await statusFilters.getByRole("button", { name: /^变更/ }).click();
+    await expect(budget).toBeVisible();
     await Promise.all([
       page.waitForURL(
         (url) =>
           url.searchParams.get("returnView") === "CHANGED" &&
-          !url.searchParams.has("returnQuery"),
+          url.searchParams.get("returnReview") === "REVIEWED" &&
+          url.searchParams.get("returnQuery") === "budgetMax",
       ),
       baselineSource.click(),
     ]);
@@ -851,8 +1016,12 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       returnLink.click(),
     ]);
     await expect(
-      filters.getByRole("button", { name: /^变更/ }),
+      statusFilters.getByRole("button", { name: /^变更/ }),
     ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveValue("budgetMax");
     await expect(
       page.locator('[data-diff-return-target="true"]'),
     ).toContainText("预算上限");
@@ -862,6 +1031,7 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       page.waitForURL(
         (url) =>
           url.searchParams.get("returnView") === "CHANGED" &&
+          url.searchParams.get("returnReview") === "REVIEWED" &&
           url.searchParams.get("returnQuery") === "预算上限",
       ),
       comparisonSource.click(),
@@ -872,7 +1042,10 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       returnLink.click(),
     ]);
     await expect(
-      filters.getByRole("button", { name: /^变更/ }),
+      statusFilters.getByRole("button", { name: /^变更/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(search).toHaveValue("预算上限");
     await expect(
@@ -935,7 +1108,10 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await page.reload({ waitUntil: "domcontentloaded" });
     await filters.waitFor({ state: "visible" });
     await expect(
-      filters.getByRole("button", { name: /^变更/ }),
+      statusFilters.getByRole("button", { name: /^变更/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(search).toHaveValue("预算上限");
     await expect(
