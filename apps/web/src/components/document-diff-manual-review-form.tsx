@@ -1,0 +1,197 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+
+import type { DocumentDiffManualReviewStatus } from "@elevator/contracts";
+
+import type { DocumentDiffManualReviewView } from "@/modules/files/document-diff-manual-review-service";
+
+const statusLabels: Record<
+  DocumentDiffManualReviewStatus,
+  string
+> = {
+  REVIEWED: "已核对",
+  FOLLOW_UP_REQUIRED: "需继续核对",
+};
+
+export function DocumentDiffManualReviewForm({
+  projectId,
+  baselineExtractionId,
+  comparisonExtractionId,
+  fieldKey,
+  canReview,
+  review,
+}: {
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  fieldKey: string;
+  canReview: boolean;
+  review?: DocumentDiffManualReviewView;
+}) {
+  const router = useRouter();
+  const [reviewStatus, setReviewStatus] =
+    useState<DocumentDiffManualReviewStatus>(
+      review?.reviewStatus ?? "REVIEWED",
+    );
+  const [note, setNote] = useState(review?.note ?? "");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [refreshing, startTransition] = useTransition();
+
+  async function saveReview(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/files/diff/reviews`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            baselineExtractionId,
+            comparisonExtractionId,
+            fieldKey,
+            reviewStatus,
+            note,
+            expectedRevision: review?.revision ?? 0,
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as
+        | {
+            error?: {
+              message?: string;
+            };
+          }
+        | null;
+      if (!response.ok) {
+        setMessage(
+          body?.error?.message ??
+            "人工核对记录保存失败，请稍后重试。",
+        );
+        return;
+      }
+      setMessage("人工核对记录已保存。");
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch {
+      setMessage("人工核对记录保存失败，请检查网络后重试。");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section
+      className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3"
+      data-diff-manual-review={fieldKey}
+      data-diff-manual-review-revision={review?.revision ?? 0}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-cyan-950">
+            人工核对记录
+          </h3>
+          {review ? (
+            <div
+              className="mt-1 text-xs leading-5 text-cyan-900"
+              data-diff-manual-review-status={
+                review.reviewStatus
+              }
+            >
+              <p>
+                <strong>{statusLabels[review.reviewStatus]}</strong>
+                {" · "}
+                {review.actorName}
+                {" · "}
+                {new Date(review.createdAt).toLocaleString("zh-CN")}
+                {" · 修订 "}
+                {review.revision}
+              </p>
+              {review.note ? (
+                <p
+                  className="mt-1 whitespace-pre-wrap"
+                  data-diff-manual-review-note="true"
+                >
+                  {review.note}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-1 text-xs text-cyan-900">
+              尚未人工核对。
+            </p>
+          )}
+        </div>
+        <span className="rounded-full bg-white px-2 py-1 text-[11px] font-medium text-cyan-900">
+          仅用于差异报告
+        </span>
+      </div>
+
+      {canReview ? (
+        <form
+          className="report-no-print mt-3 grid gap-2"
+          data-diff-manual-review-form="true"
+          onSubmit={saveReview}
+        >
+          <div className="grid gap-2 sm:grid-cols-[180px_1fr]">
+            <label className="text-xs font-medium text-slate-700">
+              核对状态
+              <select
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+                disabled={saving || refreshing}
+                onChange={(event) =>
+                  setReviewStatus(
+                    event.target
+                      .value as DocumentDiffManualReviewStatus,
+                  )
+                }
+                value={reviewStatus}
+              >
+                <option value="REVIEWED">已核对</option>
+                <option value="FOLLOW_UP_REQUIRED">
+                  需继续核对
+                </option>
+              </select>
+            </label>
+            <label className="text-xs font-medium text-slate-700">
+              备注
+              <textarea
+                className="mt-1 min-h-20 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
+                disabled={saving || refreshing}
+                maxLength={4_000}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder="可记录仍需核对的字段、原文差异或后续动作。"
+                value={note}
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              className="rounded-lg bg-cyan-800 px-3 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-400"
+              disabled={saving || refreshing}
+              type="submit"
+            >
+              {saving || refreshing ? "保存中…" : "保存人工核对"}
+            </button>
+            {message ? (
+              <p className="text-xs text-slate-700" role="status">
+                {message}
+              </p>
+            ) : null}
+          </div>
+        </form>
+      ) : (
+        <p className="report-no-print mt-2 text-xs text-slate-600">
+          当前账号没有项目级资料确认权限，只能查看已有核对记录。
+        </p>
+      )}
+    </section>
+  );
+}
