@@ -15,6 +15,16 @@ export const documentDiffViewValues = [
 
 export type DocumentDiffView = (typeof documentDiffViewValues)[number];
 
+export const documentDiffReviewFilterValues = [
+  "ALL",
+  "UNREVIEWED",
+  "FOLLOW_UP_REQUIRED",
+  "REVIEWED",
+] as const;
+
+export type DocumentDiffReviewFilter =
+  (typeof documentDiffReviewFilterValues)[number];
+
 export function parseDocumentDiffView(
   value: string | null | undefined,
 ): DocumentDiffView {
@@ -24,6 +34,17 @@ export function parseDocumentDiffView(
   )
     ? (normalized as DocumentDiffView)
     : "FOCUS";
+}
+
+export function parseDocumentDiffReviewFilter(
+  value: string | null | undefined,
+): DocumentDiffReviewFilter {
+  const normalized = value?.trim().toUpperCase();
+  return documentDiffReviewFilterValues.includes(
+    normalized as DocumentDiffReviewFilter,
+  )
+    ? (normalized as DocumentDiffReviewFilter)
+    : "ALL";
 }
 
 export function normalizeDocumentDiffQuery(
@@ -52,6 +73,7 @@ export function documentDiffFieldSourceHref(input: {
   returnComparisonExtractionId?: string | null;
   returnView?: string | null;
   returnQuery?: string | null;
+  returnReviewFilter?: string | null;
   returnFieldKey?: string | null;
 }): string | null {
   const projectId = nonEmpty(input.projectId);
@@ -85,6 +107,12 @@ export function documentDiffFieldSourceHref(input: {
     if (returnQuery) {
       searchParams.set("returnQuery", returnQuery);
     }
+    searchParams.set(
+      "returnReview",
+      parseDocumentDiffReviewFilter(
+        input.returnReviewFilter,
+      ),
+    );
     searchParams.set("returnField", returnFieldKey);
   }
   return (
@@ -103,6 +131,7 @@ export function buildDocumentDiffReturnHref(input: {
   comparisonExtractionId: string | null | undefined;
   view: string | null | undefined;
   query: string | null | undefined;
+  reviewFilter?: string | null;
   fieldKey: string | null | undefined;
 }): string | null {
   const projectId = nonEmpty(input.projectId);
@@ -122,6 +151,9 @@ export function buildDocumentDiffReturnHref(input: {
     baseline: baselineExtractionId,
     comparison: comparisonExtractionId,
     view: parseDocumentDiffView(input.view),
+    review: parseDocumentDiffReviewFilter(
+      input.reviewFilter,
+    ),
     field: fieldKey,
   });
   if (query) {

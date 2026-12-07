@@ -8,6 +8,8 @@ import type { DocumentDiffManualReviewStatus } from "@elevator/contracts";
 
 import type { DocumentDiffManualReviewView } from "@/modules/files/document-diff-manual-review-service";
 
+import { useDocumentDiffFilterState } from "./document-diff-filter-context";
+
 const statusLabels: Record<
   DocumentDiffManualReviewStatus,
   string
@@ -34,6 +36,14 @@ export function DocumentDiffManualReviewForm({
   review?: DocumentDiffManualReviewView;
 }) {
   const router = useRouter();
+  const { view, query, reviewFilter } =
+    useDocumentDiffFilterState();
+  const historyUrl = new URL(historyHref, "http://local");
+  historyUrl.searchParams.set("returnView", view);
+  historyUrl.searchParams.set("returnReview", reviewFilter);
+  if (query) {
+    historyUrl.searchParams.set("returnQuery", query);
+  }
   const [reviewStatus, setReviewStatus] =
     useState<DocumentDiffManualReviewStatus>(
       review?.reviewStatus ?? "REVIEWED",
@@ -136,7 +146,7 @@ export function DocumentDiffManualReviewForm({
           <Link
             className="rounded-full border border-cyan-700 bg-white px-2 py-1 text-[11px] font-medium text-cyan-900"
             data-diff-review-history-link="true"
-            href={historyHref}
+            href={`${historyUrl.pathname}?${historyUrl.searchParams.toString()}`}
           >
             查看核对历史
           </Link>

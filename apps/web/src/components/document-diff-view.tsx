@@ -10,7 +10,10 @@ import type {
   DocumentDiffDocument,
 } from "@/modules/files/document-diff-service";
 import type { DocumentDiffManualReviewView } from "@/modules/files/document-diff-manual-review-service";
-import type { DocumentDiffView } from "@/modules/files/document-diff-source-link";
+import type {
+  DocumentDiffReviewFilter,
+  DocumentDiffView,
+} from "@/modules/files/document-diff-source-link";
 
 import { DocumentDiffFilters } from "./document-diff-filters";
 import { DocumentDiffManualReviewForm } from "./document-diff-manual-review-form";
@@ -299,6 +302,7 @@ export function DocumentDiffReportView({
   canReview,
   initialView,
   initialQuery,
+  initialReviewFilter,
   targetFieldKey,
 }: {
   projectId: string;
@@ -309,6 +313,7 @@ export function DocumentDiffReportView({
   canReview: boolean;
   initialView: DocumentDiffView;
   initialQuery: string;
+  initialReviewFilter: DocumentDiffReviewFilter;
   targetFieldKey?: string;
 }) {
   const statuses = ([
@@ -424,6 +429,7 @@ export function DocumentDiffReportView({
 
       <DocumentDiffFilters
         initialQuery={initialQuery}
+        initialReviewFilter={initialReviewFilter}
         initialView={initialView}
         key={JSON.stringify([baseline.extractionId, comparison.extractionId])}
         statuses={statuses}
@@ -438,6 +444,8 @@ export function DocumentDiffReportView({
           return {
             fieldKey: row.fieldKey,
             fieldLabel: row.fieldLabel,
+            reviewStatus:
+              manualReviews[row.fieldKey]?.reviewStatus ?? null,
             status: row.status,
             content: (
               <div

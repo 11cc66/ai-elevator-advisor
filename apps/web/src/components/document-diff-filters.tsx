@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { DocumentDiffStatus } from "@/modules/files/document-diff";
 import {
   normalizeDocumentDiffQuery,
+  type DocumentDiffReviewFilter,
   type DocumentDiffView,
 } from "@/modules/files/document-diff-source-link";
 
@@ -17,38 +18,80 @@ export function DocumentDiffFilters({
   statuses,
   initialView = "FOCUS",
   initialQuery = "",
+  initialReviewFilter = "ALL",
   targetFieldKey,
 }: {
   rows: {
     fieldKey: string;
     fieldLabel: string;
     status: DocumentDiffStatus;
+    reviewStatus: "REVIEWED" | "FOLLOW_UP_REQUIRED" | null;
     content: ReactNode;
   }[];
   statuses: { id: DocumentDiffStatus; label: string; count: number }[];
   initialView?: Filter;
   initialQuery?: string;
+  initialReviewFilter?: DocumentDiffReviewFilter;
   targetFieldKey?: string;
 }) {
   const [filter, setFilter] = useState<Filter>(initialView);
   const [query, setQuery] = useState(initialQuery);
+  const [reviewFilter, setReviewFilter] =
+    useState<DocumentDiffReviewFilter>(initialReviewFilter);
   const normalizedQuery = normalizeDocumentDiffQuery(query);
   const search = normalizedQuery.toLowerCase();
-  const matches = rows.map(({ status, fieldLabel, fieldKey }) => {
-    const matchesStatus =
-      filter === "ALL" ||
-      (filter === "FOCUS" ? status !== "UNCHANGED" : status === filter);
-    return matchesStatus && (
-      fieldLabel.toLowerCase().includes(search) ||
-      fieldKey.toLowerCase().includes(search)
-    );
-  });
+  const matches = rows.map(
+    ({ status, reviewStatus, fieldLabel, fieldKey }) => {
+      const matchesStatus =
+        filter === "ALL" ||
+        (filter === "FOCUS"
+          ? status !== "UNCHANGED"
+          : status === filter);
+      const matchesReview =
+        reviewFilter === "ALL" ||
+        (reviewFilter === "UNREVIEWED"
+          ? reviewStatus === null
+          : reviewStatus === reviewFilter);
+      return (
+        matchesStatus &&
+        matchesReview &&
+        (fieldLabel.toLowerCase().includes(search) ||
+          fieldKey.toLowerCase().includes(search))
+      );
+    },
+  );
   const visibleCount = matches.filter(Boolean).length;
   const unchangedCount = statuses.find(({ id }) => id === "UNCHANGED")?.count ?? 0;
   const filters: { id: Filter; label: string; count: number }[] = [
     { id: "FOCUS", label: "重点核对", count: rows.length - unchangedCount },
     { id: "ALL", label: "全部", count: rows.length },
     ...statuses,
+  ];
+  const reviewFilters: {
+    id: DocumentDiffReviewFilter;
+    label: string;
+    count: number;
+  }[] = [
+    { id: "ALL", label: "全部", count: rows.length },
+    {
+      id: "UNREVIEWED",
+      label: "未核对",
+      count: rows.filter((row) => row.reviewStatus === null).length,
+    },
+    {
+      id: "FOLLOW_UP_REQUIRED",
+      label: "需继续核对",
+      count: rows.filter(
+        (row) => row.reviewStatus === "FOLLOW_UP_REQUIRED",
+      ).length,
+    },
+    {
+      id: "REVIEWED",
+      label: "已核对",
+      count: rows.filter(
+        (row) => row.reviewStatus === "REVIEWED",
+      ).length,
+    },
   ];
 
   useEffect(() => {
@@ -58,6 +101,11 @@ export function DocumentDiffFilters({
       params.set("q", normalizedQuery);
     } else {
       params.delete("q");
+    }
+    if (reviewFilter !== "ALL") {
+      params.set("review", reviewFilter);
+    } else {
+      params.delete("review");
     }
     const nextUrl =
       `${window.location.pathname}?${params.toString()}` +
@@ -72,7 +120,7 @@ export function DocumentDiffFilters({
         nextUrl,
       );
     }
-  }, [filter, normalizedQuery]);
+  }, [filter, normalizedQuery, reviewFilter]);
 
   useEffect(() => {
     if (!targetFieldKey) {
@@ -82,12 +130,13 @@ export function DocumentDiffFilters({
       `document-diff-row-${encodeURIComponent(targetFieldKey)}`,
     );
     row?.scrollIntoView({ block: "center" });
-  }, [filter, query, targetFieldKey]);
+  }, [filter, query, reviewFilter, targetFieldKey]);
 
   return (
     <DocumentDiffFilterProvider
       query={normalizedQuery}
       view={filter}
+      reviewFilter={reviewFilter}
     >
       <section className="report-no-print mt-5 space-y-3" aria-label="差异筛选">
         <div className="flex flex-wrap gap-2" role="group" aria-label="按字段状态筛选">
@@ -97,6 +146,23 @@ export function DocumentDiffFilters({
               className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 aria-pressed:border-cyan-800 aria-pressed:bg-cyan-50 aria-pressed:text-cyan-950"
               key={id}
               onClick={() => setFilter(id)}
+              type="button"
+            >
+              {label} <span className="tabular-nums">{count}</span>
+            </button>
+          ))}
+        </div>
+        <div
+          className="flex flex-wrap gap-2"
+          role="group"
+          aria-label="按人工核对状态筛选"
+        >
+          {reviewFilters.map(({ id, label, count }) => (
+            <button
+              aria-pressed={reviewFilter === id}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 aria-pressed:border-cyan-800 aria-pressed:bg-cyan-50 aria-pressed:text-cyan-950"
+              key={id}
+              onClick={() => setReviewFilter(id)}
               type="button"
             >
               {label} <span className="tabular-nums">{count}</span>

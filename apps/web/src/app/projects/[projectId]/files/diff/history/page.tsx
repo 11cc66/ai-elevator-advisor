@@ -7,6 +7,12 @@ import { PERMISSIONS } from "@/modules/access/permissions";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { loadDocumentDiffManualReviewHistory } from "@/modules/files/document-diff-manual-review-service";
 import { loadDocumentDiff } from "@/modules/files/document-diff-service";
+import {
+  buildDocumentDiffReturnHref,
+  normalizeDocumentDiffQuery,
+  parseDocumentDiffReviewFilter,
+  parseDocumentDiffView,
+} from "@/modules/files/document-diff-source-link";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +53,9 @@ export default async function DocumentDiffReviewHistoryPage({
     field?: string | string[];
     page?: string | string[];
     pageSize?: string | string[];
+    returnView?: string | string[];
+    returnReview?: string | string[];
+    returnQuery?: string | string[];
   }>;
 }) {
   const { projectId } = await params;
@@ -88,11 +97,23 @@ export default async function DocumentDiffReviewHistoryPage({
     page: positiveInteger(query.page, 1, 10_000),
     pageSize: positiveInteger(query.pageSize, 10, 50),
   });
-  const returnParams = new URLSearchParams({
-    baseline: baselineExtractionId,
-    comparison: comparisonExtractionId,
-    view: "ALL",
-    field: fieldKey,
+  const returnView = parseDocumentDiffView(
+    firstValue(query.returnView),
+  );
+  const returnReview = parseDocumentDiffReviewFilter(
+    firstValue(query.returnReview),
+  );
+  const returnQuery = normalizeDocumentDiffQuery(
+    firstValue(query.returnQuery),
+  );
+  const returnHref = buildDocumentDiffReturnHref({
+    projectId,
+    baselineExtractionId,
+    comparisonExtractionId,
+    view: returnView,
+    reviewFilter: returnReview,
+    query: returnQuery,
+    fieldKey,
   });
   const historyHref = (page: number) => {
     const params = new URLSearchParams({
@@ -101,7 +122,12 @@ export default async function DocumentDiffReviewHistoryPage({
       field: fieldKey,
       page: String(page),
       pageSize: String(history.pageSize),
+      returnView,
+      returnReview,
     });
+    if (returnQuery) {
+      params.set("returnQuery", returnQuery);
+    }
     return (
       `/projects/${encodeURIComponent(projectId)}` +
       `/files/diff/history?${params.toString()}`
@@ -112,7 +138,7 @@ export default async function DocumentDiffReviewHistoryPage({
     <main className="mx-auto min-h-screen w-full max-w-5xl px-6 py-10">
       <Link
         className="text-sm text-cyan-800"
-        href={`/projects/${encodeURIComponent(projectId)}/files/diff?${returnParams.toString()}`}
+        href={returnHref ?? `/projects/${encodeURIComponent(projectId)}/files/diff`}
       >
         ← 返回差异报告
       </Link>

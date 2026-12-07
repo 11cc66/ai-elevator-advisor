@@ -107,6 +107,7 @@ export default async function ExtractionDetailPage({
     returnComparison?: string | string[];
     returnView?: string | string[];
     returnQuery?: string | string[];
+    returnReview?: string | string[];
     returnField?: string | string[];
   }>;
 }) {
@@ -121,6 +122,7 @@ export default async function ExtractionDetailPage({
     comparisonExtractionId: firstQueryValue(query.returnComparison),
     view: firstQueryValue(query.returnView),
     query: firstQueryValue(query.returnQuery),
+    reviewFilter: firstQueryValue(query.returnReview),
     fieldKey: firstQueryValue(query.returnField),
   });
   const { actor } = await requireProjectPageAccess(
