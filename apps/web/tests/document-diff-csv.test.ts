@@ -82,10 +82,23 @@ describe("document diff CSV export", () => {
     "+SUM(1,2)",
     "-1+2",
     "@SUM(1,2)",
+    "＝SUM(1,2)",
+    "＋SUM(1,2)",
+    "－1+2",
+    "＠SUM(1,2)",
     "  =SUM(1,2)",
     "\t=SUM(1,2)",
     "\r=SUM(1,2)",
     "\n=SUM(1,2)",
+    "\u00A0＝SUM(1,2)",
+    "\u3000＋SUM(1,2)",
+    "\uFEFF－1+2",
+    "\u0000＠SUM(1,2)",
+    "\u0001=SUM(1,2)",
+    "\u000B+SUM(1,2)",
+    "\u0085-1+2",
+    "\u200B@SUM(1,2)",
+    "\u202E＝SUM(1,2)",
   ])("prevents formula interpretation for %j", (value) => {
     expect(documentDiffCsvCell(value)).toBe(`"'${value}"`);
   });

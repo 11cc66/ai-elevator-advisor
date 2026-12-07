@@ -84,7 +84,7 @@ function sourcePages(fields: DocumentDiffFieldValue[]): string {
 }
 
 function safeFormulaText(value: string): string {
-  return /^[\u0009\u000A\u000D\u0020]*[=+\-@]/.test(value)
+  return /^[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠]/u.test(value)
     ? `'${value}`
     : value;
 }
