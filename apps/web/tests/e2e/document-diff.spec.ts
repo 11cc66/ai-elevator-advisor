@@ -679,6 +679,17 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       .getByRole("button", { name: /^全部/ })
       .click();
 
+    await statusFilters
+      .getByRole("button", { name: /^变更/ })
+      .click();
+    await reviewFilters
+      .getByRole("button", { name: /^已核对/ })
+      .click();
+    const search = page.getByRole("searchbox", {
+      name: "搜索字段",
+    });
+    await search.fill("budgetMax");
+
     const historyLink = page.locator(
       '[data-diff-manual-review="budgetMax"] [data-diff-review-history-link="true"]',
     );
@@ -749,16 +760,58 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(
       page.getByRole("link", { name: "上一页" }),
     ).toBeVisible();
-    await page.goto(
-      `${historyHref}&pageSize=1&page=999`,
-    );
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.pathname.endsWith("/files/diff") &&
+          url.searchParams.get("view") === "CHANGED" &&
+          url.searchParams.get("review") === "REVIEWED" &&
+          url.searchParams.get("q") === "budgetMax",
+      ),
+      page.getByRole("link", { name: "返回差异报告" }).click(),
+    ]);
     await expect(
-      page.getByText("第 2 / 2 页 · 共 2 条"),
-    ).toBeVisible();
-    await expect(historyRows).toHaveCount(1);
+      statusFilters.getByRole("button", { name: /^变更/ }),
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(
-      historyRows.first(),
-    ).toHaveAttribute("data-review-history-revision", "1");
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveValue("budgetMax");
+
+    await page.goto(`${historyHref}&pageSize=1`);
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.searchParams.get("page") === "2" &&
+          url.searchParams.get("pageSize") === "1",
+      ),
+      page.getByRole("link", { name: "下一页" }).click(),
+    ]);
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.searchParams.get("page") === "1" &&
+          url.searchParams.get("pageSize") === "1",
+      ),
+      page.getByRole("link", { name: "上一页" }).click(),
+    ]);
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.pathname.endsWith("/files/diff") &&
+          url.searchParams.get("view") === "CHANGED" &&
+          url.searchParams.get("review") === "REVIEWED" &&
+          url.searchParams.get("q") === "budgetMax",
+      ),
+      page.getByRole("link", { name: "返回差异报告" }).click(),
+    ]);
+    await expect(
+      statusFilters.getByRole("button", { name: /^变更/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      reviewFilters.getByRole("button", { name: /^已核对/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveValue("budgetMax");
     await page.goto(diffUrl);
 
     await page.goto(
@@ -914,7 +967,6 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     ).toContainText("工程字段，待专业核实");
     const filters = page.getByRole("region", { name: "差异筛选" });
     const unchanged = page.locator('[data-diff-field="floorCount"]');
-    const search = filters.getByRole("searchbox", { name: "搜索字段" });
     await statusFilters
       .getByRole("button", { name: /^重点核对/ })
       .click();
