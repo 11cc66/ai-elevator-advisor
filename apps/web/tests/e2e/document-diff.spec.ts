@@ -514,6 +514,53 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         },
       }),
     ).toBe(1);
+    const secondReviewResponse = await page.request.post(
+      `/api/projects/${projectId}/files/diff/reviews`,
+      {
+        data: {
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "budgetMax",
+          reviewStatus: "REVIEWED",
+          note: "DEMO_MOCK 第二次核对：预算值已复核。",
+          expectedRevision: 1,
+        },
+      },
+    );
+    expect(secondReviewResponse.status()).toBe(201);
+    const secondSavedReview =
+      await ownerPrisma.documentDiffManualReview.findFirstOrThrow({
+        where: {
+          projectId,
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "budgetMax",
+        },
+        orderBy: { revision: "desc" },
+      });
+    expect(secondSavedReview.revision).toBe(2);
+    expect(secondSavedReview.reviewStatus).toBe("REVIEWED");
+    expect(
+      await ownerPrisma.documentDiffManualReview.count({
+        where: {
+          projectId,
+          baselineExtractionId: baseline.extractionId,
+          comparisonExtractionId: comparison.extractionId,
+          fieldKey: "budgetMax",
+        },
+      }),
+    ).toBe(2);
+    expect(
+      await ownerPrisma.auditLog.count({
+        where: {
+          action: "document_diff.manual_review.recorded",
+          objectType: "DocumentDiffManualReview",
+          objectId: {
+            in: [savedManualReview.id, secondSavedReview.id],
+          },
+        },
+      }),
+    ).toBe(2);
     await page.screenshot({
       path: path.join(
         screenshotRoot,
@@ -529,13 +576,95 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         .locator('[data-diff-manual-review-status]'),
     ).toHaveAttribute(
       "data-diff-manual-review-status",
-      "FOLLOW_UP_REQUIRED",
+      "REVIEWED",
     );
     await expect(
       page.locator('[data-diff-manual-review="budgetMax"]'),
     ).toContainText(
+      "DEMO_MOCK 第二次核对：预算值已复核。",
+    );
+
+    const historyLink = page.locator(
+      '[data-diff-manual-review="budgetMax"] [data-diff-review-history-link="true"]',
+    );
+    await expect(historyLink).toBeVisible();
+    const historyHref = await historyLink.getAttribute("href");
+    expect(historyHref).toBeTruthy();
+    await Promise.all([
+      page.waitForURL(/\/files\/diff\/history\?/),
+      historyLink.click(),
+    ]);
+    await expect(page.getByRole("heading", {
+      name: "字段核对历史",
+    })).toBeVisible();
+    await expect(
+      page.locator('[data-diff-manual-review-form="true"]'),
+    ).toHaveCount(0);
+    const historyRows = page.locator(
+      '[data-review-history-row="true"]',
+    );
+    await expect(historyRows).toHaveCount(2);
+    await expect(
+      historyRows.nth(0),
+    ).toHaveAttribute("data-review-history-revision", "2");
+    await expect(
+      historyRows.nth(1),
+    ).toHaveAttribute("data-review-history-revision", "1");
+    await expect(
+      historyRows.nth(0).locator(
+        '[data-review-history-status="REVIEWED"]',
+      ),
+    ).toBeVisible();
+    await expect(historyRows.nth(0)).toContainText(
+      "DEMO_MOCK 第二次核对：预算值已复核。",
+    );
+    await expect(
+      historyRows.nth(1).locator(
+        '[data-review-history-status="FOLLOW_UP_REQUIRED"]',
+      ),
+    ).toBeVisible();
+    await expect(historyRows.nth(1)).toContainText(
       "DEMO_MOCK 预算原文差异需继续核对，并与客户修正值复核。",
     );
+    await expect(
+      historyRows.nth(0).locator('[data-review-history-actor="true"]'),
+    ).not.toBeEmpty();
+    await expect(
+      historyRows.nth(0).locator('[data-review-history-time="true"]'),
+    ).not.toBeEmpty();
+    await page.goto(
+      `${historyHref}&pageSize=1`,
+    );
+    await expect(historyRows).toHaveCount(1);
+    await expect(
+      historyRows.first(),
+    ).toHaveAttribute("data-review-history-revision", "2");
+    await Promise.all([
+      page.waitForURL(
+        (url) =>
+          url.searchParams.get("page") === "2" &&
+          url.searchParams.get("pageSize") === "1",
+      ),
+      page.getByRole("link", { name: "下一页" }).click(),
+    ]);
+    await expect(historyRows).toHaveCount(1);
+    await expect(
+      historyRows.first(),
+    ).toHaveAttribute("data-review-history-revision", "1");
+    await expect(
+      page.getByRole("link", { name: "上一页" }),
+    ).toBeVisible();
+    await page.goto(
+      `${historyHref}&pageSize=1&page=999`,
+    );
+    await expect(
+      page.getByText("第 2 / 2 页 · 共 2 条"),
+    ).toBeVisible();
+    await expect(historyRows).toHaveCount(1);
+    await expect(
+      historyRows.first(),
+    ).toHaveAttribute("data-review-history-revision", "1");
+    await page.goto(diffUrl);
 
     await page.goto(
       `/projects/${projectId}/files/diff` +
@@ -556,6 +685,15 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         '[data-diff-manual-review="budgetMax"]',
       ),
     ).toContainText("尚未人工核对。");
+    await page.goto(
+      `/projects/${projectId}/files/diff/history` +
+        `?baseline=${baseline.extractionId}` +
+        `&comparison=${revision.extractionId}` +
+        `&field=budgetMax`,
+    );
+    await expect(page.getByText(
+      "该版本组合暂无核对历史。",
+    )).toBeVisible();
     await page.goto(diffUrl);
     await expect(
       page
@@ -563,7 +701,7 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
         .locator('[data-diff-manual-review-status]'),
     ).toHaveAttribute(
       "data-diff-manual-review-status",
-      "FOLLOW_UP_REQUIRED",
+      "REVIEWED",
     );
     const baselineSource = budget.locator(
       '[data-diff-source-side="baseline"]',
@@ -826,7 +964,7 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(printedManualReviewForm).toBeHidden();
     await expect(printedManualReview).toBeVisible();
     await expect(printedManualReview).toContainText(
-      "DEMO_MOCK 预算原文差异需继续核对，并与客户修正值复核。",
+      "DEMO_MOCK 第二次核对：预算值已复核。",
     );
     await expect(unchanged).toBeVisible();
     await expect
@@ -905,6 +1043,15 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     );
     expect(foreignReviewResponse.status()).toBe(404);
     await page.goto(
+      `/projects/${projectId}/files/diff/history` +
+        `?baseline=${baseline.extractionId}` +
+        `&comparison=${foreignExtraction!.id}` +
+        `&field=budgetMax`,
+    );
+    await expect(
+      page.getByRole("heading", { name: "页面不存在" }),
+    ).toBeVisible();
+    await page.goto(
       `/projects/${projectId}/files/${foreignExtraction!.fileVersion.fileId}` +
         `/versions/${foreignExtraction!.fileVersionId}` +
         `/extractions/${foreignExtraction!.id}` +
@@ -929,7 +1076,7 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
           fieldKey: "budgetMax",
           reviewStatus: "REVIEWED",
           note: "DEMO_MOCK 撤权后不应保存",
-          expectedRevision: 1,
+          expectedRevision: 2,
         },
       },
     );
@@ -944,6 +1091,13 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
     await expect(page.getByText(
       "当前账号没有项目级资料确认权限，只能查看已有核对记录。",
     ).first()).toBeVisible();
+    await page.goto(historyHref!);
+    await expect(page.getByRole("heading", {
+      name: "字段核对历史",
+    })).toBeVisible();
+    await expect(
+      page.locator('[data-review-history-row="true"]'),
+    ).toHaveCount(2);
     await ownerPrisma.rolePermission.upsert({
       where: {
         roleId_permissionCode: {
@@ -972,6 +1126,13 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       `/projects/${projectId}/files/diff` +
         `?baseline=${baseline.extractionId}` +
         `&comparison=${comparison.extractionId}`,
+    );
+    await expect(page).toHaveURL(/\/admin\/forbidden$/);
+    await page.goto(
+      `/projects/${projectId}/files/diff/history` +
+        `?baseline=${baseline.extractionId}` +
+        `&comparison=${comparison.extractionId}` +
+        `&field=budgetMax`,
     );
     await expect(page).toHaveURL(/\/admin\/forbidden$/);
   } finally {

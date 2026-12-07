@@ -430,6 +430,11 @@ export function DocumentDiffReportView({
         targetFieldKey={targetFieldKey}
         rows={report.rows.map((row) => {
           const presentation = statusPresentation[row.status];
+          const historyParams = new URLSearchParams({
+            baseline: baseline.extractionId,
+            comparison: comparison.extractionId,
+            field: row.fieldKey,
+          });
           return {
             fieldKey: row.fieldKey,
             fieldLabel: row.fieldLabel,
@@ -465,6 +470,10 @@ export function DocumentDiffReportView({
                   canReview={canReview}
                   comparisonExtractionId={comparison.extractionId}
                   fieldKey={row.fieldKey}
+                  historyHref={
+                    `/projects/${encodeURIComponent(projectId)}` +
+                    `/files/diff/history?${historyParams.toString()}`
+                  }
                   key={`${row.fieldKey}:${manualReviews[row.fieldKey]?.revision ?? 0}`}
                   projectId={projectId}
                   review={manualReviews[row.fieldKey]}

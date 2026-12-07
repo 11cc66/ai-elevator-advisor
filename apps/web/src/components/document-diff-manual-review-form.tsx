@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -20,6 +21,7 @@ export function DocumentDiffManualReviewForm({
   baselineExtractionId,
   comparisonExtractionId,
   fieldKey,
+  historyHref,
   canReview,
   review,
 }: {
@@ -27,6 +29,7 @@ export function DocumentDiffManualReviewForm({
   baselineExtractionId: string;
   comparisonExtractionId: string;
   fieldKey: string;
+  historyHref: string;
   canReview: boolean;
   review?: DocumentDiffManualReviewView;
 }) {
@@ -129,9 +132,18 @@ export function DocumentDiffManualReviewForm({
             </p>
           )}
         </div>
-        <span className="rounded-full bg-white px-2 py-1 text-[11px] font-medium text-cyan-900">
-          仅用于差异报告
-        </span>
+        <div className="report-no-print flex flex-wrap items-center gap-2">
+          <Link
+            className="rounded-full border border-cyan-700 bg-white px-2 py-1 text-[11px] font-medium text-cyan-900"
+            data-diff-review-history-link="true"
+            href={historyHref}
+          >
+            查看核对历史
+          </Link>
+          <span className="rounded-full bg-white px-2 py-1 text-[11px] font-medium text-cyan-900">
+            仅用于差异报告
+          </span>
+        </div>
       </div>
 
       {canReview ? (
