@@ -117,18 +117,28 @@ export default async function ProjectDocumentDiffPage({
       ) : null}
 
       {result.state === "READY" ? (
-        <DocumentDiffReportView
-          baseline={result.baseline}
-          comparison={result.comparison}
-          canReview={canReview}
-          initialQuery={initialQuery}
-          initialReviewFilter={initialReviewFilter}
-          initialView={initialView}
-          manualReviews={manualReviews}
-          projectId={projectId}
-          report={result.report}
-          targetFieldKey={targetFieldKey}
-        />
+        <>
+          <div className="report-no-print mt-4 flex justify-end">
+            <Link
+              className="admin-button-secondary inline-flex"
+              href={`/projects/${projectId}?baseline=${encodeURIComponent(result.baseline.extractionId)}&comparison=${encodeURIComponent(result.comparison.extractionId)}#sales-handoff`}
+            >
+              用当前版本对提交销售交接
+            </Link>
+          </div>
+          <DocumentDiffReportView
+            baseline={result.baseline}
+            comparison={result.comparison}
+            canReview={canReview}
+            initialQuery={initialQuery}
+            initialReviewFilter={initialReviewFilter}
+            initialView={initialView}
+            manualReviews={manualReviews}
+            projectId={projectId}
+            report={result.report}
+            targetFieldKey={targetFieldKey}
+          />
+        </>
       ) : null}
     </main>
   );

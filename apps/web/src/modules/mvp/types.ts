@@ -105,6 +105,17 @@ export interface SalesHandoffRecord {
     note: string;
     createdAt: Date;
   }>;
+  reviewSummary?: {
+    snapshotState:
+      | "NOT_SHARED"
+      | "SNAPSHOT_EMPTY"
+      | "SNAPSHOT_ITEMS"
+      | "LEGACY_NO_SNAPSHOT";
+    items: Array<{
+      fieldLabel: string;
+      reviewStatus: string;
+    }>;
+  };
 }
 
 export type WorkbenchSalesHandoffView = Pick<

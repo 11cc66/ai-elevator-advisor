@@ -8,9 +8,8 @@ import {
   executeSalesHandoffCreateCommand,
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
-import { createSalesHandoff } from "@/modules/mvp/store";
 import { parseJsonBody } from "@/server/http/body";
-import { errorResponse } from "@/server/http/errors";
+import { AppError, errorResponse } from "@/server/http/errors";
 import { getRequestId } from "@/server/http/request-id";
 
 export const dynamic = "force-dynamic";
@@ -40,12 +39,18 @@ export async function POST(
         projectId,
         summary: input.summary,
         budgetConcern: input.budgetConcern ?? null,
+        reviewShareMode: input.reviewShareMode,
+        baselineExtractionId: input.baselineExtractionId ?? null,
+        comparisonExtractionId: input.comparisonExtractionId ?? null,
+        reviewSnapshotDigest: input.reviewSnapshotDigest ?? null,
         config: commandConfig,
       });
       return NextResponse.json(
         {
           handoffId: result.handoffId,
           contextState: result.contextState,
+          snapshotState: result.snapshotState,
+          itemCount: result.itemCount,
           replayed: result.replayed,
         },
         {
@@ -57,15 +62,10 @@ export async function POST(
         },
       );
     }
-    const handoffId = await createSalesHandoff({
-      projectId,
-      createdById: actor.userId,
-      summary: input.summary,
-      budgetConcern: input.budgetConcern,
-    });
-    return NextResponse.json(
-      { handoffId },
-      { status: 201, headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } },
+    throw new AppError(
+      "SALES_COMMAND_NOT_CONFIGURED",
+      "销售交接命令尚未配置。",
+      503,
     );
   } catch (error) {
     return errorResponse(error, requestId);

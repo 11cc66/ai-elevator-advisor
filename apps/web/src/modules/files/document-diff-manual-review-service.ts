@@ -271,15 +271,12 @@ export async function submitDocumentDiffManualReview(input: {
     try {
       return await runTransaction(
         async (tx) => {
-          const lockKey = [
-            input.projectId,
-            input.review.baselineExtractionId,
-            input.review.comparisonExtractionId,
-            input.review.fieldKey,
-          ].join(":");
           await tx.$executeRaw`
-            SELECT pg_advisory_xact_lock(
-              hashtextextended(${lockKey}, 0)
+            SELECT sales_command.app_lock_sales_handoff_review_context_v1(
+              ${input.projectId},
+              ${input.review.baselineExtractionId},
+              ${input.review.comparisonExtractionId},
+              ${input.review.fieldKey}
             )
           `;
 

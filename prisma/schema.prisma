@@ -860,9 +860,48 @@ model DocumentDiffManualReview {
   actor                  User                           @relation("DocumentDiffManualReviewActor", fields: [actorUserId], references: [id], onDelete: Restrict)
 
   @@unique([projectId, baselineExtractionId, comparisonExtractionId, fieldKey, revision])
+  @@unique([id, projectId, baselineExtractionId, comparisonExtractionId, fieldKey, revision, reviewStatus])
   @@index([projectId, baselineExtractionId, comparisonExtractionId, createdAt])
   @@index([actorUserId, createdAt])
   @@map("document_diff_manual_review")
+}
+
+enum SalesHandoffReviewShareMode {
+  NOT_SHARED
+  BOUND_PAIR
+}
+
+model SalesHandoffReviewSnapshot {
+  id                        String                         @id @default(cuid())
+  handoffId                 String                         @unique
+  projectId                 String
+  shareMode                 SalesHandoffReviewShareMode
+  baselineExtractionId      String?
+  comparisonExtractionId    String?
+  snapshotDigest            String?                        @db.Char(64)
+  creationTransactionId     BigInt                         @default(dbgenerated("txid_current()"))
+  createdAt                 DateTime                       @default(now()) @db.Timestamptz(6)
+
+  @@unique([id, handoffId, projectId, baselineExtractionId, comparisonExtractionId])
+  @@map("sales_handoff_review_snapshot")
+}
+
+model SalesHandoffReviewSnapshotItem {
+  id                     String                         @id @default(cuid())
+  snapshotId             String
+  handoffId              String
+  projectId              String
+  baselineExtractionId   String
+  comparisonExtractionId String
+  manualReviewId         String
+  fieldKey               String                         @db.VarChar(100)
+  fieldLabelSnapshot     String                         @db.VarChar(160)
+  reviewRevision         Int
+  reviewStatus           DocumentDiffManualReviewStatus
+  createdAt              DateTime                       @default(now()) @db.Timestamptz(6)
+
+  @@unique([snapshotId, fieldKey])
+  @@map("sales_handoff_review_snapshot_item")
 }
 
 model FileSecurityEvent {

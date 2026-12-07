@@ -65,6 +65,9 @@ until the independent acceptance is repeated.
 | `31-survey-document-review-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/31-survey-document-review-verification.sql` | Document review Catalog, ACL and append-only verification |
 | `32-project-reviewer-assignment-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/32-project-reviewer-assignment-candidate.sql` | Project-scoped quote/survey reviewer assignment and revocation |
 | `33-project-reviewer-assignment-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/33-project-reviewer-assignment-verification.sql` | Reviewer role, command, ACL and audit verification |
+| `34-sales-handoff-review-summary-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/34-sales-handoff-review-summary-candidate.sql` | Ordered-pair review preview, immutable handoff snapshot and assigned-sales summary |
+| `35-sales-handoff-review-summary-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/35-sales-handoff-review-summary-verification.sql` | Snapshot, trigger, Claim and runtime ACL verification |
+| `SALES_HANDOFF_REVIEW_SUMMARY_IMPLEMENTATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/SALES_HANDOFF_REVIEW_SUMMARY_IMPLEMENTATION.md` | Review-summary install, transaction, replay and privilege notes |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
 | application compatibility diff | Web source and tests | Application release |
@@ -125,6 +128,11 @@ Customer quote response upgrade order is fixed:
 30. Apply `31-survey-document-review-verification.sql`.
 31. Apply `32-project-reviewer-assignment-candidate.sql`.
 32. Apply `33-project-reviewer-assignment-verification.sql`.
+33. Apply Prisma migration `20261208120000_sales_handoff_review_snapshot`.
+34. Run `02b-database-ownership-post-migration.sql` with expected count `32`.
+35. Apply `09-formal-runtime-acl.sql`.
+36. Apply `34-sales-handoff-review-summary-candidate.sql`.
+37. Apply `35-sales-handoff-review-summary-verification.sql`.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install

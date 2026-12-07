@@ -471,6 +471,7 @@ export default async function SalesPage() {
             getSalesHandoffSelectionPresentation(
               handoff.selectionState,
             );
+          const reviewSummary = handoff.reviewSummary ?? null;
           const handoffClosed = handoff.status === "CLOSED";
           const selectionBlockerReason =
             handoffClosed
@@ -974,6 +975,67 @@ export default async function SalesPage() {
               ) : null}
             </section>
             ) : null}
+            <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-amber-950">
+                  待核对事项
+                </p>
+                <StatusBadge
+                  label={
+                    reviewSummary
+                      ? {
+                          NOT_SHARED: "未共享",
+                          SNAPSHOT_EMPTY: "无待核对事项",
+                          SNAPSHOT_ITEMS: `${reviewSummary.items.length} 项`,
+                          LEGACY_NO_SNAPSHOT: "历史未记录",
+                        }[reviewSummary.snapshotState]
+                      : "暂不可用"
+                  }
+                  tone={
+                    reviewSummary?.snapshotState ===
+                    "SNAPSHOT_ITEMS"
+                      ? "warning"
+                      : "neutral"
+                  }
+                />
+              </div>
+              {reviewSummary?.snapshotState === "SNAPSHOT_ITEMS" ? (
+                <ul className="mt-3 space-y-1 text-sm text-amber-950">
+                  {reviewSummary.items.map((item) => (
+                    <li
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white px-3 py-2"
+                      key={item.fieldLabel}
+                    >
+                      <span>{item.fieldLabel}</span>
+                      <span className="text-xs font-medium">
+                        需继续核对
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : reviewSummary ? (
+                <p className="mt-2 text-xs leading-5 text-slate-600">
+                  {
+                    {
+                      NOT_SHARED: "客户提交时选择不共享差异核对事项。",
+                      SNAPSHOT_EMPTY:
+                        "客户明确共享了版本对，但没有“需继续核对”字段。",
+                      SNAPSHOT_ITEMS: "",
+                      LEGACY_NO_SNAPSHOT:
+                        "此历史交接未记录核对事项，不能按当前资料回推。",
+                    }[reviewSummary.snapshotState]
+                  }
+                </p>
+              ) : (
+                <p className="mt-2 text-xs leading-5 text-slate-600">
+                  核对摘要命令暂不可用；原有交接与跟进仍可查看。
+                </p>
+              )}
+              <p className="mt-2 text-xs leading-5 text-slate-500">
+                仅显示公开字段名和核对状态；不包含备注、PDF
+                原文、下载链接或完整差异页权限。
+              </p>
+            </section>
             {handoff.notes.length > 0 ? (
               <ul className="mt-4 space-y-2 text-sm text-slate-600">
                 {handoff.notes.map((note) => (

@@ -624,10 +624,62 @@ export const selectionRequestSchema = z.object({
   requirementVersion: z.number().int().positive(),
 });
 
-export const salesHandoffCreateSchema = z.object({
-  summary: z.string().trim().min(1).max(4_000),
-  budgetConcern: z.string().trim().max(2_000).optional(),
-});
+export const salesHandoffReviewShareModeSchema = z.enum([
+  "NOT_SHARED",
+  "BOUND_PAIR",
+]);
+
+export const salesHandoffCreateSchema = z
+  .object({
+    summary: z.string().trim().min(1).max(4_000),
+    budgetConcern: z.string().trim().max(2_000).optional(),
+    reviewShareMode: salesHandoffReviewShareModeSchema.default(
+      "NOT_SHARED",
+    ),
+    baselineExtractionId: z.string().trim().min(1).max(128).optional(),
+    comparisonExtractionId: z.string().trim().min(1).max(128).optional(),
+    reviewSnapshotDigest: z
+      .string()
+      .trim()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.reviewShareMode === "NOT_SHARED") {
+      if (
+        value.baselineExtractionId !== undefined ||
+        value.comparisonExtractionId !== undefined ||
+        value.reviewSnapshotDigest !== undefined
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["reviewShareMode"],
+          message: "不共享核对事项时不能提交版本对或摘要",
+        });
+      }
+      return;
+    }
+
+    if (
+      !value.baselineExtractionId ||
+      !value.comparisonExtractionId ||
+      value.baselineExtractionId === value.comparisonExtractionId
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["comparisonExtractionId"],
+        message: "共享核对事项时必须提供不同的有序版本对",
+      });
+    }
+    if (!value.reviewSnapshotDigest) {
+      context.addIssue({
+        code: "custom",
+        path: ["reviewSnapshotDigest"],
+        message: "共享核对事项时必须提供预览摘要",
+      });
+    }
+  });
 
 export const salesFollowUpSchema = z.object({
   projectId: z.string().trim().min(1).max(128),
@@ -903,6 +955,9 @@ export type ProductSpecInput = z.infer<typeof productSpecSchema>;
 export type ProductPriceInput = z.infer<typeof productPriceSchema>;
 export type SalesHandoffCreateInput = z.infer<
   typeof salesHandoffCreateSchema
+>;
+export type SalesHandoffReviewShareMode = z.infer<
+  typeof salesHandoffReviewShareModeSchema
 >;
 export type SalesFollowUpInput = z.infer<typeof salesFollowUpSchema>;
 export type SalesAssignmentInput = z.infer<
