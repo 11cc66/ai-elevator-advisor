@@ -65,6 +65,8 @@ async function signIn(
     { data: { username, password } },
   );
   expect(response.status()).toBe(200);
+  const authState = await page.request.storageState();
+  await page.context().addCookies(authState.cookies);
 }
 
 async function uploadPdf(input: {
@@ -74,8 +76,9 @@ async function uploadPdf(input: {
   buffer: Buffer;
 }) {
   await input.page.goto(`/projects/${input.projectId}/files`);
-  await input.page.waitForLoadState("networkidle");
-  await input.page.getByLabel("选择文件").setInputFiles({
+  const fileInput = input.page.getByLabel("选择文件");
+  await fileInput.waitFor({ state: "visible" });
+  await fileInput.setInputFiles({
     name: input.name,
     mimeType: "application/pdf",
     buffer: input.buffer,
