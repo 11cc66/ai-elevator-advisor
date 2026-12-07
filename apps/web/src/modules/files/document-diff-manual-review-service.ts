@@ -27,6 +27,14 @@ export interface DocumentDiffManualReviewView {
   createdAt: string;
 }
 
+export interface DocumentDiffManualReviewHistory {
+  rows: DocumentDiffManualReviewView[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 function isRetryableReviewTransactionError(error: unknown): boolean {
   if (
     error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -109,6 +117,67 @@ export async function loadDocumentDiffManualReviews(input: {
     }
   }
   return latestByFieldKey;
+}
+
+export async function loadDocumentDiffManualReviewHistory(input: {
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  fieldKey: string;
+  page?: number;
+  pageSize?: number;
+  database?: PrismaClient;
+}): Promise<DocumentDiffManualReviewHistory> {
+  const database = input.database ?? prisma;
+  const pageSize = Math.min(
+    50,
+    Math.max(1, Math.trunc(input.pageSize ?? 10)),
+  );
+  const requestedPage = Math.max(
+    1,
+    Math.trunc(input.page ?? 1),
+  );
+  const where = {
+    projectId: input.projectId,
+    baselineExtractionId: input.baselineExtractionId,
+    comparisonExtractionId: input.comparisonExtractionId,
+    fieldKey: input.fieldKey,
+  } as const;
+  const total = await database.documentDiffManualReview.count({
+    where,
+  });
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(requestedPage, totalPages);
+  const rows = await database.documentDiffManualReview.findMany({
+    where,
+    orderBy: {
+      revision: "desc",
+    },
+    skip: (page - 1) * pageSize,
+    take: pageSize,
+    select: {
+      id: true,
+      fieldKey: true,
+      revision: true,
+      reviewStatus: true,
+      note: true,
+      actorUserId: true,
+      createdAt: true,
+      actor: {
+        select: {
+          name: true,
+        },
+      },
+    },
+  });
+
+  return {
+    rows: rows.map(toView),
+    page,
+    pageSize,
+    total,
+    totalPages,
+  };
 }
 
 async function requireExactExtractionPair(
