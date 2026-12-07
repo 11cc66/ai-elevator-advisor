@@ -812,6 +812,16 @@ test("two PDF diff covers changes, source evidence and authorization boundaries"
       reviewFilters.getByRole("button", { name: /^已核对/ }),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(search).toHaveValue("budgetMax");
+    await page.goto(
+      `${historyHref}&pageSize=1&page=999`,
+    );
+    await expect(
+      page.getByText("第 2 / 2 页 · 共 2 条"),
+    ).toBeVisible();
+    await expect(historyRows).toHaveCount(1);
+    await expect(
+      historyRows.first(),
+    ).toHaveAttribute("data-review-history-revision", "1");
     await page.goto(diffUrl);
 
     await page.goto(
