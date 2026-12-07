@@ -1,0 +1,24 @@
+{
+  "result": "PASS",
+  "baseline": "c235c22cc37fe51003eeececa106d8739f9824cc",
+  "database": "elevator_sales_handoff_review_r2_a379cd73da",
+  "databaseRetained": false,
+  "startedAt": "2026-12-07T18:23:19.5203267+00:00",
+  "completedAt": "2026-12-07T18:23:34.5482282+00:00",
+  "evidence": [
+    "verification-setup.log",
+    "candidate-install.log",
+    "verification-functions.log",
+    "constraints.log",
+    "replay.log",
+    "concurrency-preview.log",
+    "concurrency-review.stdout.log",
+    "concurrency-review.stderr.log",
+    "concurrency-submit.log",
+    "concurrency.log",
+    "concurrency-assert.log",
+    "catalog.log",
+    "database-create.log",
+    "database-drop.log"
+  ]
+}

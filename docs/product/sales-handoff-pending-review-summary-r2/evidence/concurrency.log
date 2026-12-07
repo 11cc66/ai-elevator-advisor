@@ -1,0 +1,27 @@
+=== Connection B: review transaction ===
+Timing is on.
+BEGIN
+Time: 0.208 ms
+ committed_revision
+--------------------
+                  2
+(1 row)
+
+Time: 28.324 ms
+ pg_sleep
+----------
+
+(1 row)
+
+Time: 6000.968 ms (00:06.001)
+COMMIT
+Time: 2.630 ms
+
+=== Connection A: handoff snapshot submit ===
+Timing is on.
+    outcome     | handoff_id | snapshot_id | replayed | item_count
+----------------+------------+-------------+----------+------------
+ SNAPSHOT_STALE |            |             | f        |          0
+(1 row)
+
+Time: 4519.926 ms (00:04.520)

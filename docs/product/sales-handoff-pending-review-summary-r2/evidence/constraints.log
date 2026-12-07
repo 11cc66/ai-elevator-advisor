@@ -1,0 +1,351 @@
+CREATE FUNCTION
+INSERT 0 7
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:191: 注意:  PASS expected SQLSTATE 23503 for
+    INSERT INTO public."sales_handoff_review_snapshot"
+      (
+        "id",
+        "handoffId",
+        "projectId",
+        "shareMode",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "snapshotDigest"
+      )
+    VALUES
+      (
+        'bad-cross-project-handoff',
+        'constraint-handoff-free-1',
+        'project-b',
+        'NOT_SHARED',
+        NULL,
+        NULL,
+        NULL
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:217: 注意:  PASS expected SQLSTATE 23514 for
+    INSERT INTO public."sales_handoff_review_snapshot"
+      (
+        "id",
+        "handoffId",
+        "projectId",
+        "shareMode",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "snapshotDigest"
+      )
+    VALUES
+      (
+        'bad-cross-project-extraction',
+        'constraint-handoff-free-2',
+        'project-a',
+        'BOUND_PAIR',
+        'extract-b-base',
+        'extract-a-compare',
+        repeat('a', 64)
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:243: 注意:  PASS expected SQLSTATE 23514 for
+    INSERT INTO public."sales_handoff_review_snapshot"
+      (
+        "id",
+        "handoffId",
+        "projectId",
+        "shareMode",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "snapshotDigest"
+      )
+    VALUES
+      (
+        'bad-not-shared-pair',
+        'constraint-handoff-free-3',
+        'project-a',
+        'NOT_SHARED',
+        'extract-a-base',
+        'extract-a-compare',
+        NULL
+      )
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:277: 注意:  PASS expected SQLSTATE 23503 for
+    INSERT INTO public."sales_handoff_review_snapshot_item"
+      (
+        "id",
+        "snapshotId",
+        "handoffId",
+        "projectId",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "manualReviewId",
+        "fieldKey",
+        "fieldLabelSnapshot",
+        "reviewRevision",
+        "reviewStatus"
+      )
+    VALUES
+      (
+        'bad-cross-project-review',
+        'constraint-snapshot-free-items',
+        'constraint-handoff-free-4',
+        'project-a',
+        'extract-a-base',
+        'extract-a-compare',
+        'review-b-budget-1',
+        'budgetMax',
+        '预算上限',
+        1,
+        'FOLLOW_UP_REQUIRED'
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:311: 注意:  PASS expected SQLSTATE 23503 for
+    INSERT INTO public."sales_handoff_review_snapshot_item"
+      (
+        "id",
+        "snapshotId",
+        "handoffId",
+        "projectId",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "manualReviewId",
+        "fieldKey",
+        "fieldLabelSnapshot",
+        "reviewRevision",
+        "reviewStatus"
+      )
+    VALUES
+      (
+        'bad-reversed-pair',
+        'constraint-snapshot-reversed',
+        'constraint-handoff-free-5',
+        'project-a',
+        'extract-a-compare',
+        'extract-a-base',
+        'review-a-budget-1',
+        'budgetMax',
+        '预算上限',
+        1,
+        'FOLLOW_UP_REQUIRED'
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:345: 注意:  PASS expected SQLSTATE 23503 for
+    INSERT INTO public."sales_handoff_review_snapshot_item"
+      (
+        "id",
+        "snapshotId",
+        "handoffId",
+        "projectId",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "manualReviewId",
+        "fieldKey",
+        "fieldLabelSnapshot",
+        "reviewRevision",
+        "reviewStatus"
+      )
+    VALUES
+      (
+        'bad-field-key',
+        'constraint-snapshot-free-items',
+        'constraint-handoff-free-4',
+        'project-a',
+        'extract-a-base',
+        'extract-a-compare',
+        'review-a-budget-1',
+        'floorCount',
+        '楼层数量',
+        1,
+        'FOLLOW_UP_REQUIRED'
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:379: 注意:  PASS expected SQLSTATE 23503 for
+    INSERT INTO public."sales_handoff_review_snapshot_item"
+      (
+        "id",
+        "snapshotId",
+        "handoffId",
+        "projectId",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "manualReviewId",
+        "fieldKey",
+        "fieldLabelSnapshot",
+        "reviewRevision",
+        "reviewStatus"
+      )
+    VALUES
+      (
+        'bad-revision',
+        'constraint-snapshot-free-items',
+        'constraint-handoff-free-4',
+        'project-a',
+        'extract-a-base',
+        'extract-a-compare',
+        'review-a-budget-1',
+        'reviewRevisionProbe',
+        '复核修订探针',
+        2,
+        'FOLLOW_UP_REQUIRED'
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:413: 注意:  PASS expected SQLSTATE 23503 for
+    INSERT INTO public."sales_handoff_review_snapshot_item"
+      (
+        "id",
+        "snapshotId",
+        "handoffId",
+        "projectId",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "manualReviewId",
+        "fieldKey",
+        "fieldLabelSnapshot",
+        "reviewRevision",
+        "reviewStatus"
+      )
+    VALUES
+      (
+        'bad-reviewed-status',
+        'constraint-snapshot-free-items',
+        'constraint-handoff-free-4',
+        'project-a',
+        'extract-a-base',
+        'extract-a-compare',
+        'review-a-floor-1',
+        'externalInstallationAllowed',
+        '是否允许外装',
+        1,
+        'FOLLOW_UP_REQUIRED'
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:447: 注意:  PASS expected SQLSTATE 23514 for
+    INSERT INTO public."sales_handoff_review_snapshot_item"
+      (
+        "id",
+        "snapshotId",
+        "handoffId",
+        "projectId",
+        "baselineExtractionId",
+        "comparisonExtractionId",
+        "manualReviewId",
+        "fieldKey",
+        "fieldLabelSnapshot",
+        "reviewRevision",
+        "reviewStatus"
+      )
+    VALUES
+      (
+        'bad-not-shared-item',
+        'constraint-not-shared',
+        'constraint-handoff-b',
+        'project-b',
+        'extract-b-base',
+        'extract-b-compare',
+        'review-b-budget-1',
+        'budgetMax',
+        '预算上限',
+        1,
+        'FOLLOW_UP_REQUIRED'
+      )
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:456: 注意:  PASS expected SQLSTATE 42501 for
+    UPDATE public."sales_handoff_review_snapshot"
+    SET "snapshotDigest" = repeat('b', 64)
+    WHERE "id" = 'constraint-snapshot-a'
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:464: 注意:  PASS expected SQLSTATE 42501 for
+    DELETE FROM public."sales_handoff_review_snapshot_item"
+    WHERE "id" = 'constraint-item-a'
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:469: 注意:  PASS expected SQLSTATE 42501 for TRUNCATE public."sales_handoff_review_snapshot_item"
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:474: 注意:  PASS expected SQLSTATE 0A000 for TRUNCATE public."sales_handoff_review_snapshot"
+ test_assert_fails
+-------------------
+
+(1 row)
+
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-mvp-acceptance-c235c22-20261208/docs/product/sales-handoff-pending-review-summary-r2/verification-constraints.sql:490: 注意:  PASS expected SQLSTATE 23505 for
+    INSERT INTO public."sales_handoff"
+      ("id", "projectId", "boundRequirementId", "boundSelectionRunId", "assignedToId")
+    VALUES
+      (
+        'duplicate-context-handoff',
+        'project-a',
+        'constraint-req-a',
+        'constraint-sel-a',
+        NULL
+      )
+
+ test_assert_fails
+-------------------
+
+(1 row)
+
+         result         | unexpected_bad_headers | unexpected_bad_items
+------------------------+------------------------+----------------------
+ CONSTRAINT_MATRIX_PASS |                      0 |                    0
+(1 row)
+
