@@ -39,6 +39,7 @@ import {
 } from "@/modules/mvp/store";
 import type { WorkbenchSalesHandoffView } from "@/modules/mvp/types";
 import { getProjectDetails } from "@/modules/projects/service";
+import { resolveProjectListReturnHref } from "@/modules/projects/list-filters";
 import {
   buildProjectWorkbench,
   getBudgetAssessmentPresentation,
@@ -96,6 +97,7 @@ export default async function CustomerProjectPage({
   searchParams?: Promise<{
     baseline?: string | string[];
     comparison?: string | string[];
+    returnTo?: string | string[];
   }>;
 }) {
   const { projectId } = await params;
@@ -104,6 +106,7 @@ export default async function CustomerProjectPage({
     Array.isArray(value) ? value[0] : value;
   const baselineExtractionId = firstQueryValue(query.baseline);
   const comparisonExtractionId = firstQueryValue(query.comparison);
+  const projectListHref = resolveProjectListReturnHref(query.returnTo);
   const { actor, session } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.PROJECT_READ,
@@ -386,7 +389,7 @@ export default async function CustomerProjectPage({
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
-      <Link className="text-sm text-cyan-800" href="/projects">← 返回项目列表</Link>
+      <Link className="text-sm text-cyan-800" href={projectListHref}>← 返回项目列表</Link>
       <header className="mt-4 rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
