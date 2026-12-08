@@ -10,6 +10,7 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
+import { formatBusinessDateTimeLabel } from "../../src/modules/time/business-time";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -550,9 +551,75 @@ test("customer project timeline follows business events and degrades safely", as
         new Date(right.eventAt).getTime() -
         new Date(left.eventAt).getTime(),
     );
+    const quotePublishedLabel = formatBusinessDateTimeLabel(
+      publication.publishedAt,
+    );
+    const quoteResponseLabel = formatBusinessDateTimeLabel(
+      quoteReply.createdAt,
+    );
+    const appointmentCreatedLabel = formatBusinessDateTimeLabel(
+      appointment.createdAt,
+    );
+    const appointmentScheduleLabel = formatBusinessDateTimeLabel(
+      appointment.proposedAt,
+    );
+    const appointmentResponseLabel = formatBusinessDateTimeLabel(
+      appointmentReply.createdAt,
+    );
+    const attendanceLabel = formatBusinessDateTimeLabel(
+      attendanceRecord.arrivedAt,
+    );
+    const checklistLabel = formatBusinessDateTimeLabel(
+      receivedChecklist.receivedAt,
+    );
 
     await expect(page.locator("[data-project-timeline-event]")).toHaveCount(6);
     expect(await timelineRows(page)).toEqual(expectedRows);
+    await expect(page.locator("[data-project-timeline]")).toContainText(
+      "时间均为北京时间",
+    );
+    await expect(
+      page.locator('[data-event-kind="QUOTE_PUBLISHED"]'),
+    ).toContainText(quotePublishedLabel);
+    await expect(
+      page.locator('[data-event-kind="QUOTE_RESPONDED"]'),
+    ).toContainText(quoteResponseLabel);
+    await expect(
+      page.locator('[data-event-kind="APPOINTMENT_PROPOSED"]'),
+    ).toContainText(appointmentCreatedLabel);
+    await expect(
+      page.locator('[data-event-kind="APPOINTMENT_PROPOSED"]'),
+    ).toContainText(appointmentScheduleLabel);
+    await expect(
+      page.locator('[data-event-kind="APPOINTMENT_RESPONDED"]'),
+    ).toContainText(appointmentResponseLabel);
+    await expect(
+      page.locator('[data-event-kind="SURVEY_ATTENDANCE"]'),
+    ).toContainText(attendanceLabel);
+    await expect(
+      page.locator('[data-event-kind="CHECKLIST_RECEIVED"]'),
+    ).toContainText(checklistLabel);
+    await expect(page.locator("#published-quote")).toContainText(
+      `发布时间：${quotePublishedLabel}`,
+    );
+    await expect(page.locator("#published-quote")).toContainText(
+      `回应记录于：${quoteResponseLabel}`,
+    );
+    await expect(page.locator("#survey-appointment")).toContainText(
+      `提出时间：${appointmentCreatedLabel}`,
+    );
+    await expect(page.locator("#survey-appointment")).toContainText(
+      `预约安排：${appointmentScheduleLabel}`,
+    );
+    await expect(page.locator("#survey-appointment")).toContainText(
+      `客户回应：${appointmentResponseLabel}`,
+    );
+    await expect(page.locator("#survey-attendance")).toContainText(
+      `实际到场：${attendanceLabel}`,
+    );
+    await expect(page.locator("#survey-checklist")).toContainText(
+      `已收到：${checklistLabel}`,
+    );
     await expect(
       page.locator(
         '[data-event-kind="APPOINTMENT_PROPOSED"]',

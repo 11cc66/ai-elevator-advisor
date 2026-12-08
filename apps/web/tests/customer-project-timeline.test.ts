@@ -7,6 +7,10 @@ import type {
   SurveyAttendanceRecord,
   SurveyChecklistItemRecord,
 } from "../src/modules/mvp/sales-command-claim";
+import {
+  formatBusinessDateTime,
+  formatBusinessDateTimeLabel,
+} from "../src/modules/time/business-time";
 import { buildCustomerProjectTimeline } from "../src/modules/workbench/customer-project-timeline";
 
 const at = (iso: string) => new Date(iso);
@@ -132,10 +136,22 @@ describe("customer project timeline", () => {
       "2026-12-01T10:00:00.000Z",
     ]);
     expect(timeline.events[3]?.description).toContain(
-      "2026/12/10",
+      "北京时间 2026/12/10 17:00:00",
     );
     expect(timeline.events[3]?.href).toBe("#survey-appointment");
     expect(timeline.events[6]?.href).toBe("#survey-attendance");
+  });
+
+  it("formats the same UTC instant in Asia/Shanghai", () => {
+    const instant = at("2026-12-08T19:05:20.000Z");
+
+    expect(formatBusinessDateTime(instant)).toBe(
+      "2026/12/09 03:05:20",
+    );
+    expect(formatBusinessDateTimeLabel(instant)).toBe(
+      "北京时间 2026/12/09 03:05:20",
+    );
+    expect(formatBusinessDateTimeLabel("invalid")).toBe("时间不可用");
   });
 
   it("omits events without a reliable business time", () => {
