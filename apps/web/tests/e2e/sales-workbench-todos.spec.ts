@@ -455,6 +455,29 @@ test("sales workbench todos follow priority, permissions and history", async ({
         '[data-sales-workbench-todo="NEW_HANDOFF_FOLLOW_UP"]',
       ),
     ).toBeVisible();
+    await expect(
+      page
+        .locator("[data-sales-workbench-todos]")
+        .getByText("2 项待处理", { exact: true }),
+    ).toBeVisible();
+    const unavailablePrimaryCard = page.locator(
+      `#sales-handoff-${primary.handoffId}`,
+    );
+    await expect(
+      unavailablePrimaryCard.getByText("预约暂不可用", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      unavailablePrimaryCard.getByText("尚未预约", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      unavailablePrimaryCard.getByRole("button", {
+        name: "提出勘察预约",
+      }),
+    ).toHaveCount(0);
     await page.screenshot({
       path: path.join(
         screenshotRoot,
@@ -644,6 +667,53 @@ test("sales workbench todos follow priority, permissions and history", async ({
       fullPage: true,
     });
 
+    await ownerPrisma.$executeRawUnsafe(
+      `ALTER FUNCTION sales_command.${appointmentFunction}(jsonb,bytea,text,text,text) RENAME TO ${offlineAppointmentFunction}`,
+    );
+    appointmentFunctionRenamed = true;
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await expect(
+      page.getByText("正在加载管理端数据…"),
+    ).toHaveCount(0);
+    await expect(
+      page
+        .locator("[data-sales-workbench-todos]")
+        .getByText("部分数据暂不可用", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("当前无待办", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('[data-sales-todos-empty="PARTIAL"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-sales-todos-empty="CONFIRMED"]'),
+    ).toHaveCount(0);
+    const zeroTodoCard = page.locator(
+      `#sales-handoff-${primary.handoffId}`,
+    );
+    await expect(
+      zeroTodoCard.getByText("预约暂不可用", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      zeroTodoCard.getByText("尚未预约", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      zeroTodoCard.getByRole("button", {
+        name: "提出勘察预约",
+      }),
+    ).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(screenshotRoot, "06-zero-todos-partial.png"),
+      fullPage: true,
+    });
+
+    await ownerPrisma.$executeRawUnsafe(
+      `ALTER FUNCTION sales_command.${offlineAppointmentFunction}(jsonb,bytea,text,text,text) RENAME TO ${appointmentFunction}`,
+    );
+    appointmentFunctionRenamed = false;
+
     await signOut(page.request);
     await signIn(page.request, customerUsername, customerPassword);
     const liveDemo = await createReadyHandoffProject(
@@ -670,8 +740,24 @@ test("sales workbench todos follow priority, permissions and history", async ({
         '[data-sales-workbench-todo="NEW_HANDOFF_FOLLOW_UP"]',
       ),
     ).toBeVisible();
+    await expect(
+      page
+        .locator("[data-sales-workbench-todos]")
+        .getByText("1 项待处理", { exact: true }),
+    ).toBeVisible();
+    const liveCard = page.locator(
+      `#sales-handoff-${liveDemo.handoffId}`,
+    );
+    await expect(
+      liveCard.getByText("尚未预约", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      liveCard.getByRole("button", {
+        name: "提出勘察预约",
+      }),
+    ).toBeVisible();
     await page.screenshot({
-      path: path.join(screenshotRoot, "06-live-demo-todo.png"),
+      path: path.join(screenshotRoot, "07-live-demo-todo.png"),
       fullPage: true,
     });
   } finally {

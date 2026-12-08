@@ -498,6 +498,10 @@ export default async function SalesPage() {
               : selectionPresentation.description;
           const appointments =
             appointmentsByHandoff.get(handoff.id) ?? [];
+          const appointmentReadState =
+            appointmentStateByHandoff.get(handoff.id);
+          const appointmentsUnavailable =
+            appointmentReadState?.state === "UNAVAILABLE";
           const latestAppointment =
             getLatestSurveyAppointment(appointments);
           const appointmentPresentation = latestAppointment
@@ -831,11 +835,23 @@ export default async function SalesPage() {
                   </p>
                 </div>
                 <StatusBadge
-                  label={appointmentPresentation?.label ?? "尚未预约"}
-                  tone={appointmentPresentation?.tone ?? "neutral"}
+                  label={
+                    appointmentsUnavailable
+                      ? "预约暂不可用"
+                      : appointmentPresentation?.label ?? "尚未预约"
+                  }
+                  tone={
+                    appointmentsUnavailable
+                      ? "warning"
+                      : appointmentPresentation?.tone ?? "neutral"
+                  }
                 />
               </div>
-              {latestAppointment ? (
+              {appointmentsUnavailable ? (
+                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  预约暂不可用；销售交接和跟进历史仍可查看。
+                </p>
+              ) : latestAppointment ? (
                 <div className="mt-3 rounded-lg bg-white p-3 text-sm">
                   <p className="font-medium">
                     {latestAppointment.proposedAt.toLocaleString("zh-CN")}
@@ -883,6 +899,7 @@ export default async function SalesPage() {
               {handoff.assignedToId === session.user.id &&
               handoff.selectionActionable &&
               !handoffClosed &&
+              !appointmentsUnavailable &&
               (!latestAppointment ||
                 latestAppointment.status ===
                   "RESCHEDULE_REQUESTED" ||

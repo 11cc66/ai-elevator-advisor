@@ -12,6 +12,16 @@ export function SalesWorkbenchTodosPanel({
   const hasUnavailableData =
     result.quoteResponsesUnavailable ||
     result.appointmentUnavailableHandoffIds.length > 0;
+  const summaryBadgeLabel =
+    result.todos.length > 0
+      ? `${result.todos.length} 项待处理`
+      : hasUnavailableData
+        ? "部分数据暂不可用"
+        : "当前无待办";
+  const summaryBadgeTone =
+    result.todos.length > 0 || hasUnavailableData
+      ? "warning"
+      : "success";
 
   return (
     <section
@@ -27,12 +37,8 @@ export function SalesWorkbenchTodosPanel({
           </p>
         </div>
         <StatusBadge
-          label={
-            result.todos.length > 0
-              ? `${result.todos.length} 项待处理`
-              : "当前无待办"
-          }
-          tone={result.todos.length > 0 ? "warning" : "success"}
+          label={summaryBadgeLabel}
+          tone={summaryBadgeTone}
         />
       </div>
 
