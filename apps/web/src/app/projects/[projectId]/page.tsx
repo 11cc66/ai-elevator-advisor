@@ -20,6 +20,7 @@ import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draf
 import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
 import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
 import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
+import { getChecklistUploadHref } from "@/modules/files/checklist-upload-navigation";
 import {
   loadCustomerSurveyDocumentReview,
 } from "@/modules/mvp/survey-document-review-service";
@@ -131,6 +132,16 @@ export default async function CustomerProjectPage({
     actor,
     projectId,
     PERMISSIONS.SURVEY_APPOINTMENT_RESPOND,
+  );
+  const canReadFiles = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_READ,
+  );
+  const canUploadFiles = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_UPLOAD,
   );
   const commandConfig = readSalesCommandSigningConfig();
   let project: Awaited<ReturnType<typeof getProjectDetails>>;
@@ -295,6 +306,13 @@ export default async function CustomerProjectPage({
           config: commandConfig,
         })
       : null;
+  const checklistUploadHref = getChecklistUploadHref({
+    projectId,
+    projectStatus: project.status,
+    canReadFiles,
+    canUploadFiles,
+    checklist: customerChecklistState,
+  });
   const scenario = getScenarioPresentation(project.projectType);
   const projectRecordStatus = getProjectRecordStatusLabel(project.status);
   const classification = getDataClassificationPresentation(
@@ -888,6 +906,20 @@ export default async function CustomerProjectPage({
                           当前没有待补资料。
                         </p>
                       )}
+                      {checklistUploadHref ? (
+                        <div className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3">
+                          <Link
+                            className="admin-button inline-flex"
+                            data-checklist-upload-link
+                            href={checklistUploadHref}
+                          >
+                            上传补充资料
+                          </Link>
+                          <p className="mt-2 text-xs leading-5 text-slate-600">
+                            上传仅提交文件版本，待补项仍由销售负责人登记收到。
+                          </p>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                   {customerDocumentReviewState?.state === "UNAVAILABLE" ? (

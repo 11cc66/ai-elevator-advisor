@@ -4,6 +4,7 @@ import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { listProjectFiles } from "@/modules/files/file-query-service";
+import { getChecklistReturnHref } from "@/modules/files/checklist-upload-navigation";
 
 import { FileUploadForm } from "./file-upload-form";
 
@@ -22,10 +23,17 @@ function formatSize(sizeBytes: string | undefined): string {
 
 export default async function ProjectFilesPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams?: Promise<{ returnTo?: string | string[] }>;
 }) {
   const { projectId } = await params;
+  const query = searchParams ? await searchParams : {};
+  const checklistReturnHref = getChecklistReturnHref({
+    projectId,
+    returnTo: query.returnTo,
+  });
   const { actor } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.FILE_READ,
@@ -48,6 +56,14 @@ export default async function ProjectFilesPage({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          {checklistReturnHref ? (
+            <Link
+              className="admin-button-secondary"
+              href={checklistReturnHref}
+            >
+              返回待补清单
+            </Link>
+          ) : null}
           <Link
             className="admin-button-secondary"
             href={`/projects/${projectId}/files/diff`}

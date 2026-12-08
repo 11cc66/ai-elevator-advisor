@@ -341,7 +341,8 @@ export function FileUploadForm({ projectId }: FileUploadFormProps) {
 
   return (
     <form
-      className="mt-8 rounded-2xl border border-slate-200 bg-white p-6"
+      className="mt-8 scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-6"
+      id="file-upload"
       onSubmit={uploadSelectedFile}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
