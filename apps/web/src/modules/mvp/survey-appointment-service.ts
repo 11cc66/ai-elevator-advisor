@@ -16,26 +16,46 @@ import {
 } from "./sales-command-claim";
 import { AppError } from "@/server/http/errors";
 
+export type SurveyAppointmentReadState =
+  | {
+      state: "AVAILABLE";
+      appointments: SurveyAppointmentRecord[];
+    }
+  | {
+      state: "UNAVAILABLE";
+      appointments: [];
+    };
+
+export async function loadSurveyAppointmentState(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyAppointmentReadState> {
+  try {
+    return {
+      state: "AVAILABLE",
+      appointments: await executeSurveyAppointmentListCommand(input),
+    };
+  } catch (error) {
+    if (
+      isSurveyAppointmentCommandUnavailable(error) ||
+      (error instanceof AppError &&
+        error.code === "SALES_ACCESS_DENIED")
+    ) {
+      return { state: "UNAVAILABLE", appointments: [] };
+    }
+    throw error;
+  }
+}
+
 export async function loadSurveyAppointments(input: {
   identity: SalesCommandIdentity;
   projectId: string;
   handoffId: string;
   config: SalesCommandSigningConfig;
 }): Promise<SurveyAppointmentRecord[]> {
-  try {
-    return await executeSurveyAppointmentListCommand(input);
-  } catch (error) {
-    if (isSurveyAppointmentCommandUnavailable(error)) {
-      return [];
-    }
-    if (
-      error instanceof AppError &&
-      error.code === "SALES_ACCESS_DENIED"
-    ) {
-      return [];
-    }
-    throw error;
-  }
+  return (await loadSurveyAppointmentState(input)).appointments;
 }
 
 export async function proposeSurveyAppointment(input: {

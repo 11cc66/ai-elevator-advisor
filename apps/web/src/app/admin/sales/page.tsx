@@ -13,7 +13,9 @@ import { loadControlledSalesHandoffs } from "@/modules/mvp/sales-command-read";
 import {
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
-import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
+import {
+  loadSurveyAppointmentState,
+} from "@/modules/mvp/survey-appointment-service";
 import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
 import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
 import {
@@ -37,10 +39,12 @@ import {
   getScenarioPresentation,
   getSelectionStatusPresentation,
 } from "@/modules/workbench/presentation";
+import { buildSalesWorkbenchTodos } from "@/modules/workbench/sales-workbench-todos";
 
 import { FollowUpForm } from "./follow-up-form";
 import { SalesAssignmentForm } from "./sales-assignment-form";
 import { SalesQualificationForm } from "./sales-qualification-form";
+import { SalesWorkbenchTodosPanel } from "./sales-workbench-todos-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-form";
 import { SurveyAttendanceForm } from "./survey-attendance-form";
@@ -141,11 +145,11 @@ export default async function SalesPage() {
     },
     {},
   );
-  const appointmentEntries = commandConfig
+  const appointmentStateEntries = commandConfig
     ? await Promise.all(
         handoffs.map(async (handoff) => [
           handoff.id,
-          await loadSurveyAppointments({
+          await loadSurveyAppointmentState({
             identity: {
               actorUserId: session.user.id,
               authSessionId: session.session.id,
@@ -158,7 +162,13 @@ export default async function SalesPage() {
         ] as const),
       )
     : [];
-  const appointmentsByHandoff = new Map(appointmentEntries);
+  const appointmentStateByHandoff = new Map(appointmentStateEntries);
+  const appointmentsByHandoff = new Map(
+    appointmentStateEntries.map(([handoffId, state]) => [
+      handoffId,
+      state.state === "AVAILABLE" ? state.appointments : [],
+    ] as const),
+  );
   const attendanceEntries = commandConfig
     ? await Promise.all(
         handoffs.map(async (handoff) => {
@@ -245,6 +255,12 @@ export default async function SalesPage() {
       )
     : [];
   const documentReviewByHandoff = new Map(documentReviewEntries);
+  const todoResult = buildSalesWorkbenchTodos({
+    currentUserId: session.user.id,
+    handoffs,
+    quoteResponseState,
+    appointmentStateByHandoff,
+  });
 
   return (
     <div className="space-y-6">
@@ -253,6 +269,7 @@ export default async function SalesPage() {
         <h1 className="mt-1 text-3xl font-semibold">销售跟进工作台</h1>
         <p className="mt-2 text-slate-600">仅记录内部跟进，不形成正式报价。</p>
       </header>
+      <SalesWorkbenchTodosPanel result={todoResult} />
       {canAssignSales ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -520,7 +537,11 @@ export default async function SalesPage() {
                   ? "绑定选型缺失或与绑定需求不一致，资料核对报告不可用。"
                   : null;
           return (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6" key={handoff.id}>
+          <section
+            className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-6"
+            id={`sales-handoff-${handoff.id}`}
+            key={handoff.id}
+          >
             <div className="flex flex-wrap justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold">{handoff.projectName}</h2>
@@ -798,7 +819,10 @@ export default async function SalesPage() {
               </details>
             ) : null}
             {canViewAppointments ? (
-            <section className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-4">
+            <section
+              className="mt-4 scroll-mt-6 rounded-xl border border-cyan-200 bg-cyan-50 p-4"
+              id={`sales-appointment-${handoff.id}`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold">勘察预约</p>
