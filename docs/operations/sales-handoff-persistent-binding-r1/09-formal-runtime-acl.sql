@@ -340,7 +340,9 @@ GRANT INSERT ON public."audit_log"
 TO "elevator_maintenance_runtime_v2";
 
 -- Synthetic sales tables remain command-only.
-REVOKE ALL ON public."sales_handoff", public."sales_follow_up_note"
+REVOKE ALL ON public."sales_handoff", public."sales_follow_up_note",
+  public."sales_handoff_review_snapshot",
+  public."sales_handoff_review_snapshot_item"
 FROM "elevator_web_runtime_v2", "elevator_worker_runtime_v2",
      "elevator_maintenance_runtime_v2";
 

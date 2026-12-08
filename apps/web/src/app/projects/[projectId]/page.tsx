@@ -85,10 +85,20 @@ function mapCustomerProgressState(
 
 export default async function CustomerProjectPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams?: Promise<{
+    baseline?: string | string[];
+    comparison?: string | string[];
+  }>;
 }) {
   const { projectId } = await params;
+  const query = searchParams ? await searchParams : {};
+  const firstQueryValue = (value: string | string[] | undefined) =>
+    Array.isArray(value) ? value[0] : value;
+  const baselineExtractionId = firstQueryValue(query.baseline);
+  const comparisonExtractionId = firstQueryValue(query.comparison);
   const { actor, session } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.PROJECT_READ,
@@ -973,6 +983,8 @@ export default async function CustomerProjectPage({
           {canCreateHandoff ? (
             <div id="sales-handoff">
               <CreateSalesHandoffForm
+                initialBaselineExtractionId={baselineExtractionId}
+                initialComparisonExtractionId={comparisonExtractionId}
                 disabledReason={
                   !currentSelectionContext.isActionable
                     ? getSalesHandoffSelectionPresentation(

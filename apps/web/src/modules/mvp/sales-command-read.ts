@@ -2,15 +2,18 @@ import {
   executeSalesCurrentHandoffReadCommand,
   executeCustomerSalesHandoffProgressReadCommand,
   executeSalesListCommand,
+  executeSalesHandoffReviewSummaryCommand,
   newSalesCommandRequestId,
   type SalesCommandSigningConfig,
   type CustomerSalesHandoffProgress,
   type SalesHandoffCommandReadRecord,
+  type SalesHandoffReviewSummary,
 } from "./sales-command-claim";
 import {
   loadCustomerPublishedQuoteState,
   type CustomerQuotePublicationReadState,
 } from "./quote-draft-service";
+import { AppError } from "@/server/http/errors";
 import {
   getLatestRequirement,
   getRequirementById,
@@ -25,8 +28,12 @@ export async function loadControlledCurrentSalesHandoff(input: {
   requestId: string;
   projectId: string;
   config: SalesCommandSigningConfig;
-}): Promise<SalesHandoffCommandReadRecord | null> {
-  return executeSalesCurrentHandoffReadCommand({
+}): Promise<
+  (SalesHandoffCommandReadRecord & {
+    reviewSummary: SalesHandoffReviewSummary;
+  }) | null
+> {
+  const handoff = await executeSalesCurrentHandoffReadCommand({
     identity: {
       actorUserId: input.actorUserId,
       authSessionId: input.authSessionId,
@@ -35,6 +42,23 @@ export async function loadControlledCurrentSalesHandoff(input: {
     projectId: input.projectId,
     config: input.config,
   });
+  if (!handoff) {
+    return null;
+  }
+  const reviewSummary = await executeSalesHandoffReviewSummaryCommand({
+    identity: {
+      actorUserId: input.actorUserId,
+      authSessionId: input.authSessionId,
+      requestId: newSalesCommandRequestId(),
+    },
+    projectId: input.projectId,
+    handoffId: handoff.id,
+    config: input.config,
+  });
+  return {
+    ...handoff,
+    reviewSummary,
+  };
 }
 
 export async function loadCustomerSalesHandoffProgress(input: {
@@ -131,6 +155,29 @@ export async function loadControlledSalesHandoffs(input: {
           boundSelectionRunId: handoff.boundSelectionRunId,
         },
       );
+      let reviewSummary: SalesHandoffReviewSummary | undefined;
+      try {
+        reviewSummary = await executeSalesHandoffReviewSummaryCommand({
+          identity: {
+            actorUserId: input.actorUserId,
+            authSessionId: input.authSessionId,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId: handoff.projectId,
+          handoffId: handoff.id,
+          config: input.config,
+        });
+      } catch (error) {
+        if (
+          !(error instanceof AppError) ||
+          ![
+            "SALES_HANDOFF_NOT_FOUND",
+            "SALES_ACCESS_DENIED",
+          ].includes(error.code)
+        ) {
+          throw error;
+        }
+      }
       return {
         id: handoff.id,
         projectId: handoff.projectId,
@@ -152,6 +199,7 @@ export async function loadControlledSalesHandoffs(input: {
         selectionRun: context.run,
         notes: handoff.notes,
         followUpNotes: handoff.notes,
+        reviewSummary,
       };
     }),
   );

@@ -13,6 +13,7 @@ import type {
   QuoteResponseInput,
   QuoteResponseType,
   SalesFollowUpInput,
+  SalesHandoffReviewShareMode,
   SurveyChecklistAddInput,
   SurveyChecklistReceiveInput,
   SurveyAppointmentAction,
@@ -110,7 +111,35 @@ export interface SalesHandoffCreateCommandResult {
   outcome: "OK";
   handoffId: string;
   contextState: string;
+  snapshotState: SalesHandoffReviewSnapshotState;
+  itemCount: number;
   replayed: boolean;
+}
+
+export type SalesHandoffReviewSnapshotState =
+  | "NOT_SHARED"
+  | "SNAPSHOT_EMPTY"
+  | "SNAPSHOT_ITEMS"
+  | "LEGACY_NO_SNAPSHOT";
+
+export interface SalesHandoffReviewPreview {
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  snapshotDigest: string;
+  snapshotState: "SNAPSHOT_EMPTY" | "SNAPSHOT_ITEMS";
+  items: Array<{
+    fieldKey: string;
+    fieldLabel: string;
+    reviewStatus: string;
+  }>;
+}
+
+export interface SalesHandoffReviewSummary {
+  snapshotState: SalesHandoffReviewSnapshotState;
+  items: Array<{
+    fieldLabel: string;
+    reviewStatus: string;
+  }>;
 }
 
 export interface ProjectCreateCommandResult {
@@ -595,7 +624,23 @@ interface SalesHandoffCreateCommandRow {
   outcome: string;
   handoffId: string | null;
   contextState: string | null;
+  snapshotState: string | null;
+  itemCount: number | null;
   replayed: boolean;
+}
+
+interface SalesHandoffReviewPreviewCommandRow {
+  outcome: string;
+  payload: unknown;
+}
+
+interface SalesHandoffReviewLockCommandRow {
+  outcome: string;
+}
+
+interface SalesHandoffReviewSummaryCommandRow {
+  outcome: string;
+  payload: unknown;
 }
 
 interface ProjectCreateCommandRow {
@@ -1065,6 +1110,10 @@ export function buildSalesHandoffCreatePayload(input: {
   projectId: string;
   summary: string;
   budgetConcern: string | null;
+  reviewShareMode: SalesHandoffReviewShareMode;
+  baselineExtractionId: string | null;
+  comparisonExtractionId: string | null;
+  reviewSnapshotDigest: string | null;
 }): string {
   return [
     canonicalFieldV2("SALES_HANDOFF_CREATE"),
@@ -1072,6 +1121,51 @@ export function buildSalesHandoffCreatePayload(input: {
     canonicalFieldV2("PROJECT"),
     canonicalFieldV2(input.summary),
     canonicalFieldV2(input.budgetConcern),
+    canonicalFieldV2(input.reviewShareMode),
+    canonicalFieldV2(input.baselineExtractionId),
+    canonicalFieldV2(input.comparisonExtractionId),
+    canonicalFieldV2(input.reviewSnapshotDigest),
+  ].join("|");
+}
+
+export function buildSalesHandoffReviewPreviewPayload(input: {
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+}): string {
+  return [
+    canonicalFieldV2("SALES_HANDOFF_REVIEW_PREVIEW"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2("REVIEW_PREVIEW"),
+    canonicalFieldV2(input.baselineExtractionId),
+    canonicalFieldV2(input.comparisonExtractionId),
+  ].join("|");
+}
+
+export function buildSalesHandoffReviewLockPayload(input: {
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  fieldKey: string;
+}): string {
+  return [
+    canonicalFieldV2("SALES_HANDOFF_REVIEW_LOCK"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2("REVIEW_LOCK"),
+    canonicalFieldV2(input.baselineExtractionId),
+    canonicalFieldV2(input.comparisonExtractionId),
+    canonicalFieldV2(input.fieldKey),
+  ].join("|");
+}
+
+export function buildSalesHandoffReviewSummaryPayload(input: {
+  projectId: string;
+  handoffId: string;
+}): string {
+  return [
+    canonicalFieldV2("SALES_HANDOFF_REVIEW_SUMMARY"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
   ].join("|");
 }
 
@@ -1273,6 +1367,9 @@ export function signSalesActorClaim(input: {
   operation:
     | "PROJECT_CREATE"
     | "SALES_HANDOFF_CREATE"
+    | "SALES_HANDOFF_REVIEW_LOCK"
+    | "SALES_HANDOFF_REVIEW_PREVIEW"
+    | "SALES_HANDOFF_REVIEW_SUMMARY"
     | "SALES_FOLLOW_UP_NOTE"
     | "SALES_ASSIGN"
     | "SALES_QUALIFY"
@@ -1482,6 +1579,30 @@ function mapRejectedCommand(
     throw new AppError(
       "SALES_HANDOFF_CONTEXT_UNAVAILABLE",
       `当前选型上下文不可用${suffix}`,
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SNAPSHOT_STALE") {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_SNAPSHOT_STALE",
+      "核对事项已在预览后更新，请重新加载后提交。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "PAIR_UNAVAILABLE") {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_PAIR_UNAVAILABLE",
+      "所选 PDF 版本对不属于当前项目或尚未完成识别。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求需要新的 Claim。",
       409,
       receipt,
     );
@@ -1841,10 +1962,24 @@ export function mapSalesHandoffCreateRow(
       outcome: row.outcome,
       handoffId: row.handoffId,
       contextState: row.contextState,
+      snapshotState: row.snapshotState,
+      itemCount: row.itemCount,
       replayed: row.replayed,
     });
   }
-  if (!row.handoffId || !row.contextState) {
+  if (
+    !row.handoffId ||
+    !row.contextState ||
+    !row.snapshotState ||
+    ![
+      "NOT_SHARED",
+      "SNAPSHOT_EMPTY",
+      "SNAPSHOT_ITEMS",
+      "LEGACY_NO_SNAPSHOT",
+    ].includes(row.snapshotState) ||
+    typeof row.itemCount !== "number" ||
+    row.itemCount < 0
+  ) {
     throw new AppError(
       "SALES_COMMAND_RECEIPT_INVALID",
       "销售命令成功回执字段不完整。",
@@ -1855,6 +1990,8 @@ export function mapSalesHandoffCreateRow(
     outcome: "OK",
     handoffId: row.handoffId,
     contextState: row.contextState,
+    snapshotState: row.snapshotState as SalesHandoffReviewSnapshotState,
+    itemCount: row.itemCount,
     replayed: row.replayed,
   };
 }
@@ -2301,6 +2438,10 @@ export async function executeSalesHandoffCreateCommand(input: {
   projectId: string;
   summary: string;
   budgetConcern: string | null;
+  reviewShareMode: SalesHandoffReviewShareMode;
+  baselineExtractionId: string | null;
+  comparisonExtractionId: string | null;
+  reviewSnapshotDigest: string | null;
   config: SalesCommandSigningConfig;
 }): Promise<SalesHandoffCreateCommandResult> {
   const payloadCanonical = buildSalesHandoffCreatePayload(input);
@@ -2314,16 +2455,249 @@ export async function executeSalesHandoffCreateCommand(input: {
   });
   const rows = await prisma.$queryRaw<SalesHandoffCreateCommandRow[]>`
     SELECT outcome, handoff_id AS "handoffId",
-           context_state AS "contextState", replayed
-    FROM sales_command.app_sales_create_handoff_v2(
+           context_state AS "contextState",
+           snapshot_state AS "snapshotState",
+           item_count AS "itemCount",
+           replayed
+    FROM sales_command.app_sales_create_handoff_v3(
       ${JSON.stringify(signed.claim)}::jsonb,
       ${signed.signature}::bytea,
       ${input.projectId},
       ${input.summary},
-      ${input.budgetConcern}
+      ${input.budgetConcern},
+      ${input.reviewShareMode}::text::public."SalesHandoffReviewShareMode",
+      ${input.baselineExtractionId},
+      ${input.comparisonExtractionId},
+      ${input.reviewSnapshotDigest}
     )
   `;
   return mapSalesHandoffCreateRow(rows[0]);
+}
+
+export async function executeSalesHandoffReviewPreviewCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesHandoffReviewPreview> {
+  const payloadCanonical = buildSalesHandoffReviewPreviewPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SALES_HANDOFF_REVIEW_PREVIEW",
+    projectId: input.projectId,
+    objectId: "REVIEW_PREVIEW",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<SalesHandoffReviewPreviewCommandRow[]>`
+    SELECT outcome, payload
+    FROM sales_command.app_preview_sales_handoff_review_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.baselineExtractionId},
+      ${input.comparisonExtractionId}
+    )
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_PREVIEW_UNAVAILABLE",
+      "销售交接核对预览暂不可用。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const payload = row.payload as Record<string, unknown> | null;
+  if (
+    !payload ||
+    typeof payload.baselineExtractionId !== "string" ||
+    typeof payload.comparisonExtractionId !== "string" ||
+    typeof payload.snapshotDigest !== "string" ||
+    !/^[0-9a-f]{64}$/.test(payload.snapshotDigest) ||
+    !["SNAPSHOT_EMPTY", "SNAPSHOT_ITEMS"].includes(
+      String(payload.snapshotState),
+    ) ||
+    !Array.isArray(payload.items)
+  ) {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_PREVIEW_INVALID",
+      "销售交接核对预览回执不完整。",
+      503,
+    );
+  }
+  return {
+    baselineExtractionId: payload.baselineExtractionId,
+    comparisonExtractionId: payload.comparisonExtractionId,
+    snapshotDigest: payload.snapshotDigest,
+    snapshotState: payload.snapshotState as
+      | "SNAPSHOT_EMPTY"
+      | "SNAPSHOT_ITEMS",
+    items: payload.items.map((entry) => {
+      const item = entry as Record<string, unknown>;
+      if (
+        typeof item.fieldKey !== "string" ||
+        typeof item.fieldLabel !== "string" ||
+        item.reviewStatus !== "FOLLOW_UP_REQUIRED"
+      ) {
+        throw new AppError(
+          "SALES_HANDOFF_REVIEW_PREVIEW_INVALID",
+          "销售交接核对预览字段不完整。",
+          503,
+        );
+      }
+      return {
+        fieldKey: item.fieldKey,
+        fieldLabel: item.fieldLabel,
+        reviewStatus: item.reviewStatus,
+      };
+    }),
+  };
+}
+
+export async function executeSalesHandoffReviewLockCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  fieldKey: string;
+  config: SalesCommandSigningConfig;
+  database: Prisma.TransactionClient;
+}): Promise<void> {
+  const payloadCanonical = buildSalesHandoffReviewLockPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SALES_HANDOFF_REVIEW_LOCK",
+    projectId: input.projectId,
+    objectId: "REVIEW_LOCK",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await input.database.$queryRaw<
+    SalesHandoffReviewLockCommandRow[]
+  >`
+    SELECT outcome
+    FROM sales_command.app_lock_sales_handoff_review_context_v2(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.baselineExtractionId},
+      ${input.comparisonExtractionId},
+      ${input.fieldKey}
+    )
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_LOCK_UNAVAILABLE",
+      "人工核对写入锁暂不可用。",
+      503,
+    );
+  }
+  if (row.outcome === "FORBIDDEN") {
+    throw new AppError(
+      "SALES_ACCESS_DENIED",
+      "没有人工核对写入权限。",
+      403,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome === "CONTEXT_UNAVAILABLE") {
+    throw new AppError(
+      "DOCUMENT_DIFF_REVIEW_TARGET_NOT_FOUND",
+      "所选识别版本或字段不属于当前项目。",
+      404,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+    });
+  }
+}
+
+export async function executeSalesHandoffReviewSummaryCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  handoffId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesHandoffReviewSummary> {
+  const payloadCanonical = buildSalesHandoffReviewSummaryPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SALES_HANDOFF_REVIEW_SUMMARY",
+    projectId: input.projectId,
+    objectId: input.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<SalesHandoffReviewSummaryCommandRow[]>`
+    SELECT outcome, payload
+    FROM sales_command.app_get_sales_handoff_review_summary_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.handoffId}
+    )
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_SUMMARY_UNAVAILABLE",
+      "销售交接核对摘要暂不可用。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const payload = row.payload as Record<string, unknown> | null;
+  if (
+    !payload ||
+    ![
+      "NOT_SHARED",
+      "SNAPSHOT_EMPTY",
+      "SNAPSHOT_ITEMS",
+      "LEGACY_NO_SNAPSHOT",
+    ].includes(String(payload.snapshotState)) ||
+    !Array.isArray(payload.items)
+  ) {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_SUMMARY_INVALID",
+      "销售交接核对摘要回执不完整。",
+      503,
+    );
+  }
+  return {
+    snapshotState: payload.snapshotState as SalesHandoffReviewSnapshotState,
+    items: payload.items.map((entry) => {
+      const item = entry as Record<string, unknown>;
+      if (
+        typeof item.fieldLabel !== "string" ||
+        item.reviewStatus !== "FOLLOW_UP_REQUIRED"
+      ) {
+        throw new AppError(
+          "SALES_HANDOFF_REVIEW_SUMMARY_INVALID",
+          "销售交接核对摘要字段不完整。",
+          503,
+        );
+      }
+      return {
+        fieldLabel: item.fieldLabel,
+        reviewStatus: item.reviewStatus,
+      };
+    }),
+  };
 }
 
 export async function executeProjectCreateCommand(input: {

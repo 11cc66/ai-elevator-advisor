@@ -49,6 +49,8 @@ export function DocumentDiffManualReviewForm({
       review?.reviewStatus ?? "REVIEWED",
     );
   const [note, setNote] = useState(review?.note ?? "");
+  const [displayedReview, setDisplayedReview] =
+    useState<DocumentDiffManualReviewView | undefined>(review);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [refreshing, startTransition] = useTransition();
@@ -80,6 +82,7 @@ export function DocumentDiffManualReviewForm({
             error?: {
               message?: string;
             };
+            review?: DocumentDiffManualReviewView;
           }
         | null;
       if (!response.ok) {
@@ -88,6 +91,11 @@ export function DocumentDiffManualReviewForm({
             "人工核对记录保存失败，请稍后重试。",
         );
         return;
+      }
+      if (body?.review) {
+        setDisplayedReview(body.review);
+        setReviewStatus(body.review.reviewStatus);
+        setNote(body.review.note ?? "");
       }
       setMessage("人工核对记录已保存。");
       startTransition(() => {
@@ -104,35 +112,35 @@ export function DocumentDiffManualReviewForm({
     <section
       className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3"
       data-diff-manual-review={fieldKey}
-      data-diff-manual-review-revision={review?.revision ?? 0}
+      data-diff-manual-review-revision={displayedReview?.revision ?? 0}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-cyan-950">
             人工核对记录
           </h3>
-          {review ? (
+          {displayedReview ? (
             <div
               className="mt-1 text-xs leading-5 text-cyan-900"
               data-diff-manual-review-status={
-                review.reviewStatus
+                displayedReview.reviewStatus
               }
             >
               <p>
-                <strong>{statusLabels[review.reviewStatus]}</strong>
+                <strong>{statusLabels[displayedReview.reviewStatus]}</strong>
                 {" · "}
-                {review.actorName}
+                {displayedReview.actorName}
                 {" · "}
-                {new Date(review.createdAt).toLocaleString("zh-CN")}
+                {new Date(displayedReview.createdAt).toLocaleString("zh-CN")}
                 {" · 修订 "}
-                {review.revision}
+                {displayedReview.revision}
               </p>
-              {review.note ? (
+              {displayedReview.note ? (
                 <p
                   className="mt-1 whitespace-pre-wrap"
                   data-diff-manual-review-note="true"
                 >
-                  {review.note}
+                  {displayedReview.note}
                 </p>
               ) : null}
             </div>

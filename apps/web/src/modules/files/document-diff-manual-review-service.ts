@@ -10,6 +10,10 @@ import {
 
 import type { Actor } from "@/modules/access/actor";
 import { appendAuditLog } from "@/modules/audit/log";
+import {
+  executeSalesHandoffReviewLockCommand,
+  readSalesCommandSigningConfig,
+} from "@/modules/mvp/sales-command-claim";
 import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
 
@@ -249,6 +253,7 @@ async function requireExactExtractionPair(
 
 export async function submitDocumentDiffManualReview(input: {
   actor: Actor;
+  authSessionId: string;
   projectId: string;
   review: DocumentDiffManualReviewInput;
   requestId: string;
@@ -256,6 +261,14 @@ export async function submitDocumentDiffManualReview(input: {
   transactionIsolationLevel?: Prisma.TransactionIsolationLevel;
 }) {
   const database = input.database ?? prisma;
+  const commandConfig = readSalesCommandSigningConfig();
+  if (!commandConfig) {
+    throw new AppError(
+      "SALES_COMMAND_NOT_CONFIGURED",
+      "人工核对写入锁尚未配置。",
+      503,
+    );
+  }
   const runTransaction = database.$transaction.bind(database) as <T>(
     callback: (tx: Prisma.TransactionClient) => Promise<T>,
     options?: {
@@ -271,17 +284,21 @@ export async function submitDocumentDiffManualReview(input: {
     try {
       return await runTransaction(
         async (tx) => {
-          const lockKey = [
-            input.projectId,
-            input.review.baselineExtractionId,
-            input.review.comparisonExtractionId,
-            input.review.fieldKey,
-          ].join(":");
-          await tx.$executeRaw`
-            SELECT pg_advisory_xact_lock(
-              hashtextextended(${lockKey}, 0)
-            )
-          `;
+          await executeSalesHandoffReviewLockCommand({
+            identity: {
+              actorUserId: input.actor.userId,
+              authSessionId: input.authSessionId,
+              requestId: input.requestId,
+            },
+            projectId: input.projectId,
+            baselineExtractionId:
+              input.review.baselineExtractionId,
+            comparisonExtractionId:
+              input.review.comparisonExtractionId,
+            fieldKey: input.review.fieldKey,
+            config: commandConfig,
+            database: tx,
+          });
 
           await requireExactExtractionPair(tx, {
             projectId: input.projectId,
