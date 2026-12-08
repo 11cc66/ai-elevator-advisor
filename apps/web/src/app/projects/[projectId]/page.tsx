@@ -17,7 +17,10 @@ import {
 } from "@/modules/mvp/sales-command-read";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
-import { loadSurveyAppointments } from "@/modules/mvp/survey-appointment-service";
+import {
+  loadSurveyAppointmentState,
+  type SurveyAppointmentReadState,
+} from "@/modules/mvp/survey-appointment-service";
 import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
 import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
 import { getChecklistUploadHref } from "@/modules/files/checklist-upload-navigation";
@@ -58,6 +61,7 @@ import {
   isCustomerAppointmentRespondable,
   resolveCustomerProjectNextAction,
 } from "@/modules/workbench/customer-next-actions";
+import { buildCustomerProjectTimeline } from "@/modules/workbench/customer-project-timeline";
 import { resolveSalesHandoffSelection } from "@/modules/workbench/selection-consistency";
 import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility";
 import { AppError } from "@/server/http/errors";
@@ -65,6 +69,7 @@ import { AppError } from "@/server/http/errors";
 import { CreateSalesHandoffForm } from "./project-actions";
 import { QuoteResponseForm } from "./quote-response-form";
 import { StatusBadge } from "@/components/status-badge";
+import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 import { SurveyAppointmentResponseForm } from "./survey-appointment-response-form";
 
@@ -234,9 +239,10 @@ export default async function CustomerProjectPage({
   }
   const appointmentHandoffId =
     customerSalesProgress?.handoffId ?? salesHandoff?.id ?? null;
-  const customerAppointments =
-    commandConfig && appointmentHandoffId
-      ? await loadSurveyAppointments({
+  let customerAppointmentState: SurveyAppointmentReadState | null = null;
+  if (commandConfig) {
+    customerAppointmentState = appointmentHandoffId
+      ? await loadSurveyAppointmentState({
           identity: {
             actorUserId: session.user.id,
             authSessionId: session.session.id,
@@ -246,6 +252,11 @@ export default async function CustomerProjectPage({
           handoffId: appointmentHandoffId,
           config: commandConfig,
         })
+      : { state: "AVAILABLE", appointments: [] };
+  }
+  const customerAppointments =
+    customerAppointmentState?.state === "AVAILABLE"
+      ? customerAppointmentState.appointments
       : [];
   const latestCustomerAppointment =
     getLatestSurveyAppointment(customerAppointments);
@@ -315,6 +326,12 @@ export default async function CustomerProjectPage({
     canReadFiles,
     canUploadFiles,
     checklist: customerChecklistState,
+  });
+  const projectTimeline = buildCustomerProjectTimeline({
+    quoteState: customerQuotePublication,
+    appointmentState: customerAppointmentState,
+    attendanceState: customerAttendanceState,
+    checklistState: customerChecklistState,
   });
   const scenario = getScenarioPresentation(project.projectType);
   const projectRecordStatus = getProjectRecordStatusLabel(project.status);
@@ -430,6 +447,8 @@ export default async function CustomerProjectPage({
           workbench={workbench}
         />
       </div>
+
+      <CustomerProjectTimeline timeline={projectTimeline} />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
         <section className="space-y-6">
@@ -856,7 +875,10 @@ export default async function CustomerProjectPage({
                 </p>
               ) : customerAttendanceState?.state === "AVAILABLE" &&
                 customerAttendanceState.record ? (
-                <div className="mt-4 rounded-xl border border-orange-200 bg-orange-50 p-4">
+                <div
+                  className="mt-4 scroll-mt-6 rounded-xl border border-orange-200 bg-orange-50 p-4"
+                  id="survey-attendance"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-semibold text-orange-950">现场进展</p>
                     <StatusBadge label="已到场" tone="success" />
