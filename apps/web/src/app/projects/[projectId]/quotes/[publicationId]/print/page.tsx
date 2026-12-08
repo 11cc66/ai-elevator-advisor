@@ -16,6 +16,7 @@ import {
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
+import { getProjectDetails } from "@/modules/projects/service";
 import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 
 export const dynamic = "force-dynamic";
@@ -127,6 +128,7 @@ export default async function CustomerQuotePrintPage({
 
   const quote = resolution.quote;
   const expired = isCustomerQuoteExpired(quote.validUntil);
+  const project = await getProjectDetails(projectId);
 
   return (
     <main
@@ -191,6 +193,44 @@ export default async function CustomerQuotePrintPage({
             已过期：该报价的有效期已经结束。本页仍保留发布时内容，仅供客户查看。
           </p>
         ) : null}
+
+        <section
+          className="mt-6 rounded-xl border border-slate-300 p-4"
+          data-quote-print-identification="true"
+        >
+          <h2 className="text-sm font-semibold text-slate-900">
+            报价识别信息
+          </h2>
+          <dl className="mt-3 grid gap-4 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-xs text-slate-500">项目名称</dt>
+              <dd
+                className="mt-1 break-words font-semibold"
+                data-quote-print-project-name="true"
+              >
+                {project.name}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">项目编号</dt>
+              <dd
+                className="mt-1 break-all font-mono font-semibold"
+                data-quote-print-project-code="true"
+              >
+                {project.projectCode}
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-xs text-slate-500">报价发布标识</dt>
+              <dd
+                className="quote-print-identifier mt-1 break-all font-mono text-xs font-semibold leading-5 text-slate-800"
+                data-quote-print-publication-id="true"
+              >
+                {quote.publicationId}
+              </dd>
+            </div>
+          </dl>
+        </section>
 
         <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-3">
           <div>

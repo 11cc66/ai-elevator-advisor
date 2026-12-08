@@ -280,9 +280,13 @@ test("customer published quote print view is current, read-only, and isolated", 
     expect(projectResponse.status(), await projectResponse.text()).toBe(201);
     const projectId = (
       (await projectResponse.json()) as {
-        project: { id: string };
+        project: { id: string; name: string; projectCode: string };
       }
     ).project.id;
+    const projectRecord = await ownerPrisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { name: true, projectCode: true },
+    });
 
     const conversationResponse = await page.request.post(
       `/api/projects/${projectId}/advisor/conversations`,
@@ -462,6 +466,15 @@ test("customer published quote print view is current, read-only, and isolated", 
     ).toBeVisible();
     await expect(page.getByText("DEMO_MOCK · 客户可见报价")).toBeVisible();
     await expect(page.getByText("报价版本 v1")).toBeVisible();
+    await expect(
+      page.locator("[data-quote-print-project-name]"),
+    ).toHaveText(projectRecord.name);
+    await expect(
+      page.locator("[data-quote-print-project-code]"),
+    ).toHaveText(projectRecord.projectCode);
+    await expect(
+      page.locator("[data-quote-print-publication-id]"),
+    ).toHaveText(firstQuote.publicationId);
     await expect(
       page.getByText("DEMO_MOCK 首版客户报价公开范围。"),
     ).toBeVisible();
@@ -655,12 +668,42 @@ test("customer published quote print view is current, read-only, and isolated", 
     const currentPrintUrl =
       `/projects/${projectId}/quotes/${secondQuote.publicationId}/print`;
     await page.goto(currentPrintUrl);
+    await expect(page.getByText("报价版本 v1")).toBeVisible();
+    await expect(
+      page.locator("[data-quote-print-project-name]"),
+    ).toHaveText(projectRecord.name);
+    await expect(
+      page.locator("[data-quote-print-project-code]"),
+    ).toHaveText(projectRecord.projectCode);
+    await expect(
+      page.locator("[data-quote-print-publication-id]"),
+    ).toHaveText(secondQuote.publicationId);
     await expect(
       page.getByText("DEMO_MOCK 第二版客户报价公开范围。"),
     ).toBeVisible();
     await expect(
       page.locator("[data-quote-print-expired]"),
     ).toHaveCount(0);
+    const samplePdfPath = path.join(
+      screenshotRoot,
+      "customer-quote-print-a4.pdf",
+    );
+    await page.emulateMedia({ media: null });
+    await page.pdf({
+      path: samplePdfPath,
+      format: "A4",
+      printBackground: true,
+      preferCSSPageSize: true,
+    });
+    await page.emulateMedia({ media: "screen" });
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "04-current-quote-identification.png",
+      ),
+      fullPage: true,
+    });
+    console.log(`QUOTE_PRINT_SAMPLE_PDF=${samplePdfPath}`);
 
     await signOut(page.request);
     await signIn(page.request, adminUsername, adminPassword);

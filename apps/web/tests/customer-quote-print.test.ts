@@ -116,6 +116,10 @@ describe("customer quote print view", () => {
     expect(page).toContain("PERMISSIONS.PROJECT_READ");
     expect(page).toContain("loadCustomerQuotePublicationState");
     expect(page).toContain("resolveCustomerQuotePrintView");
+    expect(page).toContain("getProjectDetails(projectId)");
+    expect(page).toContain("project.projectCode");
+    expect(page).toContain("quote.publicationId");
+    expect(page).toContain("data-quote-print-publication-id");
     expect(page).not.toContain("quote.response");
     expect(page).not.toContain("QuoteResponseForm");
     expect(page).not.toContain("quotation_draft_review");
