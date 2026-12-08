@@ -142,6 +142,8 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
+  NEW."creationTransactionId" := txid_current();
+
   IF NEW."shareMode" = 'NOT_SHARED' THEN
     RETURN NEW;
   END IF;

@@ -53,11 +53,15 @@ binding.
 - An item label, status and revision are append-only snapshots.
 - Item insertion is allowed only in the header's creation transaction.
 - Update, delete and truncate are rejected on both tables.
-- `creationTransactionId` defaults to `txid_current()` and is database-owned.
+- The header INSERT trigger overwrites any supplied
+  `creationTransactionId` with `txid_current()`, so the transaction identity
+  is database-owned even when a caller supplies an explicit value.
 
 ## Concurrency And Replay
 
-Manual review writes and sharing creation use the same lock order:
+Manual review writes use a Claim-protected lock command that first validates
+the HMAC Claim, `file.read` and `file.confirm`, then validates the exact
+Project/pair/field. Only after those checks does it acquire:
 
 ```text
 Project row
@@ -68,6 +72,14 @@ Project row
 Preview records the digest of the exact latest revisions. Handoff creation
 locks the Project and pair, recomputes the digest, and rejects a changed preview
 as `SNAPSHOT_STALE` before writing a Handoff or snapshot.
+
+The raw Web wrapper that accepted project/pair/field IDs without a Claim is
+removed. Web can execute only
+`app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)`.
+An unauthorized actor therefore consumes and rejects the Claim without entering
+the explicit pair/field lock path. The existing Claim foreign key can still
+take PostgreSQL's normal KEY SHARE reference lock while recording the Claim;
+that is part of Claim consumption and not the review lock protocol.
 
 Handoff, snapshot header, item rows, R2 audit and Claim finalization execute in
 one database transaction. A repeated request with the same request ID and
@@ -87,7 +99,8 @@ receipt IDs.
 |---|---|---|---|
 | snapshot header/item tables | no direct DML or SELECT | no access | no access |
 | `sales_security` | no schema `USAGE`; no internal function `EXECUTE` | no access | no access |
-| `sales_command.app_lock_sales_handoff_review_context_v1` | `EXECUTE` | none | none |
+| raw `app_lock_sales_handoff_review_context_v1` | removed | none | none |
+| `sales_command.app_lock_sales_handoff_review_context_v2` | `EXECUTE`, HMAC Claim required | none | none |
 | `sales_command.app_preview_sales_handoff_review_v1` | `EXECUTE` | none | none |
 | `sales_command.app_sales_create_handoff_v3` | `EXECUTE` | none | none |
 | `sales_command.app_get_sales_handoff_review_summary_v1` | `EXECUTE` | none | none |
@@ -104,20 +117,29 @@ receipt IDs.
 Web file grants are unchanged. The sales summary does not require or grant
 `file.read`; it returns only `fieldLabel` and `FOLLOW_UP_REQUIRED`. Notes, PDF
 text, file identifiers, download paths and full-diff access are not returned.
+Summary reads require `sales.manage` and `assignedToId = actor`; global
+`project.manage` does not substitute for the current owner relationship.
 
 ## Apply Order
 
 The V6 Contract (`07-contract.sql`) and formal runtime roles/ACL must already
 exist. For an isolated V6 database:
 
-1. Apply Prisma migration
+1. Enter the SalesHandoff write-drain window. Remove old Web instances from
+   traffic or set `SALES_HANDOFF_COMMAND_MODE=disabled`, restart/drain them,
+   and wait for in-flight Handoff and manual-review requests to finish.
+2. Apply Prisma migration
    `20261208120000_sales_handoff_review_snapshot`.
-2. Run `02b-database-ownership-post-migration.sql` with expected migration
+3. Run `02b-database-ownership-post-migration.sql` with expected migration
    count `32`.
-3. Apply `09-formal-runtime-acl.sql`.
-4. Apply `34-sales-handoff-review-summary-candidate.sql`.
-5. Apply `35-sales-handoff-review-summary-verification.sql`.
-6. Deploy the matching Web application.
+4. Apply `09-formal-runtime-acl.sql`.
+5. Apply `34-sales-handoff-review-summary-candidate.sql`. This migration
+   revokes Web v2 handoff creation and makes the v3/Claim paths the only write
+   surface.
+6. Apply `35-sales-handoff-review-summary-verification.sql`.
+7. Deploy the matching Web application, run health checks and v3/Claim smoke
+   tests while writes remain drained.
+8. Restore SalesHandoff traffic.
 
 SQL 34 begins with a V6 role/schema/function/source-table precheck before its
 first mutation. It also accepts a repeat installation after v3 was installed
@@ -127,10 +149,19 @@ postcheck failure rolls back the entire file.
 ## Failure Handling
 
 - Before SQL 34 commits, the previous v2 handoff command remains authoritative.
-- After SQL 34 commits, do not restore Web execution of v2 or direct snapshot
-  table writes.
-- An application rollback must leave the candidate tables, commands, ACL and
-  audit history installed for forward repair.
+- After SQL 34 commits, the v2 Web EXECUTE grant is absent. An old Web/v2
+  instance that receives a handoff write fails closed; keep it out of traffic
+  until the matching v3 application is healthy.
+- Existing snapshot headers, items and audit rows are additive and must not be
+  deleted, updated or truncated during an application rollback.
+- To recover by falling back to the pre-change Web/v2 build, keep the new
+  tables/data installed, deploy the old build, and explicitly re-grant v2
+  `EXECUTE` as a temporary compatibility action. The fallback cannot display
+  review snapshots but does not remove them.
+- To retry forward, drain the fallback, re-apply SQL 34 to revoke v2, deploy
+  the matching v3 build and verify `35-sales-handoff-review-summary-verification.sql`.
+- After SQL 34 commits, do not restore direct snapshot-table writes or the raw
+  lock wrapper.
 - If Web starts without SQL 34, preview/submission fail closed with a controlled
   dependency error; no project-latest or field-name guessing fallback exists.
 - Shared-database migration, formal ACL, Contract, deployment and rollback

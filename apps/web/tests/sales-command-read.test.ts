@@ -242,5 +242,24 @@ describe("controlled SalesHandoff reads", () => {
     expect(handoff).toBeDefined();
     expect(handoff?.id).toBe("DEMO-handoff-current");
     expect(handoff?.reviewSummary).toBeUndefined();
+
+    mocks.executeSalesHandoffReviewSummaryCommand.mockRejectedValue(
+      new AppError(
+        "SALES_ACCESS_DENIED",
+        "没有销售命令权限。",
+        403,
+      ),
+    );
+    const [forbiddenHandoff] = await loadControlledSalesHandoffs({
+      actorUserId: "DEMO-user-admin",
+      authSessionId: "DEMO-session-0002",
+      requestId: "DEMO-request-00000004",
+      config: {
+        keyId: "test-sales-v2-r1",
+        secret: Buffer.alloc(32, 1),
+      },
+    });
+    expect(forbiddenHandoff?.id).toBe("DEMO-handoff-current");
+    expect(forbiddenHandoff?.reviewSummary).toBeUndefined();
   });
 });

@@ -975,7 +975,12 @@ export default async function SalesPage() {
               ) : null}
             </section>
             ) : null}
-            <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <section
+              className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"
+              data-sales-handoff-review-summary={
+                reviewSummary?.snapshotState ?? "UNAVAILABLE"
+              }
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold text-amber-950">
                   待核对事项

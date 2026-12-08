@@ -634,6 +634,10 @@ interface SalesHandoffReviewPreviewCommandRow {
   payload: unknown;
 }
 
+interface SalesHandoffReviewLockCommandRow {
+  outcome: string;
+}
+
 interface SalesHandoffReviewSummaryCommandRow {
   outcome: string;
   payload: unknown;
@@ -1138,6 +1142,22 @@ export function buildSalesHandoffReviewPreviewPayload(input: {
   ].join("|");
 }
 
+export function buildSalesHandoffReviewLockPayload(input: {
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  fieldKey: string;
+}): string {
+  return [
+    canonicalFieldV2("SALES_HANDOFF_REVIEW_LOCK"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2("REVIEW_LOCK"),
+    canonicalFieldV2(input.baselineExtractionId),
+    canonicalFieldV2(input.comparisonExtractionId),
+    canonicalFieldV2(input.fieldKey),
+  ].join("|");
+}
+
 export function buildSalesHandoffReviewSummaryPayload(input: {
   projectId: string;
   handoffId: string;
@@ -1347,6 +1367,7 @@ export function signSalesActorClaim(input: {
   operation:
     | "PROJECT_CREATE"
     | "SALES_HANDOFF_CREATE"
+    | "SALES_HANDOFF_REVIEW_LOCK"
     | "SALES_HANDOFF_REVIEW_PREVIEW"
     | "SALES_HANDOFF_REVIEW_SUMMARY"
     | "SALES_FOLLOW_UP_NOTE"
@@ -2538,6 +2559,68 @@ export async function executeSalesHandoffReviewPreviewCommand(input: {
       };
     }),
   };
+}
+
+export async function executeSalesHandoffReviewLockCommand(input: {
+  identity: SalesCommandIdentity;
+  projectId: string;
+  baselineExtractionId: string;
+  comparisonExtractionId: string;
+  fieldKey: string;
+  config: SalesCommandSigningConfig;
+  database: Prisma.TransactionClient;
+}): Promise<void> {
+  const payloadCanonical = buildSalesHandoffReviewLockPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SALES_HANDOFF_REVIEW_LOCK",
+    projectId: input.projectId,
+    objectId: "REVIEW_LOCK",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await input.database.$queryRaw<
+    SalesHandoffReviewLockCommandRow[]
+  >`
+    SELECT outcome
+    FROM sales_command.app_lock_sales_handoff_review_context_v2(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.projectId},
+      ${input.baselineExtractionId},
+      ${input.comparisonExtractionId},
+      ${input.fieldKey}
+    )
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "SALES_HANDOFF_REVIEW_LOCK_UNAVAILABLE",
+      "人工核对写入锁暂不可用。",
+      503,
+    );
+  }
+  if (row.outcome === "FORBIDDEN") {
+    throw new AppError(
+      "SALES_ACCESS_DENIED",
+      "没有人工核对写入权限。",
+      403,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome === "CONTEXT_UNAVAILABLE") {
+    throw new AppError(
+      "DOCUMENT_DIFF_REVIEW_TARGET_NOT_FOUND",
+      "所选识别版本或字段不属于当前项目。",
+      404,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+    });
+  }
 }
 
 export async function executeSalesHandoffReviewSummaryCommand(input: {

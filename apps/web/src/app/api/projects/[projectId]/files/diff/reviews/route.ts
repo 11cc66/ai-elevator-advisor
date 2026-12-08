@@ -27,7 +27,7 @@ export async function POST(
   const requestId = getRequestId(request);
   try {
     const { projectId } = await context.params;
-    const { actor } = await requireApiActor(request);
+    const { actor, session } = await requireApiActor(request);
     requireProjectPermission(
       actor,
       projectId,
@@ -47,6 +47,7 @@ export async function POST(
       );
     const result = await submitDocumentDiffManualReview({
       actor,
+      authSessionId: session.session.id,
       projectId,
       review,
       requestId,

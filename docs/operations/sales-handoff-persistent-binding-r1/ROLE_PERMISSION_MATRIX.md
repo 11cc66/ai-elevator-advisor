@@ -272,8 +272,8 @@ existing receipt without duplicate rows or audit.
 The four SalesHandoff review-summary commands are:
 
 ```text
-sales_command.app_lock_sales_handoff_review_context_v1(
-  text,text,text,text
+sales_command.app_lock_sales_handoff_review_context_v2(
+  jsonb,bytea,text,text,text,text
 )
 sales_command.app_preview_sales_handoff_review_v1(
   jsonb,bytea,text,text,text
@@ -293,8 +293,11 @@ column reads needed to validate the Project/File/FileVersion/Extraction chain,
 the exact manual-review revision, and `SELECT, INSERT` for the immutable
 snapshot tables. Preview requires `sales.handoff.create` and `file.read`;
 handoff v3 also requires those permissions and rejects a preview whose exact
-latest revision digest changed. Summary reads require `sales.manage` plus the
-current Handoff assignee and return only field labels and
+latest revision digest changed. The lock command validates a signed Claim,
+`file.read`, `file.confirm` and the exact Project/pair/field before entering
+the Project -> pair -> field lock path. Summary reads require `sales.manage`
+and `assignedToId = actor`; `project.manage` alone cannot substitute for the
+current Handoff owner. Responses contain only field labels and
 `FOLLOW_UP_REQUIRED`.
 
 ## pg-boss

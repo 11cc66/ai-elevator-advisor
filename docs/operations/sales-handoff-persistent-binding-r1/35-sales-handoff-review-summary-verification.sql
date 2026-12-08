@@ -17,7 +17,7 @@ BEGIN
   END IF;
 
   IF to_regprocedure(
-       'sales_command.app_lock_sales_handoff_review_context_v1(text,text,text,text)'
+       'sales_command.app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)'
      ) IS NULL
      OR to_regprocedure(
        'sales_command.app_preview_sales_handoff_review_v1(jsonb,bytea,text,text,text)'
@@ -30,6 +30,45 @@ BEGIN
      ) IS NULL THEN
     RAISE EXCEPTION 'review summary functions are missing'
       USING ERRCODE = '42883';
+  END IF;
+
+  IF to_regprocedure(
+       'sales_command.app_lock_sales_handoff_review_context_v1(text,text,text,text)'
+     ) IS NOT NULL THEN
+    RAISE EXCEPTION 'raw Web lock wrapper is still installed'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF pg_get_functiondef(
+       'public.guard_sales_handoff_review_snapshot_v1()'::regprocedure
+     ) NOT LIKE '%NEW."creationTransactionId" := txid_current()%' THEN
+    RAISE EXCEPTION 'snapshot trigger does not enforce the current transaction ID'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF strpos(
+       pg_get_functiondef(
+         'sales_command.app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)'::regprocedure
+       ),
+       'file.confirm'
+     ) >= strpos(
+       pg_get_functiondef(
+         'sales_command.app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)'::regprocedure
+       ),
+       'lock_sales_handoff_review_context_v1'
+     ) THEN
+    RAISE EXCEPTION 'review lock authorization is not ordered before locking'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF pg_get_functiondef(
+       'sales_command.app_get_sales_handoff_review_summary_v1(jsonb,bytea,text,text)'::regprocedure
+     ) LIKE '%project.manage%'
+     OR pg_get_functiondef(
+       'sales_command.app_get_sales_handoff_review_summary_v1(jsonb,bytea,text,text)'::regprocedure
+     ) NOT LIKE '%handoff."assignedToId" = v_actor%' THEN
+    RAISE EXCEPTION 'review summary owner authorization is invalid'
+      USING ERRCODE = '42501';
   END IF;
 
   SELECT pg_get_expr(adbin, adrelid)
@@ -158,7 +197,7 @@ BEGIN
   END IF;
 
   FOREACH v_function IN ARRAY ARRAY[
-    'sales_command.app_lock_sales_handoff_review_context_v1(text,text,text,text)',
+    'sales_command.app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)',
     'sales_command.app_preview_sales_handoff_review_v1(jsonb,bytea,text,text,text)',
     'sales_command.app_sales_create_handoff_v3(jsonb,bytea,text,text,text,public."SalesHandoffReviewShareMode",text,text,text)',
     'sales_command.app_get_sales_handoff_review_summary_v1(jsonb,bytea,text,text)'

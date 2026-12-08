@@ -526,6 +526,17 @@ test("sales handoff pending-review snapshot closes through the UI", async ({
       .getByRole("button", { name: "确认分配" })
       .click();
     expect((await assignResponsePromise).status()).toBe(201);
+    await page.reload();
+    const adminManagedCard = page
+      .locator("section")
+      .filter({ hasText: projectName })
+      .first();
+    await expect(adminManagedCard).toBeVisible();
+    const adminReviewSummary = adminManagedCard.locator(
+      '[data-sales-handoff-review-summary="UNAVAILABLE"]',
+    );
+    await expect(adminReviewSummary).toContainText("暂不可用");
+    await expect(adminReviewSummary.locator("li")).toHaveCount(0);
 
     await signOut(page);
     await signIn(page, salesUsername, salesPassword);

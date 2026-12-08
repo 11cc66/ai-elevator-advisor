@@ -170,7 +170,10 @@ export async function loadControlledSalesHandoffs(input: {
       } catch (error) {
         if (
           !(error instanceof AppError) ||
-          error.code !== "SALES_HANDOFF_NOT_FOUND"
+          ![
+            "SALES_HANDOFF_NOT_FOUND",
+            "SALES_ACCESS_DENIED",
+          ].includes(error.code)
         ) {
           throw error;
         }

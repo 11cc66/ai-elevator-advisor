@@ -71,6 +71,16 @@ BEGIN
            'EXECUTE'
          )
        )
+       OR (
+         to_regprocedure(
+           'sales_command.app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)'
+         ) IS NOT NULL
+         AND has_function_privilege(
+           'elevator_web_runtime_v2',
+           'sales_command.app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)',
+           'EXECUTE'
+         )
+       )
      ) THEN
     RAISE EXCEPTION 'V6 Web command schema boundary is not the expected state'
       USING ERRCODE = '42501';
@@ -86,7 +96,8 @@ ALTER TABLE sales_security.actor_claim_consumption
     operation IN (
       'REQUIREMENT_PATCH','REQUIREMENT_CONFIRM','ADVISOR_START','ADVISOR_TURN',
       'SELECTION_CREATE','SELECTION_STATUS_UPDATE','SALES_HANDOFF_CREATE',
-      'SALES_HANDOFF_REVIEW_PREVIEW','SALES_HANDOFF_REVIEW_SUMMARY',
+      'SALES_HANDOFF_REVIEW_LOCK','SALES_HANDOFF_REVIEW_PREVIEW',
+      'SALES_HANDOFF_REVIEW_SUMMARY',
       'SALES_FOLLOW_UP_NOTE','SALES_ASSIGN','SALES_QUALIFY',
       'CUSTOMER_HANDOFF_PROGRESS','SALES_LIST','SALES_GET_CONTEXT',
       'PROJECT_CREATE','DOMAIN_AUDIT_APPEND','DOMAIN_AUDIT_APPEND_GLOBAL',
@@ -210,24 +221,125 @@ BEGIN
 END;
 $fn$;
 
-CREATE OR REPLACE FUNCTION sales_command.app_lock_sales_handoff_review_context_v1(
+CREATE OR REPLACE FUNCTION sales_command.app_lock_sales_handoff_review_context_v2(
+  p_claim jsonb,
+  p_signature bytea,
   p_project_id text,
   p_baseline_extraction_id text,
   p_comparison_extraction_id text,
   p_field_key text
 )
-RETURNS void
+RETURNS TABLE (outcome text)
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $fn$
+DECLARE
+  v_claim record;
+  v_actor text := p_claim->>'actorUserId';
+  v_canonical text;
 BEGIN
+  IF p_claim IS NULL OR p_signature IS NULL
+     OR p_project_id IS NULL
+     OR p_project_id !~ '^[A-Za-z0-9_-]{1,128}$'
+     OR p_baseline_extraction_id IS NULL
+     OR p_comparison_extraction_id IS NULL
+     OR p_baseline_extraction_id = p_comparison_extraction_id
+     OR p_field_key IS NULL
+     OR p_field_key = ''
+     OR length(p_field_key) > 100 THEN
+    RETURN QUERY SELECT 'INVALID_ARGUMENT';
+    RETURN;
+  END IF;
+
+  v_canonical := concat_ws('|',
+    sales_security.canonical_field_v2('SALES_HANDOFF_REVIEW_LOCK'),
+    sales_security.canonical_field_v2(p_project_id),
+    sales_security.canonical_field_v2('REVIEW_LOCK'),
+    sales_security.canonical_field_v2(p_baseline_extraction_id),
+    sales_security.canonical_field_v2(p_comparison_extraction_id),
+    sales_security.canonical_field_v2(p_field_key)
+  );
+  SELECT * INTO v_claim
+  FROM sales_security.consume_sales_actor_claim_v3(
+    p_claim,
+    p_signature,
+    'SALES_HANDOFF_REVIEW_LOCK',
+    p_project_id,
+    'REVIEW_LOCK',
+    v_canonical
+  );
+  IF v_claim.outcome IN ('REPLAY', 'REQUEST_REPLAY') THEN
+    RETURN QUERY SELECT 'READ_REPLAY_REQUIRES_NEW_CLAIM';
+    RETURN;
+  END IF;
+  IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
+    RETURN QUERY SELECT v_claim.outcome;
+    RETURN;
+  END IF;
+
+  IF NOT sales_security.actor_has_permission_v2(
+       v_actor, 'file.read', p_project_id
+     )
+     OR NOT sales_security.actor_has_permission_v2(
+       v_actor, 'file.confirm', p_project_id
+     ) THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,
+      'REJECTED',
+      'SALES_HANDOFF_REVIEW_LOCK',
+      NULL,
+      jsonb_build_object('outcome', 'FORBIDDEN')
+    );
+    RETURN QUERY SELECT 'FORBIDDEN';
+    RETURN;
+  END IF;
+
+  IF NOT sales_security.sales_handoff_review_pair_valid_v1(
+       p_project_id,
+       p_baseline_extraction_id,
+       p_comparison_extraction_id
+     )
+     OR NOT EXISTS (
+       SELECT 1
+       FROM public."extraction_field" AS field_record
+       WHERE field_record."extractionId" IN (
+         p_baseline_extraction_id,
+         p_comparison_extraction_id
+       )
+         AND field_record."fieldKey" = p_field_key
+     ) THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,
+      'REJECTED',
+      'SALES_HANDOFF_REVIEW_LOCK',
+      NULL,
+      jsonb_build_object('outcome', 'CONTEXT_UNAVAILABLE')
+    );
+    RETURN QUERY SELECT 'CONTEXT_UNAVAILABLE';
+    RETURN;
+  END IF;
+
   PERFORM sales_security.lock_sales_handoff_review_context_v1(
     p_project_id,
     p_baseline_extraction_id,
     p_comparison_extraction_id,
     p_field_key
   );
+  PERFORM sales_security.finalize_sales_actor_claim_v3(
+    v_claim.claim_hash,
+    'COMPLETED',
+    'SALES_HANDOFF_REVIEW_LOCK',
+    NULL,
+    jsonb_build_object(
+      'outcome', 'OK',
+      'projectId', p_project_id,
+      'baselineExtractionId', p_baseline_extraction_id,
+      'comparisonExtractionId', p_comparison_extraction_id,
+      'fieldKey', p_field_key
+    )
+  );
+  RETURN QUERY SELECT 'OK';
 END;
 $fn$;
 
@@ -1152,12 +1264,7 @@ BEGIN
   FROM public."sales_handoff" AS handoff
   WHERE handoff.id = p_handoff_id
     AND handoff."projectId" = p_project_id
-    AND (
-      handoff."assignedToId" = v_actor
-      OR sales_security.actor_has_permission_v2(
-        v_actor, 'project.manage', NULL
-      )
-    );
+    AND handoff."assignedToId" = v_actor;
   IF NOT FOUND THEN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,
@@ -1220,11 +1327,70 @@ BEGIN
 END;
 $fn$;
 
+CREATE OR REPLACE FUNCTION public.guard_sales_handoff_review_snapshot_v1()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $fn$
+BEGIN
+  IF TG_OP IN ('UPDATE', 'DELETE', 'TRUNCATE') THEN
+    RAISE EXCEPTION 'sales handoff review snapshots are append-only'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF TG_OP <> 'INSERT' THEN
+    RAISE EXCEPTION 'unsupported snapshot operation'
+      USING ERRCODE = '42501';
+  END IF;
+
+  NEW."creationTransactionId" := txid_current();
+
+  IF NEW."shareMode" = 'NOT_SHARED' THEN
+    RETURN NEW;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public."file_extraction" AS baseline
+    JOIN public."file_version" AS baseline_version
+      ON baseline_version.id = baseline."fileVersionId"
+    JOIN public."file" AS baseline_file
+      ON baseline_file.id = baseline_version."fileId"
+    WHERE baseline.id = NEW."baselineExtractionId"
+      AND baseline.status = 'COMPLETED'
+      AND baseline_version."detectedMimeType" = 'application/pdf'
+      AND baseline_file."projectId" = NEW."projectId"
+  ) THEN
+    RAISE EXCEPTION 'baseline extraction is not a completed PDF in the snapshot project'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public."file_extraction" AS comparison
+    JOIN public."file_version" AS comparison_version
+      ON comparison_version.id = comparison."fileVersionId"
+    JOIN public."file" AS comparison_file
+      ON comparison_file.id = comparison_version."fileId"
+    WHERE comparison.id = NEW."comparisonExtractionId"
+      AND comparison.status = 'COMPLETED'
+      AND comparison_version."detectedMimeType" = 'application/pdf'
+      AND comparison_file."projectId" = NEW."projectId"
+  ) THEN
+    RAISE EXCEPTION 'comparison extraction is not a completed PDF in the snapshot project'
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END;
+$fn$;
+
 ALTER FUNCTION sales_security.lock_sales_handoff_review_context_v1(
   text, text, text, text
 ) OWNER TO "elevator_sales_definer";
-ALTER FUNCTION sales_command.app_lock_sales_handoff_review_context_v1(
-  text, text, text, text
+ALTER FUNCTION sales_command.app_lock_sales_handoff_review_context_v2(
+  jsonb, bytea, text, text, text, text
 ) OWNER TO "elevator_sales_definer";
 ALTER FUNCTION sales_security.sales_handoff_review_pair_valid_v1(
   text, text, text
@@ -1257,7 +1423,7 @@ FROM PUBLIC,
      "elevator_maintenance_runtime_v2";
 
 REVOKE ALL ON FUNCTION
-  sales_command.app_lock_sales_handoff_review_context_v1(text, text, text, text),
+  sales_command.app_lock_sales_handoff_review_context_v2(jsonb, bytea, text, text, text, text),
   sales_command.app_preview_sales_handoff_review_v1(jsonb, bytea, text, text, text),
   sales_command.app_sales_create_handoff_v3(
     jsonb, bytea, text, text, text,
@@ -1273,7 +1439,7 @@ REVOKE ALL ON FUNCTION sales_command.app_sales_create_handoff_v2(
 ) FROM "elevator_web_runtime_v2";
 
 GRANT EXECUTE ON FUNCTION
-  sales_command.app_lock_sales_handoff_review_context_v1(text, text, text, text),
+  sales_command.app_lock_sales_handoff_review_context_v2(jsonb, bytea, text, text, text, text),
   sales_command.app_preview_sales_handoff_review_v1(jsonb, bytea, text, text, text),
   sales_command.app_sales_create_handoff_v3(
     jsonb, bytea, text, text, text,
@@ -1281,6 +1447,10 @@ GRANT EXECUTE ON FUNCTION
   ),
   sales_command.app_get_sales_handoff_review_summary_v1(jsonb, bytea, text, text)
 TO "elevator_web_runtime_v2";
+
+DROP FUNCTION IF EXISTS sales_command.app_lock_sales_handoff_review_context_v1(
+  text, text, text, text
+);
 
 GRANT SELECT (
   id, "projectId"
@@ -1427,7 +1597,7 @@ BEGIN
     'EXECUTE'
   ) OR NOT has_function_privilege(
     'elevator_web_runtime_v2',
-    'sales_command.app_lock_sales_handoff_review_context_v1(text,text,text,text)',
+    'sales_command.app_lock_sales_handoff_review_context_v2(jsonb,bytea,text,text,text,text)',
     'EXECUTE'
   ) OR NOT has_function_privilege(
     'elevator_web_runtime_v2',
@@ -1443,6 +1613,13 @@ BEGIN
     'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'Web review command EXECUTE grants are incomplete'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF to_regprocedure(
+       'sales_command.app_lock_sales_handoff_review_context_v1(text,text,text,text)'
+     ) IS NOT NULL THEN
+    RAISE EXCEPTION 'raw Web lock wrapper remains installed'
       USING ERRCODE = '42501';
   END IF;
 
