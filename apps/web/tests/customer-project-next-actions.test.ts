@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  isCustomerAppointmentRespondable,
   resolveCustomerProjectNextAction,
 } from "../src/modules/workbench/customer-next-actions";
 
@@ -30,6 +31,7 @@ function resolve(
     currentHandoff: {
       progressState: "WAITING_ASSIGNMENT",
     },
+    handoffProgressLoaded: true,
     quote: { state: "NOT_PUBLISHED" },
     latestAppointment: null,
     checklist: null,
@@ -97,6 +99,27 @@ describe("customer project next action", () => {
       id: "customer-handoff-read-only",
       href: null,
       actionLabel: null,
+    });
+  });
+
+  it("keeps an independently loaded quote available when handoff progress is not loaded", () => {
+    expect(
+      resolve({
+        currentHandoff: null,
+        handoffProgressLoaded: false,
+        canCreateHandoff: false,
+        quote: {
+          state: "PUBLISHED",
+          quote: {
+            validUntil: new Date("2026-12-20T00:00:00.000Z"),
+            response: null,
+          },
+        },
+      }),
+    ).toMatchObject({
+      id: "customer-respond-quote",
+      actionLabel: "查看当前报价",
+      href: "#published-quote",
     });
   });
 
@@ -247,6 +270,26 @@ describe("customer project next action", () => {
   });
 
   it("shows the customer-safe sales state while no action is available", () => {
+    expect(
+      isCustomerAppointmentRespondable({
+        status: "PROPOSED",
+        canRespond: true,
+        handoffProgressState: "CLOSED",
+      }),
+    ).toBe(false);
+    expect(
+      resolve({
+        currentHandoff: { progressState: "CLOSED" },
+        latestAppointment: {
+          status: "PROPOSED",
+          proposedAt: new Date("2026-12-09T01:00:00.000Z"),
+        },
+      }),
+    ).toMatchObject({
+      id: "customer-waiting",
+      label: "销售交接已关闭",
+      actionLabel: null,
+    });
     expect(
       resolve({
         currentHandoff: { progressState: "IN_FOLLOW_UP" },

@@ -47,6 +47,18 @@ export interface CustomerProjectNextAction extends WorkbenchNextAction {
   href: string | null;
 }
 
+export function isCustomerAppointmentRespondable(input: {
+  status: string | null | undefined;
+  canRespond: boolean;
+  handoffProgressState: string | null | undefined;
+}): boolean {
+  return (
+    input.canRespond &&
+    input.status === "PROPOSED" &&
+    input.handoffProgressState !== "CLOSED"
+  );
+}
+
 function waitingAction(
   id: string,
   label: string,
@@ -121,6 +133,7 @@ export function resolveCustomerProjectNextAction(input: {
   requirement: CustomerRequirement | null;
   selectionRuns: readonly SelectionRunCandidate[];
   currentHandoff: CustomerHandoffProgress | null;
+  handoffProgressLoaded: boolean;
   quote: CustomerQuoteState;
   latestAppointment: CustomerAppointment | null;
   checklist: CustomerChecklistState | null;
@@ -164,6 +177,45 @@ export function resolveCustomerProjectNextAction(input: {
     });
   }
 
+  const now = input.now ?? new Date();
+  const quoteActionable =
+    input.quote.state === "PUBLISHED" &&
+    Number.isFinite(input.quote.quote.validUntil.getTime()) &&
+    input.quote.quote.validUntil.getTime() > now.getTime() &&
+    input.quote.quote.response === null;
+
+  const hasPendingChecklist =
+    input.checklist?.state === "AVAILABLE" &&
+    input.checklist.items.some((item) => item.status === "PENDING");
+
+  if (!input.handoffProgressLoaded) {
+    if (quoteActionable && input.canRespondToQuote) {
+      return {
+        id: "customer-respond-quote",
+        label: "查看并回应报价",
+        description: "当前已发布报价等待您的回应。",
+        target: "project",
+        actionLabel: "查看当前报价",
+        href: "#published-quote",
+      };
+    }
+    if (hasPendingChecklist) {
+      return {
+        id: "customer-review-checklist",
+        label: "查看待补资料",
+        description: "勘察资料清单中仍有待补项目。",
+        target: "project",
+        actionLabel: "查看待补资料",
+        href: "#survey-checklist",
+      };
+    }
+    return waitingAction(
+      "customer-handoff-read-only",
+      "等待工作人员继续处理",
+      "销售交接进度未在当前权限内加载；当前没有可由您独立完成的报价或资料操作。",
+    );
+  }
+
   const hasCurrentHandoff =
     input.currentHandoff !== null &&
     input.currentHandoff.progressState !== "NONE";
@@ -187,8 +239,11 @@ export function resolveCustomerProjectNextAction(input: {
   }
 
   if (
-    input.latestAppointment?.status === "PROPOSED" &&
-    input.canRespondToAppointment
+    isCustomerAppointmentRespondable({
+      status: input.latestAppointment?.status,
+      canRespond: input.canRespondToAppointment,
+      handoffProgressState: input.currentHandoff?.progressState,
+    })
   ) {
     return {
       id: "customer-confirm-appointment",
@@ -200,12 +255,6 @@ export function resolveCustomerProjectNextAction(input: {
     };
   }
 
-  const now = input.now ?? new Date();
-  const quoteActionable =
-    input.quote.state === "PUBLISHED" &&
-    Number.isFinite(input.quote.quote.validUntil.getTime()) &&
-    input.quote.quote.validUntil.getTime() > now.getTime() &&
-    input.quote.quote.response === null;
   if (quoteActionable && input.canRespondToQuote) {
     return {
       id: "customer-respond-quote",
@@ -217,9 +266,6 @@ export function resolveCustomerProjectNextAction(input: {
     };
   }
 
-  const hasPendingChecklist =
-    input.checklist?.state === "AVAILABLE" &&
-    input.checklist.items.some((item) => item.status === "PENDING");
   if (hasPendingChecklist) {
     return {
       id: "customer-review-checklist",

@@ -52,7 +52,10 @@ import {
   getScenarioPresentation,
   getSelectionStatusPresentation,
 } from "@/modules/workbench/presentation";
-import { resolveCustomerProjectNextAction } from "@/modules/workbench/customer-next-actions";
+import {
+  isCustomerAppointmentRespondable,
+  resolveCustomerProjectNextAction,
+} from "@/modules/workbench/customer-next-actions";
 import { resolveSalesHandoffSelection } from "@/modules/workbench/selection-consistency";
 import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility";
 import { AppError } from "@/server/http/errors";
@@ -238,6 +241,12 @@ export default async function CustomerProjectPage({
           latestCustomerAppointment.status,
         )
       : null;
+  const canRespondToCurrentAppointment =
+    isCustomerAppointmentRespondable({
+      status: latestCustomerAppointment?.status,
+      canRespond: canRespondToAppointment,
+      handoffProgressState: customerSalesProgress?.progressState,
+    });
   const customerAttendanceState =
     commandConfig &&
     latestCustomerAppointment?.status === "CONFIRMED"
@@ -342,6 +351,7 @@ export default async function CustomerProjectPage({
         requirement,
         selectionRuns: runs,
         currentHandoff: customerSalesProgress,
+        handoffProgressLoaded: canCreateHandoff,
         quote: customerQuotePublication ?? { state: "UNAVAILABLE" },
         latestAppointment: latestCustomerAppointment,
         checklist: customerChecklistState,
@@ -783,8 +793,8 @@ export default async function CustomerProjectPage({
                   ) : null}
                 </div>
               ) : null}
-              {latestCustomerAppointment?.status === "PROPOSED" &&
-              canRespondToAppointment ? (
+              {latestCustomerAppointment &&
+              canRespondToCurrentAppointment ? (
                 <SurveyAppointmentResponseForm
                   appointmentId={latestCustomerAppointment.id}
                   projectId={projectId}

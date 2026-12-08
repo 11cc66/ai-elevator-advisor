@@ -42,6 +42,96 @@ async function expectNextAction(
   ).toBeVisible();
 }
 
+async function createReadyHandoffProject(
+  page: Page,
+  suffix: string,
+): Promise<{ projectId: string; handoffId: string }> {
+  const projectResponse = await page.request.post("/api/projects", {
+    data: {
+      name: `DEMO_MOCK 客户下一步 ${suffix}`,
+      address: "中国广东省广州市越秀区 DEMO_MOCK 合成项目地址",
+      installationScenario: "OLD_BUILDING_ADDITION",
+    },
+  });
+  expect(projectResponse.status(), await projectResponse.text()).toBe(201);
+  const projectId = (
+    (await projectResponse.json()) as { project: { id: string } }
+  ).project.id;
+
+  const conversationResponse = await page.request.post(
+    `/api/projects/${projectId}/advisor/conversations`,
+    { data: { installationScenario: "OLD_BUILDING_ADDITION" } },
+  );
+  expect(
+    conversationResponse.status(),
+    await conversationResponse.text(),
+  ).toBe(201);
+  const conversationId = (
+    (await conversationResponse.json()) as {
+      conversation: { id: string };
+    }
+  ).conversation.id;
+
+  const messageResponse = await page.request.post(
+    `/api/projects/${projectId}/advisor/conversations/${conversationId}/messages`,
+    {
+      data: {
+        content:
+          "住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑，有图纸。",
+      },
+    },
+  );
+  expect(
+    messageResponse.status(),
+    await messageResponse.text(),
+  ).toBe(201);
+  const requirement = (
+    (await messageResponse.json()) as {
+      requirement: { version: number; missingFields: string[] };
+    }
+  ).requirement;
+  expect(requirement.missingFields).toHaveLength(0);
+
+  const confirmResponse = await page.request.post(
+    `/api/projects/${projectId}/requirements/confirm`,
+    { data: { expectedVersion: requirement.version } },
+  );
+  expect(confirmResponse.status(), await confirmResponse.text()).toBe(200);
+  const requirementVersion = (
+    (await confirmResponse.json()) as {
+      requirement: { version: number };
+    }
+  ).requirement.version;
+  expect(
+    (
+      await page.request.post(
+        `/api/projects/${projectId}/selection-runs`,
+        { data: { requirementVersion } },
+      )
+    ).status(),
+  ).toBe(201);
+
+  const handoffResponse = await page.request.post(
+    `/api/projects/${projectId}/sales-handoff`,
+    {
+      data: {
+        summary: "DEMO_MOCK 关闭交接预约回归。",
+        budgetConcern: "DEMO_MOCK 权限回归。",
+      },
+    },
+  );
+  expect(
+    handoffResponse.status(),
+    await handoffResponse.text(),
+  ).toBe(201);
+  return {
+    projectId,
+    handoffId: (
+      (await handoffResponse.json()) as { handoffId: string }
+    ).handoffId,
+  };
+}
+
 test("customer project next action follows authoritative project state", async ({
   page,
 }) => {
@@ -71,6 +161,7 @@ test("customer project next action follows authoritative project state", async (
     "app_get_customer_quote_publication_v1_e2e_offline";
   let functionRenamed = false;
   let customerPermissionsRemoved = false;
+  let handoffCreatePermissionRemoved = false;
 
   const salesUser = await ownerPrisma.user.findFirstOrThrow({
     where: { username: salesUsername.toLowerCase() },
@@ -542,6 +633,41 @@ test("customer project next action follows authoritative project state", async (
       path: path.join(screenshotRoot, "07-restored-quote-action.png"),
       fullPage: true,
     });
+
+    await ownerPrisma.rolePermission.deleteMany({
+      where: {
+        roleId: customerRole.id,
+        permissionCode: "sales.handoff.create",
+      },
+    });
+    handoffCreatePermissionRemoved = true;
+    await page.goto(`/projects/${projectId}`);
+    await expectNextAction(page, "customer-respond-quote");
+    await expect(
+      page.getByRole("button", { name: "提交当前回应" }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "08-quote-without-handoff-create.png",
+      ),
+      fullPage: true,
+    });
+
+    await ownerPrisma.rolePermission.upsert({
+      where: {
+        roleId_permissionCode: {
+          roleId: customerRole.id,
+          permissionCode: "sales.handoff.create",
+        },
+      },
+      create: {
+        roleId: customerRole.id,
+        permissionCode: "sales.handoff.create",
+      },
+      update: {},
+    });
+    handoffCreatePermissionRemoved = false;
   } finally {
     if (functionRenamed) {
       await ownerPrisma.$executeRawUnsafe(
@@ -574,6 +700,160 @@ test("customer project next action follows authoritative project state", async (
         }
       }
     }
+    if (handoffCreatePermissionRemoved) {
+      const customerRole = await ownerPrisma.role.findUnique({
+        where: { code: "CUSTOMER" },
+        select: { id: true },
+      });
+      if (customerRole) {
+        await ownerPrisma.rolePermission.upsert({
+          where: {
+            roleId_permissionCode: {
+              roleId: customerRole.id,
+              permissionCode: "sales.handoff.create",
+            },
+          },
+          create: {
+            roleId: customerRole.id,
+            permissionCode: "sales.handoff.create",
+          },
+          update: {},
+        });
+      }
+    }
+    await ownerPrisma.$disconnect();
+  }
+});
+
+test("closed handoff keeps legacy appointment history without response actions", async ({
+  page,
+}) => {
+  test.setTimeout(360_000);
+
+  const customerUsername = requiredEnv("E2E_CUSTOMER_USERNAME");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const salesUsername = requiredEnv("E2E_SALES_USERNAME");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      "test-results/customer-project-next-actions",
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+
+  try {
+    const suffix = Date.now().toString(36).toUpperCase();
+    const salesUser = await ownerPrisma.user.findFirstOrThrow({
+      where: { username: salesUsername.toLowerCase() },
+      select: { id: true },
+    });
+
+    await signIn(page.request, customerUsername, customerPassword);
+    const { projectId, handoffId } =
+      await createReadyHandoffProject(page, suffix);
+
+    await signOut(page.request);
+    await signIn(page.request, adminUsername, adminPassword);
+    const qualificationRole = await ownerPrisma.role.findUniqueOrThrow({
+      where: { code: "SALES_QUALIFIED" },
+      select: { id: true },
+    });
+    const existingQualification =
+      await ownerPrisma.userRole.findFirst({
+        where: {
+          userId: salesUser.id,
+          roleId: qualificationRole.id,
+          scope: "GLOBAL",
+          projectId: null,
+        },
+        select: { id: true },
+      });
+    if (!existingQualification) {
+      const qualificationResponse = await page.request.post(
+        "/api/admin/sales/qualifications",
+        { data: { salesUserId: salesUser.id } },
+      );
+      expect(
+        qualificationResponse.status(),
+        await qualificationResponse.text(),
+      ).toBe(201);
+    }
+    const assignmentResponse = await page.request.post(
+      "/api/admin/sales/assignments",
+      {
+        data: {
+          projectId,
+          handoffId,
+          salesUserId: salesUser.id,
+        },
+      },
+    );
+    expect(
+      assignmentResponse.status(),
+      await assignmentResponse.text(),
+    ).toBe(201);
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    const closeResponse = await page.request.post(
+      `/api/admin/sales/${handoffId}/notes`,
+      {
+        data: {
+          projectId,
+          status: "CLOSED",
+          contactStatus: "DEMO_MOCK 已关闭",
+          note: "DEMO_MOCK 关闭交接后保留预约历史。",
+        },
+      },
+    );
+    expect(closeResponse.status(), await closeResponse.text()).toBe(201);
+
+    await ownerPrisma.surveyAppointment.create({
+      data: {
+        projectId,
+        handoffId,
+        salesUserId: salesUser.id,
+        proposedAt: new Date(
+          Date.now() + 2 * 24 * 60 * 60 * 1000,
+        ),
+        requestKey: `legacyProposed${suffix}`,
+        requestPayload: {
+          dataClassification: "DEMO_MOCK",
+          fixture: "legacy PROPOSED appointment under closed handoff",
+        },
+      },
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.goto(`/projects/${projectId}`);
+    await expectNextAction(page, "customer-waiting");
+    await expect(
+      page.locator("[data-customer-next-action-label]"),
+    ).toHaveText("销售交接已关闭");
+
+    const appointmentSection = page.locator("#survey-appointment");
+    await expect(appointmentSection).toBeVisible();
+    await expect(
+      appointmentSection.getByText("待确认", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      appointmentSection.getByRole("button", { name: "提交确认" }),
+    ).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "09-closed-handoff-legacy-appointment.png",
+      ),
+      fullPage: true,
+    });
+  } finally {
     await ownerPrisma.$disconnect();
   }
 });
