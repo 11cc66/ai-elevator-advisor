@@ -37,13 +37,6 @@ if (
 $targetHost = $Matches.host
 $targetPort = $Matches.port
 $targetDatabase = [Uri]::UnescapeDataString($Matches.database)
-$baseUri = [Uri]$BaseUrl
-$port = if ($baseUri.Port -gt 0) {
-  $baseUri.Port
-} else {
-  throw "BaseUrl must include an explicit port"
-}
-
 function New-DatabaseUrlForTarget(
   [string]$TemplateUrl,
   [string]$TargetHost,
@@ -53,6 +46,58 @@ function New-DatabaseUrlForTarget(
   $template = [Uri]$TemplateUrl
   return "postgresql://$($template.UserInfo)@${TargetHost}:${TargetPort}/${TargetDatabase}?schema=public"
 }
+
+function Resolve-LoopbackBaseUrl([string]$Value) {
+  if (
+    $Value -notmatch
+    '^http://(?<host>localhost|127\.0\.0\.1|\[::1\]):(?<port>\d{1,5})/?$'
+  ) {
+    throw "BASE_URL_MUST_BE_LOOPBACK_WITH_EXPLICIT_PORT"
+  }
+  $hostValue = $Matches.host
+  $portValue = [int]$Matches.port
+  if ($portValue -lt 1 -or $portValue -gt 65535) {
+    throw "BASE_URL_PORT_INVALID"
+  }
+  return [pscustomobject]@{
+    Url = "http://${hostValue}:${portValue}"
+    BindHost = if ($hostValue -eq "[::1]") { "::1" } else { $hostValue }
+    Port = $portValue
+  }
+}
+
+function Test-ProcessDescendant(
+  [int]$RootProcessId,
+  [int]$TargetProcessId
+) {
+  if ($RootProcessId -eq $TargetProcessId) {
+    return $true
+  }
+  $processes = Get-CimInstance Win32_Process
+  $parents = @{}
+  foreach ($process in $processes) {
+    $parents[[int]$process.ProcessId] = [int]$process.ParentProcessId
+  }
+  $current = $TargetProcessId
+  for ($depth = 0; $depth -lt 32; $depth++) {
+    if (-not $parents.ContainsKey($current)) {
+      return $false
+    }
+    $current = [int]$parents[$current]
+    if ($current -eq $RootProcessId) {
+      return $true
+    }
+    if ($current -le 0) {
+      return $false
+    }
+  }
+  return $false
+}
+
+$baseTarget = Resolve-LoopbackBaseUrl $BaseUrl
+$normalizedBaseUrl = $baseTarget.Url
+$bindHost = $baseTarget.BindHost
+$port = $baseTarget.Port
 
 Get-Content -LiteralPath $resolvedEnvFile | ForEach-Object {
   if ($_ -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
@@ -146,16 +191,24 @@ try {
   $env:DATABASE_URL = $webTargetDatabaseUrl
   $env:MAINTENANCE_DATABASE_URL = $maintenanceDatabaseUrl
   $env:PGBOSS_INSTALL_DATABASE_URL = $pgBossDatabaseUrl
-  $env:APP_BASE_URL = $BaseUrl.TrimEnd("/")
-  $env:BETTER_AUTH_URL = $BaseUrl.TrimEnd("/")
+  $env:APP_BASE_URL = $normalizedBaseUrl
+  $env:BETTER_AUTH_URL = $normalizedBaseUrl
   $env:PRIVATE_STORAGE_ROOT = Join-Path $resolvedScreenshotDir "private-storage"
   $env:NODE_ENV = "test"
   $env:P13_NEXT_DIST_DIR = ".p13-releases/tri-role-$port"
   $env:NEXT_TELEMETRY_DISABLED = "1"
   Remove-Item Env:TZ -ErrorAction SilentlyContinue
 
-  $webOutputLog = Join-Path $resolvedWebLogDir "web-3434.stdout.log"
-  $webErrorLog = Join-Path $resolvedWebLogDir "web-3434.stderr.log"
+  $occupied = Get-NetTCPConnection `
+    -State Listen `
+    -LocalPort $port `
+    -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($occupied) {
+    throw "BASE_URL_PORT_IN_USE"
+  }
+  $webOutputLog = Join-Path $resolvedWebLogDir "web-$port.stdout.log"
+  $webErrorLog = Join-Path $resolvedWebLogDir "web-$port.stderr.log"
   $serverProcess = Start-Process `
     -FilePath (Get-Command pnpm).Source `
     -ArgumentList @(
@@ -164,6 +217,8 @@ try {
       "exec",
       "next",
       "dev",
+      "-H",
+      $bindHost,
       "-p",
       [string]$port
     ) `
@@ -173,10 +228,30 @@ try {
     -WindowStyle Hidden `
     -PassThru
 
-  $healthUrl = "$($BaseUrl.TrimEnd('/'))/api/health"
+  $healthUrl = "$normalizedBaseUrl/api/health"
   $ready = $false
+  $listenerProcessId = 0
   for ($attempt = 0; $attempt -lt 60; $attempt++) {
     Start-Sleep -Milliseconds 500
+    if ($serverProcess.HasExited) {
+      throw "DEDICATED_WEB_EXITED_DURING_STARTUP"
+    }
+    $listener = Get-NetTCPConnection `
+      -State Listen `
+      -LocalPort $port `
+      -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if (-not $listener) {
+      continue
+    }
+    $listenerProcessId = [int]$listener.OwningProcess
+    if (
+      -not (Test-ProcessDescendant `
+        $serverProcess.Id `
+        $listenerProcessId)
+    ) {
+      throw "DEDICATED_WEB_LISTENER_OWNER_MISMATCH"
+    }
     try {
       $health = Invoke-WebRequest `
         -UseBasicParsing `
@@ -193,8 +268,16 @@ try {
   if (-not $ready) {
     throw "DEDICATED_WEB_START_TIMEOUT"
   }
+  $instanceLog = Join-Path $resolvedWebLogDir "web-instance.log"
+  @(
+    "baseUrl=$normalizedBaseUrl"
+    "bindHost=$bindHost"
+    "launcherPid=$($serverProcess.Id)"
+    "listenerPid=$listenerProcessId"
+    "listenerOwnedByLauncher=true"
+  ) | Tee-Object -FilePath $instanceLog
 
-  $env:E2E_EXTERNAL_BASE_URL = $BaseUrl.TrimEnd("/")
+  $env:E2E_EXTERNAL_BASE_URL = $normalizedBaseUrl
   $env:E2E_CUSTOMER_USERNAME = $env:DEMO_CUSTOMER_USERNAME
   $env:E2E_CUSTOMER_PASSWORD = $env:DEMO_CUSTOMER_PASSWORD
   $env:E2E_ADMIN_USERNAME = $env:DEV_ADMIN_USERNAME
