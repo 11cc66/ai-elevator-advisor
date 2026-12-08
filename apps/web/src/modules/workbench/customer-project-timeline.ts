@@ -5,6 +5,7 @@ import type {
 } from "@/modules/mvp/sales-command-claim";
 import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
 import type { SurveyAppointmentReadState } from "@/modules/mvp/survey-appointment-service";
+import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 
 export type ProjectTimelineEventKind =
   | "QUOTE_PUBLISHED"
@@ -40,10 +41,6 @@ function isReliableDate(value: Date | null | undefined): value is Date {
   return value instanceof Date && Number.isFinite(value.getTime());
 }
 
-function formatBusinessTime(value: Date): string {
-  return value.toLocaleString("zh-CN", { hour12: false });
-}
-
 function quoteEvent(quote: CustomerPublishedQuote): ProjectTimelineEvent | null {
   if (!isReliableDate(quote.publishedAt)) {
     return null;
@@ -55,7 +52,7 @@ function quoteEvent(quote: CustomerPublishedQuote): ProjectTimelineEvent | null 
     title: "报价已发布",
     description: `报价版本 v${quote.version} · 有效期至 ${
       isReliableDate(quote.validUntil)
-        ? formatBusinessTime(quote.validUntil)
+        ? formatBusinessDateTimeLabel(quote.validUntil)
         : "待确认"
     }`,
     href: "#published-quote",
@@ -98,7 +95,7 @@ function appendAppointmentEvents(
         title: "销售提出勘察预约",
         description: `预约安排：${
           isReliableDate(appointment.proposedAt)
-            ? formatBusinessTime(appointment.proposedAt)
+            ? formatBusinessDateTimeLabel(appointment.proposedAt)
             : "待确认"
         }`,
         href: "#survey-appointment",
@@ -118,7 +115,7 @@ function appendAppointmentEvents(
             : "客户请求改期",
         description: `预约安排：${
           isReliableDate(appointment.proposedAt)
-            ? formatBusinessTime(appointment.proposedAt)
+            ? formatBusinessDateTimeLabel(appointment.proposedAt)
             : "待确认"
         }`,
         href: "#survey-appointment",
@@ -143,7 +140,7 @@ function appendAttendanceEvent(
     kind: "SURVEY_ATTENDANCE",
     eventAt: attendanceState.record.arrivedAt,
     title: "销售登记到场记录",
-    description: `实际到场：${formatBusinessTime(
+    description: `实际到场：${formatBusinessDateTimeLabel(
       attendanceState.record.arrivedAt,
     )}`,
     href: "#survey-attendance",

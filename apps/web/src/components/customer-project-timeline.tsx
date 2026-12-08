@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 import type { ProjectTimelineView } from "@/modules/workbench/customer-project-timeline";
 
 export function CustomerProjectTimeline({
@@ -17,7 +18,7 @@ export function CustomerProjectTimeline({
         <div>
           <h2 className="text-xl font-semibold">项目进展</h2>
           <p className="mt-1 text-sm text-slate-500">
-            按业务事件发生时间倒序展示已确认进展。
+            按业务事件发生时间倒序展示，时间均为北京时间。
           </p>
         </div>
         <span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600">
@@ -69,9 +70,7 @@ export function CustomerProjectTimeline({
                     className="mt-1 block text-xs text-slate-500"
                     dateTime={event.eventAt.toISOString()}
                   >
-                    {event.eventAt.toLocaleString("zh-CN", {
-                      hour12: false,
-                    })}
+                    {formatBusinessDateTimeLabel(event.eventAt)}
                   </time>
                 </div>
                 <Link

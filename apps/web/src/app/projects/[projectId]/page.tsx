@@ -24,6 +24,7 @@ import {
 import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
 import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
 import { getChecklistUploadHref } from "@/modules/files/checklist-upload-navigation";
+import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 import {
   loadCustomerSurveyDocumentReview,
 } from "@/modules/mvp/survey-document-review-service";
@@ -713,6 +714,11 @@ export default async function CustomerProjectPage({
                 报价版本 v{customerPublishedQuote.version} ·{" "}
                 {customerPublishedQuote.dataClassification}
               </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {`发布时间：${formatBusinessDateTimeLabel(
+                  customerPublishedQuote.publishedAt,
+                )}`}
+              </p>
               <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">
                 {customerPublishedQuote.scope}
               </p>
@@ -779,9 +785,9 @@ export default async function CustomerProjectPage({
                 </div>
               </dl>
               <p className="mt-3 text-xs leading-5 text-slate-500">
-                有效期至：
-                {customerPublishedQuote.validUntil.toLocaleString("zh-CN")}。
-                本页不展示内部备注、审核意见或未发布版本。
+                {`有效期至：${formatBusinessDateTimeLabel(
+                  customerPublishedQuote.validUntil,
+                )}。本页不展示内部备注、审核意见或未发布版本。`}
               </p>
               {canRespondToQuote ? (
                 <QuoteResponseForm
@@ -819,10 +825,22 @@ export default async function CustomerProjectPage({
               {latestCustomerAppointment ? (
                 <div className="mt-3 rounded-xl bg-cyan-50 p-4 text-sm">
                   <p className="font-medium text-cyan-950">
-                    {latestCustomerAppointment.proposedAt.toLocaleString(
-                      "zh-CN",
-                    )}
+                    {`预约安排：${formatBusinessDateTimeLabel(
+                      latestCustomerAppointment.proposedAt,
+                    )}`}
                   </p>
+                  <p className="mt-1 text-xs text-cyan-900">
+                    {`提出时间：${formatBusinessDateTimeLabel(
+                      latestCustomerAppointment.createdAt,
+                    )}`}
+                  </p>
+                  {latestCustomerAppointment.respondedAt ? (
+                    <p className="mt-1 text-xs text-cyan-900">
+                      {`客户回应：${formatBusinessDateTimeLabel(
+                        latestCustomerAppointment.respondedAt,
+                      )}`}
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-xs leading-5 text-slate-600">
                     {latestCustomerAppointmentPresentation?.description}
                   </p>
@@ -849,13 +867,28 @@ export default async function CustomerProjectPage({
                     {customerAppointments.map((appointment) => (
                       <li className="rounded-md bg-cyan-50 px-2 py-1" key={appointment.id}>
                         <span>
-                          {appointment.proposedAt.toLocaleString("zh-CN")} ·{" "}
+                          {`预约安排：${formatBusinessDateTimeLabel(
+                            appointment.proposedAt,
+                          )}`}{" "}
+                          ·{" "}
                           {
                             getSurveyAppointmentStatusPresentation(
                               appointment.status,
                             ).label
                           }
                         </span>
+                        <span className="mt-1 block text-slate-500">
+                          {`提出时间：${formatBusinessDateTimeLabel(
+                            appointment.createdAt,
+                          )}`}
+                        </span>
+                        {appointment.respondedAt ? (
+                          <span className="mt-1 block text-slate-500">
+                            {`客户回应：${formatBusinessDateTimeLabel(
+                              appointment.respondedAt,
+                            )}`}
+                          </span>
+                        ) : null}
                         {appointment.note ? (
                           <span className="mt-1 block text-slate-500">
                             已提交说明：{appointment.note}
@@ -884,10 +917,9 @@ export default async function CustomerProjectPage({
                     <StatusBadge label="已到场" tone="success" />
                   </div>
                   <p className="mt-2 text-sm text-slate-700">
-                    实际到场：
-                    {customerAttendanceState.record.arrivedAt.toLocaleString(
-                      "zh-CN",
-                    )}
+                    {`实际到场：${formatBusinessDateTimeLabel(
+                      customerAttendanceState.record.arrivedAt,
+                    )}`}
                   </p>
                   <p className="mt-2 text-sm text-slate-700">
                     待补资料：
@@ -920,7 +952,9 @@ export default async function CustomerProjectPage({
                               <span className="text-xs text-slate-500">
                                 {item.status === "RECEIVED" &&
                                 item.receivedAt
-                                  ? `已收到：${item.receivedAt.toLocaleString("zh-CN")}`
+                                  ? `已收到：${formatBusinessDateTimeLabel(
+                                      item.receivedAt,
+                                    )}`
                                   : "待补"}
                               </span>
                             </li>

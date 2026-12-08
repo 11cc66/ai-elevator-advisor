@@ -7,6 +7,7 @@ import type { QuoteResponseType } from "@elevator/contracts";
 
 import { FormFeedback } from "@/components/form-feedback";
 import type { CustomerQuoteResponse } from "@/modules/mvp/sales-command-claim";
+import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 
 function responseLabel(responseType: QuoteResponseType): string {
   return responseType === "INTERESTED" ? "有意向" : "请销售联系";
@@ -110,10 +111,17 @@ export function QuoteResponseForm({
           </p>
           <span className="text-xs text-emerald-800">
             {response.handledAt
-              ? `处理于 ${response.handledAt.toLocaleString("zh-CN")}`
+              ? `处理于 ${formatBusinessDateTimeLabel(
+                  response.handledAt,
+                )}`
               : "等待销售处理"}
           </span>
         </div>
+        <p className="mt-1 text-xs text-emerald-800">
+          {`回应记录于：${formatBusinessDateTimeLabel(
+            response.createdAt,
+          )}`}
+        </p>
         <p className="mt-2 text-xs leading-5 text-emerald-900">
           {response.handlingState === "HANDLED"
             ? "销售已登记联系结果。内部跟进备注不会在客户页面展示。"
