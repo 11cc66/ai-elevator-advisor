@@ -52,6 +52,7 @@ import {
   getScenarioPresentation,
   getSelectionStatusPresentation,
 } from "@/modules/workbench/presentation";
+import { resolveCustomerProjectNextAction } from "@/modules/workbench/customer-next-actions";
 import { resolveSalesHandoffSelection } from "@/modules/workbench/selection-consistency";
 import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility";
 import { AppError } from "@/server/http/errors";
@@ -334,6 +335,26 @@ export default async function CustomerProjectPage({
       : null;
   const customerQuoteUnavailable =
     customerQuotePublication?.state === "UNAVAILABLE";
+  const customerNextAction = !canManageSales
+    ? resolveCustomerProjectNextAction({
+        projectId,
+        projectStatus: project.status,
+        requirement,
+        selectionRuns: runs,
+        currentHandoff: customerSalesProgress,
+        quote: customerQuotePublication ?? { state: "UNAVAILABLE" },
+        latestAppointment: latestCustomerAppointment,
+        checklist: customerChecklistState,
+        canUseAdvisor,
+        canCreateHandoff,
+        canRespondToQuote,
+        canRespondToAppointment,
+      })
+    : null;
+  const displayedNextAction = customerNextAction ?? workbench.nextAction;
+  const displayedActionHref = customerNextAction
+    ? customerNextAction.href
+    : actionHref;
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
@@ -373,7 +394,8 @@ export default async function CustomerProjectPage({
 
       <div className="mt-6">
         <ProjectWorkbenchSummary
-          actionHref={actionHref}
+          actionHref={displayedActionHref}
+          nextAction={displayedNextAction}
           workbench={workbench}
         />
       </div>
@@ -618,7 +640,10 @@ export default async function CustomerProjectPage({
             </section>
           ) : null}
           {customerPublishedQuote ? (
-            <section className="rounded-2xl border border-emerald-200 bg-white p-5">
+            <section
+              className="scroll-mt-6 rounded-2xl border border-emerald-200 bg-white p-5"
+              id="published-quote"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">已发布报价</h2>
                 <StatusBadge
@@ -724,7 +749,10 @@ export default async function CustomerProjectPage({
             </section>
           ) : null}
           {customerAppointments.length > 0 ? (
-            <section className="rounded-2xl border border-cyan-200 bg-white p-5">
+            <section
+              className="scroll-mt-6 rounded-2xl border border-cyan-200 bg-white p-5"
+              id="survey-appointment"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">勘察预约</h2>
                 <StatusBadge
@@ -823,7 +851,10 @@ export default async function CustomerProjectPage({
                       待补资料清单暂不可用，到场记录仍可查看。
                     </p>
                   ) : customerChecklistState?.state === "AVAILABLE" ? (
-                    <div className="mt-3 rounded-lg bg-white p-3">
+                    <div
+                      className="mt-3 scroll-mt-6 rounded-lg bg-white p-3"
+                      id="survey-checklist"
+                    >
                       <p className="text-sm font-medium">待补资料</p>
                       {customerChecklistState.items.length > 0 ? (
                         <ul className="mt-2 space-y-2">

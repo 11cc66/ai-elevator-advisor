@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import type {
   ProjectWorkbench,
+  WorkbenchNextAction,
   WorkbenchStepState,
 } from "@/modules/workbench/presentation";
 
@@ -26,12 +27,19 @@ const STEP_LABELS: Record<WorkbenchStepState, string> = {
 export function ProjectWorkbenchSummary({
   workbench,
   actionHref,
+  nextAction = workbench.nextAction,
 }: {
   workbench: ProjectWorkbench;
   actionHref: string | null;
+  nextAction?: WorkbenchNextAction;
 }) {
+  const displayedAction = nextAction ?? workbench.nextAction;
+
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <section
+      className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      data-customer-next-action={displayedAction.id}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-cyan-800">项目进展</p>
@@ -68,15 +76,18 @@ export function ProjectWorkbenchSummary({
           <p className="text-xs font-semibold uppercase tracking-wide text-cyan-800">
             下一步
           </p>
-          <p className="mt-2 font-semibold text-cyan-950">
-            {workbench.nextAction.label}
+          <p
+            className="mt-2 font-semibold text-cyan-950"
+            data-customer-next-action-label
+          >
+            {displayedAction.label}
           </p>
           <p className="mt-2 text-sm leading-6 text-cyan-900">
-            {workbench.nextAction.description}
+            {displayedAction.description}
           </p>
-          {actionHref && workbench.nextAction.actionLabel ? (
+          {actionHref && displayedAction.actionLabel ? (
             <Link className="admin-button mt-4 inline-block" href={actionHref}>
-              {workbench.nextAction.actionLabel}
+              {displayedAction.actionLabel}
             </Link>
           ) : null}
         </div>
