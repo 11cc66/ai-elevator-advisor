@@ -637,18 +637,23 @@ test("three-role Guangzhou project integration", async ({ page }) => {
       (await uploadLink.getAttribute("href")) ??
         `/projects/${projectId}/files?returnTo=checklist#file-upload`,
     );
+    await page.waitForLoadState("networkidle");
     await page.getByLabel("选择文件").setInputFiles({
       name: pdfName,
       mimeType: "application/pdf",
       buffer: createSyntheticPdf(),
     });
+    const uploadButton = page.getByRole("button", {
+      name: "上传并识别",
+    });
+    await expect(uploadButton).toBeEnabled();
     const uploadResponse = page.waitForResponse(
       (response) =>
         response.request().method() === "PUT" &&
         response.url().includes("/files/upload-intents/") &&
         response.url().endsWith("/content"),
     );
-    await page.getByRole("button", { name: "上传并识别" }).click();
+    await uploadButton.click();
     expect((await uploadResponse).status()).toBe(201);
     await expect(page.getByText(/上传成功/).first()).toBeVisible();
     await page.getByRole("link", { name: "返回待补清单" }).click();
