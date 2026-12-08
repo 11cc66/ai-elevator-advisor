@@ -15,6 +15,7 @@ import {
   loadCustomerQuotePublicationState,
   loadCustomerSalesHandoffProgress,
 } from "@/modules/mvp/sales-command-read";
+import { buildCustomerQuotePrintHref } from "@/modules/mvp/customer-quote-print";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
 import {
@@ -697,18 +698,30 @@ export default async function CustomerProjectPage({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">已发布报价</h2>
-                <StatusBadge
-                  label={
-                    customerPublishedQuote.validUntil.getTime() < Date.now()
-                      ? "已过期"
-                      : "当前有效"
-                  }
-                  tone={
-                    customerPublishedQuote.validUntil.getTime() < Date.now()
-                      ? "warning"
-                      : "success"
-                  }
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge
+                    label={
+                      customerPublishedQuote.validUntil.getTime() < Date.now()
+                        ? "已过期"
+                        : "当前有效"
+                    }
+                    tone={
+                      customerPublishedQuote.validUntil.getTime() < Date.now()
+                        ? "warning"
+                        : "success"
+                    }
+                  />
+                  <Link
+                    className="rounded-lg border border-cyan-800 px-3 py-2 text-sm font-semibold text-cyan-900 hover:bg-cyan-50"
+                    data-quote-print-link="true"
+                    href={buildCustomerQuotePrintHref(
+                      projectId,
+                      customerPublishedQuote.publicationId,
+                    )}
+                  >
+                    打印报价单
+                  </Link>
+                </div>
               </div>
               <p className="mt-2 text-sm text-slate-500">
                 报价版本 v{customerPublishedQuote.version} ·{" "}
