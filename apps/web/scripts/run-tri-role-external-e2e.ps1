@@ -22,10 +22,15 @@ param(
   [string]$ForbiddenDatabaseNames =
     "elevator_advisor,elevator_advisor_test",
 
+  [string]$TestFile = "tests/e2e/tri-role-integration.spec.ts",
+
   [switch]$KeepWebRunning
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($TestFile)) {
+  throw "TEST_FILE_REQUIRED"
+}
 $resolvedEnvFile = (Resolve-Path -LiteralPath $EnvFile).Path
 $webRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 if (
@@ -293,7 +298,7 @@ try {
   $playwrightLog = Join-Path $resolvedWebLogDir "playwright.log"
   $playwrightOutput = & pnpm exec playwright test `
     --config playwright.external.config.ts `
-    tests/e2e/tri-role-integration.spec.ts 2>&1
+    $TestFile 2>&1
   $testExitCode = $LASTEXITCODE
   $playwrightOutput | Tee-Object -FilePath $playwrightLog
 } finally {
