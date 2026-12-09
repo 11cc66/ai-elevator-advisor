@@ -810,6 +810,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
           `${viewportWidth}-04-project-list-restored.png`,
         ),
       });
+
       await signOut(page.request);
     }
 
@@ -1009,6 +1010,156 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     await page.screenshot({
       path: path.join(screenshotRoot, "desktop-02-file-table.png"),
       fullPage: true,
+    });
+
+    const draftOrdinaryFields =
+      await ownerPrisma.extractionField.findMany({
+        where: {
+          extractionId: secondReceipt.extractionId,
+          fieldClassification: "ORDINARY",
+        },
+        select: {
+          id: true,
+          fieldKey: true,
+          sourceText: true,
+        },
+      });
+    const draftBudgetField = draftOrdinaryFields.find(
+      (field) => field.fieldKey === "budgetMax",
+    );
+    expect(draftBudgetField).toBeDefined();
+    const remainingOrdinaryFields = draftOrdinaryFields.filter(
+      (field) => field.id !== draftBudgetField!.id,
+    );
+    expect(remainingOrdinaryFields.length).toBeGreaterThan(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const extractionWithReturn =
+      `/projects/${projectId}/files/${secondReceipt.fileVersion.fileId}` +
+      `/versions/${secondReceipt.fileVersion.id}/extractions/` +
+      `${secondReceipt.extractionId}?returnTo=checklist` +
+      `&returnQ=${encodeURIComponent(projectCode)}` +
+      "&returnStatus=DRAFT";
+    await page.goto(extractionWithReturn);
+    const requirementButton = page.getByRole("button", {
+      name: "用已确认资料生成需求草稿",
+    });
+    await requirementButton.scrollIntoViewIfNeeded();
+    await expect(requirementButton).toBeDisabled();
+    await expect(
+      page.getByText("请先逐项确认或修正普通资料字段。").first(),
+    ).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-05-requirement-blocked.png",
+      ),
+    });
+
+    for (const field of remainingOrdinaryFields) {
+      const card = page.locator(
+        `[data-extraction-field-id="${field.id}"]`,
+      );
+      await card.scrollIntoViewIfNeeded();
+      const responsePromise = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response.url().endsWith(`/fields/${field.id}/reviews`),
+      );
+      await card
+        .getByRole("button", { name: "信息正确，确认" })
+        .click();
+      const response = await responsePromise;
+      expect(response.status(), await response.text()).toBe(201);
+      await expect(card).toContainText("客户已确认");
+    }
+
+    await expect(requirementButton).toBeEnabled();
+    const generateResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/projects/${projectId}/requirements/from-extraction`),
+    );
+    await requirementButton.click();
+    const generateResponse = await generateResponsePromise;
+    expect(
+      generateResponse.status(),
+      await generateResponse.text(),
+    ).toBe(201);
+    const generated = (await generateResponse.json()) as {
+      requirement: {
+        version: number;
+        professionalReviewRequired: boolean;
+        fields: {
+          budgetMax?: number;
+          shaftWidthMm?: number;
+          fieldSources?: Record<string, string>;
+        };
+      };
+    };
+    expect(generated.requirement.fields.budgetMax).toBe(520000);
+    expect(generated.requirement.fields.shaftWidthMm).toBeUndefined();
+    expect(generated.requirement.professionalReviewRequired).toBe(true);
+    expect(
+      generated.requirement.fields.fieldSources
+        ?._professionalFieldsPending,
+    ).toBe("1");
+
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${projectId}/advisor/[^/]+$`),
+    );
+    await expect(
+      page.getByText(
+        `版本 ${generated.requirement.version} · 客户确认不替代工程专业审核`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.getByLabel("参考预算上限（元）")).toHaveValue(
+      "520000",
+    );
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(300);
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-06-generated-requirement.png",
+      ),
+      fullPage: true,
+    });
+
+    await page.reload();
+    await expect(
+      page.getByText(
+        `版本 ${generated.requirement.version} · 客户确认不替代工程专业审核`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.getByLabel("参考预算上限（元）")).toHaveValue(
+      "520000",
+    );
+
+    await page.goto(extractionWithReturn);
+    const retainedOrdinaryField = page.locator(
+      `[data-extraction-field-id="${draftBudgetField!.id}"]`,
+    );
+    await retainedOrdinaryField.scrollIntoViewIfNeeded();
+    await expect(retainedOrdinaryField).toContainText("文件识别结果");
+    await expect(retainedOrdinaryField).toContainText(
+      draftBudgetField!.sourceText!,
+    );
+    await expect(retainedOrdinaryField).toContainText(
+      "修改为：520000 CNY",
+    );
+    const checklistAfterGeneration =
+      await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
+        where: { id: checklistItemId },
+        select: { status: true, receivedAt: true },
+      });
+    expect(checklistAfterGeneration).toEqual({
+      status: "PENDING",
+      receivedAt: null,
     });
     await signOut(page.request);
 
