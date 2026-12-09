@@ -32,6 +32,7 @@ function createSyntheticPdf(label: string): Buffer {
     "Floors: 8",
     "Floor height: 3.0 m",
     "Budget: 400000-500000 CNY",
+    "Shaft width: 2200 mm",
     `Document: ${label}`,
   ];
   const commands = ["BT /F1 10 Tf"];
@@ -237,6 +238,8 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
   let projectCode = "";
   let checklistItemId = "";
   let filePageUrl = "";
+  let customerRoleId = "";
+  let fileConfirmPermissionRevoked = false;
 
   try {
     await signIn(page.request, customerUsername, customerPassword);
@@ -593,6 +596,165 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
           `${viewportWidth}-02-recognition-field.png`,
         ),
       });
+
+      const reviewResponsePromise = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response
+            .url()
+            .endsWith(`/fields/${ordinaryField!.id}/reviews`) &&
+          response.url().includes(
+            `/extractions/${receipt.extractionId}/fields/`,
+          ),
+      );
+      if (viewportWidth === 360) {
+        await ordinaryFieldCard
+          .getByRole("button", { name: "信息正确，确认" })
+          .click();
+      } else {
+        await ordinaryFieldCard
+          .getByLabel("修改后的资料")
+          .fill("520000");
+        await ordinaryFieldCard
+          .getByRole("button", { name: "修改后确认" })
+          .click();
+      }
+      const reviewResponse = await reviewResponsePromise;
+      expect(reviewResponse.status(), await reviewResponse.text()).toBe(
+        201,
+      );
+      await expect(
+        ordinaryFieldCard.getByText("资料状态已保存。"),
+      ).toBeVisible();
+      await expect(ordinaryFieldCard).toContainText("客户已确认");
+      if (viewportWidth === 360) {
+        await expect(ordinaryFieldCard).toContainText("确认资料");
+      } else {
+        await expect(ordinaryFieldCard).toContainText(
+          "修改为：520000 CNY",
+        );
+      }
+      await ordinaryFieldCard.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: path.join(
+          screenshotRoot,
+          `${viewportWidth}-02-field-reviewed.png`,
+        ),
+      });
+
+      const professionalField = extractionDetail.fields.find(
+        (field) =>
+          field.fieldClassification === "PROFESSIONAL" &&
+          !!field.sourceText,
+      );
+      expect(professionalField).toBeDefined();
+      const professionalFieldCard = page.locator(
+        `[data-extraction-field-id="${professionalField!.id}"]`,
+      );
+      await professionalFieldCard.scrollIntoViewIfNeeded();
+      await expect(professionalFieldCard).toContainText("专业工程信息");
+      await expect(professionalFieldCard).toContainText(
+        "待专业人员核实",
+      );
+      await expect(
+        professionalFieldCard.getByRole("button", {
+          name: "信息正确，确认",
+        }),
+      ).toHaveCount(0);
+      await expect(
+        professionalFieldCard.getByRole("button", {
+          name: "标记为不准确",
+        }),
+      ).toHaveCount(0);
+      await professionalFieldCard
+        .getByLabel("提交修正建议")
+        .fill("2250");
+      const professionalResponsePromise = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response
+            .url()
+            .endsWith(`/fields/${professionalField!.id}/reviews`),
+      );
+      await professionalFieldCard
+        .getByRole("button", { name: "提交修正建议" })
+        .click();
+      const professionalResponse = await professionalResponsePromise;
+      expect(
+        professionalResponse.status(),
+        await professionalResponse.text(),
+      ).toBe(201);
+      await expect(
+        professionalFieldCard.getByText(
+          "修正建议已提交，仍需专业人员核实。",
+        ),
+      ).toBeVisible();
+      await expect(professionalFieldCard).toContainText(
+        "待专业人员核实",
+      );
+
+      await page.reload();
+      const reloadedOrdinaryField = page.locator(
+        `[data-extraction-field-id="${ordinaryField!.id}"]`,
+      );
+      await reloadedOrdinaryField.scrollIntoViewIfNeeded();
+      await expect(reloadedOrdinaryField).toContainText("客户已确认");
+      await expect(reloadedOrdinaryField).toContainText("文件识别结果");
+      await expect(reloadedOrdinaryField).toContainText("来源原文");
+      await expect(reloadedOrdinaryField).toContainText(
+        ordinaryField!.sourceText!,
+      );
+      if (viewportWidth === 360) {
+        await expect(reloadedOrdinaryField).toContainText("确认资料");
+      } else {
+        await expect(reloadedOrdinaryField).toContainText(
+          "修改为：520000 CNY",
+        );
+      }
+      const reloadedProfessionalField = page.locator(
+        `[data-extraction-field-id="${professionalField!.id}"]`,
+      );
+      await reloadedProfessionalField.scrollIntoViewIfNeeded();
+      await expect(reloadedProfessionalField).toContainText(
+        "待专业人员核实",
+      );
+      await expect(reloadedProfessionalField).toContainText(
+        "修改为：2250 mm",
+      );
+      await expectNoPageOverflow(page);
+      await reloadedProfessionalField.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: path.join(
+          screenshotRoot,
+          `${viewportWidth}-03-professional-reviewed.png`,
+        ),
+      });
+
+      const persistedOrdinary =
+        await ownerPrisma.extractionField.findUniqueOrThrow({
+          where: { id: ordinaryField!.id },
+          include: {
+            reviews: {
+              orderBy: { reviewSequence: "asc" },
+            },
+          },
+        });
+      expect(persistedOrdinary.reviews).toHaveLength(1);
+      expect(persistedOrdinary.reviews[0]).toMatchObject({
+        action: viewportWidth === 360 ? "CONFIRM" : "CORRECT",
+        statusAfterReview: "CUSTOMER_CONFIRMED",
+      });
+      const persistedProfessional =
+        await ownerPrisma.extractionField.findUniqueOrThrow({
+          where: { id: professionalField!.id },
+          include: { reviews: true },
+        });
+      expect(persistedProfessional.reviews).toHaveLength(1);
+      expect(persistedProfessional.reviews[0]).toMatchObject({
+        action: "CORRECT",
+        statusAfterReview: "PENDING_VERIFICATION",
+      });
+
       await page.getByRole("link", { name: "← 返回文件详情" }).click();
       await expect(page).toHaveURL(new RegExp(`/files/${receipt.fileVersion.fileId}\\?`));
       await page.getByRole("link", { name: "← 返回文件列表" }).click();
@@ -672,6 +834,106 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     await expect(
       page.getByRole("link", { name: "← 返回文件列表" }),
     ).toHaveAttribute("href", `/projects/${projectId}/files`);
+
+    const deniedField =
+      await ownerPrisma.extractionField.findFirstOrThrow({
+        where: {
+          extractionId: firstReceipt.extractionId,
+          fieldKey: "budgetMax",
+        },
+        include: { reviews: true },
+      });
+    const deniedReviewCountBefore = deniedField.reviews.length;
+    const customerRole = await ownerPrisma.role.findUniqueOrThrow({
+      where: { code: "CUSTOMER" },
+      select: { id: true },
+    });
+    customerRoleId = customerRole.id;
+    await page.goto(directExtractionPath);
+    const deniedFieldCard = page.locator(
+      `[data-extraction-field-id="${deniedField.id}"]`,
+    );
+    await deniedFieldCard.getByLabel("修改后的资料").fill("510000");
+    await ownerPrisma.rolePermission.deleteMany({
+      where: {
+        roleId: customerRoleId,
+        permissionCode: "file.confirm",
+      },
+    });
+    fileConfirmPermissionRevoked = true;
+    const deniedResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/fields/${deniedField.id}/reviews`),
+    );
+    await deniedFieldCard
+      .getByRole("button", { name: "修改后确认" })
+      .click();
+    const deniedResponse = await deniedResponsePromise;
+    expect(deniedResponse.status()).toBe(403);
+    expect(await deniedResponse.json()).toMatchObject({
+      error: { code: "PROJECT_ACCESS_DENIED" },
+    });
+    await expect(
+      page.getByText("当前账号无权访问该项目。").first(),
+    ).toBeVisible();
+    const deniedReviewCountAfter =
+      await ownerPrisma.extractionFieldReview.count({
+        where: { extractionFieldId: deniedField.id },
+      });
+    expect(deniedReviewCountAfter).toBe(deniedReviewCountBefore);
+    await page.reload();
+    const reloadedDeniedField = page.locator(
+      `[data-extraction-field-id="${deniedField.id}"]`,
+    );
+    await reloadedDeniedField.scrollIntoViewIfNeeded();
+    await expect(reloadedDeniedField).toContainText("文件识别结果");
+    await expect(reloadedDeniedField).toContainText("来源原文");
+    await expect(reloadedDeniedField).toContainText("历史记录");
+    await expect(reloadedDeniedField).toContainText("确认资料");
+    await expect(
+      reloadedDeniedField.getByRole("button", {
+        name: "信息正确，确认",
+      }),
+    ).toHaveCount(0);
+    await expect(
+      reloadedDeniedField.getByRole("button", {
+        name: "修改后确认",
+      }),
+    ).toHaveCount(0);
+    await expect(
+      reloadedDeniedField.getByRole("button", {
+        name: "标记为不准确",
+      }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "提交修正建议" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByLabel("提交修正建议"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "← 返回文件详情" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "当前账号没有项目级资料确认权限，识别值、来源原文和历史记录仅可查看。",
+      ).first(),
+    ).toBeVisible();
+    await ownerPrisma.rolePermission.upsert({
+      where: {
+        roleId_permissionCode: {
+          roleId: customerRoleId,
+          permissionCode: "file.confirm",
+        },
+      },
+      create: {
+        roleId: customerRoleId,
+        permissionCode: "file.confirm",
+      },
+      update: {},
+    });
+    fileConfirmPermissionRevoked = false;
 
     const pageLevelProjectListReturn =
       `/projects?q=${encodeURIComponent(projectCode)}&status=DRAFT`;
@@ -758,6 +1020,21 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
         .join(",")}`,
     );
   } finally {
+    if (fileConfirmPermissionRevoked && customerRoleId) {
+      await ownerPrisma.rolePermission.upsert({
+        where: {
+          roleId_permissionCode: {
+            roleId: customerRoleId,
+            permissionCode: "file.confirm",
+          },
+        },
+        create: {
+          roleId: customerRoleId,
+          permissionCode: "file.confirm",
+        },
+        update: {},
+      });
+    }
     await ownerPrisma.$disconnect();
   }
 });

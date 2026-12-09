@@ -143,6 +143,11 @@ export default async function ExtractionDetailPage({
     projectId,
     PERMISSIONS.ADVISOR_USE,
   );
+  const canConfirmFields = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_CONFIRM,
+  );
   let extraction: Awaited<ReturnType<typeof getExtractionDetails>>;
   try {
     extraction = await getExtractionDetails(
@@ -265,7 +270,7 @@ export default async function ExtractionDetailPage({
             {extraction.fields.map((field) => {
               const professional =
                 field.fieldClassification === "PROFESSIONAL";
-              const hasCustomerAction =
+              const fieldAllowsCustomerAction =
                 field.availableActions.canConfirm ||
                 field.availableActions.canCorrect ||
                 field.availableActions.canReject;
@@ -357,7 +362,14 @@ export default async function ExtractionDetailPage({
                     </p>
                   ) : null}
 
-                  {hasCustomerAction ? (
+                  {!canConfirmFields ? (
+                    <p
+                      className="mt-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-600"
+                      data-field-read-only="true"
+                    >
+                      当前账号没有项目级资料确认权限，识别值、来源原文和历史记录仅可查看。
+                    </p>
+                  ) : fieldAllowsCustomerAction ? (
                     <FieldReviewForm
                       canConfirm={field.availableActions.canConfirm}
                       canCorrect={field.availableActions.canCorrect}
