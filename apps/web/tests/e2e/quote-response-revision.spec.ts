@@ -9,6 +9,36 @@ import {
   type Page,
 } from "@playwright/test";
 
+const BUSINESS_TIME_ZONE = "Asia/Shanghai";
+const OLD_APPOINTMENT_AT = new Date("2026-12-13T02:30:00.000Z");
+const FIRST_NEW_APPOINTMENT_AT = new Date(
+  "2026-12-15T03:45:00.000Z",
+);
+const REVISED_APPOINTMENT_AT = new Date(
+  "2026-12-16T06:15:00.000Z",
+);
+const OLD_APPOINTMENT_BEIJING_LABEL =
+  "北京时间 2026/12/13 10:30:00";
+const FIRST_NEW_APPOINTMENT_BEIJING_LABEL =
+  "北京时间 2026/12/15 11:45:00";
+const REVISED_APPOINTMENT_BEIJING_LABEL =
+  "北京时间 2026/12/16 14:15:00";
+const businessDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: BUSINESS_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+test.use({
+  locale: "zh-CN",
+  timezoneId: BUSINESS_TIME_ZONE,
+});
+
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
@@ -31,6 +61,18 @@ async function signIn(
 async function signOut(request: APIRequestContext): Promise<void> {
   const response = await request.post("/api/auth/sign-out", { data: {} });
   expect(response.status(), await response.text()).toBe(200);
+}
+
+function toDateTimeLocalInput(value: Date): string {
+  const parts = new Map(
+    businessDateTimeFormatter
+      .formatToParts(value)
+      .map((part) => [part.type, part.value]),
+  );
+  return (
+    `${parts.get("year")}-${parts.get("month")}-${parts.get("day")}` +
+    `T${parts.get("hour")}:${parts.get("minute")}`
+  );
 }
 
 async function publishQuote(input: {
@@ -143,7 +185,7 @@ async function publishQuote(input: {
   return { publicationId, versionId };
 }
 
-test("revised quote response stays bound and can be handled", async ({
+test("revised quote response and appointment reschedule stay bound", async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -337,6 +379,25 @@ test("revised quote response stays bound and can be handled", async ({
         },
       ],
     });
+    const oldAppointmentResponse = await page.request.post(
+      `/api/admin/sales/${firstHandoffId}/survey-appointments`,
+      {
+        data: {
+          projectId: project.id,
+          handoffId: firstHandoffId,
+          proposedAt: OLD_APPOINTMENT_AT.toISOString(),
+        },
+      },
+    );
+    expect(
+      oldAppointmentResponse.status(),
+      await oldAppointmentResponse.text(),
+    ).toBe(201);
+    const oldAppointmentId = (
+      (await oldAppointmentResponse.json()) as {
+        appointmentId: string;
+      }
+    ).appointmentId;
 
     await signOut(page.request);
     await signIn(page.request, customerUsername, customerPassword);
@@ -744,6 +805,289 @@ test("revised quote response stays bound and can be handled", async ({
       ),
     });
 
+    const revisedAppointmentSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    await expect(revisedAppointmentSection).toBeVisible();
+    const firstProposalForm = revisedAppointmentSection
+      .locator("form")
+      .filter({
+        has: page.getByRole("button", {
+          name: "提出勘察预约",
+        }),
+      });
+    await firstProposalForm
+      .locator('input[name="proposedAt"]')
+      .fill(toDateTimeLocalInput(FIRST_NEW_APPOINTMENT_AT));
+    const firstProposalPromise = page.waitForResponse(
+      (proposalResponse) =>
+        proposalResponse.request().method() === "POST" &&
+        proposalResponse
+          .url()
+          .endsWith(
+            `/api/admin/sales/${revisedHandoffId}/survey-appointments`,
+          ),
+    );
+    await firstProposalForm
+      .getByRole("button", { name: "提出勘察预约" })
+      .click();
+    const firstProposalResponse = await firstProposalPromise;
+    expect(
+      firstProposalResponse.status(),
+      await firstProposalResponse.text(),
+    ).toBe(201);
+    const firstNewAppointment = (
+      (await firstProposalResponse.json()) as {
+        appointmentId: string;
+        proposedAt: string;
+      }
+    );
+    const firstNewAppointmentId = firstNewAppointment.appointmentId;
+    const proposedNewAppointmentAt = new Date(
+      firstNewAppointment.proposedAt,
+    );
+    expect(proposedNewAppointmentAt.getTime()).toBe(
+      FIRST_NEW_APPOINTMENT_AT.getTime(),
+    );
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/projects/${project.id}#survey-appointment`, {
+      waitUntil: "networkidle",
+    });
+    const customerAppointmentSection = page.locator(
+      "#survey-appointment",
+    );
+    await expect(customerAppointmentSection).toBeVisible();
+    await expect(customerAppointmentSection).toContainText(
+      FIRST_NEW_APPOINTMENT_BEIJING_LABEL,
+    );
+    await customerAppointmentSection
+      .getByRole("button", { name: "请求改期" })
+      .click();
+    await customerAppointmentSection
+      .getByPlaceholder("希望调整的时间或其他说明（可选）")
+      .fill("DEMO_MOCK 客户希望改到下周。");
+    const rescheduleRequestPromise = page.waitForResponse(
+      (appointmentResponse) =>
+        appointmentResponse.request().method() === "POST" &&
+        appointmentResponse
+          .url()
+          .endsWith(
+            `/api/projects/${project.id}/survey-appointments/` +
+              `${firstNewAppointmentId}/responses`,
+          ),
+    );
+    await customerAppointmentSection
+      .getByRole("button", { name: "提交改期请求" })
+      .click();
+    const rescheduleRequestResponse = await rescheduleRequestPromise;
+    expect(
+      rescheduleRequestResponse.status(),
+      await rescheduleRequestResponse.text(),
+    ).toBe(201);
+    await expect(
+      customerAppointmentSection.getByText(
+        "改期请求已提交，销售会重新安排时间。",
+      ),
+    ).toBeVisible();
+    await customerAppointmentSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-10-customer-reschedule-requested.png",
+      ),
+    });
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(customerAppointmentSection).toContainText(
+      "已请求改期",
+    );
+    await expect(customerAppointmentSection).toContainText(
+      "DEMO_MOCK 客户希望改到下周。",
+    );
+    await expect(
+      customerAppointmentSection,
+    ).not.toContainText(
+      OLD_APPOINTMENT_BEIJING_LABEL,
+    );
+    await customerAppointmentSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-10b-customer-reschedule-persisted.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    const rescheduleTodo = page.locator(
+      `[data-sales-workbench-todo="APPOINTMENT_RESCHEDULE"]` +
+        `[data-sales-workbench-todo-handoff="${revisedHandoffId}"]`,
+    );
+    await expect(rescheduleTodo).toBeVisible();
+    await expect(
+      rescheduleTodo.getByRole("link", { name: "处理改期请求" }),
+    ).toHaveAttribute(
+      "href",
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    await rescheduleTodo.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-11-sales-reschedule-todo.png",
+      ),
+    });
+    await rescheduleTodo
+      .getByRole("link", { name: "处理改期请求" })
+      .click();
+    await expect(page).toHaveURL(
+      new RegExp(`#sales-appointment-${revisedHandoffId}$`),
+    );
+    await expect(revisedAppointmentSection).toContainText(
+      "已请求改期",
+    );
+    await expect(revisedAppointmentSection).toContainText(
+      "DEMO_MOCK 客户希望改到下周。",
+    );
+    const revisedProposalForm = revisedAppointmentSection
+      .locator("form")
+      .filter({
+        has: page.getByRole("button", {
+          name: "提出勘察预约",
+        }),
+      });
+    await revisedProposalForm
+      .locator('input[name="proposedAt"]')
+      .fill(toDateTimeLocalInput(REVISED_APPOINTMENT_AT));
+    const revisedProposalPromise = page.waitForResponse(
+      (proposalResponse) =>
+        proposalResponse.request().method() === "POST" &&
+        proposalResponse
+          .url()
+          .endsWith(
+            `/api/admin/sales/${revisedHandoffId}/survey-appointments`,
+          ),
+    );
+    await revisedProposalForm
+      .getByRole("button", { name: "提出勘察预约" })
+      .click();
+    const revisedProposalResponse = await revisedProposalPromise;
+    expect(
+      revisedProposalResponse.status(),
+      await revisedProposalResponse.text(),
+    ).toBe(201);
+    const revisedAppointment = (
+      (await revisedProposalResponse.json()) as {
+        appointmentId: string;
+        proposedAt: string;
+      }
+    );
+    const revisedAppointmentId = revisedAppointment.appointmentId;
+    const finalProposedAt = new Date(
+      revisedAppointment.proposedAt,
+    );
+    expect(finalProposedAt.getTime()).toBe(
+      REVISED_APPOINTMENT_AT.getTime(),
+    );
+
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    await expect(
+      page.locator(
+        `[data-sales-workbench-todo-handoff="${revisedHandoffId}"]`,
+      ),
+    ).toHaveCount(0);
+    const reproposedAppointmentSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    await expect(reproposedAppointmentSection).toContainText(
+      "待确认",
+    );
+    await reproposedAppointmentSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-12-sales-rescheduled-proposal.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(
+      page.request,
+      salesOtherUsername,
+      salesOtherPassword,
+    );
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    await expect(
+      page.locator(
+        `[data-sales-workbench-todo-handoff="${revisedHandoffId}"]`,
+      ),
+    ).toHaveCount(0);
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.goto(`/projects/${project.id}#survey-appointment`, {
+      waitUntil: "networkidle",
+    });
+    await expect(customerAppointmentSection).toContainText(
+      REVISED_APPOINTMENT_BEIJING_LABEL,
+    );
+    await customerAppointmentSection
+      .getByRole("button", { name: "确认时间" })
+      .click();
+    const appointmentConfirmPromise = page.waitForResponse(
+      (appointmentResponse) =>
+        appointmentResponse.request().method() === "POST" &&
+        appointmentResponse
+          .url()
+          .endsWith(
+            `/api/projects/${project.id}/survey-appointments/` +
+              `${revisedAppointmentId}/responses`,
+          ),
+    );
+    await customerAppointmentSection
+      .getByRole("button", { name: "提交确认" })
+      .click();
+    const appointmentConfirmResponse = await appointmentConfirmPromise;
+    expect(
+      appointmentConfirmResponse.status(),
+      await appointmentConfirmResponse.text(),
+    ).toBe(201);
+    await expect(
+      customerAppointmentSection.getByText(
+        "勘察预约已确认。",
+      ),
+    ).toBeVisible();
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(customerAppointmentSection).toContainText(
+      "已确认",
+    );
+    await expect(customerAppointmentSection).toContainText(
+      REVISED_APPOINTMENT_BEIJING_LABEL,
+    );
+    await customerAppointmentSection
+      .getByText("预约历史（2）")
+      .click();
+    await expect(customerAppointmentSection).toContainText(
+      FIRST_NEW_APPOINTMENT_BEIJING_LABEL,
+    );
+    await expect(customerAppointmentSection).toContainText(
+      REVISED_APPOINTMENT_BEIJING_LABEL,
+    );
+    await expect(customerAppointmentSection).toContainText(
+      "已请求改期",
+    );
+    await expect(customerAppointmentSection).toContainText(
+      "已确认",
+    );
+    await customerAppointmentSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-13-customer-appointment-confirmed.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
     const responseHistory = page
       .getByRole("heading", {
         name: "已回应的当前及历史报价",
@@ -834,6 +1178,77 @@ test("revised quote response stays bound and can be handled", async ({
       versionId: oldQuote.versionId,
     });
 
+    const oldAppointmentRecord =
+      await ownerPrisma.surveyAppointment.findUniqueOrThrow({
+        where: { id: oldAppointmentId },
+        select: {
+          handoffId: true,
+          salesUserId: true,
+          proposedAt: true,
+          response: {
+            select: { action: true, note: true },
+          },
+        },
+      });
+    expect(oldAppointmentRecord).toMatchObject({
+      handoffId: firstHandoffId,
+      salesUserId: salesUser.id,
+      proposedAt: OLD_APPOINTMENT_AT,
+      response: null,
+    });
+    const rescheduleRequestedAppointment =
+      await ownerPrisma.surveyAppointment.findUniqueOrThrow({
+        where: { id: firstNewAppointmentId },
+        select: {
+          handoffId: true,
+          salesUserId: true,
+          proposedAt: true,
+          response: {
+            select: { action: true, note: true },
+          },
+        },
+      });
+    expect(rescheduleRequestedAppointment).toMatchObject({
+      handoffId: revisedHandoffId,
+      salesUserId: salesUser.id,
+      proposedAt: proposedNewAppointmentAt,
+      response: {
+        action: "RESCHEDULE_REQUEST",
+        note: "DEMO_MOCK 客户希望改到下周。",
+      },
+    });
+    const confirmedAppointment =
+      await ownerPrisma.surveyAppointment.findUniqueOrThrow({
+        where: { id: revisedAppointmentId },
+        select: {
+          handoffId: true,
+          salesUserId: true,
+          proposedAt: true,
+          response: {
+            select: { action: true, note: true },
+          },
+        },
+      });
+    expect(confirmedAppointment).toMatchObject({
+      handoffId: revisedHandoffId,
+      salesUserId: salesUser.id,
+      proposedAt: finalProposedAt,
+      response: {
+        action: "CONFIRM",
+        note: null,
+      },
+    });
+    expect(
+      await ownerPrisma.surveyAppointment.count({
+        where: { handoffId: revisedHandoffId },
+      }),
+    ).toBe(2);
+    expect(
+      await ownerPrisma.surveyAppointment.count({
+        where: { handoffId: firstHandoffId },
+      }),
+    ).toBe(1);
+
     console.log(`QUOTE_RESPONSE_PROJECT_ID=${project.id}`);
     console.log(`QUOTE_RESPONSE_PROJECT_CODE=${project.projectCode}`);
     console.log(`OLD_PUBLICATION_ID=${oldQuote.publicationId}`);
@@ -841,6 +1256,9 @@ test("revised quote response stays bound and can be handled", async ({
     console.log(`OLD_RESPONSE_ID=${oldResponseId}`);
     console.log(`NEW_RESPONSE_ID=${revisedResponseId}`);
     console.log(`NEW_HANDOFF_ID=${revisedHandoffId}`);
+    console.log(`OLD_APPOINTMENT_ID=${oldAppointmentId}`);
+    console.log(`RESCHEDULE_REQUEST_ID=${firstNewAppointmentId}`);
+    console.log(`REVISED_APPOINTMENT_ID=${revisedAppointmentId}`);
   } finally {
     await ownerPrisma.$disconnect();
   }
