@@ -1,9 +1,15 @@
 import Link from "next/link";
 
+import { StatusBadge } from "@/components/status-badge";
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { listProjectFiles } from "@/modules/files/file-query-service";
+import {
+  getFileIntegrityPresentation,
+  getFileScanPresentation,
+  getFileValidationPresentation,
+} from "@/modules/files/file-status-presentation";
 import { getChecklistReturnHref } from "@/modules/files/checklist-upload-navigation";
 
 import { FileUploadForm } from "./file-upload-form";
@@ -92,56 +98,152 @@ export default async function ProjectFilesPage({
 
       <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
         {files.length === 0 ? (
-          <p className="p-6 text-slate-500">当前项目尚无文件。</p>
+          <p className="p-6 text-slate-500" data-file-list-empty="NO_FILES">
+            当前项目尚无文件。
+          </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">文件名</th>
-                  <th className="px-4 py-3">当前版本</th>
-                  <th className="px-4 py-3">大小</th>
-                  <th className="px-4 py-3">基础校验</th>
-                  <th className="px-4 py-3">病毒扫描</th>
-                  <th className="px-4 py-3">完整性</th>
-                  <th className="px-4 py-3">版本数</th>
-                </tr>
-              </thead>
-              <tbody>
-                {files.map((file) => (
-                  <tr className="border-t border-slate-100" key={file.id}>
-                    <td className="px-4 py-3">
-                      <Link
-                        className="font-medium text-cyan-800"
-                        href={`/projects/${projectId}/files/${file.id}`}
-                      >
-                        {file.displayName}
-                      </Link>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {file.dataClassification}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3">
-                      {file.currentVersion?.versionNumber ?? "无"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {formatSize(file.currentVersion?.sizeBytes)}
-                    </td>
-                    <td className="px-4 py-3">
-                      {file.currentVersion?.validationStatus ?? "无"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {file.currentVersion?.malwareScanStatus ?? "无"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {file.currentVersion?.integrityStatus ?? "无"}
-                    </td>
-                    <td className="px-4 py-3">{file._count.versions}</td>
+          <>
+            <div className="divide-y divide-slate-100 md:hidden">
+              {files.map((file) => {
+                const validation = getFileValidationPresentation(
+                  file.currentVersion?.validationStatus,
+                );
+                const scan = getFileScanPresentation(
+                  file.currentVersion?.malwareScanStatus,
+                );
+                const integrity = getFileIntegrityPresentation(
+                  file.currentVersion?.integrityStatus,
+                );
+
+                return (
+                  <article
+                    className="min-w-0 p-5"
+                    data-file-id={file.id}
+                    data-mobile-file-card
+                    key={file.id}
+                  >
+                    <Link
+                      className="block min-w-0 break-words font-semibold leading-6 text-cyan-800 [overflow-wrap:anywhere]"
+                      data-file-detail-link
+                      href={`/projects/${projectId}/files/${file.id}`}
+                    >
+                      {file.displayName}
+                    </Link>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {file.dataClassification}
+                    </p>
+                    <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                      <div>
+                        <dt className="text-xs text-slate-500">当前版本</dt>
+                        <dd className="mt-1 font-medium">
+                          {file.currentVersion
+                            ? `v${file.currentVersion.versionNumber}`
+                            : "无"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-slate-500">大小</dt>
+                        <dd className="mt-1 font-medium">
+                          {formatSize(file.currentVersion?.sizeBytes)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-slate-500">基础校验</dt>
+                        <dd className="mt-1" data-file-validation-status>
+                          <StatusBadge {...validation} />
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-slate-500">病毒扫描</dt>
+                        <dd className="mt-1" data-file-scan-status>
+                          <StatusBadge {...scan} />
+                        </dd>
+                      </div>
+                      <div className="col-span-2">
+                        <dt className="text-xs text-slate-500">完整性</dt>
+                        <dd className="mt-1" data-file-integrity-status>
+                          <StatusBadge {...integrity} />
+                        </dd>
+                      </div>
+                    </dl>
+                    <Link
+                      className="admin-button mt-4 inline-flex min-h-11 items-center"
+                      href={`/projects/${projectId}/files/${file.id}`}
+                    >
+                      打开文件详情
+                    </Link>
+                  </article>
+                );
+              })}
+            </div>
+            <div className="hidden overflow-x-auto md:block" data-file-table>
+              <table className="w-full min-w-[900px] text-left text-sm">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3">文件名</th>
+                    <th className="px-4 py-3">当前版本</th>
+                    <th className="px-4 py-3">大小</th>
+                    <th className="px-4 py-3">基础校验</th>
+                    <th className="px-4 py-3">病毒扫描</th>
+                    <th className="px-4 py-3">完整性</th>
+                    <th className="px-4 py-3">版本数</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {files.map((file) => {
+                    const validation = getFileValidationPresentation(
+                      file.currentVersion?.validationStatus,
+                    );
+                    const scan = getFileScanPresentation(
+                      file.currentVersion?.malwareScanStatus,
+                    );
+                    const integrity = getFileIntegrityPresentation(
+                      file.currentVersion?.integrityStatus,
+                    );
+
+                    return (
+                      <tr
+                        className="border-t border-slate-100"
+                        data-file-id={file.id}
+                        key={file.id}
+                      >
+                        <td className="px-4 py-3">
+                          <Link
+                            className="break-words font-medium text-cyan-800 [overflow-wrap:anywhere]"
+                            data-file-detail-link
+                            href={`/projects/${projectId}/files/${file.id}`}
+                          >
+                            {file.displayName}
+                          </Link>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {file.dataClassification}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          {file.currentVersion
+                            ? `v${file.currentVersion.versionNumber}`
+                            : "无"}
+                        </td>
+                        <td className="px-4 py-3">
+                          {formatSize(file.currentVersion?.sizeBytes)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge {...validation} />
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge {...scan} />
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge {...integrity} />
+                        </td>
+                        <td className="px-4 py-3">{file._count.versions}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </main>
