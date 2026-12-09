@@ -2,6 +2,18 @@
 -- SECURITY DEFINER behavior and runtime ACL remain unchanged.
 BEGIN;
 
+DO $guard$
+BEGIN
+  IF to_regprocedure(
+       'sales_command.app_list_sales_quote_responses_v1(jsonb,bytea,text)'
+     ) IS NULL THEN
+    RAISE EXCEPTION
+      'required function sales_command.app_list_sales_quote_responses_v1(jsonb,bytea,text) is not installed'
+      USING ERRCODE='42883';
+  END IF;
+END;
+$guard$;
+
 CREATE OR REPLACE FUNCTION sales_command.app_list_sales_quote_responses_v1(
   p_claim jsonb,
   p_signature bytea,
