@@ -11,7 +11,11 @@ import {
   getFileScanPresentation,
   getFileValidationPresentation,
 } from "@/modules/files/file-status-presentation";
-import { getChecklistReturnHref } from "@/modules/files/checklist-upload-navigation";
+import {
+  getChecklistFileDetailHref,
+  getChecklistReturnHref,
+  parseChecklistNavigationContext,
+} from "@/modules/files/checklist-upload-navigation";
 
 import { FileUploadForm } from "./file-upload-form";
 
@@ -35,14 +39,19 @@ export default async function ProjectFilesPage({
   params: Promise<{ projectId: string }>;
   searchParams?: Promise<{
     returnTo?: string | string[];
+    returnQ?: string | string[];
+    returnStatus?: string | string[];
     projectListReturnTo?: string | string[];
   }>;
 }) {
   const { projectId } = await params;
   const query = searchParams ? await searchParams : {};
+  const checklistContext = parseChecklistNavigationContext(query);
   const checklistReturnHref = getChecklistReturnHref({
     projectId,
     returnTo: query.returnTo,
+    returnQ: query.returnQ,
+    returnStatus: query.returnStatus,
     projectListReturnTo: query.projectListReturnTo,
   });
   const { actor } = await requireProjectPageAccess(
@@ -129,7 +138,15 @@ export default async function ProjectFilesPage({
                     <Link
                       className="block min-w-0 break-words font-semibold leading-6 text-cyan-800 [overflow-wrap:anywhere]"
                       data-file-detail-link
-                      href={`/projects/${projectId}/files/${file.id}`}
+                      href={
+                        checklistContext
+                          ? getChecklistFileDetailHref(
+                              projectId,
+                              file.id,
+                              checklistContext,
+                            )
+                          : `/projects/${projectId}/files/${file.id}`
+                      }
                     >
                       {file.displayName}
                     </Link>
@@ -181,7 +198,15 @@ export default async function ProjectFilesPage({
                     </dl>
                     <Link
                       className="admin-button mt-4 inline-flex min-h-11 items-center"
-                      href={`/projects/${projectId}/files/${file.id}`}
+                      href={
+                        checklistContext
+                          ? getChecklistFileDetailHref(
+                              projectId,
+                              file.id,
+                              checklistContext,
+                            )
+                          : `/projects/${projectId}/files/${file.id}`
+                      }
                     >
                       打开文件详情
                     </Link>
@@ -228,7 +253,15 @@ export default async function ProjectFilesPage({
                           <Link
                             className="break-words font-medium text-cyan-800 [overflow-wrap:anywhere]"
                             data-file-detail-link
-                            href={`/projects/${projectId}/files/${file.id}`}
+                            href={
+                              checklistContext
+                                ? getChecklistFileDetailHref(
+                                    projectId,
+                                    file.id,
+                                    checklistContext,
+                                  )
+                                : `/projects/${projectId}/files/${file.id}`
+                            }
                           >
                             {file.displayName}
                           </Link>

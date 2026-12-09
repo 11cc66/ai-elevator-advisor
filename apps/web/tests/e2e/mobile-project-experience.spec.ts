@@ -536,9 +536,12 @@ test("mobile customer project experience preserves context and action clarity", 
       expect(new URL(page.url()).searchParams.get("returnTo")).toBe(
         "checklist",
       );
+      expect(new URL(page.url()).searchParams.get("returnQ")).toBe(
+        projectCode,
+      );
       expect(
-        new URL(page.url()).searchParams.get("projectListReturnTo"),
-      ).toBe(filteredProjectsUrl);
+        new URL(page.url()).searchParams.get("returnStatus"),
+      ).toBe("DRAFT");
       await expect(page.locator("#file-upload")).toBeInViewport();
       await expect(page.getByLabel("选择文件")).toBeVisible();
       await expectMinimumTapHeight(

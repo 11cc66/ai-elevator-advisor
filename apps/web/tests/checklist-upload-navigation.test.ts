@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  getChecklistExtractionHref,
+  getChecklistFileDetailHref,
+  getChecklistFileListHref,
   getChecklistReturnHref,
   getChecklistUploadHref,
+  parseChecklistNavigationContext,
 } from "../src/modules/files/checklist-upload-navigation";
 
 const availablePending = {
@@ -36,7 +40,7 @@ describe("checklist upload navigation", () => {
       uploadHref({ projectListReturnTo: filteredProjects }),
     ).toBe(
       "/projects/project-current/files?returnTo=checklist&" +
-        "projectListReturnTo=%2Fprojects%3Fq%3DDEMO-001%26status%3DDRAFT" +
+        "returnQ=DEMO-001&returnStatus=DRAFT" +
         "#file-upload",
     );
     expect(
@@ -100,5 +104,66 @@ describe("checklist upload navigation", () => {
         projectListReturnTo: "https://external.invalid",
       }),
     ).toBe("/projects/project-current#survey-checklist");
+  });
+
+  it("normalizes compact checklist context and rebuilds nested authorized links", () => {
+    const context = parseChecklistNavigationContext({
+      returnTo: ["checklist"],
+      returnQ: ["  DEMO-001  "],
+      returnStatus: ["DRAFT"],
+    });
+    expect(context?.projectListHref).toBe(
+      "/projects?q=DEMO-001&status=DRAFT",
+    );
+    expect(
+      context ? getChecklistFileListHref("project-current", context) : null,
+    ).toBe(
+      "/projects/project-current/files?returnTo=checklist&" +
+        "returnQ=DEMO-001&returnStatus=DRAFT",
+    );
+    expect(
+      context
+        ? getChecklistFileDetailHref(
+            "project-current",
+            "file-current",
+            context,
+          )
+        : null,
+    ).toBe(
+      "/projects/project-current/files/file-current?returnTo=checklist&" +
+        "returnQ=DEMO-001&returnStatus=DRAFT",
+    );
+    expect(
+      context
+        ? getChecklistExtractionHref(
+            "project-current",
+            "file-current",
+            "version-current",
+            "extraction-current",
+            context,
+          )
+        : null,
+    ).toBe(
+      "/projects/project-current/files/file-current/versions/" +
+        "version-current/extractions/extraction-current?" +
+        "returnTo=checklist&returnQ=DEMO-001&returnStatus=DRAFT",
+    );
+  });
+
+  it("does not forward unrelated or invalid compact context", () => {
+    expect(
+      parseChecklistNavigationContext({
+        returnTo: "files",
+        returnQ: "DEMO",
+        returnStatus: "DRAFT",
+      }),
+    ).toBeNull();
+    expect(
+      parseChecklistNavigationContext({
+        returnTo: "checklist",
+        returnQ: "  ",
+        returnStatus: "NOT_A_STATUS",
+      })?.projectListHref,
+    ).toBe("/projects");
   });
 });
