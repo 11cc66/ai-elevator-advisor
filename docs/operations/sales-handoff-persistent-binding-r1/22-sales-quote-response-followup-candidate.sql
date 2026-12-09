@@ -566,7 +566,14 @@ BEGIN
         'version',qv.version,
         'responseType',r."responseType"::text,
         'createdAt',r."createdAt",
-        'contextState',resolution.outcome,
+        'contextState',
+          CASE
+            WHEN resolution.outcome='CURRENT'
+             AND resolution.requirement_id=r."requirementId"
+             AND resolution.selection_run_id=r."selectionRunId"
+            THEN 'CURRENT'
+            ELSE 'HISTORICAL'
+          END,
         'handlingState',
           CASE WHEN handling.id IS NULL THEN 'PENDING' ELSE 'HANDLED' END,
         'handlingNoteId',handling.id,

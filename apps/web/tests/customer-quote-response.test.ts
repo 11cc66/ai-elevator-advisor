@@ -325,6 +325,13 @@ describe("customer quote response database candidate", () => {
     path.join(root, "apps/web/src/app/admin/sales/page.tsx"),
     "utf8",
   );
+  const forwardFix = readFileSync(
+    path.join(
+      root,
+      "docs/operations/sales-handoff-persistent-binding-r1/36-sales-quote-response-context-identity-fix.sql",
+    ),
+    "utf8",
+  );
 
   it("requires exact current context and an unexpired publication", () => {
     expect(sql).toContain("'quote.respond'");
@@ -333,6 +340,19 @@ describe("customer quote response database candidate", () => {
     expect(sql).toContain("FOR UPDATE");
     expect(sql).toContain("QUOTE_CONTEXT_STALE");
     expect(sql).toContain("QUOTE_EXPIRED");
+  });
+
+  it("compares each response with the exact current requirement and selection", () => {
+    for (const definition of [sql, forwardFix]) {
+      expect(definition).toContain(
+        'resolution.requirement_id=r."requirementId"',
+      );
+      expect(definition).toContain(
+        'resolution.selection_run_id=r."selectionRunId"',
+      );
+      expect(definition).toContain("THEN 'CURRENT'");
+      expect(definition).toContain("ELSE 'HISTORICAL'");
+    }
   });
 
   it("keeps responses immutable and prevents duplicate rows", () => {
