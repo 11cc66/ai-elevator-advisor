@@ -26,13 +26,17 @@ export default async function ProjectFilesPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams?: Promise<{ returnTo?: string | string[] }>;
+  searchParams?: Promise<{
+    returnTo?: string | string[];
+    projectListReturnTo?: string | string[];
+  }>;
 }) {
   const { projectId } = await params;
   const query = searchParams ? await searchParams : {};
   const checklistReturnHref = getChecklistReturnHref({
     projectId,
     returnTo: query.returnTo,
+    projectListReturnTo: query.projectListReturnTo,
   });
   const { actor } = await requireProjectPageAccess(
     projectId,

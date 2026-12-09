@@ -30,6 +30,28 @@ describe("checklist upload navigation", () => {
     );
   });
 
+  it("preserves an approved project-list return through the upload round trip", () => {
+    const filteredProjects = "/projects?q=DEMO-001&status=DRAFT";
+    expect(
+      uploadHref({ projectListReturnTo: filteredProjects }),
+    ).toBe(
+      "/projects/project-current/files?returnTo=checklist&" +
+        "projectListReturnTo=%2Fprojects%3Fq%3DDEMO-001%26status%3DDRAFT" +
+        "#file-upload",
+    );
+    expect(
+      getChecklistReturnHref({
+        projectId: "project-current",
+        returnTo: "checklist",
+        projectListReturnTo: filteredProjects,
+      }),
+    ).toBe(
+      "/projects/project-current?returnTo=" +
+        "%2Fprojects%3Fq%3DDEMO-001%26status%3DDRAFT" +
+        "#survey-checklist",
+    );
+  });
+
   it("requires both file.read and file.upload", () => {
     expect(uploadHref({ canReadFiles: false })).toBeNull();
     expect(uploadHref({ canUploadFiles: false })).toBeNull();
@@ -65,7 +87,18 @@ describe("checklist upload navigation", () => {
       getChecklistReturnHref({
         projectId: "project-current",
         returnTo: "https://external.invalid",
+        projectListReturnTo: "https://external.invalid",
       }),
     ).toBeNull();
+  });
+
+  it("drops an external project-list return instead of forwarding it", () => {
+    expect(
+      getChecklistReturnHref({
+        projectId: "project-current",
+        returnTo: "checklist",
+        projectListReturnTo: "https://external.invalid",
+      }),
+    ).toBe("/projects/project-current#survey-checklist");
   });
 });
