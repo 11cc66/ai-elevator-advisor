@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 
 interface FileUploadFormProps {
   projectId: string;
+  mobileTouchTarget?: boolean;
 }
 
 interface UploadIntentResponse {
@@ -215,7 +216,10 @@ function declaredMimeType(file: File): string {
   return file.type || "application/octet-stream";
 }
 
-export function FileUploadForm({ projectId }: FileUploadFormProps) {
+export function FileUploadForm({
+  projectId,
+  mobileTouchTarget = false,
+}: FileUploadFormProps) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -373,7 +377,9 @@ export function FileUploadForm({ projectId }: FileUploadFormProps) {
           />
         </label>
         <button
-          className="rounded-lg bg-cyan-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-cyan-900 focus:outline-none focus:ring-2 focus:ring-cyan-700 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-400 max-sm:min-h-11"
+          className={`rounded-lg bg-cyan-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-cyan-900 focus:outline-none focus:ring-2 focus:ring-cyan-700 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-400 ${
+            mobileTouchTarget ? "max-sm:min-h-11" : ""
+          }`}
           disabled={!file || uploading}
           type="submit"
         >
