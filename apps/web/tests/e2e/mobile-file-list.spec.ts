@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { PrismaClient } from "@prisma/client";
+import { hashPassword } from "better-auth/crypto";
 import {
   expect,
   test,
@@ -84,6 +85,37 @@ async function signIn(
 async function signOut(request: APIRequestContext): Promise<void> {
   const response = await request.post("/api/auth/sign-out", { data: {} });
   expect(response.status(), await response.text()).toBe(200);
+}
+
+async function createSyntheticUser(
+  ownerPrisma: PrismaClient,
+  input: {
+    name: string;
+    password: string;
+    username: string;
+  },
+): Promise<string> {
+  const userId = randomUUID();
+  await ownerPrisma.user.create({
+    data: {
+      id: userId,
+      name: input.name,
+      email: `${input.username}@dev.invalid`,
+      emailVerified: true,
+      username: input.username,
+      displayUsername: input.username,
+    },
+  });
+  await ownerPrisma.account.create({
+    data: {
+      id: randomUUID(),
+      accountId: userId,
+      providerId: "credential",
+      password: await hashPassword(input.password),
+      userId,
+    },
+  });
+  return userId;
 }
 
 async function expectNoPageOverflow(page: Page): Promise<void> {
@@ -226,6 +258,8 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
   });
   const suffix = Date.now().toString(36).toUpperCase();
   const conflictingProjectId = randomUUID();
+  const reviewerUsername =
+    `mobile_revision_reviewer_${suffix.toLowerCase()}`;
   const projectName = `DEMO_MOCK 手机端资料列表 ${suffix}`;
   const checklistLabel = `DEMO_MOCK 手机端补件资料 ${suffix}`;
   const firstFilename =
@@ -240,8 +274,15 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
   let filePageUrl = "";
   let customerRoleId = "";
   let fileConfirmPermissionRevoked = false;
+  let oldQuoteDraftVersionId = "";
+  let oldQuotePublicationId = "";
 
   try {
+    const reviewerUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 手机端换版报价审核员",
+      password: customerPassword,
+      username: reviewerUsername,
+    });
     await signIn(page.request, customerUsername, customerPassword);
     const projectResponse = await page.request.post("/api/projects", {
       data: {
@@ -361,9 +402,117 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       assignmentResponse.status(),
       await assignmentResponse.text(),
     ).toBe(201);
+    const reviewerAssignmentResponse = await page.request.post(
+      `/api/admin/projects/${projectId}/reviewers`,
+      {
+        data: {
+          reviewerRole: "QUOTE_REVIEWER",
+          userId: reviewerUserId,
+        },
+      },
+    );
+    expect(
+      reviewerAssignmentResponse.status(),
+      await reviewerAssignmentResponse.text(),
+    ).toBe(201);
 
     await signOut(page.request);
     await signIn(page.request, salesUsername, salesPassword);
+    const oldDraftResponse = await page.request.post(
+      `/api/admin/sales/${handoffId}/quote`,
+      {
+        data: {
+          projectId,
+          handoffId,
+          scope: "DEMO_MOCK 旧版客户报价公开范围。",
+          lines: [
+            {
+              category: "EQUIPMENT",
+              description: "DEMO_MOCK 旧版设备",
+              amountYuan: "440000.00",
+            },
+            {
+              category: "INSTALLATION",
+              description: "DEMO_MOCK 旧版安装",
+              amountYuan: "70000.00",
+            },
+            {
+              category: "CIVIL_SHAFT",
+              description: "DEMO_MOCK 旧版井道",
+              amountYuan: "35000.00",
+            },
+            {
+              category: "TAX",
+              description: "DEMO_MOCK 旧版税费",
+              amountYuan: "12000.00",
+            },
+          ],
+        },
+      },
+    );
+    expect(
+      oldDraftResponse.status(),
+      await oldDraftResponse.text(),
+    ).toBe(201);
+    oldQuoteDraftVersionId = (
+      (await oldDraftResponse.json()) as { versionId: string }
+    ).versionId;
+    const oldSubmitResponse = await page.request.post(
+      `/api/admin/sales/${handoffId}/quote/submit`,
+      {
+        data: {
+          projectId,
+          handoffId,
+          draftVersionId: oldQuoteDraftVersionId,
+        },
+      },
+    );
+    expect(
+      oldSubmitResponse.status(),
+      await oldSubmitResponse.text(),
+    ).toBe(200);
+
+    await signOut(page.request);
+    await signIn(page.request, reviewerUsername, customerPassword);
+    const oldReviewResponse = await page.request.post(
+      `/api/admin/quote-reviews/${oldQuoteDraftVersionId}`,
+      {
+        data: {
+          projectId,
+          versionId: oldQuoteDraftVersionId,
+          decision: "APPROVED",
+        },
+      },
+    );
+    expect(
+      oldReviewResponse.status(),
+      await oldReviewResponse.text(),
+    ).toBe(200);
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    const oldPublishResponse = await page.request.post(
+      `/api/admin/sales/${handoffId}/quote/publish`,
+      {
+        data: {
+          projectId,
+          handoffId,
+          versionId: oldQuoteDraftVersionId,
+          validUntil: new Date(
+            Date.now() + 14 * 24 * 60 * 60 * 1000,
+          ).toISOString(),
+        },
+      },
+    );
+    expect(
+      oldPublishResponse.status(),
+      await oldPublishResponse.text(),
+    ).toBe(200);
+    oldQuotePublicationId = (
+      (await oldPublishResponse.json()) as {
+        publicationId: string;
+      }
+    ).publicationId;
     const appointmentResponse = await page.request.post(
       `/api/admin/sales/${handoffId}/survey-appointments`,
       {
@@ -1040,6 +1189,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       select: {
         id: true,
         status: true,
+        assignedToId: true,
         boundRequirementId: true,
         boundSelectionRunId: true,
       },
@@ -1335,6 +1485,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       select: {
         id: true,
         status: true,
+        assignedToId: true,
         boundRequirementId: true,
         boundSelectionRunId: true,
       },
@@ -1388,12 +1539,14 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
         where: { id: oldHandoff.id },
         select: {
           status: true,
+          assignedToId: true,
           boundRequirementId: true,
           boundSelectionRunId: true,
         },
       }),
     ).toEqual({
       status: oldHandoff.status,
+      assignedToId: oldHandoff.assignedToId,
       boundRequirementId: oldHandoff.boundRequirementId,
       boundSelectionRunId: oldHandoff.boundSelectionRunId,
     });
@@ -1415,6 +1568,276 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     expect(
       newSelectionRun.id,
     ).not.toBe(oldSelectionRun.id);
+
+    let assignedNewHandoff = newHandoff;
+    if (!newHandoff.assignedToId) {
+      await signOut(page.request);
+      await signIn(page.request, adminUsername, adminPassword);
+      const revisionAssignmentResponse = await page.request.post(
+        "/api/admin/sales/assignments",
+        {
+          data: {
+            projectId,
+            handoffId: newHandoff.id,
+            salesUserId: salesUser.id,
+          },
+        },
+      );
+      expect(
+        revisionAssignmentResponse.status(),
+        await revisionAssignmentResponse.text(),
+      ).toBe(201);
+      assignedNewHandoff =
+        await ownerPrisma.salesHandoff.findUniqueOrThrow({
+          where: { id: newHandoff.id },
+          select: {
+            id: true,
+            status: true,
+            assignedToId: true,
+            boundRequirementId: true,
+            boundSelectionRunId: true,
+          },
+        });
+    } else {
+      await signOut(page.request);
+    }
+    expect(assignedNewHandoff.assignedToId).toBe(salesUser.id);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales");
+    const revisionTodo = page.locator(
+      `[data-sales-workbench-todo-handoff="${newHandoff.id}"]`,
+    );
+    await expect(revisionTodo).toBeVisible();
+    await expect(revisionTodo).toContainText(projectName);
+    await expect(
+      revisionTodo.getByRole("link", { name: "继续跟进交接" }),
+    ).toHaveAttribute("href", `#sales-handoff-${newHandoff.id}`);
+    const oldHandoffSection = page.locator(
+      `#sales-handoff-${oldHandoff.id}`,
+    );
+    await expect(oldHandoffSection).toBeVisible();
+    await expect(oldHandoffSection).toContainText(
+      "旧选型和交接记录仅用于历史展示。",
+    );
+    await revisionTodo.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-09-sales-revision-todo.png",
+      ),
+    });
+    await oldHandoffSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-09b-old-handoff-history.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesOtherUsername, salesOtherPassword);
+    await page.goto("/admin/sales");
+    await expect(
+      page.locator(
+        `[data-sales-workbench-todo-handoff="${newHandoff.id}"]`,
+      ),
+    ).toHaveCount(0);
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+
+    const revisionDraftResponse = await page.request.post(
+      `/api/admin/sales/${newHandoff.id}/quote`,
+      {
+        data: {
+          projectId,
+          handoffId: newHandoff.id,
+          scope:
+            "DEMO_MOCK 换版后客户报价公开范围，包含设备、安装、井道和税费。",
+          lines: [
+            {
+              category: "EQUIPMENT",
+              description: "DEMO_MOCK 换版后电梯设备",
+              amountYuan: "450000.00",
+            },
+            {
+              category: "INSTALLATION",
+              description: "DEMO_MOCK 换版后安装工程",
+              amountYuan: "75000.00",
+            },
+            {
+              category: "CIVIL_SHAFT",
+              description: "DEMO_MOCK 换版后井道工程",
+              amountYuan: "35000.00",
+            },
+            {
+              category: "TAX",
+              description: "DEMO_MOCK 换版后税费",
+              amountYuan: "15000.00",
+            },
+          ],
+        },
+      },
+    );
+    expect(
+      revisionDraftResponse.status(),
+      await revisionDraftResponse.text(),
+    ).toBe(201);
+    const revisionDraftVersionId = (
+      (await revisionDraftResponse.json()) as { versionId: string }
+    ).versionId;
+    const revisionSubmitResponse = await page.request.post(
+      `/api/admin/sales/${newHandoff.id}/quote/submit`,
+      {
+        data: {
+          projectId,
+          handoffId: newHandoff.id,
+          draftVersionId: revisionDraftVersionId,
+        },
+      },
+    );
+    expect(
+      revisionSubmitResponse.status(),
+      await revisionSubmitResponse.text(),
+    ).toBe(200);
+
+    await signOut(page.request);
+    await signIn(page.request, reviewerUsername, customerPassword);
+    const revisionReviewResponse = await page.request.post(
+      `/api/admin/quote-reviews/${revisionDraftVersionId}`,
+      {
+        data: {
+          projectId,
+          versionId: revisionDraftVersionId,
+          decision: "APPROVED",
+        },
+      },
+    );
+    expect(
+      revisionReviewResponse.status(),
+      await revisionReviewResponse.text(),
+    ).toBe(200);
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    const revisionPublishResponse = await page.request.post(
+      `/api/admin/sales/${newHandoff.id}/quote/publish`,
+      {
+        data: {
+          projectId,
+          handoffId: newHandoff.id,
+          versionId: revisionDraftVersionId,
+          validUntil: new Date(
+            Date.now() + 14 * 24 * 60 * 60 * 1000,
+          ).toISOString(),
+        },
+      },
+    );
+    expect(
+      revisionPublishResponse.status(),
+      await revisionPublishResponse.text(),
+    ).toBe(200);
+    const revisionPublicationId = (
+      (await revisionPublishResponse.json()) as {
+        publicationId: string;
+      }
+    ).publicationId;
+    expect(revisionPublicationId).not.toBe(oldQuotePublicationId);
+    const newPublication =
+      await ownerPrisma.quotationDraftPublication.findUniqueOrThrow({
+        where: { id: revisionPublicationId },
+        select: {
+          handoffId: true,
+          requirementId: true,
+          selectionRunId: true,
+          versionId: true,
+        },
+      });
+    expect(newPublication).toMatchObject({
+      handoffId: newHandoff.id,
+      requirementId: newRequirement.id,
+      selectionRunId: newSelectionRun.id,
+      versionId: revisionDraftVersionId,
+    });
+    const oldPublication =
+      await ownerPrisma.quotationDraftPublication.findUniqueOrThrow({
+        where: { id: oldQuotePublicationId },
+        select: {
+          handoffId: true,
+          requirementId: true,
+          selectionRunId: true,
+          versionId: true,
+        },
+      });
+    expect(oldPublication).toEqual({
+      handoffId: oldHandoff.id,
+      requirementId: oldConfirmedRequirement.id,
+      selectionRunId: oldSelectionRun.id,
+      versionId: oldQuoteDraftVersionId,
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/projects/${projectId}#published-quote`, {
+      waitUntil: "networkidle",
+    });
+    const publishedQuote = page.locator("#published-quote");
+    await expect(publishedQuote).toBeVisible();
+    const requirementSummary = page
+      .locator("article")
+      .filter({
+        has: page.getByRole("heading", {
+          name: "需求摘要",
+          exact: true,
+        }),
+      })
+      .first();
+    await expect(requirementSummary).toContainText("¥520,000");
+    await expect(publishedQuote).toContainText("¥575,000.00");
+    await expect(publishedQuote).toContainText(
+      "DEMO_MOCK 换版后客户报价公开范围，包含设备、安装、井道和税费。",
+    );
+    const revisionPrintLink = page.locator("[data-quote-print-link]");
+    await expect(revisionPrintLink).toHaveAttribute(
+      "href",
+      `/projects/${projectId}/quotes/${revisionPublicationId}/print`,
+    );
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-10-revised-customer-quote.png",
+      ),
+      fullPage: true,
+    });
+    await revisionPrintLink.click();
+    await expect(page).toHaveURL(
+      new RegExp(
+        `/projects/${projectId}/quotes/${revisionPublicationId}/print$`,
+      ),
+    );
+    await expect(
+      page.locator("[data-quote-print-publication-id]"),
+    ).toHaveText(revisionPublicationId);
+    await expect(page.getByText("报价版本 v1")).toBeVisible();
+    await expect(page.getByText("¥575,000.00")).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-11-revised-quote-print.png",
+      ),
+      fullPage: true,
+    });
+
+    await page.goto(
+      `/projects/${projectId}/quotes/${oldQuotePublicationId}/print`,
+    );
+    await expect(page.locator("[data-quote-print-stale]")).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: "该报价链接已不是当前版本",
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("DEMO_MOCK 旧版客户报价公开范围。"),
+    ).toHaveCount(0);
 
     await page.goto(extractionWithReturn);
     const retainedOrdinaryField = page.locator(
