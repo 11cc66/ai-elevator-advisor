@@ -1012,6 +1012,50 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       fullPage: true,
     });
 
+    const oldConfirmedRequirement =
+      await ownerPrisma.buildingRequirement.findFirstOrThrow({
+        where: {
+          projectId,
+          status: "CUSTOMER_CONFIRMED",
+        },
+        orderBy: { version: "desc" },
+        select: { id: true, version: true, status: true },
+      });
+    const oldSelectionRun =
+      await ownerPrisma.selectionRun.findFirstOrThrow({
+        where: {
+          projectId,
+          requirementId: oldConfirmedRequirement.id,
+          status: "COMPLETED",
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, requirementId: true, status: true },
+      });
+    const oldHandoff = await ownerPrisma.salesHandoff.findFirstOrThrow({
+      where: {
+        projectId,
+        boundRequirementId: oldConfirmedRequirement.id,
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        status: true,
+        boundRequirementId: true,
+        boundSelectionRunId: true,
+      },
+    });
+    const oldChecklistSnapshot =
+      await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
+        where: { id: checklistItemId },
+        select: {
+          id: true,
+          attendanceId: true,
+          label: true,
+          status: true,
+          receivedAt: true,
+        },
+      });
+
     const draftOrdinaryFields =
       await ownerPrisma.extractionField.findMany({
         where: {
@@ -1089,7 +1133,9 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       await generateResponse.text(),
     ).toBe(201);
     const generated = (await generateResponse.json()) as {
+      advisorPath: string;
       requirement: {
+        id: string;
         version: number;
         professionalReviewRequired: boolean;
         fields: {
@@ -1139,6 +1185,236 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     await expect(page.getByLabel("参考预算上限（元）")).toHaveValue(
       "520000",
     );
+
+    await page.goto(`/projects/${projectId}`);
+    await expect(
+      page.getByText("需求已更新，需要重新生成初步方案").first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText("补充需求信息").first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "初步推荐历史" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "提交销售交接" }),
+    ).toBeDisabled();
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-07-revised-requirement-stale-selection.png",
+      ),
+      fullPage: true,
+    });
+
+    await page.goto(generated.advisorPath);
+    await page.getByLabel("是否允许外装").selectOption("true");
+    const saveResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        response
+          .url()
+          .endsWith(`/projects/${projectId}/requirements`),
+    );
+    await page.getByRole("button", { name: "保存修改" }).click();
+    const saveResponse = await saveResponsePromise;
+    expect(saveResponse.status(), await saveResponse.text()).toBe(200);
+    await expect(
+      page.getByText("需求修改已保存。", { exact: true }),
+    ).toBeVisible();
+
+    const confirmResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/projects/${projectId}/requirements/confirm`),
+    );
+    await page.getByRole("button", { name: "确认需求" }).click();
+    const revisionConfirmResponse = await confirmResponsePromise;
+    expect(
+      revisionConfirmResponse.status(),
+      await revisionConfirmResponse.text(),
+    ).toBe(
+      200,
+    );
+    await expect(
+      page.getByText(
+        "需求已由客户确认。工程条件仍需专业审核。",
+        { exact: true },
+      ),
+    ).toBeVisible();
+
+    const selectionResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/projects/${projectId}/selection-runs`),
+    );
+    await page
+      .getByRole("button", { name: "生成初步方案" })
+      .click();
+    const revisionSelectionResponse = await selectionResponsePromise;
+    expect(
+      revisionSelectionResponse.status(),
+      await revisionSelectionResponse.text(),
+    ).toBe(201);
+    await page.waitForURL(new RegExp(`/projects/${projectId}$`));
+    await expect(
+      page.getByRole("heading", { name: "初步推荐历史" }),
+    ).toBeVisible();
+
+    const newRequirement =
+      await ownerPrisma.buildingRequirement.findFirstOrThrow({
+        where: { projectId, status: "CUSTOMER_CONFIRMED" },
+        orderBy: { version: "desc" },
+        select: {
+          id: true,
+          version: true,
+          status: true,
+        },
+      });
+    const newSelectionRun =
+      await ownerPrisma.selectionRun.findFirstOrThrow({
+        where: {
+          projectId,
+          requirementId: newRequirement.id,
+          status: "COMPLETED",
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, requirementId: true, status: true },
+      });
+
+    const handoffSummary =
+      `DEMO_MOCK 换版后交接 v${newRequirement.version}`;
+    await page
+      .getByLabel("需求与推荐摘要")
+      .fill(handoffSummary);
+    await page
+      .getByLabel("预算异议或待沟通事项（可选）")
+      .fill("DEMO_MOCK 客户预算上限 520000 CNY");
+    const handoffResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/projects/${projectId}/sales-handoff`),
+    );
+    await page
+      .getByRole("button", { name: "提交销售交接" })
+      .click();
+    const revisionHandoffResponse = await handoffResponsePromise;
+    expect(
+      revisionHandoffResponse.status(),
+      await revisionHandoffResponse.text(),
+    ).toBe(201);
+    await expect(
+      page.getByText(
+        "销售交接已提交，本条记录不共享差异核对事项。",
+        { exact: true },
+      ),
+    ).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText(handoffSummary)).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-08-revised-requirement-handoff.png",
+      ),
+      fullPage: true,
+    });
+
+    const newHandoff = await ownerPrisma.salesHandoff.findFirstOrThrow({
+      where: {
+        projectId,
+        boundRequirementId: newRequirement.id,
+        boundSelectionRunId: newSelectionRun.id,
+      },
+      select: {
+        id: true,
+        status: true,
+        boundRequirementId: true,
+        boundSelectionRunId: true,
+      },
+    });
+    expect(newHandoff.id).not.toBe(oldHandoff.id);
+    expect(newHandoff.boundRequirementId).toBe(newRequirement.id);
+    expect(newHandoff.boundSelectionRunId).toBe(newSelectionRun.id);
+    if (!newHandoff.boundRequirementId) {
+      throw new Error("New handoff must bind a requirement.");
+    }
+    const finalBoundRequirement =
+      await ownerPrisma.buildingRequirement.findUniqueOrThrow({
+        where: { id: newHandoff.boundRequirementId },
+        select: {
+          status: true,
+          fields: true,
+        },
+      });
+    expect(finalBoundRequirement.status).toBe("CUSTOMER_CONFIRMED");
+    expect(finalBoundRequirement.fields).toMatchObject({
+      budgetMax: 520000,
+      professionalReviewRequired: true,
+      fieldSources: {
+        _professionalFieldsPending: "1",
+      },
+    });
+    expect(finalBoundRequirement.fields).not.toHaveProperty(
+      "shaftWidthMm",
+    );
+
+    expect(
+      await ownerPrisma.buildingRequirement.findUniqueOrThrow({
+        where: { id: oldConfirmedRequirement.id },
+        select: { version: true, status: true },
+      }),
+    ).toEqual({
+      version: oldConfirmedRequirement.version,
+      status: oldConfirmedRequirement.status,
+    });
+    expect(
+      await ownerPrisma.selectionRun.findUniqueOrThrow({
+        where: { id: oldSelectionRun.id },
+        select: { requirementId: true, status: true },
+      }),
+    ).toEqual({
+      requirementId: oldSelectionRun.requirementId,
+      status: oldSelectionRun.status,
+    });
+    expect(
+      await ownerPrisma.salesHandoff.findUniqueOrThrow({
+        where: { id: oldHandoff.id },
+        select: {
+          status: true,
+          boundRequirementId: true,
+          boundSelectionRunId: true,
+        },
+      }),
+    ).toEqual({
+      status: oldHandoff.status,
+      boundRequirementId: oldHandoff.boundRequirementId,
+      boundSelectionRunId: oldHandoff.boundSelectionRunId,
+    });
+    expect(
+      await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
+        where: { id: checklistItemId },
+        select: {
+          id: true,
+          attendanceId: true,
+          label: true,
+          status: true,
+          receivedAt: true,
+        },
+      }),
+    ).toEqual(oldChecklistSnapshot);
+    expect(
+      newRequirement.id,
+    ).not.toBe(oldConfirmedRequirement.id);
+    expect(
+      newSelectionRun.id,
+    ).not.toBe(oldSelectionRun.id);
 
     await page.goto(extractionWithReturn);
     const retainedOrdinaryField = page.locator(
