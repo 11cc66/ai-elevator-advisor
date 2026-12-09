@@ -319,6 +319,17 @@ describe("sales quote response follow-up candidate SQL", () => {
     );
   });
 
+  it("marks responses outside the current ordered context as historical", () => {
+    expect(sql).toContain(
+      'resolution.requirement_id=r."requirementId"',
+    );
+    expect(sql).toContain(
+      'resolution.selection_run_id=r."selectionRunId"',
+    );
+    expect(sql).toContain("THEN 'CURRENT'");
+    expect(sql).toContain("ELSE 'HISTORICAL'");
+  });
+
   it("checks exact identity before returning an existing closed-handoff receipt", () => {
     const consumed = sql.slice(
       sql.indexOf("IF v_claim.outcome IS DISTINCT FROM 'CONSUMED'"),

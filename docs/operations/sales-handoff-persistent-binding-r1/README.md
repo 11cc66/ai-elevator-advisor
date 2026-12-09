@@ -67,6 +67,8 @@ until the independent acceptance is repeated.
 | `33-project-reviewer-assignment-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/33-project-reviewer-assignment-verification.sql` | Reviewer role, command, ACL and audit verification |
 | `34-sales-handoff-review-summary-candidate.sql` | `docs/operations/sales-handoff-persistent-binding-r1/34-sales-handoff-review-summary-candidate.sql` | Ordered-pair review preview, immutable handoff snapshot and assigned-sales summary |
 | `35-sales-handoff-review-summary-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/35-sales-handoff-review-summary-verification.sql` | Snapshot, trigger, Claim and runtime ACL verification |
+| `36-sales-quote-response-context-identity-fix.sql` | `docs/operations/sales-handoff-persistent-binding-r1/36-sales-quote-response-context-identity-fix.sql` | Forward-only response-list context identity correction for existing installs |
+| `37-sales-quote-response-context-identity-verification.sql` | `docs/operations/sales-handoff-persistent-binding-r1/37-sales-quote-response-context-identity-verification.sql` | Exact requirement and selection binding proof for response context state |
 | `SALES_HANDOFF_REVIEW_SUMMARY_IMPLEMENTATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/SALES_HANDOFF_REVIEW_SUMMARY_IMPLEMENTATION.md` | Review-summary install, transaction, replay and privilege notes |
 | `DEMO_CATALOG_INITIALIZATION.md` | `docs/operations/sales-handoff-persistent-binding-r1/DEMO_CATALOG_INITIALIZATION.md` | Installation/test catalog initialization boundary |
 | `PROJECT_OWNERSHIP_ACCEPTANCE.md` | `docs/operations/sales-handoff-persistent-binding-r1/PROJECT_OWNERSHIP_ACCEPTANCE.md` | Synthetic no-binding / exact-owner / collaborator matrix |
@@ -133,6 +135,13 @@ Customer quote response upgrade order is fixed:
 35. Apply `09-formal-runtime-acl.sql`.
 36. Apply `34-sales-handoff-review-summary-candidate.sql`.
 37. Apply `35-sales-handoff-review-summary-verification.sql`.
+38. Apply `36-sales-quote-response-context-identity-fix.sql`.
+39. Apply `37-sales-quote-response-context-identity-verification.sql`.
+
+SQL `20` and `22` contain the corrected response-list definition for fresh
+installs. Existing installs must apply forward fix `36` before verification
+`37`; the fix replaces only the read function and preserves ownership,
+`SECURITY DEFINER`, and existing runtime ACL.
 
 The seed stages establish `quote.respond` on the `CUSTOMER` role while
 leaving `SYSTEM_ADMIN` without that customer-only permission. Do not install
