@@ -9,6 +9,36 @@ import {
   type Page,
 } from "@playwright/test";
 
+const BUSINESS_TIME_ZONE = "Asia/Shanghai";
+const OLD_APPOINTMENT_AT = new Date("2026-12-13T02:30:00.000Z");
+const FIRST_NEW_APPOINTMENT_AT = new Date(
+  "2026-12-15T03:45:00.000Z",
+);
+const REVISED_APPOINTMENT_AT = new Date(
+  "2026-12-16T06:15:00.000Z",
+);
+const OLD_APPOINTMENT_BEIJING_LABEL =
+  "北京时间 2026/12/13 10:30:00";
+const FIRST_NEW_APPOINTMENT_BEIJING_LABEL =
+  "北京时间 2026/12/15 11:45:00";
+const REVISED_APPOINTMENT_BEIJING_LABEL =
+  "北京时间 2026/12/16 14:15:00";
+const businessDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: BUSINESS_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+test.use({
+  locale: "zh-CN",
+  timezoneId: BUSINESS_TIME_ZONE,
+});
+
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
@@ -34,10 +64,15 @@ async function signOut(request: APIRequestContext): Promise<void> {
 }
 
 function toDateTimeLocalInput(value: Date): string {
-  const local = new Date(
-    value.getTime() - value.getTimezoneOffset() * 60_000,
+  const parts = new Map(
+    businessDateTimeFormatter
+      .formatToParts(value)
+      .map((part) => [part.type, part.value]),
   );
-  return local.toISOString().slice(0, 16);
+  return (
+    `${parts.get("year")}-${parts.get("month")}-${parts.get("day")}` +
+    `T${parts.get("hour")}:${parts.get("minute")}`
+  );
 }
 
 async function publishQuote(input: {
@@ -344,16 +379,13 @@ test("revised quote response and appointment reschedule stay bound", async ({
         },
       ],
     });
-    const oldAppointmentAt = new Date(
-      Date.now() + 3 * 24 * 60 * 60 * 1000,
-    );
     const oldAppointmentResponse = await page.request.post(
       `/api/admin/sales/${firstHandoffId}/survey-appointments`,
       {
         data: {
           projectId: project.id,
           handoffId: firstHandoffId,
-          proposedAt: oldAppointmentAt.toISOString(),
+          proposedAt: OLD_APPOINTMENT_AT.toISOString(),
         },
       },
     );
@@ -773,10 +805,6 @@ test("revised quote response and appointment reschedule stay bound", async ({
       ),
     });
 
-    const firstNewAppointmentAt = new Date(
-      Date.now() + 5 * 24 * 60 * 60 * 1000,
-    );
-    firstNewAppointmentAt.setSeconds(0, 0);
     const revisedAppointmentSection = page.locator(
       `#sales-appointment-${revisedHandoffId}`,
     );
@@ -790,7 +818,7 @@ test("revised quote response and appointment reschedule stay bound", async ({
       });
     await firstProposalForm
       .locator('input[name="proposedAt"]')
-      .fill(toDateTimeLocalInput(firstNewAppointmentAt));
+      .fill(toDateTimeLocalInput(FIRST_NEW_APPOINTMENT_AT));
     const firstProposalPromise = page.waitForResponse(
       (proposalResponse) =>
         proposalResponse.request().method() === "POST" &&
@@ -818,6 +846,9 @@ test("revised quote response and appointment reschedule stay bound", async ({
     const proposedNewAppointmentAt = new Date(
       firstNewAppointment.proposedAt,
     );
+    expect(proposedNewAppointmentAt.getTime()).toBe(
+      FIRST_NEW_APPOINTMENT_AT.getTime(),
+    );
 
     await signOut(page.request);
     await signIn(page.request, customerUsername, customerPassword);
@@ -830,7 +861,7 @@ test("revised quote response and appointment reschedule stay bound", async ({
     );
     await expect(customerAppointmentSection).toBeVisible();
     await expect(customerAppointmentSection).toContainText(
-      proposedNewAppointmentAt.toLocaleString("zh-CN"),
+      FIRST_NEW_APPOINTMENT_BEIJING_LABEL,
     );
     await customerAppointmentSection
       .getByRole("button", { name: "请求改期" })
@@ -877,7 +908,7 @@ test("revised quote response and appointment reschedule stay bound", async ({
     await expect(
       customerAppointmentSection,
     ).not.toContainText(
-      oldAppointmentAt.toLocaleString("zh-CN"),
+      OLD_APPOINTMENT_BEIJING_LABEL,
     );
     await customerAppointmentSection.screenshot({
       path: path.join(
@@ -918,10 +949,6 @@ test("revised quote response and appointment reschedule stay bound", async ({
     await expect(revisedAppointmentSection).toContainText(
       "DEMO_MOCK 客户希望改到下周。",
     );
-    const revisedAppointmentAt = new Date(
-      Date.now() + 6 * 24 * 60 * 60 * 1000,
-    );
-    revisedAppointmentAt.setSeconds(0, 0);
     const revisedProposalForm = revisedAppointmentSection
       .locator("form")
       .filter({
@@ -931,7 +958,7 @@ test("revised quote response and appointment reschedule stay bound", async ({
       });
     await revisedProposalForm
       .locator('input[name="proposedAt"]')
-      .fill(toDateTimeLocalInput(revisedAppointmentAt));
+      .fill(toDateTimeLocalInput(REVISED_APPOINTMENT_AT));
     const revisedProposalPromise = page.waitForResponse(
       (proposalResponse) =>
         proposalResponse.request().method() === "POST" &&
@@ -958,6 +985,9 @@ test("revised quote response and appointment reschedule stay bound", async ({
     const revisedAppointmentId = revisedAppointment.appointmentId;
     const finalProposedAt = new Date(
       revisedAppointment.proposedAt,
+    );
+    expect(finalProposedAt.getTime()).toBe(
+      REVISED_APPOINTMENT_AT.getTime(),
     );
 
     await page.goto("/admin/sales", { waitUntil: "networkidle" });
@@ -998,7 +1028,7 @@ test("revised quote response and appointment reschedule stay bound", async ({
       waitUntil: "networkidle",
     });
     await expect(customerAppointmentSection).toContainText(
-      finalProposedAt.toLocaleString("zh-CN"),
+      REVISED_APPOINTMENT_BEIJING_LABEL,
     );
     await customerAppointmentSection
       .getByRole("button", { name: "确认时间" })
@@ -1031,16 +1061,16 @@ test("revised quote response and appointment reschedule stay bound", async ({
       "已确认",
     );
     await expect(customerAppointmentSection).toContainText(
-      finalProposedAt.toLocaleString("zh-CN"),
+      REVISED_APPOINTMENT_BEIJING_LABEL,
     );
     await customerAppointmentSection
       .getByText("预约历史（2）")
       .click();
     await expect(customerAppointmentSection).toContainText(
-      proposedNewAppointmentAt.toLocaleString("zh-CN"),
+      FIRST_NEW_APPOINTMENT_BEIJING_LABEL,
     );
     await expect(customerAppointmentSection).toContainText(
-      finalProposedAt.toLocaleString("zh-CN"),
+      REVISED_APPOINTMENT_BEIJING_LABEL,
     );
     await expect(customerAppointmentSection).toContainText(
       "已请求改期",
@@ -1163,7 +1193,7 @@ test("revised quote response and appointment reschedule stay bound", async ({
     expect(oldAppointmentRecord).toMatchObject({
       handoffId: firstHandoffId,
       salesUserId: salesUser.id,
-      proposedAt: oldAppointmentAt,
+      proposedAt: OLD_APPOINTMENT_AT,
       response: null,
     });
     const rescheduleRequestedAppointment =
