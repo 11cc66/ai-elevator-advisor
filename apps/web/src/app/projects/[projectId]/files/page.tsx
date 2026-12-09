@@ -7,6 +7,7 @@ import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { listProjectFiles } from "@/modules/files/file-query-service";
 import {
   getFileIntegrityPresentation,
+  getFileRecognitionPresentation,
   getFileScanPresentation,
   getFileValidationPresentation,
 } from "@/modules/files/file-status-presentation";
@@ -114,6 +115,9 @@ export default async function ProjectFilesPage({
                 const integrity = getFileIntegrityPresentation(
                   file.currentVersion?.integrityStatus,
                 );
+                const recognition = getFileRecognitionPresentation(
+                  file.currentVersion?.recognitionStatus,
+                );
 
                 return (
                   <article
@@ -147,6 +151,15 @@ export default async function ProjectFilesPage({
                           {formatSize(file.currentVersion?.sizeBytes)}
                         </dd>
                       </div>
+                      <div className="col-span-2">
+                        <dt className="text-xs text-slate-500">识别状态</dt>
+                        <dd
+                          className="mt-1"
+                          data-file-recognition-status
+                        >
+                          <StatusBadge {...recognition} />
+                        </dd>
+                      </div>
                       <div>
                         <dt className="text-xs text-slate-500">基础校验</dt>
                         <dd className="mt-1" data-file-validation-status>
@@ -177,7 +190,7 @@ export default async function ProjectFilesPage({
               })}
             </div>
             <div className="hidden overflow-x-auto md:block" data-file-table>
-              <table className="w-full min-w-[900px] text-left text-sm">
+              <table className="w-full min-w-[1000px] text-left text-sm">
                 <thead className="bg-slate-50 text-slate-600">
                   <tr>
                     <th className="px-4 py-3">文件名</th>
@@ -186,6 +199,7 @@ export default async function ProjectFilesPage({
                     <th className="px-4 py-3">基础校验</th>
                     <th className="px-4 py-3">病毒扫描</th>
                     <th className="px-4 py-3">完整性</th>
+                    <th className="px-4 py-3">识别状态</th>
                     <th className="px-4 py-3">版本数</th>
                   </tr>
                 </thead>
@@ -199,6 +213,9 @@ export default async function ProjectFilesPage({
                     );
                     const integrity = getFileIntegrityPresentation(
                       file.currentVersion?.integrityStatus,
+                    );
+                    const recognition = getFileRecognitionPresentation(
+                      file.currentVersion?.recognitionStatus,
                     );
 
                     return (
@@ -235,6 +252,9 @@ export default async function ProjectFilesPage({
                         </td>
                         <td className="px-4 py-3">
                           <StatusBadge {...integrity} />
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge {...recognition} />
                         </td>
                         <td className="px-4 py-3">{file._count.versions}</td>
                       </tr>

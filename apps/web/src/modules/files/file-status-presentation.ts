@@ -58,3 +58,27 @@ export function getFileIntegrityPresentation(
   }
   return { label: "完整性状态未知", tone: "neutral" };
 }
+
+export function getFileRecognitionPresentation(
+  status: string | null | undefined,
+): FileStatusPresentation {
+  if (status === "COMPLETED") {
+    return { label: "已识别", tone: "success" };
+  }
+  if (status === "QUEUED") {
+    return { label: "排队中", tone: "info" };
+  }
+  if (status === "PROCESSING") {
+    return { label: "识别中", tone: "info" };
+  }
+  if (status === "NOT_REQUESTED") {
+    return { label: "未请求", tone: "neutral" };
+  }
+  if (status === "FAILED") {
+    return { label: "识别失败", tone: "danger" };
+  }
+  if (status === "BLOCKED") {
+    return { label: "识别受阻", tone: "warning" };
+  }
+  return { label: "识别状态未知", tone: "neutral" };
+}

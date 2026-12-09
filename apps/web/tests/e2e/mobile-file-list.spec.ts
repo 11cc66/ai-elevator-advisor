@@ -458,6 +458,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
         projectId,
         receipt,
       });
+      await page.reload();
 
       const mobileCard = page
         .locator("[data-mobile-file-card]")
@@ -474,6 +475,9 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       await expect(mobileCard).toContainText("未发现威胁");
       await expect(mobileCard).toContainText("完整性");
       await expect(mobileCard).toContainText("完整性已核验");
+      await expect(
+        mobileCard.locator("[data-file-recognition-status]"),
+      ).toContainText("已识别");
       const cardMetrics = await mobileCard.evaluate((element) => ({
         clientWidth: element.clientWidth,
         scrollWidth: element.scrollWidth,
@@ -552,6 +556,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       await expect(row).toContainText("校验通过");
       await expect(row).toContainText("未发现威胁");
       await expect(row).toContainText("完整性已核验");
+      await expect(row).toContainText("已识别");
     }
     await expectNoPageOverflow(page);
     await page.screenshot({

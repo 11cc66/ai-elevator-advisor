@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   getFileIntegrityPresentation,
+  getFileRecognitionPresentation,
   getFileScanPresentation,
   getFileValidationPresentation,
 } from "../src/modules/files/file-status-presentation";
@@ -18,6 +19,10 @@ describe("file status presentation", () => {
     });
     expect(getFileIntegrityPresentation("VERIFIED")).toEqual({
       label: "完整性已核验",
+      tone: "success",
+    });
+    expect(getFileRecognitionPresentation("COMPLETED")).toEqual({
+      label: "已识别",
       tone: "success",
     });
   });
@@ -39,6 +44,14 @@ describe("file status presentation", () => {
       label: "完整性未核验",
       tone: "warning",
     });
+    expect(getFileRecognitionPresentation("QUEUED")).toEqual({
+      label: "排队中",
+      tone: "info",
+    });
+    expect(getFileRecognitionPresentation("PROCESSING")).toEqual({
+      label: "识别中",
+      tone: "info",
+    });
   });
 
   it("fails closed with an unknown label for missing or unknown states", () => {
@@ -53,6 +66,29 @@ describe("file status presentation", () => {
     expect(getFileIntegrityPresentation(null)).toEqual({
       label: "完整性状态未知",
       tone: "neutral",
+    });
+    expect(getFileRecognitionPresentation(undefined)).toEqual({
+      label: "识别状态未知",
+      tone: "neutral",
+    });
+    expect(getFileRecognitionPresentation("UNRECOGNIZED")).toEqual({
+      label: "识别状态未知",
+      tone: "neutral",
+    });
+  });
+
+  it("omits success labels for recognition not requested, failed, or blocked", () => {
+    expect(getFileRecognitionPresentation("NOT_REQUESTED")).toEqual({
+      label: "未请求",
+      tone: "neutral",
+    });
+    expect(getFileRecognitionPresentation("FAILED")).toEqual({
+      label: "识别失败",
+      tone: "danger",
+    });
+    expect(getFileRecognitionPresentation("BLOCKED")).toEqual({
+      label: "识别受阻",
+      tone: "warning",
     });
   });
 });
