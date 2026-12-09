@@ -1342,6 +1342,28 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     expect(newHandoff.id).not.toBe(oldHandoff.id);
     expect(newHandoff.boundRequirementId).toBe(newRequirement.id);
     expect(newHandoff.boundSelectionRunId).toBe(newSelectionRun.id);
+    if (!newHandoff.boundRequirementId) {
+      throw new Error("New handoff must bind a requirement.");
+    }
+    const finalBoundRequirement =
+      await ownerPrisma.buildingRequirement.findUniqueOrThrow({
+        where: { id: newHandoff.boundRequirementId },
+        select: {
+          status: true,
+          fields: true,
+        },
+      });
+    expect(finalBoundRequirement.status).toBe("CUSTOMER_CONFIRMED");
+    expect(finalBoundRequirement.fields).toMatchObject({
+      budgetMax: 520000,
+      professionalReviewRequired: true,
+      fieldSources: {
+        _professionalFieldsPending: "1",
+      },
+    });
+    expect(finalBoundRequirement.fields).not.toHaveProperty(
+      "shaftWidthMm",
+    );
 
     expect(
       await ownerPrisma.buildingRequirement.findUniqueOrThrow({
