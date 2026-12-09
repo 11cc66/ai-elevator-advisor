@@ -49,7 +49,10 @@ export default async function ProjectFilesPage({
   const checklistContext = parseChecklistNavigationContext(query);
   const checklistReturnHref = getChecklistReturnHref({
     projectId,
-    ...query,
+    returnTo: query.returnTo,
+    returnQ: query.returnQ,
+    returnStatus: query.returnStatus,
+    projectListReturnTo: query.projectListReturnTo,
   });
   const { actor } = await requireProjectPageAccess(
     projectId,

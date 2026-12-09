@@ -224,6 +224,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     datasources: { db: { url: ownerDatabaseUrl } },
   });
   const suffix = Date.now().toString(36).toUpperCase();
+  const conflictingProjectId = randomUUID();
   const projectName = `DEMO_MOCK 手机端资料列表 ${suffix}`;
   const checklistLabel = `DEMO_MOCK 手机端补件资料 ${suffix}`;
   const firstFilename =
@@ -671,6 +672,34 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     await expect(
       page.getByRole("link", { name: "← 返回文件列表" }),
     ).toHaveAttribute("href", `/projects/${projectId}/files`);
+
+    const pageLevelProjectListReturn =
+      `/projects?q=${encodeURIComponent(projectCode)}&status=DRAFT`;
+    await page.goto(
+      `/projects/${projectId}/files?projectId=${conflictingProjectId}` +
+        "&returnTo=checklist" +
+        `&returnQ=${encodeURIComponent(projectCode)}` +
+        "&returnStatus=DRAFT",
+    );
+    const checklistReturnLink = page.getByRole("link", {
+      name: "返回待补清单",
+    });
+    await expect(checklistReturnLink).toHaveAttribute(
+      "href",
+      `/projects/${projectId}?returnTo=${encodeURIComponent(
+        pageLevelProjectListReturn,
+      )}#survey-checklist`,
+    );
+    await checklistReturnLink.click();
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${projectId}\\?returnTo=`),
+    );
+    expect(new URL(page.url()).pathname).toBe(`/projects/${projectId}`);
+    expect(new URL(page.url()).searchParams.get("returnTo")).toBe(
+      pageLevelProjectListReturn,
+    );
+    expect(new URL(page.url()).hash).toBe("#survey-checklist");
+    await expect(page.locator("#survey-checklist")).toBeInViewport();
 
     const diffUrl =
       `/projects/${projectId}/files/diff?baseline=` +
