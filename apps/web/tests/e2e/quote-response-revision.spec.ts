@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 import { PrismaClient } from "@prisma/client";
 import {
@@ -17,12 +18,20 @@ const FIRST_NEW_APPOINTMENT_AT = new Date(
 const REVISED_APPOINTMENT_AT = new Date(
   "2026-12-16T06:15:00.000Z",
 );
+const OLD_ATTENDANCE_AT = new Date(
+  "2026-12-09T19:00:00.000Z",
+);
+const NEW_ATTENDANCE_AT = new Date(
+  "2026-12-09T20:30:00.000Z",
+);
 const OLD_APPOINTMENT_BEIJING_LABEL =
   "北京时间 2026/12/13 10:30:00";
 const FIRST_NEW_APPOINTMENT_BEIJING_LABEL =
   "北京时间 2026/12/15 11:45:00";
 const REVISED_APPOINTMENT_BEIJING_LABEL =
   "北京时间 2026/12/16 14:15:00";
+const OLD_CHECKLIST_LABEL = "DEMO_MOCK 旧版井道尺寸图";
+const NEW_CHECKLIST_LABEL = "DEMO_MOCK 补充井道尺寸图";
 const businessDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: BUSINESS_TIME_ZONE,
   year: "numeric",
@@ -73,6 +82,71 @@ function toDateTimeLocalInput(value: Date): string {
     `${parts.get("year")}-${parts.get("month")}-${parts.get("day")}` +
     `T${parts.get("hour")}:${parts.get("minute")}`
   );
+}
+
+function formatBeijingDateTimeLabel(value: Date): string {
+  const parts = new Map(
+    businessDateTimeFormatter
+      .formatToParts(value)
+      .map((part) => [part.type, part.value]),
+  );
+  return (
+    "北京时间 " +
+    `${parts.get("year")}/${parts.get("month")}/${parts.get("day")} ` +
+    `${parts.get("hour")}:${parts.get("minute")}:${parts.get("second")}`
+  );
+}
+
+function escapePdfText(value: string): string {
+  return value
+    .replaceAll("\\", "\\\\")
+    .replaceAll("(", "\\(")
+    .replaceAll(")", "\\)");
+}
+
+function createSyntheticPdf(label: string): Buffer {
+  const lines = [
+    "DEMO_MOCK Guangzhou old-building elevator supplement",
+    "Building use: Residential",
+    "Floors: 8",
+    "Floor height: 3.0 m",
+    "Budget: 520000 CNY",
+    "Shaft width: 2200 mm",
+    `Document: ${label}`,
+  ];
+  const commands = ["BT /F1 10 Tf"];
+  let y = 720;
+  for (const line of lines) {
+    commands.push(
+      `1 0 0 1 72 ${y} Tm (${escapePdfText(line)}) Tj`,
+    );
+    y -= 36;
+  }
+  commands.push("ET");
+  const stream = commands.join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>",
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [0];
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xrefOffset = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += "0000000000 65535 f \n";
+  for (const offset of offsets.slice(1)) {
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf +=
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
+    `startxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(pdf);
 }
 
 async function publishQuote(input: {
@@ -185,7 +259,7 @@ async function publishQuote(input: {
   return { publicationId, versionId };
 }
 
-test("revised quote response and appointment reschedule stay bound", async ({
+test("revised quote response, reschedule, attendance and checklist stay bound", async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -212,6 +286,10 @@ test("revised quote response and appointment reschedule stay bound", async ({
   });
   const suffix = Date.now().toString(36).toUpperCase();
   const projectName = `DEMO_MOCK 换版报价回应 ${suffix}`;
+  const pdfLabel = `DEMO_MOCK 换版后补件 ${suffix}`;
+  const pdfName = `${pdfLabel}.pdf`;
+  const pdf = createSyntheticPdf(pdfLabel);
+  const pdfSha256 = createHash("sha256").update(pdf).digest("hex");
 
   try {
     const customerUser = await ownerPrisma.user.findUniqueOrThrow({
@@ -398,6 +476,66 @@ test("revised quote response and appointment reschedule stay bound", async ({
         appointmentId: string;
       }
     ).appointmentId;
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    const oldAppointmentConfirm = await page.request.post(
+      `/api/projects/${project.id}/survey-appointments/${oldAppointmentId}/responses`,
+      {
+        data: {
+          projectId: project.id,
+          appointmentId: oldAppointmentId,
+          action: "CONFIRM",
+        },
+      },
+    );
+    expect(
+      oldAppointmentConfirm.status(),
+      await oldAppointmentConfirm.text(),
+    ).toBe(201);
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    const oldAttendanceResponse = await page.request.post(
+      `/api/admin/sales/${firstHandoffId}/survey-attendance`,
+      {
+        data: {
+          projectId: project.id,
+          handoffId: firstHandoffId,
+          appointmentId: oldAppointmentId,
+          arrivedAt: OLD_ATTENDANCE_AT.toISOString(),
+          pendingMaterials: OLD_CHECKLIST_LABEL,
+          nextStep: "DEMO_MOCK 等待旧版补充资料。",
+        },
+      },
+    );
+    expect(
+      oldAttendanceResponse.status(),
+      await oldAttendanceResponse.text(),
+    ).toBe(201);
+    const oldAttendanceId = (
+      (await oldAttendanceResponse.json()) as {
+        attendanceId: string;
+      }
+    ).attendanceId;
+    const oldChecklistResponse = await page.request.post(
+      `/api/admin/sales/${firstHandoffId}/survey-attendance/${oldAttendanceId}/checklist-items`,
+      {
+        data: {
+          projectId: project.id,
+          handoffId: firstHandoffId,
+          attendanceId: oldAttendanceId,
+          label: OLD_CHECKLIST_LABEL,
+        },
+      },
+    );
+    expect(
+      oldChecklistResponse.status(),
+      await oldChecklistResponse.text(),
+    ).toBe(201);
+    const oldChecklistItemId = (
+      (await oldChecklistResponse.json()) as { itemId: string }
+    ).itemId;
 
     await signOut(page.request);
     await signIn(page.request, customerUsername, customerPassword);
@@ -1086,6 +1224,322 @@ test("revised quote response and appointment reschedule stay bound", async ({
     });
 
     await signOut(page.request);
+    await signIn(
+      page.request,
+      salesOtherUsername,
+      salesOtherPassword,
+    );
+    const otherSalesAttendance = await page.request.post(
+      `/api/admin/sales/${revisedHandoffId}/survey-attendance`,
+      {
+        data: {
+          projectId: project.id,
+          handoffId: revisedHandoffId,
+          appointmentId: revisedAppointmentId,
+          arrivedAt: NEW_ATTENDANCE_AT.toISOString(),
+          pendingMaterials: NEW_CHECKLIST_LABEL,
+          nextStep: "DEMO_MOCK 等待客户补充资料。",
+        },
+      },
+    );
+    expect(
+      otherSalesAttendance.status(),
+      await otherSalesAttendance.text(),
+    ).toBe(403);
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    let attendanceSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    const attendanceForm = attendanceSection
+      .locator("form")
+      .filter({
+        has: page.getByRole("button", {
+          name: "保存到场进展",
+        }),
+      });
+    await attendanceForm
+      .locator('input[name="arrivedAt"]')
+      .fill(toDateTimeLocalInput(NEW_ATTENDANCE_AT));
+    await attendanceForm
+      .locator('textarea[name="pendingMaterials"]')
+      .fill(NEW_CHECKLIST_LABEL);
+    await attendanceForm
+      .locator('textarea[name="nextStep"]')
+      .fill("DEMO_MOCK 等待客户上传补充资料。");
+    const attendancePromise = page.waitForResponse(
+      (attendanceResponse) =>
+        attendanceResponse.request().method() === "POST" &&
+        attendanceResponse
+          .url()
+          .endsWith(
+            `/api/admin/sales/${revisedHandoffId}/survey-attendance`,
+          ),
+    );
+    await attendanceForm
+      .getByRole("button", { name: "保存到场进展" })
+      .click();
+    const attendanceResponse = await attendancePromise;
+    expect(
+      attendanceResponse.status(),
+      await attendanceResponse.text(),
+    ).toBe(201);
+    const attendanceId = (
+      (await attendanceResponse.json()) as { attendanceId: string }
+    ).attendanceId;
+    await expect(page.getByText("到场进展已记录。")).toBeVisible();
+    await page.reload({ waitUntil: "networkidle" });
+    attendanceSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    await expect(attendanceSection).toContainText("已到场");
+    await expect(attendanceSection).toContainText(
+      "实际到场：2026/12/10 04:30:00",
+    );
+    await expect(attendanceSection).toContainText(
+      NEW_CHECKLIST_LABEL,
+    );
+    const addChecklistItemForm = attendanceSection
+      .locator("form")
+      .filter({
+        has: page.getByRole("button", {
+          name: "添加待补项",
+        }),
+      });
+    await addChecklistItemForm
+      .locator('input[name="label"]')
+      .fill(NEW_CHECKLIST_LABEL);
+    const checklistAddPromise = page.waitForResponse(
+      (checklistResponse) =>
+        checklistResponse.request().method() === "POST" &&
+        checklistResponse
+          .url()
+          .endsWith(
+            `/api/admin/sales/${revisedHandoffId}/survey-attendance/` +
+              `${attendanceId}/checklist-items`,
+          ),
+    );
+    await addChecklistItemForm
+      .getByRole("button", { name: "添加待补项" })
+      .click();
+    const checklistAddResponse = await checklistAddPromise;
+    expect(
+      checklistAddResponse.status(),
+      await checklistAddResponse.text(),
+    ).toBe(201);
+    const checklistItemId = (
+      (await checklistAddResponse.json()) as { itemId: string }
+    ).itemId;
+    await expect(page.getByText("待补资料已添加。")).toBeVisible();
+    await page.reload({ waitUntil: "networkidle" });
+    attendanceSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    await expect(attendanceSection).toContainText(NEW_CHECKLIST_LABEL);
+    await expect(attendanceSection).toContainText("等待资料");
+    await attendanceSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-14-sales-attendance-and-checklist.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(
+      page.request,
+      salesOtherUsername,
+      salesOtherPassword,
+    );
+    const otherSalesReceive = await page.request.post(
+      `/api/admin/sales/${revisedHandoffId}/survey-attendance/` +
+        `${attendanceId}/checklist-items/${checklistItemId}/received`,
+      {
+        data: {
+          projectId: project.id,
+          handoffId: revisedHandoffId,
+          attendanceId,
+          itemId: checklistItemId,
+        },
+      },
+    );
+    expect(
+      otherSalesReceive.status(),
+      await otherSalesReceive.text(),
+    ).toBe(403);
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/projects/${project.id}#survey-checklist`, {
+      waitUntil: "networkidle",
+    });
+    let customerChecklistSection = page.locator("#survey-checklist");
+    await expect(customerChecklistSection).toContainText(
+      NEW_CHECKLIST_LABEL,
+    );
+    await expect(customerChecklistSection).toContainText("待补");
+    await expect(
+      page.getByRole("link", { name: "上传补充资料" }),
+    ).toBeVisible();
+    await customerChecklistSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-15-customer-checklist-before-upload.png",
+      ),
+    });
+
+    await page.getByRole("link", { name: "上传补充资料" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(
+        `/projects/${project.id}/files\\?returnTo=checklist#file-upload$`,
+      ),
+    );
+    await page.getByLabel("选择文件").setInputFiles({
+      name: pdfName,
+      mimeType: "application/pdf",
+      buffer: pdf,
+    });
+    const uploadResponsePromise = page.waitForResponse(
+      (uploadResponse) =>
+        uploadResponse.request().method() === "PUT" &&
+        uploadResponse.url().includes("/files/upload-intents/") &&
+        uploadResponse.url().endsWith("/content"),
+    );
+    await page.getByRole("button", { name: "上传并识别" }).click();
+    const uploadResponse = await uploadResponsePromise;
+    expect(uploadResponse.status(), await uploadResponse.text()).toBe(201);
+    const uploadReceipt = (await uploadResponse.json()) as {
+      extractionId: string;
+      fileVersion: { id: string; fileId: string };
+    };
+    await expect(page.getByText(/上传成功/).first()).toBeVisible();
+    await expect(page.getByText(pdfName).first()).toBeVisible();
+
+    const extractionPath =
+      `/api/projects/${project.id}/files/${uploadReceipt.fileVersion.fileId}` +
+      `/versions/${uploadReceipt.fileVersion.id}/extractions/` +
+      uploadReceipt.extractionId;
+    await expect
+      .poll(
+        async () => {
+          const extractionResponse =
+            await page.request.get(extractionPath);
+          if (!extractionResponse.ok()) {
+            return -1;
+          }
+          const body = (await extractionResponse.json()) as {
+            extraction: { status: string; fields: unknown[] };
+          };
+          return body.extraction.status === "COMPLETED"
+            ? body.extraction.fields.length
+            : -1;
+        },
+        { timeout: 120_000 },
+      )
+      .toBeGreaterThan(0);
+    await page.reload({ waitUntil: "networkidle" });
+    const uploadedCard = page
+      .locator("[data-mobile-file-card]")
+      .filter({ hasText: pdfName });
+    await expect(uploadedCard).toBeVisible();
+    await expect(uploadedCard).toContainText("已识别");
+    await uploadedCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-16-upload-recognized.png",
+      ),
+    });
+    await page.getByRole("link", { name: "返回待补清单" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${project.id}#survey-checklist$`),
+    );
+    customerChecklistSection = page.locator("#survey-checklist");
+    await expect(customerChecklistSection).toContainText(
+      NEW_CHECKLIST_LABEL,
+    );
+    await expect(customerChecklistSection).toContainText("待补");
+    await customerChecklistSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-17-checklist-still-pending.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    const receiveSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    const checklistItem = receiveSection
+      .locator("li")
+      .filter({ hasText: NEW_CHECKLIST_LABEL });
+    const receivePromise = page.waitForResponse(
+      (receiveResponse) =>
+        receiveResponse.request().method() === "POST" &&
+        receiveResponse.url().endsWith("/received"),
+    );
+    await checklistItem
+      .getByRole("button", { name: "登记已收到" })
+      .click();
+    const receiveResponse = await receivePromise;
+    expect(receiveResponse.status(), await receiveResponse.text()).toBe(201);
+    const receivedAt = new Date(
+      (
+        (await receiveResponse.json()) as {
+          receivedAt: string;
+        }
+      ).receivedAt,
+    );
+    await expect(page.getByText("已登记资料收到。")).toBeVisible();
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.goto(`/projects/${project.id}#survey-checklist`, {
+      waitUntil: "networkidle",
+    });
+    customerChecklistSection = page.locator("#survey-checklist");
+    await expect(customerChecklistSection).toContainText(
+      `已收到：${formatBeijingDateTimeLabel(receivedAt)}`,
+    );
+    await expect(
+      page.getByRole("link", { name: "上传补充资料" }),
+    ).toHaveCount(0);
+    await customerChecklistSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-18-customer-checklist-received.png",
+      ),
+    });
+    const projectTimeline = page.locator("[data-project-timeline]");
+    const attendanceTimelineEvent = projectTimeline.locator(
+      '[data-event-kind="SURVEY_ATTENDANCE"]',
+    );
+    await expect(attendanceTimelineEvent).toContainText(
+      "销售登记到场记录",
+    );
+    await expect(attendanceTimelineEvent).toContainText(
+      "北京时间 2026/12/10 04:30:00",
+    );
+    const receivedTimelineEvent = projectTimeline.locator(
+      '[data-event-kind="CHECKLIST_RECEIVED"]',
+    );
+    await expect(receivedTimelineEvent).toContainText(
+      "销售登记资料已收到",
+    );
+    await expect(receivedTimelineEvent).toContainText(
+      NEW_CHECKLIST_LABEL,
+    );
+    await projectTimeline.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-19-timeline-attendance-and-received.png",
+      ),
+    });
+
+    await signOut(page.request);
     await signIn(page.request, salesUsername, salesPassword);
     await page.goto("/admin/sales", { waitUntil: "networkidle" });
     const responseHistory = page
@@ -1194,7 +1648,10 @@ test("revised quote response and appointment reschedule stay bound", async ({
       handoffId: firstHandoffId,
       salesUserId: salesUser.id,
       proposedAt: OLD_APPOINTMENT_AT,
-      response: null,
+      response: {
+        action: "CONFIRM",
+        note: null,
+      },
     });
     const rescheduleRequestedAppointment =
       await ownerPrisma.surveyAppointment.findUniqueOrThrow({
@@ -1248,6 +1705,104 @@ test("revised quote response and appointment reschedule stay bound", async ({
         where: { handoffId: firstHandoffId },
       }),
     ).toBe(1);
+    expect(
+      await ownerPrisma.surveyAttendanceRecord.findUniqueOrThrow({
+        where: { id: attendanceId },
+        select: {
+          handoffId: true,
+          appointmentId: true,
+          requirementId: true,
+          selectionRunId: true,
+          arrivedAt: true,
+          pendingMaterials: true,
+          nextStep: true,
+        },
+      }),
+    ).toMatchObject({
+      handoffId: revisedHandoffId,
+      appointmentId: revisedAppointmentId,
+      requirementId: revisedRequirement.id,
+      selectionRunId: revisedSelectionRun.id,
+      arrivedAt: NEW_ATTENDANCE_AT,
+      pendingMaterials: NEW_CHECKLIST_LABEL,
+      nextStep: "DEMO_MOCK 等待客户上传补充资料。",
+    });
+    expect(
+      await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
+        where: { id: checklistItemId },
+        select: {
+          handoffId: true,
+          attendanceId: true,
+          requirementId: true,
+          selectionRunId: true,
+          label: true,
+          status: true,
+          receivedAt: true,
+        },
+      }),
+    ).toMatchObject({
+      handoffId: revisedHandoffId,
+      attendanceId,
+      requirementId: revisedRequirement.id,
+      selectionRunId: revisedSelectionRun.id,
+      label: NEW_CHECKLIST_LABEL,
+      status: "RECEIVED",
+      receivedAt,
+    });
+    const oldAttendance =
+      await ownerPrisma.surveyAttendanceRecord.findUniqueOrThrow({
+        where: { id: oldAttendanceId },
+        select: {
+          handoffId: true,
+          appointmentId: true,
+          arrivedAt: true,
+        },
+      });
+    expect(oldAttendance).toMatchObject({
+      handoffId: firstHandoffId,
+      appointmentId: oldAppointmentId,
+      arrivedAt: OLD_ATTENDANCE_AT,
+    });
+    expect(
+      await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
+        where: { id: oldChecklistItemId },
+        select: {
+          handoffId: true,
+          attendanceId: true,
+          label: true,
+          status: true,
+          receivedAt: true,
+        },
+      }),
+    ).toMatchObject({
+      handoffId: firstHandoffId,
+      attendanceId: oldAttendanceId,
+      label: OLD_CHECKLIST_LABEL,
+      status: "PENDING",
+      receivedAt: null,
+    });
+    const uploadedFileVersion =
+      await ownerPrisma.fileVersion.findUniqueOrThrow({
+        where: { id: uploadReceipt.fileVersion.id },
+        select: {
+          recognitionStatus: true,
+          fileId: true,
+          extractions: {
+            select: { id: true, status: true },
+          },
+        },
+      });
+    expect(uploadedFileVersion).toMatchObject({
+      fileId: uploadReceipt.fileVersion.fileId,
+      recognitionStatus: "COMPLETED",
+      extractions: [
+        {
+          id: uploadReceipt.extractionId,
+          status: "COMPLETED",
+        },
+      ],
+    });
+    expect(pdfSha256).toMatch(/^[a-f0-9]{64}$/);
 
     console.log(`QUOTE_RESPONSE_PROJECT_ID=${project.id}`);
     console.log(`QUOTE_RESPONSE_PROJECT_CODE=${project.projectCode}`);
@@ -1259,6 +1814,10 @@ test("revised quote response and appointment reschedule stay bound", async ({
     console.log(`OLD_APPOINTMENT_ID=${oldAppointmentId}`);
     console.log(`RESCHEDULE_REQUEST_ID=${firstNewAppointmentId}`);
     console.log(`REVISED_APPOINTMENT_ID=${revisedAppointmentId}`);
+    console.log(`ATTENDANCE_ID=${attendanceId}`);
+    console.log(`CHECKLIST_ITEM_ID=${checklistItemId}`);
+    console.log(`FILE_VERSION_ID=${uploadReceipt.fileVersion.id}`);
+    console.log(`EXTRACTION_ID=${uploadReceipt.extractionId}`);
   } finally {
     await ownerPrisma.$disconnect();
   }
