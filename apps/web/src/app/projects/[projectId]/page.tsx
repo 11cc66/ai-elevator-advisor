@@ -447,6 +447,7 @@ export default async function CustomerProjectPage({
       <div className="mt-6">
         <ProjectWorkbenchSummary
           actionHref={displayedActionHref}
+          mobileTouchTarget={!canManageSales}
           nextAction={displayedNextAction}
           workbench={workbench}
         />
@@ -744,12 +745,25 @@ export default async function CustomerProjectPage({
                 className="mt-4 min-w-0 max-w-full overflow-x-auto rounded-xl border border-slate-200"
                 data-quote-lines-scroll
               >
-                <table className="w-full min-w-[34rem] text-left text-sm">
+                <table className="w-full min-w-[34rem] text-left text-sm lg:min-w-0">
                   <thead className="bg-slate-50 text-slate-600">
                     <tr>
-                      <th className="px-3 py-2 font-medium">费用分类</th>
-                      <th className="px-3 py-2 font-medium">说明</th>
-                      <th className="px-3 py-2 text-right font-medium">
+                      <th
+                        className="px-3 py-2 font-medium"
+                        data-quote-line-header="category"
+                      >
+                        费用分类
+                      </th>
+                      <th
+                        className="px-3 py-2 font-medium"
+                        data-quote-line-header="description"
+                      >
+                        说明
+                      </th>
+                      <th
+                        className="px-3 py-2 text-right font-medium"
+                        data-quote-line-header="amount"
+                      >
                         金额
                       </th>
                     </tr>
@@ -758,9 +772,13 @@ export default async function CustomerProjectPage({
                     {customerPublishedQuote.lines.map((line) => (
                       <tr
                         className="border-t border-slate-200"
+                        data-quote-line-row={line.category}
                         key={line.category}
                       >
-                        <td className="px-3 py-2">
+                        <td
+                          className="px-3 py-2"
+                          data-quote-line-cell="category"
+                        >
                           {
                             {
                               EQUIPMENT: "设备费用",
@@ -770,8 +788,16 @@ export default async function CustomerProjectPage({
                             }[line.category]
                           }
                         </td>
-                        <td className="px-3 py-2">{line.description}</td>
-                        <td className="px-3 py-2 text-right">
+                        <td
+                          className="px-3 py-2"
+                          data-quote-line-cell="description"
+                        >
+                          {line.description}
+                        </td>
+                        <td
+                          className="px-3 py-2 text-right"
+                          data-quote-line-cell="amount"
+                        >
                           {formatMinorAsYuan(line.amountMinor)}
                         </td>
                       </tr>
@@ -989,7 +1015,7 @@ export default async function CustomerProjectPage({
                       {checklistUploadHref ? (
                         <div className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3">
                           <Link
-                            className="admin-button inline-flex"
+                            className="admin-button inline-flex max-sm:min-h-11 max-sm:items-center"
                             data-checklist-upload-link
                             href={checklistUploadHref}
                           >

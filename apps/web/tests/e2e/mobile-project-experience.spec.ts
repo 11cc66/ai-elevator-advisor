@@ -489,10 +489,34 @@ test("mobile customer project experience preserves context and action clarity", 
       ).toBeVisible();
       const quoteLinesScroll = page.locator("[data-quote-lines-scroll]");
       await expect(quoteLinesScroll).toHaveCSS("overflow-x", "auto");
+      const amountCell = page.locator(
+        '[data-quote-line-row="EQUIPMENT"] [data-quote-line-cell="amount"]',
+      );
+      const scrollBefore = await quoteLinesScroll.evaluate((element) => ({
+        clientWidth: element.clientWidth,
+        scrollLeft: element.scrollLeft,
+        scrollWidth: element.scrollWidth,
+      }));
+      expect(scrollBefore.scrollWidth).toBeGreaterThan(
+        scrollBefore.clientWidth,
+      );
+      expect(scrollBefore.scrollLeft).toBe(0);
       await quoteLinesScroll.evaluate((element) => {
         element.scrollLeft = element.scrollWidth;
       });
-      await expect(page.getByText("¥462,000.00")).toBeVisible();
+      const scrollAfter = await quoteLinesScroll.evaluate((element) => ({
+        scrollLeft: element.scrollLeft,
+      }));
+      expect(scrollAfter.scrollLeft).toBeGreaterThan(0);
+      const scrollBox = await quoteLinesScroll.boundingBox();
+      const amountBox = await amountCell.boundingBox();
+      expect(scrollBox).not.toBeNull();
+      expect(amountBox).not.toBeNull();
+      expect(amountBox?.x ?? 0).toBeGreaterThanOrEqual(scrollBox?.x ?? 0);
+      expect((amountBox?.x ?? 0) + (amountBox?.width ?? 0)).toBeLessThanOrEqual(
+        (scrollBox?.x ?? 0) + (scrollBox?.width ?? 0) + 1,
+      );
+      await expect(amountCell).toHaveText("¥462,000.00");
       await expectNoPageOverflow(page);
       await page.screenshot({
         path: path.join(
@@ -503,6 +527,7 @@ test("mobile customer project experience preserves context and action clarity", 
 
       const uploadLink = page.locator("[data-checklist-upload-link]");
       await expect(uploadLink).toBeVisible();
+      await expectMinimumTapHeight(page, uploadLink);
       await uploadLink.scrollIntoViewIfNeeded();
       await uploadLink.click();
       await expect(page).toHaveURL(
@@ -571,6 +596,48 @@ test("mobile customer project experience preserves context and action clarity", 
 
       await signOut(page.request);
     }
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.goto(`/projects/${projectId}#published-quote`, {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      page
+        .locator("#published-quote")
+        .getByRole("heading", { name: "已发布报价" }),
+    ).toBeVisible();
+    const desktopQuoteScroll = page.locator("[data-quote-lines-scroll]");
+    const desktopScrollMetrics = await desktopQuoteScroll.evaluate(
+      (element) => ({
+        clientWidth: element.clientWidth,
+        scrollLeft: element.scrollLeft,
+        scrollWidth: element.scrollWidth,
+      }),
+    );
+    expect(desktopScrollMetrics.scrollWidth).toBeLessThanOrEqual(
+      desktopScrollMetrics.clientWidth + 1,
+    );
+    expect(desktopScrollMetrics.scrollLeft).toBe(0);
+    for (const column of ["category", "description", "amount"]) {
+      await expect(
+        page.locator(`[data-quote-line-header="${column}"]`),
+      ).toBeVisible();
+    }
+    const desktopAmountCell = page.locator(
+      '[data-quote-line-row="EQUIPMENT"] [data-quote-line-cell="amount"]',
+    );
+    await expect(desktopAmountCell).toHaveText("¥462,000.00");
+    await desktopAmountCell.scrollIntoViewIfNeeded();
+    await expect(desktopAmountCell).toBeInViewport();
+    await expectNoPageOverflow(page);
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "desktop-05-project-quote.png",
+      ),
+    });
+    await signOut(page.request);
 
     console.log(`MOBILE_PROJECT_ID=${projectId}`);
     console.log(`MOBILE_PROJECT_CODE=${projectCode}`);
