@@ -131,7 +131,18 @@ async function waitForWorkerCompletion(input: {
     extractionId: string;
     fileVersion: { fileId: string; id: string };
   };
-}): Promise<void> {
+}): Promise<{
+  fields: Array<{
+    id: string;
+    fieldKey: string;
+    fieldLabel: string;
+    fieldClassification: string;
+    originalRawValue: unknown;
+    unit: string | null;
+    sourceText: string | null;
+    pageNumber: number | null;
+  }>;
+}> {
   const extractionPath =
     `/api/projects/${input.projectId}/files/` +
     `${input.receipt.fileVersion.fileId}/versions/` +
@@ -168,6 +179,23 @@ async function waitForWorkerCompletion(input: {
     id: input.receipt.extractionId,
     status: "COMPLETED",
   });
+  const response = await input.page.request.get(extractionPath);
+  expect(response.status(), await response.text()).toBe(200);
+  const body = (await response.json()) as {
+    extraction: {
+      fields: Array<{
+        id: string;
+        fieldKey: string;
+        fieldLabel: string;
+        fieldClassification: string;
+        originalRawValue: unknown;
+        unit: string | null;
+        sourceText: string | null;
+        pageNumber: number | null;
+      }>;
+    };
+  };
+  return { fields: body.extraction.fields };
 }
 
 test("mobile file cards and real supplemental upload stay isolated", async ({
@@ -183,6 +211,8 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
   const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
   const salesUsername = requiredEnv("E2E_SALES_USERNAME");
   const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const salesOtherUsername = requiredEnv("E2E_SALES_OTHER_USERNAME");
+  const salesOtherPassword = requiredEnv("E2E_SALES_OTHER_PASSWORD");
   const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
   const screenshotRoot = path.resolve(
     process.env.E2E_SCREENSHOT_DIR ??
@@ -452,13 +482,25 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
         fileVersion: receipt.fileVersion,
         filename,
       });
-      await waitForWorkerCompletion({
+      const extractionDetail = await waitForWorkerCompletion({
         page,
         ownerPrisma,
         projectId,
         receipt,
       });
       await page.reload();
+      const ordinaryField = extractionDetail.fields
+        .filter(
+          (field) =>
+            field.fieldClassification === "ORDINARY" &&
+            !!field.sourceText,
+        )
+        .sort(
+          (left, right) =>
+            (right.sourceText?.length ?? 0) -
+            (left.sourceText?.length ?? 0),
+        )[0];
+      expect(ordinaryField).toBeDefined();
 
       const mobileCard = page
         .locator("[data-mobile-file-card]")
@@ -495,12 +537,65 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       });
 
       await mobileCard.getByRole("link", { name: "打开文件详情" }).click();
+      expect(new URL(page.url()).searchParams.get("returnTo")).toBe(
+        "checklist",
+      );
+      expect(new URL(page.url()).searchParams.get("returnQ")).toBe(
+        projectCode,
+      );
+      expect(new URL(page.url()).searchParams.get("returnStatus")).toBe(
+        "DRAFT",
+      );
       await expect(
         page.getByRole("heading", { name: filename }),
       ).toBeVisible();
       await expect(page.getByText("版本 1").first()).toBeVisible();
-      await page.goBack();
-      await expect(page).toHaveURL(filePageUrl);
+      const extractionLink = page.getByRole("link", {
+        name: "查看最新识别结果",
+      });
+      await extractionLink.click();
+      expect(new URL(page.url()).searchParams.get("returnTo")).toBe(
+        "checklist",
+      );
+      expect(new URL(page.url()).searchParams.get("returnQ")).toBe(
+        projectCode,
+      );
+      expect(new URL(page.url()).searchParams.get("returnStatus")).toBe(
+        "DRAFT",
+      );
+      const ordinaryFieldCard = page.locator(
+        `[data-extraction-field-id="${ordinaryField!.id}"]`,
+      );
+      await ordinaryFieldCard.scrollIntoViewIfNeeded();
+      await expect(ordinaryFieldCard).toBeVisible();
+      await expect(
+        ordinaryFieldCard.getByRole("heading", {
+          name: ordinaryField!.fieldLabel,
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(ordinaryFieldCard).toContainText(
+        typeof ordinaryField!.originalRawValue === "string"
+          ? ordinaryField!.originalRawValue
+          : String(ordinaryField!.originalRawValue),
+      );
+      await expect(ordinaryFieldCard).toContainText("来源原文");
+      await expect(ordinaryFieldCard).toContainText(
+        ordinaryField!.sourceText!,
+      );
+      await expectNoPageOverflow(page);
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(300);
+      await page.screenshot({
+        path: path.join(
+          screenshotRoot,
+          `${viewportWidth}-02-recognition-field.png`,
+        ),
+      });
+      await page.getByRole("link", { name: "← 返回文件详情" }).click();
+      await expect(page).toHaveURL(new RegExp(`/files/${receipt.fileVersion.fileId}\\?`));
+      await page.getByRole("link", { name: "← 返回文件列表" }).click();
+      await expect(page).toHaveURL(filePageUrl.replace(/#.*$/, ""));
       await page.getByRole("link", { name: "返回待补清单" }).click();
       await expect(page).toHaveURL(
         new RegExp(`/projects/${projectId}\\?returnTo=`),
@@ -509,11 +604,20 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
         filteredProjectsUrl,
       );
       expect(new URL(page.url()).hash).toBe("#survey-checklist");
+      await expect(page.locator("#survey-checklist")).toBeInViewport();
       await expect(
         page.locator("#survey-checklist").getByText("待补", {
           exact: true,
         }),
       ).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(300);
+      await page.screenshot({
+        path: path.join(
+          screenshotRoot,
+          `${viewportWidth}-03-returned-checklist.png`,
+        ),
+      });
       const checklist = await ownerPrisma.surveyAttendanceChecklistItem
         .findUniqueOrThrow({
           where: { id: checklistItemId },
@@ -537,8 +641,60 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       await expect(page.locator('select[name="status"]')).toHaveValue(
         "DRAFT",
       );
+      await page.screenshot({
+        path: path.join(
+          screenshotRoot,
+          `${viewportWidth}-04-project-list-restored.png`,
+        ),
+      });
       await signOut(page.request);
     }
+
+    const firstReceipt = uploadReceipts[0];
+    const secondReceipt = uploadReceipts[1];
+    if (!firstReceipt || !secondReceipt) {
+      throw new Error("Two uploaded file receipts are required.");
+    }
+    await signIn(page.request, customerUsername, customerPassword);
+    const directExtractionPath =
+      `/projects/${projectId}/files/${firstReceipt.fileVersion.fileId}` +
+      `/versions/${firstReceipt.fileVersion.id}/extractions/` +
+      firstReceipt.extractionId;
+    await page.goto(directExtractionPath);
+    await expect(
+      page.getByRole("link", { name: "← 返回文件详情" }),
+    ).toHaveAttribute(
+      "href",
+      `/projects/${projectId}/files/${firstReceipt.fileVersion.fileId}`,
+    );
+    await page.goto(`/projects/${projectId}/files/${firstReceipt.fileVersion.fileId}`);
+    await expect(
+      page.getByRole("link", { name: "← 返回文件列表" }),
+    ).toHaveAttribute("href", `/projects/${projectId}/files`);
+
+    const diffUrl =
+      `/projects/${projectId}/files/diff?baseline=` +
+      `${encodeURIComponent(secondReceipt.extractionId)}&comparison=` +
+      `${encodeURIComponent(firstReceipt.extractionId)}&view=ALL&review=ALL`;
+    await page.goto(diffUrl);
+    await expect(
+      page.getByRole("heading", { name: "识别字段差异清单" }),
+    ).toBeVisible();
+    const diffSource = page.getByRole("link", { name: "查看来源" }).first();
+    await diffSource.click();
+    const diffReturn = page.locator("[data-diff-return]");
+    await expect(diffReturn).toBeVisible();
+    await expect(diffReturn).toHaveAttribute("href", /view=ALL/);
+    await diffReturn.click();
+    await expect(page).toHaveURL(/\/files\/diff\?/);
+    await expect(page).toHaveURL(/view=ALL/);
+    await expect(page).toHaveURL(/field=/);
+    await signOut(page.request);
+
+    await signIn(page.request, salesOtherUsername, salesOtherPassword);
+    await page.goto(directExtractionPath);
+    await expect(page).toHaveURL(/\/admin\/forbidden$/);
+    await signOut(page.request);
 
     await page.setViewportSize({ width: 1440, height: 1000 });
     await signIn(page.request, customerUsername, customerPassword);

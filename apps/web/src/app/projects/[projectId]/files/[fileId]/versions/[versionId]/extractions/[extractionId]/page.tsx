@@ -9,6 +9,10 @@ import {
   buildDocumentDiffReturnHref,
   documentDiffFieldAnchorId,
 } from "@/modules/files/document-diff-source-link";
+import {
+  getChecklistFileDetailHref,
+  parseChecklistNavigationContext,
+} from "@/modules/files/checklist-upload-navigation";
 import { AppError } from "@/server/http/errors";
 
 import { FieldReviewForm } from "./field-review-form";
@@ -109,6 +113,10 @@ export default async function ExtractionDetailPage({
     returnQuery?: string | string[];
     returnReview?: string | string[];
     returnField?: string | string[];
+    returnTo?: string | string[];
+    returnQ?: string | string[];
+    returnStatus?: string | string[];
+    projectListReturnTo?: string | string[];
   }>;
 }) {
   const { projectId, fileId, versionId, extractionId } = await params;
@@ -125,6 +133,7 @@ export default async function ExtractionDetailPage({
     reviewFilter: firstQueryValue(query.returnReview),
     fieldKey: firstQueryValue(query.returnField),
   });
+  const checklistContext = parseChecklistNavigationContext(query);
   const { actor } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.FILE_READ,
@@ -177,7 +186,15 @@ export default async function ExtractionDetailPage({
       <div className="flex flex-wrap items-center gap-3">
         <Link
           className="text-sm text-cyan-800"
-          href={`/projects/${projectId}/files/${fileId}`}
+          href={
+            checklistContext
+              ? getChecklistFileDetailHref(
+                  projectId,
+                  fileId,
+                  checklistContext,
+                )
+              : `/projects/${projectId}/files/${fileId}`
+          }
         >
           ← 返回文件详情
         </Link>
@@ -196,7 +213,7 @@ export default async function ExtractionDetailPage({
         <p className="text-sm font-medium text-cyan-800">
           识别版本 {extraction.extractionVersion}
         </p>
-        <h1 className="mt-2 text-3xl font-semibold">
+        <h1 className="mt-2 break-words text-3xl font-semibold [overflow-wrap:anywhere]">
           {extraction.fileVersion.file.displayName}
         </h1>
         <p className="mt-2 text-sm text-slate-500">

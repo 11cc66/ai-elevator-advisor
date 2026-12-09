@@ -1,4 +1,9 @@
-import { resolveProjectListReturnHref } from "@/modules/projects/list-filters";
+import {
+  buildProjectListHref,
+  normalizeProjectListFilters,
+  resolveProjectListReturnHref,
+  type ProjectListFilters,
+} from "@/modules/projects/list-filters";
 
 type ChecklistReadState =
   | {
@@ -9,6 +14,114 @@ type ChecklistReadState =
       state: "UNAVAILABLE";
     }
   | null;
+
+export interface ChecklistNavigationContext {
+  projectListFilters: ProjectListFilters;
+  projectListHref: string;
+}
+
+function projectListFiltersFromReturnHref(
+  value: string | undefined,
+): ProjectListFilters {
+  if (!value) {
+    return normalizeProjectListFilters({});
+  }
+  const resolved = resolveProjectListReturnHref(value);
+  if (resolved === "/projects") {
+    return normalizeProjectListFilters({});
+  }
+  const url = new URL(resolved, "http://internal.invalid");
+  return normalizeProjectListFilters({
+    q: url.searchParams.get("q") ?? "",
+    status: url.searchParams.get("status") ?? "",
+  });
+}
+
+export function parseChecklistNavigationContext(input: {
+  returnTo?: string | string[];
+  returnQ?: string | string[];
+  returnStatus?: string | string[];
+  projectListReturnTo?: string | string[];
+}): ChecklistNavigationContext | null {
+  const returnTo = Array.isArray(input.returnTo)
+    ? input.returnTo[0]
+    : input.returnTo;
+  if (returnTo !== "checklist") {
+    return null;
+  }
+  const compactQuery = Array.isArray(input.returnQ)
+    ? input.returnQ[0]
+    : input.returnQ;
+  const compactStatus = Array.isArray(input.returnStatus)
+    ? input.returnStatus[0]
+    : input.returnStatus;
+  const legacyReturnTo = Array.isArray(input.projectListReturnTo)
+    ? input.projectListReturnTo[0]
+    : input.projectListReturnTo;
+  const projectListFilters =
+    compactQuery !== undefined || compactStatus !== undefined
+      ? normalizeProjectListFilters({
+          q: compactQuery ?? "",
+          status: compactStatus ?? "",
+        })
+      : projectListFiltersFromReturnHref(legacyReturnTo);
+  return {
+    projectListFilters,
+    projectListHref: buildProjectListHref(projectListFilters),
+  };
+}
+
+function appendChecklistContext(
+  path: string,
+  context: ChecklistNavigationContext,
+): string {
+  const params = new URLSearchParams({ returnTo: "checklist" });
+  if (context.projectListFilters.query) {
+    params.set("returnQ", context.projectListFilters.query);
+  }
+  if (context.projectListFilters.status) {
+    params.set("returnStatus", context.projectListFilters.status);
+  }
+  return `${path}?${params.toString()}`;
+}
+
+export function getChecklistFileListHref(
+  projectId: string,
+  context: ChecklistNavigationContext,
+): string {
+  return appendChecklistContext(
+    `/projects/${encodeURIComponent(projectId)}/files`,
+    context,
+  );
+}
+
+export function getChecklistFileDetailHref(
+  projectId: string,
+  fileId: string,
+  context: ChecklistNavigationContext,
+): string {
+  return appendChecklistContext(
+    `/projects/${encodeURIComponent(projectId)}/files/` +
+      encodeURIComponent(fileId),
+    context,
+  );
+}
+
+export function getChecklistExtractionHref(
+  projectId: string,
+  fileId: string,
+  versionId: string,
+  extractionId: string,
+  context: ChecklistNavigationContext,
+): string {
+  return appendChecklistContext(
+    `/projects/${encodeURIComponent(projectId)}/files/` +
+      `${encodeURIComponent(fileId)}/versions/` +
+      `${encodeURIComponent(versionId)}/extractions/` +
+      encodeURIComponent(extractionId),
+    context,
+  );
+}
 
 export function getChecklistUploadHref(input: {
   projectId: string;
@@ -29,41 +142,40 @@ export function getChecklistUploadHref(input: {
   ) {
     return null;
   }
-  const params = new URLSearchParams({
-    returnTo: "checklist",
-  });
   const projectListHref = resolveProjectListReturnHref(
     input.projectListReturnTo,
   );
-  if (projectListHref !== "/projects") {
-    params.set("projectListReturnTo", projectListHref);
+  const context = parseChecklistNavigationContext({
+    returnTo: "checklist",
+    projectListReturnTo: projectListHref,
+  });
+  if (!context) {
+    return null;
   }
-  return `/projects/${encodeURIComponent(
+  return `${getChecklistFileListHref(
     input.projectId,
-  )}/files?${params.toString()}#file-upload`;
+    context,
+  )}#file-upload`;
 }
 
 export function getChecklistReturnHref(input: {
   projectId: string;
-  returnTo: string | string[] | undefined;
+  returnTo?: string | string[];
+  returnQ?: string | string[];
+  returnStatus?: string | string[];
   projectListReturnTo?: string | string[];
 }): string | null {
-  const returnTo = Array.isArray(input.returnTo)
-    ? input.returnTo[0]
-    : input.returnTo;
-  if (returnTo !== "checklist") {
+  const context = parseChecklistNavigationContext(input);
+  if (!context) {
     return null;
   }
   const projectDetailHref =
     `/projects/${encodeURIComponent(input.projectId)}`;
-  const projectListHref = resolveProjectListReturnHref(
-    input.projectListReturnTo,
-  );
   const detailWithListReturn =
-    projectListHref === "/projects"
+    context.projectListHref === "/projects"
       ? projectDetailHref
       : `${projectDetailHref}?returnTo=${encodeURIComponent(
-          projectListHref,
+          context.projectListHref,
         )}`;
   return `${detailWithListReturn}#survey-checklist`;
 }
