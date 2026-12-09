@@ -849,6 +849,11 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       select: { id: true },
     });
     customerRoleId = customerRole.id;
+    await page.goto(directExtractionPath);
+    const deniedFieldCard = page.locator(
+      `[data-extraction-field-id="${deniedField.id}"]`,
+    );
+    await deniedFieldCard.getByLabel("修改后的资料").fill("510000");
     await ownerPrisma.rolePermission.deleteMany({
       where: {
         roleId: customerRoleId,
@@ -856,11 +861,6 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       },
     });
     fileConfirmPermissionRevoked = true;
-    await page.goto(directExtractionPath);
-    const deniedFieldCard = page.locator(
-      `[data-extraction-field-id="${deniedField.id}"]`,
-    );
-    await deniedFieldCard.getByLabel("修改后的资料").fill("510000");
     const deniedResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -882,6 +882,44 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
         where: { extractionFieldId: deniedField.id },
       });
     expect(deniedReviewCountAfter).toBe(deniedReviewCountBefore);
+    await page.reload();
+    const reloadedDeniedField = page.locator(
+      `[data-extraction-field-id="${deniedField.id}"]`,
+    );
+    await reloadedDeniedField.scrollIntoViewIfNeeded();
+    await expect(reloadedDeniedField).toContainText("文件识别结果");
+    await expect(reloadedDeniedField).toContainText("来源原文");
+    await expect(reloadedDeniedField).toContainText("历史记录");
+    await expect(reloadedDeniedField).toContainText("确认资料");
+    await expect(
+      reloadedDeniedField.getByRole("button", {
+        name: "信息正确，确认",
+      }),
+    ).toHaveCount(0);
+    await expect(
+      reloadedDeniedField.getByRole("button", {
+        name: "修改后确认",
+      }),
+    ).toHaveCount(0);
+    await expect(
+      reloadedDeniedField.getByRole("button", {
+        name: "标记为不准确",
+      }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "提交修正建议" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByLabel("提交修正建议"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "← 返回文件详情" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "当前账号没有项目级资料确认权限，识别值、来源原文和历史记录仅可查看。",
+      ).first(),
+    ).toBeVisible();
     await ownerPrisma.rolePermission.upsert({
       where: {
         roleId_permissionCode: {
