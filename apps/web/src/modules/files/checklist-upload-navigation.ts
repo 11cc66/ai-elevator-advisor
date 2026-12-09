@@ -1,3 +1,5 @@
+import { resolveProjectListReturnHref } from "@/modules/projects/list-filters";
+
 type ChecklistReadState =
   | {
       state: "AVAILABLE";
@@ -14,6 +16,7 @@ export function getChecklistUploadHref(input: {
   canReadFiles: boolean;
   canUploadFiles: boolean;
   checklist: ChecklistReadState;
+  projectListReturnTo?: string;
 }): string | null {
   const hasPendingItem =
     input.checklist?.state === "AVAILABLE" &&
@@ -26,15 +29,24 @@ export function getChecklistUploadHref(input: {
   ) {
     return null;
   }
-  return (
-    `/projects/${encodeURIComponent(input.projectId)}/files` +
-    "?returnTo=checklist#file-upload"
+  const params = new URLSearchParams({
+    returnTo: "checklist",
+  });
+  const projectListHref = resolveProjectListReturnHref(
+    input.projectListReturnTo,
   );
+  if (projectListHref !== "/projects") {
+    params.set("projectListReturnTo", projectListHref);
+  }
+  return `/projects/${encodeURIComponent(
+    input.projectId,
+  )}/files?${params.toString()}#file-upload`;
 }
 
 export function getChecklistReturnHref(input: {
   projectId: string;
   returnTo: string | string[] | undefined;
+  projectListReturnTo?: string | string[];
 }): string | null {
   const returnTo = Array.isArray(input.returnTo)
     ? input.returnTo[0]
@@ -42,5 +54,16 @@ export function getChecklistReturnHref(input: {
   if (returnTo !== "checklist") {
     return null;
   }
-  return `/projects/${encodeURIComponent(input.projectId)}#survey-checklist`;
+  const projectDetailHref =
+    `/projects/${encodeURIComponent(input.projectId)}`;
+  const projectListHref = resolveProjectListReturnHref(
+    input.projectListReturnTo,
+  );
+  const detailWithListReturn =
+    projectListHref === "/projects"
+      ? projectDetailHref
+      : `${projectDetailHref}?returnTo=${encodeURIComponent(
+          projectListHref,
+        )}`;
+  return `${detailWithListReturn}#survey-checklist`;
 }

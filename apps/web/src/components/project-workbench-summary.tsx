@@ -28,10 +28,12 @@ export function ProjectWorkbenchSummary({
   workbench,
   actionHref,
   nextAction = workbench.nextAction,
+  mobileTouchTarget = false,
 }: {
   workbench: ProjectWorkbench;
   actionHref: string | null;
   nextAction?: WorkbenchNextAction;
+  mobileTouchTarget?: boolean;
 }) {
   const displayedAction = nextAction ?? workbench.nextAction;
 
@@ -86,7 +88,14 @@ export function ProjectWorkbenchSummary({
             {displayedAction.description}
           </p>
           {actionHref && displayedAction.actionLabel ? (
-            <Link className="admin-button mt-4 inline-block" href={actionHref}>
+            <Link
+              className={`admin-button mt-4 inline-block ${
+                mobileTouchTarget
+                  ? "max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
+                  : ""
+              }`}
+              href={actionHref}
+            >
               {displayedAction.actionLabel}
             </Link>
           ) : null}

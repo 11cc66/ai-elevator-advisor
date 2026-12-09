@@ -328,6 +328,8 @@ export default async function CustomerProjectPage({
     canReadFiles,
     canUploadFiles,
     checklist: customerChecklistState,
+    projectListReturnTo:
+      projectListHref === "/projects" ? undefined : projectListHref,
   });
   const projectTimeline = buildCustomerProjectTimeline({
     quoteState: customerQuotePublication,
@@ -445,6 +447,7 @@ export default async function CustomerProjectPage({
       <div className="mt-6">
         <ProjectWorkbenchSummary
           actionHref={displayedActionHref}
+          mobileTouchTarget={!canManageSales}
           nextAction={displayedNextAction}
           workbench={workbench}
         />
@@ -452,8 +455,8 @@ export default async function CustomerProjectPage({
 
       <CustomerProjectTimeline timeline={projectTimeline} />
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <section className="space-y-6">
+      <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-[1.2fr_1fr]">
+        <section className="min-w-0 space-y-6">
           <article className="rounded-2xl border border-slate-200 bg-white p-6">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-xl font-semibold">需求摘要</h2>
@@ -545,7 +548,10 @@ export default async function CustomerProjectPage({
                     ) : (
                       <div className="mt-3 space-y-3">
                         {candidates.length > 1 ? (
-                          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                          <div
+                            className="min-w-0 max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white"
+                            data-recommendation-table-scroll
+                          >
                             <table className="w-full min-w-[720px] text-left text-sm">
                               <thead className="bg-slate-50 text-slate-600">
                                 <tr>
@@ -677,7 +683,7 @@ export default async function CustomerProjectPage({
           </article>
         </section>
 
-        <aside className="space-y-6">
+        <aside className="min-w-0 space-y-6">
           {customerQuoteUnavailable ? (
             <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -735,13 +741,29 @@ export default async function CustomerProjectPage({
               <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">
                 {customerPublishedQuote.scope}
               </p>
-              <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
-                <table className="w-full text-left text-sm">
+              <div
+                className="mt-4 min-w-0 max-w-full overflow-x-auto rounded-xl border border-slate-200"
+                data-quote-lines-scroll
+              >
+                <table className="w-full min-w-[34rem] text-left text-sm lg:min-w-0">
                   <thead className="bg-slate-50 text-slate-600">
                     <tr>
-                      <th className="px-3 py-2 font-medium">费用分类</th>
-                      <th className="px-3 py-2 font-medium">说明</th>
-                      <th className="px-3 py-2 text-right font-medium">
+                      <th
+                        className="px-3 py-2 font-medium"
+                        data-quote-line-header="category"
+                      >
+                        费用分类
+                      </th>
+                      <th
+                        className="px-3 py-2 font-medium"
+                        data-quote-line-header="description"
+                      >
+                        说明
+                      </th>
+                      <th
+                        className="px-3 py-2 text-right font-medium"
+                        data-quote-line-header="amount"
+                      >
                         金额
                       </th>
                     </tr>
@@ -750,9 +772,13 @@ export default async function CustomerProjectPage({
                     {customerPublishedQuote.lines.map((line) => (
                       <tr
                         className="border-t border-slate-200"
+                        data-quote-line-row={line.category}
                         key={line.category}
                       >
-                        <td className="px-3 py-2">
+                        <td
+                          className="px-3 py-2"
+                          data-quote-line-cell="category"
+                        >
                           {
                             {
                               EQUIPMENT: "设备费用",
@@ -762,8 +788,16 @@ export default async function CustomerProjectPage({
                             }[line.category]
                           }
                         </td>
-                        <td className="px-3 py-2">{line.description}</td>
-                        <td className="px-3 py-2 text-right">
+                        <td
+                          className="px-3 py-2"
+                          data-quote-line-cell="description"
+                        >
+                          {line.description}
+                        </td>
+                        <td
+                          className="px-3 py-2 text-right"
+                          data-quote-line-cell="amount"
+                        >
                           {formatMinorAsYuan(line.amountMinor)}
                         </td>
                       </tr>
@@ -981,7 +1015,7 @@ export default async function CustomerProjectPage({
                       {checklistUploadHref ? (
                         <div className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3">
                           <Link
-                            className="admin-button inline-flex"
+                            className="admin-button inline-flex max-sm:min-h-11 max-sm:items-center"
                             data-checklist-upload-link
                             href={checklistUploadHref}
                           >

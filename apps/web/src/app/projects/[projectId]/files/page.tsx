@@ -26,13 +26,17 @@ export default async function ProjectFilesPage({
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams?: Promise<{ returnTo?: string | string[] }>;
+  searchParams?: Promise<{
+    returnTo?: string | string[];
+    projectListReturnTo?: string | string[];
+  }>;
 }) {
   const { projectId } = await params;
   const query = searchParams ? await searchParams : {};
   const checklistReturnHref = getChecklistReturnHref({
     projectId,
     returnTo: query.returnTo,
+    projectListReturnTo: query.projectListReturnTo,
   });
   const { actor } = await requireProjectPageAccess(
     projectId,
@@ -58,7 +62,7 @@ export default async function ProjectFilesPage({
         <div className="flex flex-wrap items-center gap-3">
           {checklistReturnHref ? (
             <Link
-              className="admin-button-secondary"
+              className="admin-button-secondary max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
               href={checklistReturnHref}
             >
               返回待补清单
@@ -79,7 +83,12 @@ export default async function ProjectFilesPage({
         </div>
       </header>
 
-      {canUpload ? <FileUploadForm projectId={projectId} /> : null}
+      {canUpload ? (
+        <FileUploadForm
+          mobileTouchTarget={Boolean(checklistReturnHref)}
+          projectId={projectId}
+        />
+      ) : null}
 
       <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
         {files.length === 0 ? (
