@@ -273,6 +273,25 @@ if ($LASTEXITCODE -ne 0 -or [int]$emptyTableCount -ne 0) {
   throw "RESTORE_TARGET_NOT_EMPTY:$emptyTableCount"
 }
 
+if (Test-Path -LiteralPath $restoreStorage) {
+  throw 'RESTORE_STORAGE_ALREADY_EXISTS'
+}
+
+$savedManifestPath = Join-Path $evidenceRoot 'storage-manifest.json'
+if (-not (Test-Path -LiteralPath $savedManifestPath)) {
+  throw 'BACKUP_STORAGE_MANIFEST_MISSING'
+}
+$backupManifest = @(
+  Get-Content -Raw -LiteralPath $savedManifestPath |
+    ConvertFrom-Json
+)
+
+Assert-NoReparsePoints $storageBackup
+$currentBackupManifest = @(Get-StorageManifest $storageBackup)
+Assert-StorageManifestMatches `
+  $backupManifest `
+  $currentBackupManifest
+
 $restoreStart = Get-Date
 
 & "$pgBin\pg_restore.exe" `
@@ -310,7 +329,9 @@ $restoreEnd = Get-Date
 `--single-transaction --exit-on-error` 保证数据库恢复失败时不会留下部分
 Schema。恢复存储目录只在数据库恢复成功后才创建；目录已存在时停止。复制
 前、复制后都执行递归 Reparse Point 检查，复制后必须与备份 manifest 的
-相对路径、长度和 SHA-256 完全一致。
+相对路径、长度和 SHA-256 完全一致。恢复入口在执行 `pg_restore` 前必须先
+确认目标存储目录不存在，并使用本地保存的 manifest 重新核对当前备份树；
+任一 Reparse Point 或清单差异都在数据库恢复和文件复制之前终止。
 
 ## 7. 启动前核对
 

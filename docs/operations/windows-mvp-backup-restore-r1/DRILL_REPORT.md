@@ -240,6 +240,78 @@ File-recognition jobs: 4 completed, 0 failed
 - [`logs/new-upload-worker-state.log`](logs/new-upload-worker-state.log)
 - [`logs/final-identity.log`](logs/final-identity.log)
 
+## Restore Entry Ordering Revalidation
+
+The restore entry now performs these checks before `pg_restore`:
+
+1. Confirm the target restore-storage directory does not exist.
+2. Load the previously saved backup manifest.
+3. Recursively recheck the backup tree and stop at any Reparse Point.
+4. Recompute the backup manifest and compare relative paths, lengths, and
+   SHA-256 with the saved manifest.
+5. Only then execute the single-transaction database restore.
+
+After a successful database restore, the restore directory is created from an
+absent path, copied from the verified backup, checked again for Reparse Points,
+and compared with the same saved manifest.
+
+### Failure-before-operation fixtures
+
+A clean storage fixture was copied and its manifest was persisted first. A
+nested Junction and sentinel target were then added to the backup tree:
+
+```text
+POST_BACKUP_JUNCTION_REJECTION=STORAGE_REPARSE_POINT_REJECTED:<local-path>
+POST_BACKUP_PG_RESTORE_ATTEMPTED=False
+POST_BACKUP_FILE_COPY_ATTEMPTED=False
+POST_BACKUP_CHILD_NOT_TRAVERSED=true
+```
+
+A second fixture created a pre-existing restore-storage directory while its
+backup manifest still matched:
+
+```text
+TARGET_STORAGE_EXISTS_REJECTION=RESTORE_STORAGE_ALREADY_EXISTS
+TARGET_STORAGE_PG_RESTORE_ATTEMPTED=False
+TARGET_STORAGE_FILE_COPY_ATTEMPTED=False
+RESTORE_ENTRY_GATE_NEGATIVE_VALIDATION=PASS
+```
+
+### Revised positive restore
+
+The revised gate passed from a separate disposable cluster on port `55445`:
+
+```text
+Dump SHA-256:
+  65B32FC67C91110BBDB2DC2F192EEA03D76136F8A64164BBD59D862AEF4BFD48
+Target cluster identifier:
+  7717775677221870068
+Target database:
+  elevator_windows_mvp_restore_entry_gates_r1_20261211
+Target database OID:
+  16392
+Target public table count before restore:
+  0
+Restore-entry saved-manifest comparison: PASS
+Source/backup/restored manifest SHA-256:
+  687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+Restore duration:
+  3.129 seconds
+```
+
+The restored database/checksum comparison, Web/Worker/Maintenance runtime
+identity, pg-boss verification, and `NOLOGIN` role checks all passed.
+
+Evidence:
+
+- [`logs/precheck-entry-order-negative.log`](logs/precheck-entry-order-negative.log)
+- [`logs/precheck-entry-order-positive.log`](logs/precheck-entry-order-positive.log)
+- [`logs/entry-order-storage-manifest-comparison.log`](logs/entry-order-storage-manifest-comparison.log)
+- [`logs/entry-order-runtime-identity.log`](logs/entry-order-runtime-identity.log)
+- [`logs/entry-order-pgboss-verification.log`](logs/entry-order-pgboss-verification.log)
+- [`logs/entry-order-database-storage-comparison.json`](logs/entry-order-database-storage-comparison.json)
+- [`logs/entry-order-final-identity.log`](logs/entry-order-final-identity.log)
+
 ## Residual Risks
 
 - This was a local filesystem backup, not provider/object-store backup.
