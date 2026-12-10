@@ -7,6 +7,7 @@ import {
   expect,
   test,
   type APIRequestContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 
@@ -32,6 +33,9 @@ const REVISED_APPOINTMENT_BEIJING_LABEL =
   "北京时间 2026/12/16 14:15:00";
 const OLD_CHECKLIST_LABEL = "DEMO_MOCK 旧版井道尺寸图";
 const NEW_CHECKLIST_LABEL = "DEMO_MOCK 补充井道尺寸图";
+const FOLLOW_UP_CHECKLIST_LABEL = "DEMO_MOCK 电源容量资料";
+const PUBLIC_SUPPLEMENT_REQUIREMENT =
+  "请补充 DEMO_MOCK 电源容量资料，并在回执中确认版本。";
 const businessDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: BUSINESS_TIME_ZONE,
   year: "numeric",
@@ -95,6 +99,17 @@ function formatBeijingDateTimeLabel(value: Date): string {
     `${parts.get("year")}/${parts.get("month")}/${parts.get("day")} ` +
     `${parts.get("hour")}:${parts.get("minute")}:${parts.get("second")}`
   );
+}
+
+function getDocumentReviewPanel(
+  page: Page,
+  scope: Page | Locator = page,
+) {
+  return scope
+    .getByText("资料完整性审核", { exact: true })
+    .locator(
+      "xpath=ancestor::div[contains(@class, 'rounded-xl')][1]",
+    );
 }
 
 function escapePdfText(value: string): string {
@@ -259,7 +274,7 @@ async function publishQuote(input: {
   return { publicationId, versionId };
 }
 
-test("revised quote response, reschedule, attendance and checklist stay bound", async ({
+test("revised quote response, reschedule, attendance, checklist and document review stay bound", async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -422,6 +437,19 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
     expect(
       reviewerAssignment.status(),
       await reviewerAssignment.text(),
+    ).toBe(201);
+    const surveyReviewerAssignment = await page.request.post(
+      `/api/admin/projects/${project.id}/reviewers`,
+      {
+        data: {
+          reviewerRole: "SURVEY_REVIEWER",
+          userId: salesOtherUser.id,
+        },
+      },
+    );
+    expect(
+      surveyReviewerAssignment.status(),
+      await surveyReviewerAssignment.text(),
     ).toBe(201);
 
     await signOut(page.request);
@@ -1339,6 +1367,39 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
     );
     await expect(attendanceSection).toContainText(NEW_CHECKLIST_LABEL);
     await expect(attendanceSection).toContainText("等待资料");
+    const documentReviewPanel = getDocumentReviewPanel(
+      page,
+      attendanceSection,
+    );
+    const documentReviewSubmit = documentReviewPanel.getByRole(
+      "button",
+      { name: "提交资料完整性审核" },
+    );
+    await expect(documentReviewSubmit).toBeDisabled();
+    await expect(documentReviewPanel).toContainText(
+      "仍有 1 项待补资料未登记收到。",
+    );
+    const incompleteSubmissionResponse = await page.request.post(
+      `/api/admin/sales/${revisedHandoffId}/survey-attendance/${attendanceId}/document-review`,
+      {
+        data: {
+          projectId: project.id,
+          handoffId: revisedHandoffId,
+          attendanceId,
+        },
+      },
+    );
+    expect(
+      incompleteSubmissionResponse.status(),
+      await incompleteSubmissionResponse.text(),
+    ).toBe(409);
+    expect(
+      (
+        (await incompleteSubmissionResponse.json()) as {
+          error: { code: string };
+        }
+      ).error.code,
+    ).toBe("SURVEY_DOCUMENT_CHECKLIST_INCOMPLETE");
     const pendingChecklistBeforeReceive =
       await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
         where: { id: checklistItemId },
@@ -1566,6 +1627,441 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
       path: path.join(
         screenshotRoot,
         "390-19-timeline-attendance-and-received.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    const initialReviewPanel = getDocumentReviewPanel(
+      page,
+      page.locator(`#sales-appointment-${revisedHandoffId}`),
+    );
+    const initialReviewSubmit = initialReviewPanel.getByRole("button", {
+      name: "提交资料完整性审核",
+    });
+    await expect(initialReviewSubmit).toBeEnabled();
+    const firstSubmissionPromise = page.waitForResponse(
+      (submissionResponse) =>
+        submissionResponse.request().method() === "POST" &&
+        submissionResponse
+          .url()
+          .endsWith(
+            `/api/admin/sales/${revisedHandoffId}/survey-attendance/` +
+              `${attendanceId}/document-review`,
+          ),
+    );
+    await initialReviewSubmit.click();
+    const firstSubmissionResponse = await firstSubmissionPromise;
+    expect(
+      firstSubmissionResponse.status(),
+      await firstSubmissionResponse.text(),
+    ).toBe(201);
+    const firstSubmission = (await firstSubmissionResponse.json()) as {
+      submissionId: string;
+      version: number;
+      status: string;
+    };
+    expect(firstSubmission).toMatchObject({
+      version: 1,
+      status: "PENDING_REVIEW",
+    });
+    await expect(page.getByText("资料已提交完整性审核。")).toBeVisible();
+    await expect(initialReviewPanel).toContainText("送审版本 v1");
+    await expect(initialReviewPanel).toContainText("待审核");
+    await initialReviewPanel.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-20-sales-submission-v1-pending.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(
+      page.request,
+      salesOtherUsername,
+      salesOtherPassword,
+    );
+    await page.goto("/admin/survey-document-reviews", {
+      waitUntil: "networkidle",
+    });
+    const firstReviewCard = page.locator("article").filter({
+      has: page.getByRole("heading", { name: projectName }),
+    });
+    await expect(firstReviewCard).toBeVisible();
+    await expect(firstReviewCard).toContainText("送审 v1");
+    await expect(firstReviewCard).toContainText(NEW_CHECKLIST_LABEL);
+    await firstReviewCard
+      .locator('textarea[name="publicRequirement"]')
+      .fill(PUBLIC_SUPPLEMENT_REQUIREMENT);
+    const returnReviewPromise = page.waitForResponse(
+      (reviewResponse) =>
+        reviewResponse.request().method() === "POST" &&
+        reviewResponse
+          .url()
+          .endsWith(
+            `/api/admin/survey-document-reviews/${firstSubmission.submissionId}`,
+          ),
+    );
+    await firstReviewCard
+      .getByRole("button", { name: "填写要求并退回" })
+      .click();
+    const returnReviewResponse = await returnReviewPromise;
+    expect(
+      returnReviewResponse.status(),
+      await returnReviewResponse.text(),
+    ).toBe(200);
+    const returnedReview = (await returnReviewResponse.json()) as {
+      status: string;
+      decision: string;
+      publicRequirement: string;
+    };
+    expect(returnedReview).toMatchObject({
+      status: "RETURNED",
+      decision: "RETURNED",
+      publicRequirement: PUBLIC_SUPPLEMENT_REQUIREMENT,
+    });
+    await expect(page.getByText("已退回销售补充资料。")).toBeVisible();
+    await firstReviewCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-21-reviewer-returned-v1.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/projects/${project.id}#survey-checklist`, {
+      waitUntil: "networkidle",
+    });
+    const returnedCustomerReview = getDocumentReviewPanel(page);
+    await expect(returnedCustomerReview).toContainText("待补充");
+    await expect(returnedCustomerReview).toContainText(
+      PUBLIC_SUPPLEMENT_REQUIREMENT,
+    );
+    await expect(returnedCustomerReview).not.toContainText(
+      salesOtherUsername,
+    );
+    await expect(returnedCustomerReview).not.toContainText("快照摘要");
+    await expect(returnedCustomerReview).not.toContainText(
+      revisedSelectionRun.id,
+    );
+    await returnedCustomerReview.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-22-customer-public-requirement.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    const returnedSalesReview = getDocumentReviewPanel(
+      page,
+      page.locator(`#sales-appointment-${revisedHandoffId}`),
+    );
+    await expect(returnedSalesReview).toContainText("待补充");
+    await expect(returnedSalesReview).toContainText(
+      PUBLIC_SUPPLEMENT_REQUIREMENT,
+    );
+    const followUpSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    const followUpChecklistForm = followUpSection
+      .locator("form")
+      .filter({
+        has: page.getByRole("button", { name: "添加待补项" }),
+      });
+    await expect(followUpChecklistForm).toBeVisible();
+    await followUpChecklistForm
+      .locator('input[name="label"]')
+      .fill(FOLLOW_UP_CHECKLIST_LABEL);
+    const followUpChecklistPromise = page.waitForResponse(
+      (checklistResponse) =>
+        checklistResponse.request().method() === "POST" &&
+        checklistResponse
+          .url()
+          .endsWith(
+            `/api/admin/sales/${revisedHandoffId}/survey-attendance/` +
+              `${attendanceId}/checklist-items`,
+          ),
+    );
+    await followUpChecklistForm
+      .getByRole("button", { name: "添加待补项" })
+      .click();
+    const followUpChecklistResponse =
+      await followUpChecklistPromise;
+    expect(
+      followUpChecklistResponse.status(),
+      await followUpChecklistResponse.text(),
+    ).toBe(201);
+    const followUpChecklistItemId = (
+      (await followUpChecklistResponse.json()) as {
+        itemId: string;
+      }
+    ).itemId;
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(
+      getDocumentReviewPanel(
+        page,
+        page.locator(`#sales-appointment-${revisedHandoffId}`),
+      ),
+    ).toContainText("仍有 1 项待补资料未登记收到。");
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/projects/${project.id}#survey-checklist`, {
+      waitUntil: "networkidle",
+    });
+    const followUpCustomerSection = page.locator("#survey-checklist");
+    const followUpCustomerItem = followUpCustomerSection
+      .locator("li")
+      .filter({ hasText: FOLLOW_UP_CHECKLIST_LABEL });
+    await expect(followUpCustomerItem).toBeVisible();
+    await expect(
+      followUpCustomerItem.getByText("待补", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "上传补充资料" }).click();
+    const followUpPdfName = `review-follow-up-${project.projectCode}.pdf`;
+    const followUpPdf = createSyntheticPdf(FOLLOW_UP_CHECKLIST_LABEL);
+    const followUpPdfSha256 = createHash("sha256")
+      .update(followUpPdf)
+      .digest("hex");
+    await page.getByLabel("选择文件").setInputFiles({
+      name: followUpPdfName,
+      mimeType: "application/pdf",
+      buffer: followUpPdf,
+    });
+    const followUpUploadPromise = page.waitForResponse(
+      (uploadResponse) =>
+        uploadResponse.request().method() === "PUT" &&
+        uploadResponse.url().includes("/files/upload-intents/") &&
+        uploadResponse.url().endsWith("/content"),
+    );
+    await page.getByRole("button", { name: "上传并识别" }).click();
+    const followUpUploadResponse = await followUpUploadPromise;
+    expect(
+      followUpUploadResponse.status(),
+      await followUpUploadResponse.text(),
+    ).toBe(201);
+    const followUpUploadReceipt =
+      (await followUpUploadResponse.json()) as {
+        extractionId: string;
+        fileVersion: { id: string; fileId: string };
+      };
+    const followUpExtractionPath =
+      `/api/projects/${project.id}/files/` +
+      `${followUpUploadReceipt.fileVersion.fileId}/versions/` +
+      `${followUpUploadReceipt.fileVersion.id}/extractions/` +
+      followUpUploadReceipt.extractionId;
+    await expect
+      .poll(
+        async () => {
+          const extractionResponse =
+            await page.request.get(followUpExtractionPath);
+          if (!extractionResponse.ok()) {
+            return -1;
+          }
+          const body = (await extractionResponse.json()) as {
+            extraction: { status: string; fields: unknown[] };
+          };
+          return body.extraction.status === "COMPLETED"
+            ? body.extraction.fields.length
+            : -1;
+        },
+        { timeout: 120_000 },
+      )
+      .toBeGreaterThan(0);
+    await page.getByRole("link", { name: "返回待补清单" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${project.id}#survey-checklist$`),
+    );
+    await expect(
+      page
+        .locator("#survey-checklist li")
+        .filter({ hasText: FOLLOW_UP_CHECKLIST_LABEL })
+        .getByText("待补", { exact: true }),
+    ).toBeVisible();
+    await page.locator("#survey-checklist").screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-23-customer-follow-up-uploaded.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    const followUpReceiveSection = page.locator(
+      `#sales-appointment-${revisedHandoffId}`,
+    );
+    const followUpReceiveItem = followUpReceiveSection
+      .locator("li")
+      .filter({ hasText: FOLLOW_UP_CHECKLIST_LABEL });
+    const followUpReceivePromise = page.waitForResponse(
+      (receiveResponse) =>
+        receiveResponse.request().method() === "POST" &&
+        receiveResponse
+          .url()
+          .endsWith(
+            `/checklist-items/${followUpChecklistItemId}/received`,
+          ),
+    );
+    await followUpReceiveItem
+      .getByRole("button", { name: "登记已收到" })
+      .click();
+    const followUpReceiveResponse = await followUpReceivePromise;
+    expect(
+      followUpReceiveResponse.status(),
+      await followUpReceiveResponse.text(),
+    ).toBe(201);
+    await page.reload({ waitUntil: "networkidle" });
+    const secondReviewPanel = getDocumentReviewPanel(
+      page,
+      page.locator(`#sales-appointment-${revisedHandoffId}`),
+    );
+    const secondReviewSubmit = secondReviewPanel.getByRole("button", {
+      name: "提交资料完整性审核",
+    });
+    await expect(secondReviewSubmit).toBeEnabled();
+    const secondSubmissionPromise = page.waitForResponse(
+      (submissionResponse) =>
+        submissionResponse.request().method() === "POST" &&
+        submissionResponse
+          .url()
+          .endsWith(
+            `/api/admin/sales/${revisedHandoffId}/survey-attendance/` +
+              `${attendanceId}/document-review`,
+          ),
+    );
+    await secondReviewSubmit.click();
+    const secondSubmissionResponse = await secondSubmissionPromise;
+    expect(
+      secondSubmissionResponse.status(),
+      await secondSubmissionResponse.text(),
+    ).toBe(201);
+    const secondSubmission =
+      (await secondSubmissionResponse.json()) as {
+        submissionId: string;
+        version: number;
+        status: string;
+      };
+    expect(secondSubmission).toMatchObject({
+      version: 2,
+      status: "PENDING_REVIEW",
+    });
+    await expect(secondReviewPanel).toContainText("送审版本 v2");
+    await secondReviewPanel.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-24-sales-submission-v2-pending.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(
+      page.request,
+      salesOtherUsername,
+      salesOtherPassword,
+    );
+    await page.goto("/admin/survey-document-reviews", {
+      waitUntil: "networkidle",
+    });
+    const secondReviewCard = page.locator("article").filter({
+      has: page.getByRole("heading", { name: projectName }),
+    });
+    await expect(secondReviewCard).toContainText("送审 v2");
+    await expect(secondReviewCard).toContainText(
+      FOLLOW_UP_CHECKLIST_LABEL,
+    );
+    const completeReviewPromise = page.waitForResponse(
+      (reviewResponse) =>
+        reviewResponse.request().method() === "POST" &&
+        reviewResponse
+          .url()
+          .endsWith(
+            `/api/admin/survey-document-reviews/${secondSubmission.submissionId}`,
+          ),
+    );
+    await secondReviewCard
+      .getByRole("button", { name: "确认资料齐全" })
+      .click();
+    const completeReviewResponse = await completeReviewPromise;
+    expect(
+      completeReviewResponse.status(),
+      await completeReviewResponse.text(),
+    ).toBe(200);
+    expect(
+      (await completeReviewResponse.json()) as {
+        status: string;
+        decision: string;
+      },
+    ).toMatchObject({
+      status: "COMPLETE",
+      decision: "CONFIRMED",
+    });
+    await expect(page.getByText("已确认资料齐全。")).toBeVisible();
+    await secondReviewCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-25-reviewer-confirmed-v2.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, customerUsername, customerPassword);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/projects/${project.id}#survey-checklist`, {
+      waitUntil: "networkidle",
+    });
+    const completeCustomerReview = getDocumentReviewPanel(page);
+    await expect(completeCustomerReview).toContainText("资料齐全");
+    await expect(completeCustomerReview).not.toContainText(
+      PUBLIC_SUPPLEMENT_REQUIREMENT,
+    );
+    const completeCustomerChecklist =
+      page.locator("#survey-checklist");
+    await expect(
+      completeCustomerChecklist.getByText(NEW_CHECKLIST_LABEL),
+    ).toBeVisible();
+    await expect(
+      completeCustomerChecklist.getByText(
+        FOLLOW_UP_CHECKLIST_LABEL,
+      ),
+    ).toBeVisible();
+    await expect(
+      completeCustomerChecklist.getByText(/已收到：/),
+    ).toHaveCount(2);
+    await completeCustomerReview.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-26-customer-documents-complete.png",
+      ),
+    });
+
+    await signOut(page.request);
+    await signIn(page.request, salesUsername, salesPassword);
+    await page.goto("/admin/sales", { waitUntil: "networkidle" });
+    const completeSalesReview = getDocumentReviewPanel(
+      page,
+      page.locator(`#sales-appointment-${revisedHandoffId}`),
+    );
+    await expect(completeSalesReview).toContainText("资料齐全");
+    await expect(completeSalesReview).toContainText("送审版本 v2");
+    await completeSalesReview
+      .getByText("历史送审（2）", { exact: true })
+      .click();
+    await expect(completeSalesReview).toContainText("v1");
+    await expect(completeSalesReview).toContainText("待补充");
+    await expect(completeSalesReview).toContainText(
+      PUBLIC_SUPPLEMENT_REQUIREMENT,
+    );
+    await completeSalesReview.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-27-sales-complete-with-v1-history.png",
       ),
     });
 
@@ -1838,6 +2334,176 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
       ],
     });
     expect(pdfSha256).toMatch(/^[a-f0-9]{64}$/);
+    const followUpChecklistRecord =
+      await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
+        where: { id: followUpChecklistItemId },
+        select: {
+          handoffId: true,
+          attendanceId: true,
+          requirementId: true,
+          selectionRunId: true,
+          label: true,
+          status: true,
+          receivedAt: true,
+        },
+      });
+    expect(followUpChecklistRecord).toMatchObject({
+      handoffId: revisedHandoffId,
+      attendanceId,
+      requirementId: revisedRequirement.id,
+      selectionRunId: revisedSelectionRun.id,
+      label: FOLLOW_UP_CHECKLIST_LABEL,
+      status: "RECEIVED",
+    });
+    expect(followUpChecklistRecord.receivedAt).toBeInstanceOf(Date);
+    const followUpFileVersion =
+      await ownerPrisma.fileVersion.findUniqueOrThrow({
+        where: { id: followUpUploadReceipt.fileVersion.id },
+        select: {
+          recognitionStatus: true,
+          fileId: true,
+          extractions: {
+            select: { id: true, status: true },
+          },
+        },
+      });
+    expect(followUpFileVersion).toMatchObject({
+      fileId: followUpUploadReceipt.fileVersion.fileId,
+      recognitionStatus: "COMPLETED",
+      extractions: [
+        {
+          id: followUpUploadReceipt.extractionId,
+          status: "COMPLETED",
+        },
+      ],
+    });
+    expect(followUpPdfSha256).toMatch(/^[a-f0-9]{64}$/);
+
+    const documentSubmissions =
+      await ownerPrisma.surveyDocumentSubmission.findMany({
+        where: { attendanceId },
+        orderBy: { version: "asc" },
+        select: {
+          id: true,
+          projectId: true,
+          handoffId: true,
+          attendanceId: true,
+          requirementId: true,
+          selectionRunId: true,
+          version: true,
+          status: true,
+          checklistSnapshot: true,
+          snapshotDigest: true,
+          review: {
+            select: {
+              decision: true,
+              publicRequirement: true,
+              reviewerUserId: true,
+            },
+          },
+        },
+      });
+    expect(documentSubmissions).toHaveLength(2);
+    expect(documentSubmissions[0]).toMatchObject({
+      id: firstSubmission.submissionId,
+      projectId: project.id,
+      handoffId: revisedHandoffId,
+      attendanceId,
+      requirementId: revisedRequirement.id,
+      selectionRunId: revisedSelectionRun.id,
+      version: 1,
+      status: "RETURNED",
+      review: {
+        decision: "RETURNED",
+        publicRequirement: PUBLIC_SUPPLEMENT_REQUIREMENT,
+        reviewerUserId: salesOtherUser.id,
+      },
+    });
+    expect(documentSubmissions[1]).toMatchObject({
+      id: secondSubmission.submissionId,
+      projectId: project.id,
+      handoffId: revisedHandoffId,
+      attendanceId,
+      requirementId: revisedRequirement.id,
+      selectionRunId: revisedSelectionRun.id,
+      version: 2,
+      status: "COMPLETE",
+      review: {
+        decision: "CONFIRMED",
+        publicRequirement: null,
+        reviewerUserId: salesOtherUser.id,
+      },
+    });
+    for (const submission of documentSubmissions) {
+      expect(submission.snapshotDigest).toMatch(/^[a-f0-9]{64}$/);
+      const snapshotItems = submission.checklistSnapshot as Array<{
+        itemId: string;
+        label: string;
+        status: string;
+      }>;
+      expect(snapshotItems.every((item) => item.status === "RECEIVED"))
+        .toBe(true);
+    }
+    const firstDocumentSubmission = documentSubmissions[0];
+    const secondDocumentSubmission = documentSubmissions[1];
+    if (!firstDocumentSubmission || !secondDocumentSubmission) {
+      throw new Error("Expected two document review submissions.");
+    }
+    const firstSnapshot =
+      firstDocumentSubmission.checklistSnapshot as Array<{
+        itemId: string;
+        label: string;
+      }>;
+    const secondSnapshot =
+      secondDocumentSubmission.checklistSnapshot as Array<{
+        itemId: string;
+        label: string;
+      }>;
+    expect(firstSnapshot.map((item) => item.itemId)).toEqual([
+      checklistItemId,
+    ]);
+    expect(secondSnapshot.map((item) => item.itemId)).toEqual([
+      checklistItemId,
+      followUpChecklistItemId,
+    ]);
+    expect(firstSnapshot.map((item) => item.label)).toEqual([
+      NEW_CHECKLIST_LABEL,
+    ]);
+    expect(secondSnapshot.map((item) => item.label)).toEqual([
+      NEW_CHECKLIST_LABEL,
+      FOLLOW_UP_CHECKLIST_LABEL,
+    ]);
+    expect(
+      await ownerPrisma.surveyDocumentSubmission.count({
+        where: { handoffId: firstHandoffId },
+      }),
+    ).toBe(0);
+    expect(
+      await ownerPrisma.surveyDocumentSubmission.count({
+        where: {
+          attendanceId,
+          status: "PENDING_REVIEW",
+        },
+      }),
+    ).toBe(0);
+    const finalRequirement =
+      await ownerPrisma.buildingRequirement.findUniqueOrThrow({
+        where: { id: revisedRequirement.id },
+        select: {
+          professionalReviewRequired: true,
+          version: true,
+        },
+      });
+    expect(finalRequirement).toEqual({
+      professionalReviewRequired: true,
+      version: revisedRequirement.version,
+    });
+    expect(
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: revisedQuote.versionId },
+        select: { status: true },
+      }),
+    ).toEqual({ status: "INTERNAL_REVIEW_APPROVED" });
 
     console.log(`QUOTE_RESPONSE_PROJECT_ID=${project.id}`);
     console.log(`QUOTE_RESPONSE_PROJECT_CODE=${project.projectCode}`);
@@ -1854,6 +2520,22 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
     console.log(`FILE_VERSION_ID=${uploadReceipt.fileVersion.id}`);
     console.log(`EXTRACTION_ID=${uploadReceipt.extractionId}`);
     console.log(`PDF_SHA256=${pdfSha256}`);
+    console.log(
+      `FOLLOW_UP_CHECKLIST_ITEM_ID=${followUpChecklistItemId}`,
+    );
+    console.log(
+      `FOLLOW_UP_FILE_VERSION_ID=${followUpUploadReceipt.fileVersion.id}`,
+    );
+    console.log(
+      `FOLLOW_UP_EXTRACTION_ID=${followUpUploadReceipt.extractionId}`,
+    );
+    console.log(`FOLLOW_UP_PDF_SHA256=${followUpPdfSha256}`);
+    console.log(
+      `DOCUMENT_REVIEW_V1_ID=${firstSubmission.submissionId}`,
+    );
+    console.log(
+      `DOCUMENT_REVIEW_V2_ID=${secondSubmission.submissionId}`,
+    );
   } finally {
     await ownerPrisma.$disconnect();
   }
