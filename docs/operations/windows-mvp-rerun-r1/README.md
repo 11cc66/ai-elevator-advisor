@@ -19,6 +19,9 @@ SHARED DATABASE: NOT USED
 本机环境加载与临时 LOGIN 顺序的修订复测见
 [`DOCS_FIX_VERIFICATION.md`](DOCS_FIX_VERIFICATION.md)。
 
+关键命令失败注入与角色清理证据见
+[`FAILURE_PATH_REPORT.md`](FAILURE_PATH_REPORT.md)。
+
 ## 凭据来源
 
 不要把密码写进命令历史或仓库。使用本机未提交环境文件：
@@ -151,6 +154,95 @@ if ($env:DATABASE_URL -ne
 }
 ```
 
+## PowerShell 失败处理
+
+以下步骤要求 `pwsh` 7。开启 native command 退出码检查后，关键 `psql`、
+`pnpm`、`createdb` 或 `prisma` 返回非零时会立即抛错，不会继续执行下一条
+初始化命令：
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
+$temporaryLoginRoles = @(
+  'elevator_migration_login_v2',
+  'elevator_pgboss_installer_login_v2'
+)
+
+function Set-TemporaryRoleLogin {
+  param(
+    [ValidateSet(
+      'elevator_migration_login_v2',
+      'elevator_pgboss_installer_login_v2'
+    )]
+    [string]$RoleName,
+    [bool]$Enabled
+  )
+
+  $state = if ($Enabled) { 'LOGIN' } else { 'NOLOGIN' }
+  $previousNativePreference =
+    $PSNativeCommandUseErrorActionPreference
+  $PSNativeCommandUseErrorActionPreference = $false
+  try {
+    & $psql -h 127.0.0.1 -p 55442 `
+      -U "<temporary-superuser>" -d $db `
+      -X -v ON_ERROR_STOP=1 `
+      -c "ALTER ROLE `"$RoleName`" $state;"
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $PSNativeCommandUseErrorActionPreference =
+      $previousNativePreference
+  }
+  if ($exitCode -ne 0) {
+    throw "TEMPORARY_ROLE_${state}_FAILED:${RoleName}:exit=$exitCode"
+  }
+  return $exitCode
+}
+
+function Assert-TemporaryLoginsClosed {
+  $previousNativePreference =
+    $PSNativeCommandUseErrorActionPreference
+  $PSNativeCommandUseErrorActionPreference = $false
+  try {
+    $rows = @(
+      & $psql -h 127.0.0.1 -p 55442 `
+        -U "<temporary-superuser>" -d postgres `
+        -X -A -t -F '|' -v ON_ERROR_STOP=1 -c @'
+SELECT rolname, rolcanlogin::text
+FROM pg_roles
+WHERE rolname IN (
+  'elevator_migration_login_v2',
+  'elevator_pgboss_installer_login_v2'
+)
+ORDER BY rolname;
+'@
+    )
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $PSNativeCommandUseErrorActionPreference =
+      $previousNativePreference
+  }
+
+  if ($exitCode -ne 0) {
+    throw "TEMPORARY_ROLE_ASSERTION_QUERY_FAILED:exit=$exitCode"
+  }
+  $expected = @(
+    'elevator_migration_login_v2|false',
+    'elevator_pgboss_installer_login_v2|false'
+  )
+  if (
+    $rows.Count -ne $expected.Count -or
+    Compare-Object $expected $rows
+  ) {
+    throw "TEMPORARY_ROLE_ASSERTION_FAILED:$($rows -join ',')"
+  }
+  'TEMPORARY_ROLE_ASSERTION=PASS'
+}
+```
+
+该断言要求两个角色都存在、查询结果恰好两行且
+`rolcanlogin::text=false`。
+
 ## 1. 准备全新 PostgreSQL 实例
 
 只对一次性本地实例执行。不得对共享或生产数据库执行角色、ACL、Migration
@@ -226,23 +318,53 @@ Migration、Seed、安全对象、pg-boss、Contract、Candidate SQL、运行身
 > PowerShell 会话中先填入窗口正文，再运行完整块。
 
 ```powershell
-$migrationWindowOpen = $false
+$primaryFailure = $null
+$cleanupFailures = @()
+$cleanupResults = @()
+
 try {
-  & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-    -d $db -X -v ON_ERROR_STOP=1 `
-    -c 'ALTER ROLE "elevator_migration_login_v2" LOGIN;'
-  if ($LASTEXITCODE -ne 0) {
-    throw 'MIGRATION_LOGIN_ENABLE_FAILED'
-  }
-  $migrationWindowOpen = $true
+  Set-TemporaryRoleLogin `
+    'elevator_migration_login_v2' $true
 
   # 从这里开始执行 2.2–2.7 的 Migration、Seed、SQL 和 catalog 步骤。
+} catch {
+  $primaryFailure = $_
+  "PRIMARY_FAILURE=$($_.Exception.Message)"
 } finally {
-  if ($migrationWindowOpen) {
-    & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-      -d $db -X -v ON_ERROR_STOP=1 `
-      -c 'ALTER ROLE "elevator_migration_login_v2" NOLOGIN;'
+  foreach ($roleName in @(
+    'elevator_pgboss_installer_login_v2',
+    'elevator_migration_login_v2'
+  )) {
+    try {
+      $exitCode = Set-TemporaryRoleLogin $roleName $false
+      $cleanupResults +=
+        "NOLOGIN_RESULT=$roleName:exit=$exitCode"
+    } catch {
+      $cleanupFailures += $_
+      $cleanupResults += "NOLOGIN_FAILURE=$roleName:$($_.Exception.Message)"
+    }
   }
+
+  try {
+    $assertionResult = Assert-TemporaryLoginsClosed
+    $cleanupResults += $assertionResult
+  } catch {
+    $cleanupFailures += $_
+    $cleanupResults += "ROLE_ASSERTION_FAILURE=$($_.Exception.Message)"
+  }
+  $cleanupResults
+}
+
+if ($cleanupFailures.Count -gt 0) {
+  throw (
+    'TEMPORARY_ROLE_CLEANUP_FAILED: ' +
+    (($cleanupFailures | ForEach-Object {
+      $_.Exception.Message
+    }) -join '; ')
+  )
+}
+if ($primaryFailure) {
+  throw $primaryFailure
 }
 ```
 
@@ -353,12 +475,8 @@ pg-boss bootstrap、ACL 收口、post-bootstrap 验证以及 installer 身份核
 
 $installerWindowOpen = $false
 try {
-  & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-    -d $db -X -v ON_ERROR_STOP=1 `
-    -c 'ALTER ROLE "elevator_pgboss_installer_login_v2" LOGIN;'
-  if ($LASTEXITCODE -ne 0) {
-    throw 'PGBOSS_INSTALLER_LOGIN_ENABLE_FAILED'
-  }
+  Set-TemporaryRoleLogin `
+    'elevator_pgboss_installer_login_v2' $true
   $installerWindowOpen = $true
 
   $env:PGBOSS_INSTALL_DATABASE_URL =
@@ -375,9 +493,9 @@ try {
     -f "$ops/10-runtime-identity-verification.sql"
 } finally {
   if ($installerWindowOpen) {
-    & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-      -d $db -X -v ON_ERROR_STOP=1 `
-      -c 'ALTER ROLE "elevator_pgboss_installer_login_v2" NOLOGIN;'
+    $installerCloseExit = Set-TemporaryRoleLogin `
+      'elevator_pgboss_installer_login_v2' $false
+    "INSTALLER_NOLOGIN_RESULT=exit=$installerCloseExit"
   }
 }
 
@@ -462,29 +580,17 @@ $env:DEMO_CATALOG_INIT_CONFIRM = 'INITIALIZE_DEMO_CATALOG'
 pnpm --filter @elevator/web demo:catalog:initialize
 ```
 
-完成 catalog 后退出 2.2 的 `try`，让 `finally` 恢复 Migration LOGIN 为
-`NOLOGIN`。成功和失败路径都必须执行以下最终断言：
+完成 catalog 后退出 2.2 的 `try`。2.2 的 `finally` 会分别执行两个
+`NOLOGIN` 命令、记录各自退出码，并调用
+`Assert-TemporaryLoginsClosed`。无论主流程成功还是失败，最终都应出现：
 
-```powershell
-& $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-  -d postgres -X -v ON_ERROR_STOP=1 -c @'
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1
-    FROM pg_roles
-    WHERE rolname IN (
-      'elevator_migration_login_v2',
-      'elevator_pgboss_installer_login_v2'
-    )
-      AND rolcanlogin
-  ) THEN
-    RAISE EXCEPTION 'temporary LOGIN still enabled';
-  END IF;
-END
-$$;
-'@
+```text
+NOLOGIN_RESULT=elevator_pgboss_installer_login_v2:exit=0
+NOLOGIN_RESULT=elevator_migration_login_v2:exit=0
+TEMPORARY_ROLE_ASSERTION=PASS
 ```
+
+如果主流程已失败，清理和断言仍会执行；随后重新抛出首个主流程错误。
 
 ## 3. 启动并复跑
 
