@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { getExtractionDetails } from "@/modules/files/file-query-service";
 import {
@@ -134,9 +135,30 @@ export default async function ExtractionDetailPage({
     fieldKey: firstQueryValue(query.returnField),
   });
   const checklistContext = parseChecklistNavigationContext(query);
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}/files/` +
+      `${encodeURIComponent(fileId)}/versions/` +
+      `${encodeURIComponent(versionId)}/extractions/` +
+      encodeURIComponent(extractionId),
+    query,
+    [
+      "field",
+      "returnBaseline",
+      "returnComparison",
+      "returnView",
+      "returnQuery",
+      "returnReview",
+      "returnField",
+      "returnTo",
+      "returnQ",
+      "returnStatus",
+      "projectListReturnTo",
+    ],
+  );
   const { actor } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.FILE_READ,
+    authNextPath,
   );
   const canUseAdvisor = canAccessProject(
     actor,

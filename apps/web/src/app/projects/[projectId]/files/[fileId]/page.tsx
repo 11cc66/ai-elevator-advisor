@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { getProjectFileDetails } from "@/modules/files/file-query-service";
 import {
@@ -33,7 +34,22 @@ export default async function FileDetailPage({
   const { projectId, fileId } = await params;
   const query = searchParams ? await searchParams : {};
   const checklistContext = parseChecklistNavigationContext(query);
-  await requireProjectPageAccess(projectId, PERMISSIONS.FILE_READ);
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}/files/` +
+      encodeURIComponent(fileId),
+    query,
+    [
+      "returnTo",
+      "returnQ",
+      "returnStatus",
+      "projectListReturnTo",
+    ],
+  );
+  await requireProjectPageAccess(
+    projectId,
+    PERMISSIONS.FILE_READ,
+    authNextPath,
+  );
   const file = await getProjectFileDetails(projectId, fileId);
 
   return (
