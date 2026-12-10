@@ -3,6 +3,7 @@ import Link from "next/link";
 import { StatusBadge } from "@/components/status-badge";
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { listProjectFiles } from "@/modules/files/file-query-service";
 import {
@@ -54,9 +55,20 @@ export default async function ProjectFilesPage({
     returnStatus: query.returnStatus,
     projectListReturnTo: query.projectListReturnTo,
   });
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}/files`,
+    query,
+    [
+      "returnTo",
+      "returnQ",
+      "returnStatus",
+      "projectListReturnTo",
+    ],
+  );
   const { actor } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.FILE_READ,
+    authNextPath,
   );
   const canUpload = canAccessProject(
     actor,

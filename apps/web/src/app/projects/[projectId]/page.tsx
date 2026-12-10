@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import {
   newSalesCommandRequestId,
@@ -114,9 +115,15 @@ export default async function CustomerProjectPage({
   const baselineExtractionId = firstQueryValue(query.baseline);
   const comparisonExtractionId = firstQueryValue(query.comparison);
   const projectListHref = resolveProjectListReturnHref(query.returnTo);
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}`,
+    query,
+    ["returnTo", "baseline", "comparison"],
+  );
   const { actor, session } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.PROJECT_READ,
+    authNextPath,
   );
   const canUseAdvisor = canAccessProject(
     actor,

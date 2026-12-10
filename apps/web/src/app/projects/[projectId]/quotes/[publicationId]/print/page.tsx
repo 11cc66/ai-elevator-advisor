@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PrintReportButton } from "@/components/print-report-button";
 import { StatusBadge } from "@/components/status-badge";
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import {
   buildCustomerQuotePrintHref,
@@ -44,9 +45,16 @@ export default async function CustomerQuotePrintPage({
   params: Promise<{ projectId: string; publicationId: string }>;
 }) {
   const { projectId, publicationId } = await params;
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}/quotes/` +
+      `${encodeURIComponent(publicationId)}/print`,
+    {},
+    [],
+  );
   const { session } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.PROJECT_READ,
+    authNextPath,
   );
   const config = readSalesCommandSigningConfig();
   if (!config) {
