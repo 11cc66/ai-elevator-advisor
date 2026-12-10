@@ -1,0 +1,4 @@
+pg_restore: error: could not execute query: ERROR:  role "postgres" does not exist
+Command was: ALTER FUNCTION sales_security.sales_handoff_review_field_lock_key_v1(p_project_id text, p_baseline_extraction_id text, p_comparison_extraction_id text, p_field_key text) OWNER TO postgres;
+
+

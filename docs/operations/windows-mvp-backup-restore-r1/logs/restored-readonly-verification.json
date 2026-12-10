@@ -1,0 +1,13 @@
+{
+  "projectPageStatus": 200,
+  "projectNamePresent": true,
+  "publishedQuotePresent": true,
+  "historicalReviewCompletePresent": true,
+  "originalDownloadStatus": 200,
+  "originalDownloadSha256": "18b24debceddba26346c28f75824fedec1b4bbd48ed726135530679eb89d6bdb",
+  "expectedSha256": "18b24debceddba26346c28f75824fedec1b4bbd48ed726135530679eb89d6bdb",
+  "hashMatch": true,
+  "crossProjectDeniedByPlaywright": true,
+  "crossProjectDenialScreenshot": "390-05-cross-project-denied.png"
+}
+

@@ -1,0 +1,17 @@
+{
+  "sourceDatabase": "elevator_windows_mvp_merged55_f65309d_20261211",
+  "sourceDbOid": 39009,
+  "postgresVersion": "18.7",
+  "sourceFileCount": 2,
+  "backupFileCount": 2,
+  "dbDumpBytes": 1080124,
+  "dbDumpSha256": "65B32FC67C91110BBDB2DC2F192EEA03D76136F8A64164BBD59D862AEF4BFD48",
+  "storageManifestSha256": "acf71d629d3608c027a9752349a64be917a0ef5aac3426b78b879d19406bf5f8",
+  "backupDurationSeconds": 4.434,
+  "sourceListenerCount": 0,
+  "sourceWorkerCount": 0,
+  "backupStartedAt": "2026-12-11T03:22:40.6081079+08:00",
+  "backupFinishedAt": "2026-12-11T03:22:45.0421277+08:00",
+  "sourceClusterSystemIdentifier": "7717740738414912632"
+}
+

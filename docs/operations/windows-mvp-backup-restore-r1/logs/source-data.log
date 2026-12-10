@@ -1,0 +1,39 @@
+                current_database                | db_oid |     cluster_id      | version
+------------------------------------------------+--------+---------------------+---------
+ elevator_windows_mvp_merged55_f65309d_20261211 |  39009 | 7717740738414912632 | 18.7
+(1 row)
+
+                  id                  |              name               |    projectCode    | status
+--------------------------------------+---------------------------------+-------------------+--------
+ 6b980620-3477-4ec3-9020-85ec55d84878 | DEMO_MOCK 换版报价回应 MXHXUSPA | DEMO-MVP-1AE5D829 | DRAFT
+(1 row)
+
+            publication_id            |              versionId               |              handoffId               |            requirementId             |            selectionRunId            |          publishedAt
+--------------------------------------+--------------------------------------+--------------------------------------+--------------------------------------+--------------------------------------+-------------------------------
+ b92a8471-2060-48ff-9ba7-220de5ae3cc6 | b5f84c61-f340-492d-9159-81d2bc3bd08e | 1b5a4708-b2a7-4baf-aca5-aa9df06eb9dc | c9de5b0b-1a5c-4f63-83fe-ff2f7063d70d | 4c380e94-e949-4714-9845-973341b824e8 | 2026-12-11 03:17:31.652663+08
+(1 row)
+
+                  id                  |          label           |  status  |          receivedAt           |              handoffId
+--------------------------------------+--------------------------+----------+-------------------------------+--------------------------------------
+ 32990ba8-07a6-4032-a47a-2524e51e9d21 | DEMO_MOCK 旧版井道尺寸图 | PENDING  |                               | b5bdb953-4120-4f00-8699-1a25e6d7cefc
+ 5512bde8-8cff-4571-8e45-d3584fa26aad | DEMO_MOCK 补充井道尺寸图 | RECEIVED | 2026-12-11 03:18:16.947816+08 | 1b5a4708-b2a7-4baf-aca5-aa9df06eb9dc
+ 64275126-53e1-4933-835e-d1fb0ab48c18 | DEMO_MOCK 电源容量资料   | RECEIVED | 2026-12-11 03:18:34.152958+08 | 1b5a4708-b2a7-4baf-aca5-aa9df06eb9dc
+(3 rows)
+
+                  id                  | version |  status
+--------------------------------------+---------+----------
+ 56f14f12-c324-49fd-8ab3-662efa60d99a |       2 | COMPLETE
+(1 row)
+
+            id             |                fileId                |                  storageKey                  | recognitionStatus |                          checksumSha256                          | extraction_status
+---------------------------+--------------------------------------+----------------------------------------------+-------------------+------------------------------------------------------------------+-------------------
+ cmxhxwecn0003tmkoyb7qpl95 | 69543efc-a38e-47da-a490-aa1f01d556a8 | objects/09283eb6-13ad-4330-9b48-f6f9e2ae89a2 | COMPLETED         | 18b24debceddba26346c28f75824fedec1b4bbd48ed726135530679eb89d6bdb | COMPLETED
+ cmxhxwsw3000htmkoyy2y8f44 | 1bda688c-73d5-4d7d-a60a-d0836142d52f | objects/c3b38298-528e-4ac4-aa11-a44456e6857a | COMPLETED         | 58361789ffd8a865698be79bb0535c1d95e7c4b55f99897c77e53919c7dc6f2e | COMPLETED
+(2 rows)
+
+  status   | count
+-----------+-------
+ COMPLETED |     2
+(1 row)
+
+

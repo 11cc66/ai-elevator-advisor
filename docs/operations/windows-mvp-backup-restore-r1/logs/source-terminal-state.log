@@ -1,0 +1,16 @@
+  status   | count
+-----------+-------
+ COMPLETED |     2
+(1 row)
+
+ nonterminal_extractions
+-------------------------
+                       0
+(1 row)
+
+ active_jobs
+-------------
+           0
+(1 row)
+
+
