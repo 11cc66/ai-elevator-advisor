@@ -80,16 +80,89 @@ Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256
 
 ## 4. 私有存储备份
 
-先拒绝 symlink、Junction 或 Reparse Point：
+在读取文件或执行 `Copy-Item` 前，必须从根目录开始逐项检查目录和文件。
+检查到 Reparse Point 后立即中止，不把该路径的子项加入遍历队列：
 
 ```powershell
-$sourceRoot = Get-Item -LiteralPath $sourceStorage
-if (
-  -not $sourceRoot.PSIsContainer -or
-  ($sourceRoot.Attributes -band [IO.FileAttributes]::ReparsePoint)
-) {
-  throw 'SOURCE_STORAGE_IDENTITY_INVALID'
+function Assert-NoReparsePoints {
+  param([string]$RootPath)
+
+  $root = Get-Item -LiteralPath $RootPath -Force
+  if (-not $root.PSIsContainer) {
+    throw "STORAGE_ROOT_NOT_DIRECTORY:$RootPath"
+  }
+
+  $pending = [Collections.Generic.Queue[string]]::new()
+  $pending.Enqueue($root.FullName)
+  $reparsePaths = [Collections.Generic.List[string]]::new()
+
+  while ($pending.Count -gt 0) {
+    $currentPath = $pending.Dequeue()
+    $current = Get-Item -LiteralPath $currentPath -Force
+
+    if (
+      ($current.Attributes -band
+        [IO.FileAttributes]::ReparsePoint) -ne 0
+    ) {
+      $reparsePaths.Add($current.FullName)
+      continue
+    }
+
+    if ($current.PSIsContainer) {
+      foreach (
+        $child in Get-ChildItem `
+          -LiteralPath $current.FullName -Force
+      ) {
+        $pending.Enqueue($child.FullName)
+      }
+    }
+  }
+
+  if ($reparsePaths.Count -gt 0) {
+    throw (
+      'STORAGE_REPARSE_POINT_REJECTED:' +
+      ($reparsePaths -join ',')
+    )
+  }
 }
+
+function Get-StorageManifest {
+  param([string]$RootPath)
+
+  foreach (
+    $file in Get-ChildItem `
+      -LiteralPath $RootPath -Recurse -File -Force
+  ) {
+    [pscustomobject]@{
+      Path = $file.FullName.Substring(
+        $RootPath.Length
+      ).TrimStart('\', '/').Replace('\', '/')
+      Length = $file.Length
+      Sha256 = (
+        Get-FileHash `
+          -LiteralPath $file.FullName -Algorithm SHA256
+      ).Hash
+    }
+  }
+}
+
+function Assert-StorageManifestMatches {
+  param(
+    [object[]]$Expected,
+    [object[]]$Actual
+  )
+
+  $difference = Compare-Object `
+    @($Expected | Sort-Object Path) `
+    @($Actual | Sort-Object Path) `
+    -Property Path, Length, Sha256
+  if ($difference) {
+    throw 'RESTORE_STORAGE_MANIFEST_MISMATCH'
+  }
+}
+
+Assert-NoReparsePoints $sourceStorage
+$sourceManifest = @(Get-StorageManifest $sourceStorage)
 
 $storageBackup = Join-Path $evidenceRoot 'private-storage'
 if (Test-Path -LiteralPath $storageBackup) {
@@ -97,28 +170,25 @@ if (Test-Path -LiteralPath $storageBackup) {
 }
 Copy-Item -LiteralPath $sourceStorage `
   -Destination $storageBackup -Recurse
+
+Assert-NoReparsePoints $storageBackup
+$backupManifest = @(Get-StorageManifest $storageBackup)
+Assert-StorageManifestMatches $sourceManifest $backupManifest
 ```
 
-生成相对路径、大小和 SHA-256 清单：
+把已验证的备份清单写入证据目录：
 
 ```powershell
-$files = Get-ChildItem -LiteralPath $storageBackup -Recurse -File
-$manifest = foreach ($file in $files) {
-  [pscustomobject]@{
-    Path = $file.FullName.Substring(
-      $storageBackup.Length
-    ).TrimStart('\', '/').Replace('\', '/')
-    Length = $file.Length
-    Sha256 = (Get-FileHash `
-      -LiteralPath $file.FullName -Algorithm SHA256).Hash
-  }
-}
-$manifest |
+$backupManifest |
   ConvertTo-Json -Depth 4 |
   Set-Content -LiteralPath `
     (Join-Path $evidenceRoot 'storage-manifest.json') `
     -Encoding UTF8
 ```
+
+源清单在复制前生成；备份清单在复制后生成。两者必须具有完全相同的
+相对路径、长度和 SHA-256。只有复制后清单校验通过，才允许删除源停写窗口
+或进入恢复步骤。备份 manifest 是之后恢复目录逐项比对的唯一预期来源。
 
 ## 5. 新建恢复集群
 
@@ -126,6 +196,7 @@ $manifest |
 
 ```powershell
 $pgBin = 'C:\Program Files\PostgreSQL\18\bin'
+$psql = Join-Path $pgBin 'psql.exe'
 $restoreData = '<new-cluster-data-directory>'
 $restorePostgresLog = '<new-cluster-log>'
 
@@ -153,7 +224,55 @@ $restorePostgresLog = '<new-cluster-log>'
 
 ## 6. 恢复数据库与文件
 
+在执行 `pg_restore` 前固定并核对 dump、集群与空库身份：
+
 ```powershell
+$expectedDumpSha256 = '<backup-metadata dump SHA-256>'
+$actualDumpSha256 = (
+  Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256
+).Hash
+if ($actualDumpSha256 -ne $expectedDumpSha256) {
+  throw "RESTORE_DUMP_HASH_MISMATCH:$actualDumpSha256"
+}
+
+$expectedClusterId = '<target pg_control_system system_identifier>'
+$expectedDatabaseOid = '<target database OID>'
+$expectedRestoreDatabase = $restoreDatabase
+$targetContext = & $psql `
+  -h 127.0.0.1 -p $restorePort `
+  -U '<temporary-superuser>' -d $restoreDatabase `
+  -X -A -t -F '|' -c @'
+SELECT
+  (SELECT system_identifier::text FROM pg_control_system()),
+  current_database(),
+  (SELECT oid::text FROM pg_database
+   WHERE datname = current_database());
+'@
+if ($LASTEXITCODE -ne 0) {
+  throw 'RESTORE_TARGET_CONTEXT_QUERY_FAILED'
+}
+$contextParts = $targetContext.Trim().Split('|')
+if (
+  $contextParts.Count -ne 3 -or
+  $contextParts[0] -ne $expectedClusterId -or
+  $contextParts[1] -ne $expectedRestoreDatabase -or
+  $contextParts[2] -ne $expectedDatabaseOid
+) {
+  throw "RESTORE_TARGET_IDENTITY_MISMATCH:$targetContext"
+}
+
+$emptyTableCount = & $psql `
+  -h 127.0.0.1 -p $restorePort `
+  -U '<temporary-superuser>' -d $restoreDatabase `
+  -X -A -t -c @'
+SELECT count(*)
+FROM pg_tables
+WHERE schemaname = 'public';
+'@
+if ($LASTEXITCODE -ne 0 -or [int]$emptyTableCount -ne 0) {
+  throw "RESTORE_TARGET_NOT_EMPTY:$emptyTableCount"
+}
+
 $restoreStart = Get-Date
 
 & "$pgBin\pg_restore.exe" `
@@ -169,15 +288,29 @@ if ($LASTEXITCODE -ne 0) {
   throw 'PG_RESTORE_FAILED'
 }
 
-Copy-Item -LiteralPath $storageBackup `
-  -Destination $restoreStorage -Recurse
+if (Test-Path -LiteralPath $restoreStorage) {
+  throw 'RESTORE_STORAGE_ALREADY_EXISTS'
+}
+New-Item -ItemType Directory -Path $restoreStorage | Out-Null
+Assert-NoReparsePoints $restoreStorage
+
+foreach ($child in Get-ChildItem -LiteralPath $storageBackup -Force) {
+  Copy-Item -LiteralPath $child.FullName `
+    -Destination $restoreStorage -Recurse
+}
+
+Assert-NoReparsePoints $restoreStorage
+$restoreManifest = @(Get-StorageManifest $restoreStorage)
+Assert-StorageManifestMatches $backupManifest $restoreManifest
 
 $restoreEnd = Get-Date
 ($restoreEnd - $restoreStart).TotalSeconds
 ```
 
 `--single-transaction --exit-on-error` 保证数据库恢复失败时不会留下部分
-Schema。文件目录只在数据库恢复成功后复制到新的空目录。
+Schema。恢复存储目录只在数据库恢复成功后才创建；目录已存在时停止。复制
+前、复制后都执行递归 Reparse Point 检查，复制后必须与备份 manifest 的
+相对路径、长度和 SHA-256 完全一致。
 
 ## 7. 启动前核对
 
@@ -198,6 +331,9 @@ Schema。文件目录只在数据库恢复成功后复制到新的空目录。
 10-runtime-identity-verification.sql
 11b-pgboss-post-bootstrap-verification.sql
 ```
+
+数据库记录与文件目录的交叉核对必须在启动 Web/Worker 前完成。任一路径、
+长度、SHA-256、集群身份或空库身份不一致时，停止恢复，不启动恢复版服务。
 
 ## 8. 启动恢复版 Web 和 Worker
 

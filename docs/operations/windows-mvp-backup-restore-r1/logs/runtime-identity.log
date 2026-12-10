@@ -1,0 +1,82 @@
+=== elevator_web_login_v2 ===
+      set_config
+-----------------------
+ elevator_web_login_v2
+(1 row)
+
+       set_config
+-------------------------
+ elevator_web_runtime_v2
+(1 row)
+
+                 database_name                  |     session_role      |      runtime_role       | expected_session_role |  expected_runtime_role
+------------------------------------------------+-----------------------+-------------------------+-----------------------+-------------------------
+ elevator_windows_mvp_restore_gates_r1_20261211 | elevator_web_login_v2 | elevator_web_runtime_v2 | elevator_web_login_v2 | elevator_web_runtime_v2
+(1 row)
+
+DO
+   web_file_update_columns    |                    web_file_version_update_columns                    | customer_column_update | sales_handoff_select | sales_handoff_insert | sales_handoff_update | sales_handoff_delete | sales_security_usage
+------------------------------+-----------------------------------------------------------------------+------------------------+----------------------+----------------------+----------------------+----------------------+----------------------
+ {currentVersionId,updatedAt} | {integrityStatus,lastIntegrityVerifiedAt,recognitionStatus,updatedAt} | f                      | f                    | f                    | f                    | f                    | f
+(1 row)
+
+ file_extraction_select | file_extraction_update | audit_log_insert | pgboss_usage
+------------------------+------------------------+------------------+--------------
+ t                      | f                      | t                | t
+(1 row)
+
+=== elevator_worker_login_v2 ===
+        set_config
+--------------------------
+ elevator_worker_login_v2
+(1 row)
+
+         set_config
+----------------------------
+ elevator_worker_runtime_v2
+(1 row)
+
+                 database_name                  |       session_role       |        runtime_role        |  expected_session_role   |   expected_runtime_role
+------------------------------------------------+--------------------------+----------------------------+--------------------------+----------------------------
+ elevator_windows_mvp_restore_gates_r1_20261211 | elevator_worker_login_v2 | elevator_worker_runtime_v2 | elevator_worker_login_v2 | elevator_worker_runtime_v2
+(1 row)
+
+DO
+ web_file_update_columns | web_file_version_update_columns | customer_column_update | sales_handoff_select | sales_handoff_insert | sales_handoff_update | sales_handoff_delete | sales_security_usage
+-------------------------+---------------------------------+------------------------+----------------------+----------------------+----------------------+----------------------+----------------------
+ {}                      | {}                              | f                      | f                    | f                    | f                    | f                    | f
+(1 row)
+
+ file_extraction_select | file_extraction_update | audit_log_insert | pgboss_usage
+------------------------+------------------------+------------------+--------------
+ t                      | t                      | t                | t
+(1 row)
+
+=== elevator_maintenance_login_v2 ===
+          set_config
+-------------------------------
+ elevator_maintenance_login_v2
+(1 row)
+
+           set_config
+---------------------------------
+ elevator_maintenance_runtime_v2
+(1 row)
+
+                 database_name                  |         session_role          |          runtime_role           |     expected_session_role     |      expected_runtime_role
+------------------------------------------------+-------------------------------+---------------------------------+-------------------------------+---------------------------------
+ elevator_windows_mvp_restore_gates_r1_20261211 | elevator_maintenance_login_v2 | elevator_maintenance_runtime_v2 | elevator_maintenance_login_v2 | elevator_maintenance_runtime_v2
+(1 row)
+
+DO
+ web_file_update_columns | web_file_version_update_columns | customer_column_update | sales_handoff_select | sales_handoff_insert | sales_handoff_update | sales_handoff_delete | sales_security_usage
+-------------------------+---------------------------------+------------------------+----------------------+----------------------+----------------------+----------------------+----------------------
+ {}                      | {}                              | f                      | f                    | f                    | f                    | f                    | f
+(1 row)
+
+ file_extraction_select | file_extraction_update | audit_log_insert | pgboss_usage
+------------------------+------------------------+------------------+--------------
+ t                      | t                      | t                | f
+(1 row)
+
+

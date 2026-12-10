@@ -1,0 +1,10 @@
+{
+  "projectPageStatus": 200,
+  "originalDownloadStatus": 200,
+  "originalDownloadSha256": "18b24debceddba26346c28f75824fedec1b4bbd48ed726135530679eb89d6bdb",
+  "expectedSha256": "18b24debceddba26346c28f75824fedec1b4bbd48ed726135530679eb89d6bdb",
+  "hashMatch": true,
+  "crossProjectApiStatus": 403,
+  "crossProjectDenied": true
+}
+

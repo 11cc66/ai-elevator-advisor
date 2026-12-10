@@ -139,6 +139,107 @@ objects/c3b38298-528e-4ac4-aa11-a44456e6857a
 - [`logs/restored-new-upload-worker-state.log`](logs/restored-new-upload-worker-state.log)
 - [`logs/restored-final-identity.log`](logs/restored-final-identity.log)
 
+## R1 Precheck Hardening Revalidation
+
+The follow-up drill re-ran the restored environment from a new disposable
+PostgreSQL cluster on port `55444`. The source dump and synthetic source
+storage were unchanged from the first drill.
+
+### Failure-before-operation tests
+
+A nested Junction was created under a synthetic storage tree with a sentinel
+file in its target. The recursive precheck rejected the Junction and did not
+enqueue its children:
+
+```text
+REPARSE_REJECTION=STORAGE_REPARSE_POINT_REJECTED:<local-path>
+REPARSE_COPY_ATTEMPTED=False
+REPARSE_CHILD_NOT_TRAVERSED=true
+```
+
+The same test copied a clean storage fixture, generated its expected manifest,
+changed one file, and attempted the manifest comparison before starting a
+service:
+
+```text
+HASH_MISMATCH_REJECTION=RESTORE_STORAGE_MANIFEST_MISMATCH
+HASH_MISMATCH_SERVICE_STARTED=False
+PRECHECK_NEGATIVE_VALIDATION=PASS
+```
+
+### Positive restore
+
+```text
+Dump SHA-256:
+  65B32FC67C91110BBDB2DC2F192EEA03D76136F8A64164BBD59D862AEF4BFD48
+Target cluster identifier:
+  7717771505784300280
+Target database:
+  elevator_windows_mvp_restore_gates_r1_20261211
+Target database OID:
+  16392
+Target public table count before restore:
+  0
+Source/backup/restored storage file count:
+  2 / 2 / 2
+Source/backup/restored manifest SHA-256:
+  687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+Restore duration:
+  3.212 seconds
+```
+
+The source manifest was generated before copying, the backup manifest after
+copying, and the restored manifest after the database transaction completed.
+All three compared equal by relative path, length, and SHA-256. The restored
+directory was created only after `pg_restore --exit-on-error
+--single-transaction` exited successfully. The restored database's
+`storageKey`, size, and checksum also matched both restored files.
+
+### Restored services and regression
+
+The recovered Web and Worker used the same target database, private storage,
+and queue:
+
+```text
+Web: http://127.0.0.1:3472
+Queue: windows-mvp-merged55-system-jobs
+Owner/Web/Worker target verification: PASS
+Web/Worker/Maintenance runtime identity: PASS
+pg-boss post-bootstrap verification: PASS
+elevator_migration_login_v2: NOLOGIN
+elevator_pgboss_installer_login_v2: NOLOGIN
+PostgreSQL DBA compatibility role "postgres": NOLOGIN
+```
+
+Browser and read-only results:
+
+```text
+customer-login-return.spec.ts: 1 passed (30.5s)
+quote-response-revision.spec.ts: 1 passed (1.9m)
+Original PDF download: HTTP 200
+Original PDF SHA-256:
+  18b24debceddba26346c28f75824fedec1b4bbd48ed726135530679eb89d6bdb
+Database/download checksum match: true
+Cross-project API request: HTTP 403
+New synthetic uploads after restore: both FileVersion/Extraction COMPLETED
+File-recognition jobs: 4 completed, 0 failed
+```
+
+### New evidence
+
+- [`logs/precheck-negative.log`](logs/precheck-negative.log)
+- [`logs/precheck-positive.log`](logs/precheck-positive.log)
+- [`logs/storage-manifest-comparison.log`](logs/storage-manifest-comparison.log)
+- [`logs/runtime-identity.log`](logs/runtime-identity.log)
+- [`logs/pgboss-verification.log`](logs/pgboss-verification.log)
+- [`logs/database-storage-comparison.json`](logs/database-storage-comparison.json)
+- [`logs/web-preflight.log`](logs/web-preflight.log)
+- [`logs/playwright-customer-login.log`](logs/playwright-customer-login.log)
+- [`logs/playwright-quote-response.log`](logs/playwright-quote-response.log)
+- [`logs/readonly-verification.json`](logs/readonly-verification.json)
+- [`logs/new-upload-worker-state.log`](logs/new-upload-worker-state.log)
+- [`logs/final-identity.log`](logs/final-identity.log)
+
 ## Residual Risks
 
 - This was a local filesystem backup, not provider/object-store backup.
