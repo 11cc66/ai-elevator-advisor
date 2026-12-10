@@ -1,0 +1,32 @@
+ALTER SCHEMA
+ALTER ROLE
+ALTER ROLE
+REVOKE ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:33: WARNING:  role "elevator_web_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:33: WARNING:  role "elevator_worker_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:33: WARNING:  role "elevator_maintenance_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:36: NOTICE:  role "elevator_web_login_v2" has already been granted membership in role "elevator_web_runtime_v2" by role "temp_superuser"
+GRANT ROLE
+GRANT ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:38: NOTICE:  role "elevator_worker_login_v2" has already been granted membership in role "elevator_worker_runtime_v2" by role "temp_superuser"
+GRANT ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:40: NOTICE:  role "elevator_migration_login_v2" has already been granted membership in role "elevator_owner" by role "temp_superuser"
+GRANT ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:42: NOTICE:  role "elevator_maintenance_login_v2" has already been granted membership in role "elevator_maintenance_runtime_v2" by role "temp_superuser"
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:44: NOTICE:  role "elevator_pgboss_installer_login_v2" has already been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+GRANT ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+DO
+DO
+ALTER ROLE
+psql: error: invalid URI query parameter: "schema"
+ALTER ROLE
+NativeCommandExitException: D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\RUN_REVISED_DOCS.ps1:115
+Line |
+ 115 |    & $psql $env:DATABASE_URL -X -v ON_ERROR_STOP=1 -c @'
+     |    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | Program "psql.exe" ended with non-zero exit code: 2 (0x00000002).

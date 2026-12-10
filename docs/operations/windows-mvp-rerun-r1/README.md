@@ -16,6 +16,9 @@ SHARED DATABASE: NOT USED
 本轮实际冷启动结果与原始日志见
 [`COLD_START_REPORT.md`](COLD_START_REPORT.md)。
 
+本机环境加载与临时 LOGIN 顺序的修订复测见
+[`DOCS_FIX_VERIFICATION.md`](DOCS_FIX_VERIFICATION.md)。
+
 ## 凭据来源
 
 不要把密码写进命令历史或仓库。使用本机未提交环境文件：
@@ -24,7 +27,23 @@ SHARED DATABASE: NOT USED
 $env:WINDOWS_MVP_ENV_FILE = '<absolute path to local .env.local>'
 ```
 
-该文件至少提供：
+该文件由 runner 读取，必须提供以下连接模板：
+
+| EnvFile 变量 | 必须使用的 LOGIN | runner 用途 |
+|---|---|---|
+| `DATABASE_URL` | `elevator_web_login_v2` | 构造本轮 Web 连接 |
+| `MAINTENANCE_DATABASE_URL` | `elevator_maintenance_login_v2` | 构造本轮 Worker maintenance 连接 |
+| `PGBOSS_INSTALL_DATABASE_URL` | `elevator_pgboss_installer_login_v2` | 即使 pg-boss 已 bootstrap，runner 仍要求该变量并改写到本轮隔离库 |
+
+runner 另外要求显式参数：
+
+| runner 参数 | 用途 |
+|---|---|
+| `OwnerDatabaseUrl` | DBA/Owner 目标；用于 Web/Worker 归属预检和 Playwright owner 会话 |
+| `WorkerDatabaseUrl` | `elevator_worker_login_v2` 的完整目标连接 |
+| `WebDatabaseOverrideUrl` | 可选；仅当需要覆盖 EnvFile 中 Web LOGIN 模板时使用 |
+
+该文件还必须提供：
 
 ```text
 BETTER_AUTH_SECRET
@@ -41,22 +60,96 @@ SALES_HANDOFF_CLAIM_KEY_ID
 SALES_HANDOFF_CLAIM_SECRET_HEX
 ```
 
-数据库连接使用环境变量占位，示例中不包含真实密码：
+从指定本机文件加载变量。以下步骤可直接在同一 PowerShell 会话执行：
+
+```powershell
+$env:WINDOWS_MVP_ENV_FILE =
+  '<absolute path to local .env.local>'
+
+$resolvedWindowsMvpEnv =
+  (Resolve-Path -LiteralPath $env:WINDOWS_MVP_ENV_FILE).Path
+Get-Content -LiteralPath $resolvedWindowsMvpEnv | ForEach-Object {
+  if ($_ -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+    Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2]
+  }
+}
+
+foreach ($name in @(
+  'DATABASE_URL',
+  'MAINTENANCE_DATABASE_URL',
+  'PGBOSS_INSTALL_DATABASE_URL',
+  'DEV_ADMIN_USERNAME',
+  'DEV_ADMIN_PASSWORD',
+  'DEMO_CUSTOMER_USERNAME',
+  'DEMO_CUSTOMER_PASSWORD',
+  'DEMO_SALES_USERNAME',
+  'DEMO_SALES_PASSWORD',
+  'DEMO_SALES_OTHER_USERNAME',
+  'DEMO_SALES_OTHER_PASSWORD'
+)) {
+  if (-not (Test-Path ("Env:" + $name))) {
+    throw "Missing $name in $resolvedWindowsMvpEnv"
+  }
+}
+```
+
+数据库连接使用环境变量占位，示例中不包含真实密码。以下四个值由操作人员
+从本机未提交配置或本机密钥来源读取：
 
 ```powershell
 $env:WINDOWS_MVP_OWNER_DATABASE_URL =
   'postgresql://<dba-login>:<url-encoded-password>@127.0.0.1:55442/<database>?schema=public'
+$env:WINDOWS_MVP_MIGRATION_DATABASE_URL =
+  'postgresql://elevator_migration_login_v2:<url-encoded-password>@127.0.0.1:55442/<database>?schema=public'
+$env:WINDOWS_MVP_WEB_DATABASE_URL =
+  'postgresql://elevator_web_login_v2:<url-encoded-password>@127.0.0.1:55442/<database>?schema=public'
 $env:WINDOWS_MVP_WORKER_DATABASE_URL =
   'postgresql://elevator_worker_login_v2:<url-encoded-password>@127.0.0.1:55442/<database>?schema=public'
+$env:WINDOWS_MVP_MAINTENANCE_DATABASE_URL =
+  'postgresql://elevator_maintenance_login_v2:<url-encoded-password>@127.0.0.1:55442/<database>?schema=public'
+$env:WINDOWS_MVP_PGBOSS_INSTALL_DATABASE_URL =
+  'postgresql://elevator_pgboss_installer_login_v2:<url-encoded-password>@127.0.0.1:55442/<database>?schema=public'
 $env:WINDOWS_MVP_BASE_URL =
   'http://127.0.0.1:3467'
 $env:WINDOWS_MVP_QUEUE =
   '<round-specific-system-queue>'
+
+# Prisma 使用 ?schema=public；psql URI 不接受该查询参数。
+$webPsqlUrl =
+  $env:WINDOWS_MVP_WEB_DATABASE_URL -replace '\?.*$', ''
+$migrationPsqlUrl =
+  $env:WINDOWS_MVP_MIGRATION_DATABASE_URL -replace '\?.*$', ''
+$workerPsqlUrl =
+  $env:WINDOWS_MVP_WORKER_DATABASE_URL -replace '\?.*$', ''
+$maintenancePsqlUrl =
+  $env:WINDOWS_MVP_MAINTENANCE_DATABASE_URL -replace '\?.*$', ''
+$installerPsqlUrl =
+  $env:WINDOWS_MVP_PGBOSS_INSTALL_DATABASE_URL -replace '\?.*$', ''
 ```
 
 `WINDOWS_MVP_ENV_FILE` 中的 `DATABASE_URL` 必须使用
 `elevator_web_login_v2`；`MAINTENANCE_DATABASE_URL` 必须使用
-`elevator_maintenance_login_v2`。运行器会把两者改写到本轮显式数据库地址。
+`elevator_maintenance_login_v2`；`PGBOSS_INSTALL_DATABASE_URL` 必须使用
+`elevator_pgboss_installer_login_v2`。运行器会把三者改写到
+`OwnerDatabaseUrl` 指定的 host、port 和 database。
+
+从本机文件加载环境后，文件中的开发连接会覆盖当前进程变量。因此每次
+Migration、Seed 或 DEMO catalog 前都必须显式恢复本轮连接，不能依赖之前
+手工设置的值：
+
+```powershell
+$env:DATABASE_URL =
+  $env:WINDOWS_MVP_MIGRATION_DATABASE_URL
+$env:MAINTENANCE_DATABASE_URL =
+  $env:WINDOWS_MVP_MAINTENANCE_DATABASE_URL
+$env:PGBOSS_INSTALL_DATABASE_URL =
+  $env:WINDOWS_MVP_PGBOSS_INSTALL_DATABASE_URL
+
+if ($env:DATABASE_URL -ne
+    $env:WINDOWS_MVP_MIGRATION_DATABASE_URL) {
+  throw 'DATABASE_URL_IS_NOT_THE_ROUND_MIGRATION_TARGET'
+}
+```
 
 ## 1. 准备全新 PostgreSQL 实例
 
@@ -123,16 +216,55 @@ SELECT current_database(),
 全新安装直接从 `elevator_owner` 建库，不执行旧库专用的
 `02-database-ownership.sql`。不要在迁移前伪造 `_prisma_migrations`。
 
-### 2.2 Migration
+### 2.2 打开 Migration 角色窗口并执行 Migration
 
-临时启用迁移 LOGIN，然后使用该 LOGIN 执行全部 32 个迁移：
+Migration、Seed、安全对象、pg-boss、Contract、Candidate SQL、运行身份核对
+和 DEMO catalog 初始化必须位于同一个 Migration LOGIN 窗口内。使用以下
+`try/finally` 骨架；下方 2.3–2.7 的各项命令都在 `try` 内执行：
+
+> 这是窗口骨架，不要把 2.3–2.7 放在 `try` 之后单独执行。必须在同一
+> PowerShell 会话中先填入窗口正文，再运行完整块。
 
 ```powershell
-& $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-  -d $db -X -c 'ALTER ROLE "elevator_migration_login_v2" LOGIN;'
+$migrationWindowOpen = $false
+try {
+  & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
+    -d $db -X -v ON_ERROR_STOP=1 `
+    -c 'ALTER ROLE "elevator_migration_login_v2" LOGIN;'
+  if ($LASTEXITCODE -ne 0) {
+    throw 'MIGRATION_LOGIN_ENABLE_FAILED'
+  }
+  $migrationWindowOpen = $true
 
+  # 从这里开始执行 2.2–2.7 的 Migration、Seed、SQL 和 catalog 步骤。
+} finally {
+  if ($migrationWindowOpen) {
+    & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
+      -d $db -X -v ON_ERROR_STOP=1 `
+      -c 'ALTER ROLE "elevator_migration_login_v2" NOLOGIN;'
+  }
+}
+```
+
+在窗口内首先从本机文件加载环境，然后显式恢复本轮迁移连接：
+
+```powershell
+Get-Content -LiteralPath $resolvedWindowsMvpEnv | ForEach-Object {
+  if ($_ -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+    Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2]
+  }
+}
 $env:DATABASE_URL =
-  "postgresql://elevator_migration_login_v2:<url-encoded-password>@127.0.0.1:55442/${db}?schema=public"
+  $env:WINDOWS_MVP_MIGRATION_DATABASE_URL
+$env:MAINTENANCE_DATABASE_URL =
+  $env:WINDOWS_MVP_MAINTENANCE_DATABASE_URL
+$env:PGBOSS_INSTALL_DATABASE_URL =
+  $env:WINDOWS_MVP_PGBOSS_INSTALL_DATABASE_URL
+
+if ($env:DATABASE_URL -ne
+    $env:WINDOWS_MVP_MIGRATION_DATABASE_URL) {
+  throw 'DATABASE_URL_IS_NOT_THE_ROUND_MIGRATION_TARGET'
+}
 
 pnpm exec prisma migrate deploy
 
@@ -145,18 +277,46 @@ pnpm exec prisma migrate deploy
 
 ### 2.3 Seed 与隔离 marker
 
-`DATABASE_URL` 仍指向临时迁移 LOGIN：
+运行 Seed 前必须再次从指定本机文件加载变量，并再次覆盖成本轮迁移连接。
+否则 EnvFile 中的开发 `DATABASE_URL` 会把 Seed 指向旧库：
 
 ```powershell
+$env:WINDOWS_MVP_ENV_FILE =
+  '<absolute path to local .env.local>'
+$resolvedWindowsMvpEnv =
+  (Resolve-Path -LiteralPath $env:WINDOWS_MVP_ENV_FILE).Path
+Get-Content -LiteralPath $resolvedWindowsMvpEnv | ForEach-Object {
+  if ($_ -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+    Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2]
+  }
+}
+
 $env:DATABASE_URL =
-  "postgresql://elevator_migration_login_v2:<url-encoded-password>@127.0.0.1:55442/${db}?schema=public"
+  $env:WINDOWS_MVP_MIGRATION_DATABASE_URL
+$env:MAINTENANCE_DATABASE_URL =
+  $env:WINDOWS_MVP_MAINTENANCE_DATABASE_URL
+$env:PGBOSS_INSTALL_DATABASE_URL =
+  $env:WINDOWS_MVP_PGBOSS_INSTALL_DATABASE_URL
 $env:NODE_ENV = 'test'
+
+if ($env:DATABASE_URL -ne
+    $env:WINDOWS_MVP_MIGRATION_DATABASE_URL) {
+  throw 'SEED_DATABASE_URL_IS_NOT_THE_ROUND_MIGRATION_TARGET'
+}
+
+& $psql $migrationPsqlUrl -X -v ON_ERROR_STOP=1 -c @'
+SELECT current_database(), session_user, current_user;
+'@
 
 pnpm --filter @elevator/web db:seed
 pnpm --filter @elevator/web db:seed:mvp-roles
 pnpm --filter @elevator/web db:seed:permissions
 pnpm --filter @elevator/web exec tsx scripts/seed-sales-handoff-review-demo.ts
 ```
+
+Seed 前的身份核对必须显示本轮 `$db`、
+`session_user=elevator_migration_login_v2`、
+`current_user=elevator_owner`。任一不一致时停止。
 
 把随机隔离 marker 作为 `system_metadata` 中唯一
 `test_database_marker` 写入。marker 必须由操作员先创建，Seed 不得创建
@@ -183,28 +343,58 @@ Claim key 通过受控数据库步骤写入 `sales_security.actor_hmac_key`。�
 
 ### 2.5 pg-boss
 
+pg-boss bootstrap、ACL 收口、post-bootstrap 验证以及 installer 身份核对
+必须在 installer LOGIN 的同一窗口内完成。使用嵌套 `try/finally`：
+
 ```powershell
 & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
   -d $db -X -v ON_ERROR_STOP=1 `
   -f "$ops/11a-pgboss-pre-bootstrap-verification.sql"
 
+$installerWindowOpen = $false
+try {
+  & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
+    -d $db -X -v ON_ERROR_STOP=1 `
+    -c 'ALTER ROLE "elevator_pgboss_installer_login_v2" LOGIN;'
+  if ($LASTEXITCODE -ne 0) {
+    throw 'PGBOSS_INSTALLER_LOGIN_ENABLE_FAILED'
+  }
+  $installerWindowOpen = $true
+
+  $env:PGBOSS_INSTALL_DATABASE_URL =
+    $env:WINDOWS_MVP_PGBOSS_INSTALL_DATABASE_URL
+  $env:PGBOSS_MANAGED_EXTERNALLY = 'true'
+  $env:WORKER_QUEUE_NAME = $env:WINDOWS_MVP_QUEUE
+
+  pnpm --filter @elevator/worker db:bootstrap:pgboss
+
+  & $psql $installerPsqlUrl `
+    -X -v ON_ERROR_STOP=1 `
+    -v expected_session_role=elevator_pgboss_installer_login_v2 `
+    -v expected_runtime_role=elevator_pgboss_owner `
+    -f "$ops/10-runtime-identity-verification.sql"
+} finally {
+  if ($installerWindowOpen) {
+    & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
+      -d $db -X -v ON_ERROR_STOP=1 `
+      -c 'ALTER ROLE "elevator_pgboss_installer_login_v2" NOLOGIN;'
+  }
+}
+
 & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-  -d $db -X -c 'ALTER ROLE "elevator_pgboss_installer_login_v2" LOGIN;'
-
-$env:PGBOSS_INSTALL_DATABASE_URL =
-  "postgresql://elevator_pgboss_installer_login_v2:<url-encoded-password>@127.0.0.1:55442/${db}?schema=public"
-$env:PGBOSS_MANAGED_EXTERNALLY = 'true'
-$env:WORKER_QUEUE_NAME = $env:WINDOWS_MVP_QUEUE
-
-pnpm --filter @elevator/worker db:bootstrap:pgboss
+  -d $db -X -v ON_ERROR_STOP=1 `
+  -f "$ops/09-formal-runtime-acl.sql"
 
 & $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
-  -d $db -X -c 'ALTER ROLE "elevator_pgboss_installer_login_v2" NOLOGIN;'
+  -d $db -X -v ON_ERROR_STOP=1 `
+  -f "$ops/11b-pgboss-post-bootstrap-verification.sql"
 ```
 
-重新执行 `09-formal-runtime-acl.sql`，再执行
-`11b-pgboss-post-bootstrap-verification.sql`。Require `POPULATED`、pg-boss
-owner=`elevator_pgboss_owner` 和 15 分钟 `file-maintenance` schedule。
+Require `POPULATED`、pg-boss owner=`elevator_pgboss_owner`、15 分钟
+`file-maintenance` schedule，以及 installer 身份
+`elevator_pgboss_installer_login_v2 -> elevator_pgboss_owner`。无论成功或
+失败，`finally` 都必须恢复 installer 为 `NOLOGIN`；`09` 的全库 postcheck
+要求 installer 已关闭，因此必须在 `finally` 之后执行。
 
 ### 2.6 Contract 与 Candidate SQL
 
@@ -217,18 +407,83 @@ pg-boss 验证完成后，记录并设置
 12 through 37 in numeric order
 ```
 
-### 2.7 运行身份验证与 DEMO catalog
+### 2.7 运行身份验证、DEMO catalog 与关闭 Migration 窗口
 
-分别以 Web、Worker、Maintenance、Migration 和临时 pg-boss installer LOGIN
-执行 `10-runtime-identity-verification.sql`。完成后把 Migration 和
-installer 恢复为 `NOLOGIN`。
-
-使用临时迁移 LOGIN 和本机管理员账号初始化 DEMO catalog：
+installer 身份已经在 2.5 的 installer 窗口内完成。迁移窗口内继续分别以
+Web、Worker、Maintenance 和 Migration LOGIN 执行
+`10-runtime-identity-verification.sql`：
 
 ```powershell
+& $psql $webPsqlUrl `
+  -X -v ON_ERROR_STOP=1 `
+  -v expected_session_role=elevator_web_login_v2 `
+  -v expected_runtime_role=elevator_web_runtime_v2 `
+  -f "$ops/10-runtime-identity-verification.sql"
+
+& $psql $workerPsqlUrl `
+  -X -v ON_ERROR_STOP=1 `
+  -v expected_session_role=elevator_worker_login_v2 `
+  -v expected_runtime_role=elevator_worker_runtime_v2 `
+  -f "$ops/10-runtime-identity-verification.sql"
+
+& $psql $maintenancePsqlUrl `
+  -X -v ON_ERROR_STOP=1 `
+  -v expected_session_role=elevator_maintenance_login_v2 `
+  -v expected_runtime_role=elevator_maintenance_runtime_v2 `
+  -f "$ops/10-runtime-identity-verification.sql"
+
+& $psql $migrationPsqlUrl `
+  -X -v ON_ERROR_STOP=1 `
+  -v expected_session_role=elevator_migration_login_v2 `
+  -v expected_runtime_role=elevator_owner `
+  -f "$ops/10-runtime-identity-verification.sql"
+```
+
+Web 身份核对使用本轮 Web 连接。runner 在启动阶段还会再次执行同一组
+Owner/Web/Worker 预检。
+
+DEMO catalog 也必须留在迁移 LOGIN 窗口内。先重新加载本机环境并显式恢复
+本轮迁移连接，再初始化：
+
+```powershell
+Get-Content -LiteralPath $resolvedWindowsMvpEnv | ForEach-Object {
+  if ($_ -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+    Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2]
+  }
+}
+$env:DATABASE_URL =
+  $env:WINDOWS_MVP_MIGRATION_DATABASE_URL
+if ($env:DATABASE_URL -ne
+    $env:WINDOWS_MVP_MIGRATION_DATABASE_URL) {
+  throw 'CATALOG_DATABASE_URL_IS_NOT_THE_ROUND_MIGRATION_TARGET'
+}
 $env:DEMO_CATALOG_ADMIN_USERNAME = $env:DEV_ADMIN_USERNAME
 $env:DEMO_CATALOG_INIT_CONFIRM = 'INITIALIZE_DEMO_CATALOG'
 pnpm --filter @elevator/web demo:catalog:initialize
+```
+
+完成 catalog 后退出 2.2 的 `try`，让 `finally` 恢复 Migration LOGIN 为
+`NOLOGIN`。成功和失败路径都必须执行以下最终断言：
+
+```powershell
+& $psql -h 127.0.0.1 -p 55442 -U "<temporary-superuser>" `
+  -d postgres -X -v ON_ERROR_STOP=1 -c @'
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM pg_roles
+    WHERE rolname IN (
+      'elevator_migration_login_v2',
+      'elevator_pgboss_installer_login_v2'
+    )
+      AND rolcanlogin
+  ) THEN
+    RAISE EXCEPTION 'temporary LOGIN still enabled';
+  END IF;
+END
+$$;
+'@
 ```
 
 ## 3. 启动并复跑
@@ -256,6 +511,7 @@ $roundEvidence = '<round-evidence-directory>'
 & "$webRoot/apps/web/scripts/run-tri-role-external-e2e.ps1" `
   -EnvFile $env:WINDOWS_MVP_ENV_FILE `
   -OwnerDatabaseUrl $env:WINDOWS_MVP_OWNER_DATABASE_URL `
+  -WebDatabaseOverrideUrl $env:WINDOWS_MVP_WEB_DATABASE_URL `
   -WorkerDatabaseUrl $env:WINDOWS_MVP_WORKER_DATABASE_URL `
   -WorkerQueueName $env:WINDOWS_MVP_QUEUE `
   -ExpectedDatabaseName '<isolated-database>' `
