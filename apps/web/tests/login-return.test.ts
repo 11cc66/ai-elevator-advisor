@@ -88,6 +88,86 @@ describe("login return paths", () => {
     );
   });
 
+  it("builds file subpage returns from their supported contexts", () => {
+    const checklistQuery = {
+      returnTo: "checklist",
+      returnQ: "DEMO-001",
+      returnStatus: "ACTIVE",
+      projectListReturnTo: "/projects?q=DEMO&status=ACTIVE",
+    };
+    expect(
+      buildLoginReturnPath(
+        "/projects/DEMO-project/files/DEMO-file",
+        checklistQuery,
+        [
+          "returnTo",
+          "returnQ",
+          "returnStatus",
+          "projectListReturnTo",
+        ],
+      ),
+    ).toBe(
+      "/projects/DEMO-project/files/DEMO-file" +
+        "?returnTo=checklist&returnQ=DEMO-001&returnStatus=ACTIVE" +
+        "&projectListReturnTo=%2Fprojects%3Fq%3DDEMO%26status%3DACTIVE",
+    );
+    expect(
+      buildLoginReturnPath(
+        "/projects/DEMO-project/files/DEMO-file/versions/DEMO-version" +
+          "/extractions/DEMO-extraction",
+        {
+          field: "DEMO-field-id",
+          returnBaseline: "DEMO-base",
+          returnComparison: "DEMO-compare",
+          returnView: "ALL",
+          returnQuery: "budgetMax",
+          returnReview: "UNREVIEWED",
+          returnField: "budgetMax",
+          ...checklistQuery,
+        },
+        [
+          "field",
+          "returnBaseline",
+          "returnComparison",
+          "returnView",
+          "returnQuery",
+          "returnReview",
+          "returnField",
+          "returnTo",
+          "returnQ",
+          "returnStatus",
+          "projectListReturnTo",
+        ],
+      ),
+    ).toBe(
+      "/projects/DEMO-project/files/DEMO-file/versions/DEMO-version" +
+        "/extractions/DEMO-extraction?field=DEMO-field-id" +
+        "&returnBaseline=DEMO-base&returnComparison=DEMO-compare" +
+        "&returnView=ALL&returnQuery=budgetMax" +
+        "&returnReview=UNREVIEWED&returnField=budgetMax" +
+        "&returnTo=checklist&returnQ=DEMO-001&returnStatus=ACTIVE" +
+        "&projectListReturnTo=%2Fprojects%3Fq%3DDEMO%26status%3DACTIVE",
+    );
+    expect(
+      buildLoginReturnPath(
+        "/projects/DEMO-project/files/diff",
+        {
+          baseline: "DEMO-base",
+          comparison: "DEMO-compare",
+          view: "ALL",
+          q: "budgetMax",
+          review: "UNREVIEWED",
+          field: "budgetMax",
+        },
+        ["baseline", "comparison", "view", "q", "review", "field"],
+      ),
+    ).toBe(
+      "/projects/DEMO-project/files/diff?baseline=DEMO-base" +
+        "&comparison=DEMO-compare&view=ALL&q=budgetMax" +
+        "&review=UNREVIEWED&field=budgetMax",
+    );
+  });
+
   it("uses role permissions for fallback and honors valid next", () => {
     const customer = actor({
       project: [

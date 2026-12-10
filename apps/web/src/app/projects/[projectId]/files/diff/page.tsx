@@ -7,6 +7,7 @@ import {
 } from "@/components/document-diff-view";
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { loadDocumentDiffManualReviews } from "@/modules/files/document-diff-manual-review-service";
 import { loadDocumentDiff } from "@/modules/files/document-diff-service";
@@ -40,9 +41,15 @@ export default async function ProjectDocumentDiffPage({
 }) {
   const { projectId } = await params;
   const query = await searchParams;
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}/files/diff`,
+    query,
+    ["baseline", "comparison", "view", "q", "review", "field"],
+  );
   const { actor } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.FILE_READ,
+    authNextPath,
   );
   const canReview = canAccessProject(
     actor,
