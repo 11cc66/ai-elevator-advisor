@@ -2618,45 +2618,189 @@ describe("guarded build execution", () => {
 });
 
 describe("Windows runner command resolution", () => {
-  it("resolves literal pnpm background launches and environment assignments", async () => {
+  const runnerRelativePath =
+    "apps/web/scripts/run-tri-role-external-e2e.ps1";
+  const runnerUrl = new URL(
+    "../scripts/run-tri-role-external-e2e.ps1",
+    import.meta.url,
+  );
+
+  async function scanRunnerVariant(
+    mutate: (source: string) => string = (source) => source,
+  ) {
     const files = secureFiles();
-    files["scripts/windows-runner-safe.ps1"] = [
-      '$effectiveReleaseOutputDir = ".p13-releases/runner-test"',
-      '$appEnvTypesPath = Join-Path $PSScriptRoot "next-env.d.ts"',
-      '$appEnvTypesSnapshot = [IO.File]::ReadAllBytes($appEnvTypesPath)',
-      "$env:P13_NEXT_DIST_DIR = $effectiveReleaseOutputDir",
-      '$env:NEXT_TELEMETRY_DISABLED = "1"',
-      '$workerProcess = Start-Process -FilePath "pnpm.cmd" -ArgumentList @("--filter", "@elevator/worker", "exec", "tsx", "tests/test-worker-entry.ts") -RedirectStandardOutput "worker.out" -RedirectStandardError "worker.err" -WindowStyle Hidden -PassThru',
-      '$serverProcess = Start-Process -FilePath "pnpm.cmd" -ArgumentList @("--filter", "@elevator/web", "exec", "next", "dev", "-H", "127.0.0.1", "-p", "3474") -RedirectStandardOutput "web.out" -RedirectStandardError "web.err" -WindowStyle Hidden -PassThru',
-      "[IO.File]::WriteAllBytes($appEnvTypesPath, $appEnvTypesSnapshot)",
-    ].join("\n");
+    files[runnerRelativePath] = mutate(
+      await fs.readFile(runnerUrl, "utf8"),
+    );
+    return await inspectScenario(files);
+  }
 
-    const report = await inspectScenario(files);
+  function expectRunnerFinding(
+    report: Awaited<ReturnType<typeof inspectScenario>>,
+    code: string,
+  ) {
+    expect(report.worktree.status).toBe("FAIL");
+    expect(report.worktree.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          file: runnerRelativePath,
+          code,
+        }),
+      ]),
+    );
+  }
 
+  it("passes the real runner source unchanged", async () => {
+    const report = await scanRunnerVariant();
     expect(report.worktree).toMatchObject({
       status: "PASS",
       findings: [],
     });
   });
 
-  it("keeps dynamic executors and forbidden literal entries fail-closed", async () => {
-    const files = secureFiles();
-    files["scripts/windows-runner-dynamic.ps1"] = [
-      "$command = $env:RUNNER_COMMAND",
-      'Start-Process -FilePath $command -ArgumentList @("exec", "playwright", "test") -PassThru',
-    ].join("\n");
-    files["scripts/windows-runner-forbidden.ps1"] =
-      'Start-Process -FilePath "pnpm.cmd" -ArgumentList @("--filter", "@elevator/web", "exec", "next", "start") -PassThru\n';
-
-    const report = await inspectScenario(files);
-    const codes = report.worktree.findings.map(
-      (value) => value.code,
+  it("rejects an unassigned dynamic FilePath", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source
+        .replace(
+          "$workerProcess = Start-Process",
+          "Start-Process",
+        )
+        .replace(
+          '-FilePath "pnpm.cmd"',
+          "-FilePath $unboundExecutable",
+        ),
     );
-
-    expect(report.worktree.status).toBe("FAIL");
-    expect(codes).toContain(
+    expectRunnerFinding(
+      report,
       "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
     );
-    expect(codes).toContain("SCRIPT_DIRECT_NEXT_START");
+  });
+
+  it("rejects a dynamic FilePath populated from a process return value", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source
+        .replace(
+          '$ErrorActionPreference = "Stop"',
+          [
+            '$ErrorActionPreference = "Stop"',
+            "$dynamicExecutable = (Get-Process -Id 1).Path",
+          ].join("\n"),
+        )
+        .replace(
+          '-FilePath "pnpm.cmd"',
+          "-FilePath $dynamicExecutable",
+        ),
+    );
+    expectRunnerFinding(
+      report,
+      "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+    );
+  });
+
+  it("rejects the real multiline Web entry changed to next start", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source.replace('"dev",', '"start",'),
+    );
+    expectRunnerFinding(report, "SCRIPT_DIRECT_NEXT_START");
+  });
+
+  it("rejects the real multiline Worker entry changed to dist/index.js", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source.replace(
+        /"exec",(\r?\n\s*)"tsx",\1"tests\/test-worker-entry\.ts"/,
+        '"exec",$1"node",$1"dist/index.js"',
+      ),
+    );
+    expectRunnerFinding(report, "SCRIPT_DIRECT_WORKER_DIST");
+  });
+
+  it("rejects a dynamic Worker entry", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source
+        .replace(
+          '$ErrorActionPreference = "Stop"',
+          [
+            '$ErrorActionPreference = "Stop"',
+            "$workerEntry = $env:WORKER_ENTRY",
+          ].join("\n"),
+        )
+        .replace(
+          /"exec",(\r?\n\s*)"tsx",\1"tests\/test-worker-entry\.ts"/,
+          '"exec",$1"tsx",$1$workerEntry',
+        ),
+    );
+    expectRunnerFinding(
+      report,
+      "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+    );
+  });
+
+  it("rejects an unproven command inserted before the Worker arguments", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source.replace(
+        /"--filter",(\r?\n\s*)"@elevator\/worker"/,
+        '"powershell",$1"-Command",$1"Write-Host before",$1"--filter",$1"@elevator/worker"',
+      ),
+    );
+    expectRunnerFinding(
+      report,
+      "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+    );
+  });
+
+  it("rejects an unproven command inserted after the Worker arguments", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source.replace(
+        /"tests\/test-worker-entry\.ts"/,
+        '"tests/test-worker-entry.ts",\n        "powershell",\n        "-Command",\n        "Write-Host after"',
+      ),
+    );
+    expectRunnerFinding(
+      report,
+      "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+    );
+  });
+
+  it("rejects a second dynamic command on the safe Start-Process line", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source.replace(
+        "-PassThru",
+        "-PassThru; & $env:DYNAMIC_COMMAND",
+      ),
+    );
+    expectRunnerFinding(
+      report,
+      "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+    );
+  });
+
+  it("rejects a quoted dynamic command on the safe Start-Process line", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source.replace(
+        "-PassThru",
+        '-PassThru; & "$env:DYNAMIC_COMMAND"',
+      ),
+    );
+    expectRunnerFinding(
+      report,
+      "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+    );
+  });
+
+  it("continues to accept ordinary environment assignments", async () => {
+    const report = await scanRunnerVariant((source) =>
+      source.replace(
+        '$env:NEXT_TELEMETRY_DISABLED = "1"',
+        [
+          '$env:NEXT_TELEMETRY_DISABLED = "1"',
+          '$env:SAFE_RUNNER_DATA = "synthetic"',
+          "$safeRunnerValue = 42",
+        ].join("\n"),
+      ),
+    );
+    expect(report.worktree).toMatchObject({
+      status: "PASS",
+      findings: [],
+    });
   });
 });

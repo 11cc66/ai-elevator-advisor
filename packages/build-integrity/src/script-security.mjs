@@ -455,35 +455,509 @@ function directWorkerDist(value) {
   );
 }
 
+function findPowerShellCommandEnd(value, startIndex) {
+  let quote = null;
+  let escaped = false;
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  for (let index = startIndex; index < value.length; index += 1) {
+    const character = value[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === "`") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (character === "(") {
+      parentheses += 1;
+    } else if (character === ")" && parentheses > 0) {
+      parentheses -= 1;
+    } else if (character === "[") {
+      brackets += 1;
+    } else if (character === "]" && brackets > 0) {
+      brackets -= 1;
+    } else if (character === "{") {
+      braces += 1;
+    } else if (character === "}" && braces > 0) {
+      braces -= 1;
+    }
+    if (
+      parentheses === 0 &&
+      brackets === 0 &&
+      braces === 0 &&
+      (character === ";" || character === "|" || character === "&" ||
+        character === "\r" || character === "\n")
+    ) {
+      return index;
+    }
+  }
+  return value.length;
+}
+
+function findPowerShellStartProcessSpans(value) {
+  const spans = [];
+  let quote = null;
+  let escaped = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === "`") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (!value.startsWith("Start-Process", index)) {
+      continue;
+    }
+    const before = value[index - 1] ?? "";
+    const after = value[index + "Start-Process".length] ?? "";
+    if (/[A-Za-z0-9_-]/.test(before) || /[A-Za-z0-9_-]/.test(after)) {
+      continue;
+    }
+    const end = findPowerShellCommandEnd(value, index);
+    spans.push({
+      start: index,
+      end,
+      command: value.slice(index, end),
+    });
+    index = Math.max(index, end - 1);
+  }
+  return spans;
+}
+
+function blankPowerShellRange(value, start, end) {
+  return (
+    value.slice(0, start) +
+    value.slice(start, end).replace(/[^\r\n]/g, " ") +
+    value.slice(end)
+  );
+}
+
+function extractPowerShellParenthesized(value, openIndex) {
+  if (value[openIndex] !== "(") {
+    return null;
+  }
+  let depth = 1;
+  let quote = null;
+  let escaped = false;
+  for (let index = openIndex + 1; index < value.length; index += 1) {
+    const character = value[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === "`") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (character === "(") {
+      depth += 1;
+    } else if (character === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return {
+          content: value.slice(openIndex + 1, index),
+          endIndex: index,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function splitPowerShellArguments(value) {
+  const tokens = [];
+  let current = "";
+  let quote = null;
+  let escaped = false;
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+
+  const flush = () => {
+    const token = current.trim();
+    if (token) {
+      tokens.push(token);
+    }
+    current = "";
+  };
+
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (escaped) {
+      current += character;
+      escaped = false;
+      continue;
+    }
+    if (character === "`") {
+      current += character;
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      current += character;
+      if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      current += character;
+      continue;
+    }
+    if (character === "(") {
+      parentheses += 1;
+    } else if (character === ")" && parentheses > 0) {
+      parentheses -= 1;
+    } else if (character === "[") {
+      brackets += 1;
+    } else if (character === "]" && brackets > 0) {
+      brackets -= 1;
+    } else if (character === "{") {
+      braces += 1;
+    } else if (character === "}" && braces > 0) {
+      braces -= 1;
+    }
+    if (
+      character === "," &&
+      parentheses === 0 &&
+      brackets === 0 &&
+      braces === 0
+    ) {
+      flush();
+      continue;
+    }
+    current += character;
+  }
+  if (quote || parentheses || brackets || braces || escaped) {
+    return null;
+  }
+  flush();
+  return tokens;
+}
+
+function normalizePowerShellArgumentToken(value) {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function findPowerShellCallOperatorTargets(value) {
+  const targets = [];
+  let quote = null;
+  let escaped = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (character === "`") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (
+      character !== "&" ||
+      value[index - 1] === "&" ||
+      value[index + 1] === "&"
+    ) {
+      continue;
+    }
+    let targetStart = index + 1;
+    while (/\s/.test(value[targetStart] ?? "")) {
+      targetStart += 1;
+    }
+    const quoteAtTarget =
+      value[targetStart] === "'" || value[targetStart] === '"'
+        ? value[targetStart]
+        : null;
+    if (quoteAtTarget) {
+      targetStart += 1;
+    }
+    let targetEnd = targetStart;
+    while (
+      targetEnd < value.length &&
+      (quoteAtTarget
+        ? value[targetEnd] !== quoteAtTarget
+        : !/[\s;|&)]/.test(value[targetEnd]))
+    ) {
+      targetEnd += 1;
+    }
+    const target = value
+      .slice(targetStart, targetEnd)
+      .match(
+        /(?:@@[A-Za-z_][A-Za-z0-9_]*@@|\$[A-Za-z_][A-Za-z0-9_]*)/,
+      )?.[0];
+    if (target) {
+      targets.push(target);
+    }
+  }
+  return targets;
+}
+
+function splitPowerShellTopLevelArguments(value) {
+  const tokens = [];
+  let current = "";
+  let quote = null;
+  let escaped = false;
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+
+  const flush = () => {
+    const token = current.trim();
+    if (token) {
+      tokens.push(token);
+    }
+    current = "";
+  };
+
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (escaped) {
+      current += character;
+      escaped = false;
+      continue;
+    }
+    if (character === "`") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      current += character;
+      if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      current += character;
+      continue;
+    }
+    if (character === "(") {
+      parentheses += 1;
+    } else if (character === ")" && parentheses > 0) {
+      parentheses -= 1;
+    } else if (character === "[") {
+      brackets += 1;
+    } else if (character === "]" && brackets > 0) {
+      brackets -= 1;
+    } else if (character === "{") {
+      braces += 1;
+    } else if (character === "}" && braces > 0) {
+      braces -= 1;
+    } else if (
+      /\s/.test(character) &&
+      parentheses === 0 &&
+      brackets === 0 &&
+      braces === 0
+    ) {
+      flush();
+      continue;
+    }
+    current += character;
+  }
+  if (quote || parentheses || brackets || braces || escaped) {
+    return null;
+  }
+  flush();
+  return tokens;
+}
+
 function classifyPnpmStartProcess(value) {
-  // Only two literal pnpm background shapes used by the Windows runner are
-  // provable here. Dynamic FilePath or any other entry remains UNKNOWN.
   const normalized = value
     .replace(/^\s*(?:\$[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?/i, "")
     .trim();
   if (!/^Start-Process\b/i.test(normalized)) {
     return null;
   }
-  if (!/\s-FilePath\s+["']pnpm\.cmd["'](?:\s|$)/i.test(normalized)) {
+  const argumentsText = normalized
+    .replace(/^Start-Process\b/i, "")
+    .trim();
+  const startProcessTokens = splitPowerShellTopLevelArguments(
+    argumentsText,
+  );
+  if (
+    !startProcessTokens ||
+    startProcessTokens.length !== 13 ||
+    startProcessTokens[0].toLowerCase() !== "-filepath" ||
+    normalizePowerShellArgumentToken(
+      startProcessTokens[1],
+    ).toLowerCase() !==
+      "pnpm.cmd" ||
+    startProcessTokens[2].toLowerCase() !== "-argumentlist" ||
+    !startProcessTokens[3].startsWith("@(") ||
+    startProcessTokens[4].toLowerCase() !==
+      "-workingdirectory" ||
+    startProcessTokens[6].toLowerCase() !==
+      "-redirectstandardoutput" ||
+    startProcessTokens[8].toLowerCase() !==
+      "-redirectstandarderror" ||
+    startProcessTokens[10].toLowerCase() !== "-windowstyle" ||
+    normalizePowerShellArgumentToken(
+      startProcessTokens[11],
+    ).toLowerCase() !==
+      "hidden" ||
+    startProcessTokens[12].toLowerCase() !== "-passthru"
+  ) {
     return "unknown";
   }
+
+  const parenthesized = extractPowerShellParenthesized(
+    startProcessTokens[3],
+    1,
+  );
   if (
-    directNextStart(normalized) ||
-    directWorkerDist(normalized) ||
-    /["']next["']\s*,\s*["']start["']/i.test(normalized) ||
-    /["']node(?:\.exe)?["'][\s\S]*["']dist[\\/]index\.js["']/i.test(
-      normalized,
-    )
+    !parenthesized ||
+    parenthesized.endIndex !== startProcessTokens[3].length - 1
+  ) {
+    return "unknown";
+  }
+  const rawTokens = splitPowerShellArguments(
+    parenthesized.content,
+  );
+  if (!rawTokens) {
+    return "unknown";
+  }
+  const argumentTokens = rawTokens.map(
+    normalizePowerShellArgumentToken,
+  );
+
+  for (let index = 0; index < argumentTokens.length - 1; index += 1) {
+    if (
+      argumentTokens[index].toLowerCase() === "next" &&
+      argumentTokens[index + 1].toLowerCase() === "start"
+    ) {
+      return "dangerous";
+    }
+  }
+  const nodeIndex = argumentTokens.findIndex((token) =>
+    /^node(?:\.exe)?$/i.test(token),
+  );
+  if (
+    nodeIndex >= 0 &&
+    argumentTokens
+      .slice(nodeIndex + 1)
+      .some((token) =>
+        /(?:^|[\\/])dist[\\/]index\.js$/i.test(token),
+      )
   ) {
     return "dangerous";
   }
-  const workerEntry =
-    /["']@elevator\/worker["']\s*,\s*["']exec["']\s*,\s*["']tsx["']\s*,\s*["']tests\/test-worker-entry\.ts["']/i;
-  const webDevServer =
-    /["']@elevator\/web["']\s*,\s*["']exec["']\s*,\s*["']next["']\s*,\s*["']dev["']/i;
-  return workerEntry.test(normalized) || webDevServer.test(normalized)
+
+  const isWorker =
+    argumentTokens.length === 5 &&
+    argumentTokens[0] === "--filter" &&
+    argumentTokens[1] === "@elevator/worker" &&
+    argumentTokens[2] === "exec" &&
+    argumentTokens[3] === "tsx" &&
+    argumentTokens[4] === "tests/test-worker-entry.ts";
+  const isWebDev =
+    argumentTokens.length === 9 &&
+    argumentTokens[0] === "--filter" &&
+    argumentTokens[1] === "@elevator/web" &&
+    argumentTokens[2] === "exec" &&
+    argumentTokens[3] === "next" &&
+    argumentTokens[4] === "dev" &&
+    argumentTokens[5] === "-H" &&
+    /^(?:@@bindHost@@|localhost|127\.0\.0\.1|\[::1\])$/.test(
+      argumentTokens[6],
+    ) &&
+    argumentTokens[7] === "-p" &&
+    /^\[string\](?:\d{1,5}|@@port@@)$/.test(argumentTokens[8]);
+  if (!isWorker && !isWebDev) {
+    return "unknown";
+  }
+  return startProcessTokens[5] &&
+    startProcessTokens[7] &&
+    startProcessTokens[9]
     ? "safe"
     : "unknown";
+}
+
+function isSafeDataAssignmentSegment(value) {
+  const assignment = value.match(
+    /^(?:\[[^\]]+\]\s*)?@@[A-Za-z_][A-Za-z0-9_]*@@(?::[A-Za-z_][A-Za-z0-9_]*)?\s*=\s*([\s\S]*)$/,
+  );
+  if (!assignment) {
+    return false;
+  }
+  const rightSide = assignment[1].trim();
+  if (!rightSide) {
+    return true;
+  }
+  if (
+    /(?:^|[;&|])\s*(?:&|Start-Process|Invoke-Command|Invoke-Expression|iex)\b/i.test(
+      rightSide,
+    ) ||
+    /\$\(/.test(rightSide)
+  ) {
+    return false;
+  }
+  return (
+    /^(?:if|foreach|for|while|switch|try|catch|finally)\b/i.test(
+      rightSide,
+    ) ||
+    /^(?:@@[A-Za-z_][A-Za-z0-9_]*@@|["']|-?\d|\$true\b|\$false\b|\$null\b|@\(|@\{|\[[A-Za-z])/i.test(
+      rightSide,
+    ) ||
+    /^(?:Join-Path|Resolve-Path|Get-Item|Get-ChildItem|Get-Location|Get-Content|Get-CimInstance|Invoke-WebRequest|New-Item|Start-Sleep|Set-Content|Append-Content|Remove-Item|Test-Path|WriteAllBytes|Get-FileHash)\b/i.test(
+      rightSide,
+    )
+  );
 }
 
 function shellTokens(value) {
@@ -5191,9 +5665,58 @@ function scanPowerShellLegacy(
   )) {
     overriddenAliases.add(match[1].toLowerCase());
   }
+  let scannableContent = withoutComments;
+  for (const span of findPowerShellStartProcessSpans(
+    withoutComments,
+  )) {
+    const lineNumber = lineNumberAt(
+      withoutComments,
+      span.start,
+    );
+    const expandedCommand = expandPowerShellVariables(
+      span.command,
+      variables,
+    );
+    const state = classifyPnpmStartProcess(expandedCommand);
+    if (state === "dangerous") {
+      const nextStart =
+        directNextStart(expandedCommand) ||
+        /["']next["']\s*,\s*["']start["']/i.test(
+          expandedCommand,
+        );
+      findings.push(
+        finding(
+          nextStart
+            ? "SCRIPT_DIRECT_NEXT_START"
+            : "SCRIPT_DIRECT_WORKER_DIST",
+          relativePath,
+          "Verified pnpm Start-Process invocation reaches a forbidden startup entry.",
+          "DANGEROUS",
+          scriptType,
+          lineNumber,
+        ),
+      );
+    } else if (state === "unknown") {
+      findings.push(
+        finding(
+          "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+          relativePath,
+          "Start-Process invocation is not one of the verified literal pnpm command shapes.",
+          "UNKNOWN",
+          scriptType,
+          lineNumber,
+        ),
+      );
+    }
+    scannableContent = blankPowerShellRange(
+      scannableContent,
+      span.start,
+      span.end,
+    );
+  }
   let offset = 0;
-  for (const rawLine of withoutComments.split(/\r?\n/)) {
-    const lineNumber = lineNumberAt(withoutComments, offset);
+  for (const rawLine of scannableContent.split(/\r?\n/)) {
+    const lineNumber = lineNumberAt(scannableContent, offset);
     offset += rawLine.length + 1;
     const skipAssignmentLine =
       /^\s*\$[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:["']|@@PS_HEREDOC_)/.test(
@@ -5234,24 +5757,6 @@ function scanPowerShellLegacy(
       aliasNormalized,
       variables,
     );
-    const pnpmStartProcess = classifyPnpmStartProcess(expanded);
-    if (pnpmStartProcess === "dangerous") {
-      const nextStart =
-        directNextStart(expanded) ||
-        /["']next["']\s*,\s*["']start["']/i.test(expanded);
-      findings.push(
-        finding(
-          nextStart
-            ? "SCRIPT_DIRECT_NEXT_START"
-            : "SCRIPT_DIRECT_WORKER_DIST",
-          relativePath,
-          "Verified pnpm Start-Process invocation reaches a forbidden startup entry.",
-          "DANGEROUS",
-          scriptType,
-          lineNumber,
-        ),
-      );
-    }
     const scriptBlockAssignment = rawLine.match(
       /^\s*\$([A-Za-z_][A-Za-z0-9_.\[\]"'-]*)\s*=\s*([\s\S]*)$/,
     );
@@ -5307,7 +5812,7 @@ function scanPowerShellLegacy(
       }
       const invocation =
         new RegExp(
-          `^\\s*&\\s*\\$${escapedName}(?=\\b|\\[|\\.)`,
+          `(?:^|[;|])\\s*&\\s*\\$${escapedName}(?=\\b|\\[|\\.)`,
           "i",
         ).test(
           aliasNormalized,
@@ -5329,6 +5834,26 @@ function scanPowerShellLegacy(
           relativePath,
           "PowerShell ScriptBlock variable is invoked with an analyzed source.",
           mode === "unknown" ? "UNKNOWN" : "DANGEROUS",
+          scriptType,
+          lineNumber,
+        ),
+      );
+    }
+    const unresolvedCallOperator = findPowerShellCallOperatorTargets(
+      expanded,
+    ).some((target) => {
+      const root = target.startsWith("@@")
+        ? target.slice(2, -2).toLowerCase()
+        : target.slice(1);
+      return !scriptBlockVariables.has(root);
+    });
+    if (unresolvedCallOperator) {
+      findings.push(
+        finding(
+          "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+          relativePath,
+          "PowerShell call operator target cannot be proven from a tracked ScriptBlock identity.",
+          "UNKNOWN",
           scriptType,
           lineNumber,
         ),
@@ -5697,9 +6222,7 @@ function scanPowerShellLegacy(
           ? undefined
           : expandPowerShellVariables(nested, variables);
       const isAssignmentSegment =
-        /^(?:\[[^\]]+\]\s*)?@@[A-Za-z_][A-Za-z0-9_]*@@(?::[A-Za-z_][A-Za-z0-9_]*)?\s*=(?!=)/.test(
-          segment,
-        );
+        isSafeDataAssignmentSegment(segment);
       if (
         directNextStart(segment) ||
         /&\s+(?:"?next"?)\s+(?:"?start"?)(?:\s|$)/i.test(
@@ -5751,7 +6274,6 @@ function scanPowerShellLegacy(
       if (
         /@@[A-Za-z_][A-Za-z0-9_]*@@/.test(segment) &&
         !isAssignmentSegment &&
-        pnpmStartProcess !== "safe" &&
         (/&\s+@@|^(?:Invoke-Command|Invoke-Expression|iex)\b|\bStart-Process\b|^(?:pwsh|powershell|cmd)\b/i.test(
           segment,
         ) ||
