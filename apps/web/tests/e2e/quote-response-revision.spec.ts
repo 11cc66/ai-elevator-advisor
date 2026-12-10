@@ -1339,6 +1339,23 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
     );
     await expect(attendanceSection).toContainText(NEW_CHECKLIST_LABEL);
     await expect(attendanceSection).toContainText("等待资料");
+    const pendingChecklistBeforeReceive =
+      await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
+        where: { id: checklistItemId },
+        select: {
+          status: true,
+          receivedAt: true,
+        },
+      });
+    expect(pendingChecklistBeforeReceive).toEqual({
+      status: "PENDING",
+      receivedAt: null,
+    });
+    console.log(
+      `CHECKLIST_BEFORE_RECEIVE=${JSON.stringify(
+        pendingChecklistBeforeReceive,
+      )}`,
+    );
     await attendanceSection.screenshot({
       path: path.join(
         screenshotRoot,
@@ -1376,10 +1393,13 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
       waitUntil: "networkidle",
     });
     let customerChecklistSection = page.locator("#survey-checklist");
-    await expect(customerChecklistSection).toContainText(
-      NEW_CHECKLIST_LABEL,
-    );
-    await expect(customerChecklistSection).toContainText("待补");
+    let customerChecklistItem = customerChecklistSection
+      .locator("li")
+      .filter({ hasText: NEW_CHECKLIST_LABEL });
+    await expect(customerChecklistItem).toBeVisible();
+    await expect(
+      customerChecklistItem.getByText("待补", { exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "上传补充资料" }),
     ).toBeVisible();
@@ -1456,10 +1476,13 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
       new RegExp(`/projects/${project.id}#survey-checklist$`),
     );
     customerChecklistSection = page.locator("#survey-checklist");
-    await expect(customerChecklistSection).toContainText(
-      NEW_CHECKLIST_LABEL,
-    );
-    await expect(customerChecklistSection).toContainText("待补");
+    customerChecklistItem = customerChecklistSection
+      .locator("li")
+      .filter({ hasText: NEW_CHECKLIST_LABEL });
+    await expect(customerChecklistItem).toBeVisible();
+    await expect(
+      customerChecklistItem.getByText("待补", { exact: true }),
+    ).toBeVisible();
     await customerChecklistSection.screenshot({
       path: path.join(
         screenshotRoot,
@@ -1501,9 +1524,16 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
       waitUntil: "networkidle",
     });
     customerChecklistSection = page.locator("#survey-checklist");
-    await expect(customerChecklistSection).toContainText(
-      `已收到：${formatBeijingDateTimeLabel(receivedAt)}`,
-    );
+    customerChecklistItem = customerChecklistSection
+      .locator("li")
+      .filter({ hasText: NEW_CHECKLIST_LABEL });
+    await expect(customerChecklistItem).toBeVisible();
+    await expect(
+      customerChecklistItem.getByText(
+        `已收到：${formatBeijingDateTimeLabel(receivedAt)}`,
+        { exact: true },
+      ),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "上传补充资料" }),
     ).toHaveCount(0);
@@ -1727,7 +1757,7 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
       pendingMaterials: NEW_CHECKLIST_LABEL,
       nextStep: "DEMO_MOCK 等待客户上传补充资料。",
     });
-    expect(
+    const receivedChecklistRecord =
       await ownerPrisma.surveyAttendanceChecklistItem.findUniqueOrThrow({
         where: { id: checklistItemId },
         select: {
@@ -1739,8 +1769,8 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
           status: true,
           receivedAt: true,
         },
-      }),
-    ).toMatchObject({
+      });
+    expect(receivedChecklistRecord).toMatchObject({
       handoffId: revisedHandoffId,
       attendanceId,
       requirementId: revisedRequirement.id,
@@ -1749,6 +1779,11 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
       status: "RECEIVED",
       receivedAt,
     });
+    console.log(
+      `CHECKLIST_AFTER_RECEIVE=${JSON.stringify(
+        receivedChecklistRecord,
+      )}`,
+    );
     const oldAttendance =
       await ownerPrisma.surveyAttendanceRecord.findUniqueOrThrow({
         where: { id: oldAttendanceId },
@@ -1818,6 +1853,7 @@ test("revised quote response, reschedule, attendance and checklist stay bound", 
     console.log(`CHECKLIST_ITEM_ID=${checklistItemId}`);
     console.log(`FILE_VERSION_ID=${uploadReceipt.fileVersion.id}`);
     console.log(`EXTRACTION_ID=${uploadReceipt.extractionId}`);
+    console.log(`PDF_SHA256=${pdfSha256}`);
   } finally {
     await ownerPrisma.$disconnect();
   }
