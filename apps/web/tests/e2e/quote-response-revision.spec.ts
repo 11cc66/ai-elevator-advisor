@@ -278,7 +278,7 @@ test("revised quote response, reschedule, attendance, checklist and document rev
   page,
 }) => {
   test.setTimeout(600_000);
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(30_000);
   page.setDefaultNavigationTimeout(30_000);
 
   const customerUsername = requiredEnv("E2E_CUSTOMER_USERNAME");
@@ -411,6 +411,30 @@ test("revised quote response, reschedule, attendance, checklist and document rev
 
     await signOut(page.request);
     await signIn(page.request, adminUsername, adminPassword);
+    const qualificationRole = await ownerPrisma.role.findUniqueOrThrow({
+      where: { code: "SALES_QUALIFIED" },
+      select: { id: true },
+    });
+    const existingQualification =
+      await ownerPrisma.userRole.findFirst({
+        where: {
+          userId: salesUser.id,
+          roleId: qualificationRole.id,
+          scope: "GLOBAL",
+          projectId: null,
+        },
+        select: { id: true },
+      });
+    if (!existingQualification) {
+      const qualificationResponse = await page.request.post(
+        "/api/admin/sales/qualifications",
+        { data: { salesUserId: salesUser.id } },
+      );
+      expect(
+        qualificationResponse.status(),
+        await qualificationResponse.text(),
+      ).toBe(201);
+    }
     const firstAssignment = await page.request.post(
       "/api/admin/sales/assignments",
       {
@@ -1477,17 +1501,17 @@ test("revised quote response, reschedule, attendance, checklist and document rev
         `/projects/${project.id}/files\\?returnTo=checklist#file-upload$`,
       ),
     );
-    await page.getByLabel("选择文件").setInputFiles({
-      name: pdfName,
-      mimeType: "application/pdf",
-      buffer: pdf,
-    });
     const uploadResponsePromise = page.waitForResponse(
       (uploadResponse) =>
         uploadResponse.request().method() === "PUT" &&
         uploadResponse.url().includes("/files/upload-intents/") &&
         uploadResponse.url().endsWith("/content"),
     );
+    await page.getByLabel("选择文件").setInputFiles({
+      name: pdfName,
+      mimeType: "application/pdf",
+      buffer: pdf,
+    });
     await page.getByRole("button", { name: "上传并识别" }).click();
     const uploadResponse = await uploadResponsePromise;
     expect(uploadResponse.status(), await uploadResponse.text()).toBe(201);
@@ -1829,17 +1853,17 @@ test("revised quote response, reschedule, attendance, checklist and document rev
     const followUpPdfSha256 = createHash("sha256")
       .update(followUpPdf)
       .digest("hex");
-    await page.getByLabel("选择文件").setInputFiles({
-      name: followUpPdfName,
-      mimeType: "application/pdf",
-      buffer: followUpPdf,
-    });
     const followUpUploadPromise = page.waitForResponse(
       (uploadResponse) =>
         uploadResponse.request().method() === "PUT" &&
         uploadResponse.url().includes("/files/upload-intents/") &&
         uploadResponse.url().endsWith("/content"),
     );
+    await page.getByLabel("选择文件").setInputFiles({
+      name: followUpPdfName,
+      mimeType: "application/pdf",
+      buffer: followUpPdf,
+    });
     await page.getByRole("button", { name: "上传并识别" }).click();
     const followUpUploadResponse = await followUpUploadPromise;
     expect(

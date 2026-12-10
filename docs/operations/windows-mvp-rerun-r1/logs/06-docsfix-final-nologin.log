@@ -1,0 +1,12 @@
+ database_name | server_version
+---------------+----------------
+ postgres      | 18.7
+(1 row)
+
+              rolname               | rolcanlogin
+------------------------------------+-------------
+ elevator_migration_login_v2        | f
+ elevator_pgboss_installer_login_v2 | f
+(2 rows)
+
+DO

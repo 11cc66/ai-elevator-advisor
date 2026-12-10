@@ -38,6 +38,8 @@ test("customer login returns to authorized application pages", async ({
   page.setDefaultNavigationTimeout(30_000);
   const customerUsername = requiredEnv("E2E_CUSTOMER_USERNAME");
   const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
   const salesUsername = requiredEnv("E2E_SALES_USERNAME");
   const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
   const reviewerUsername = requiredEnv("E2E_SALES_OTHER_USERNAME");
@@ -85,14 +87,39 @@ test("customer login returns to authorized application pages", async ({
       where: { id: publication.projectId },
       select: { id: true, name: true },
     });
-    const otherProject = await ownerPrisma.project.findFirst({
+    let otherProject = await ownerPrisma.project.findFirst({
       where: { id: { notIn: projectIds } },
       orderBy: { createdAt: "desc" },
       select: { id: true },
     });
-    expect(otherProject).not.toBeNull();
     if (!otherProject) {
-      throw new Error("Expected a cross-project isolation fixture.");
+      const adminLogin = await page.request.post(
+        "/api/auth/sign-in/username",
+        {
+          data: {
+            username: adminUsername,
+            password: adminPassword,
+          },
+        },
+      );
+      expect(adminLogin.status(), await adminLogin.text()).toBe(200);
+      const crossProject = await page.request.post("/api/projects", {
+        data: {
+          name: `DEMO_MOCK 跨项目隔离 ${Date.now().toString(36)}`,
+          address: "中国广东省广州市 DEMO_MOCK 隔离地址",
+          installationScenario: "OLD_BUILDING_ADDITION",
+        },
+      });
+      expect(
+        crossProject.status(),
+        await crossProject.text(),
+      ).toBe(201);
+      otherProject = (
+        (await crossProject.json()) as {
+          project: { id: string };
+        }
+      ).project;
+      await signOut(page);
     }
 
     const sales = await ownerPrisma.user.findUniqueOrThrow({
