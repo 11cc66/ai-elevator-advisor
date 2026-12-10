@@ -2616,3 +2616,47 @@ describe("guarded build execution", () => {
     ).rejects.toBeInstanceOf(ReleaseSecurityError);
   });
 });
+
+describe("Windows runner command resolution", () => {
+  it("resolves literal pnpm background launches and environment assignments", async () => {
+    const files = secureFiles();
+    files["scripts/windows-runner-safe.ps1"] = [
+      '$effectiveReleaseOutputDir = ".p13-releases/runner-test"',
+      '$appEnvTypesPath = Join-Path $PSScriptRoot "next-env.d.ts"',
+      '$appEnvTypesSnapshot = [IO.File]::ReadAllBytes($appEnvTypesPath)',
+      "$env:P13_NEXT_DIST_DIR = $effectiveReleaseOutputDir",
+      '$env:NEXT_TELEMETRY_DISABLED = "1"',
+      '$workerProcess = Start-Process -FilePath "pnpm.cmd" -ArgumentList @("--filter", "@elevator/worker", "exec", "tsx", "tests/test-worker-entry.ts") -RedirectStandardOutput "worker.out" -RedirectStandardError "worker.err" -WindowStyle Hidden -PassThru',
+      '$serverProcess = Start-Process -FilePath "pnpm.cmd" -ArgumentList @("--filter", "@elevator/web", "exec", "next", "dev", "-H", "127.0.0.1", "-p", "3474") -RedirectStandardOutput "web.out" -RedirectStandardError "web.err" -WindowStyle Hidden -PassThru',
+      "[IO.File]::WriteAllBytes($appEnvTypesPath, $appEnvTypesSnapshot)",
+    ].join("\n");
+
+    const report = await inspectScenario(files);
+
+    expect(report.worktree).toMatchObject({
+      status: "PASS",
+      findings: [],
+    });
+  });
+
+  it("keeps dynamic executors and forbidden literal entries fail-closed", async () => {
+    const files = secureFiles();
+    files["scripts/windows-runner-dynamic.ps1"] = [
+      "$command = $env:RUNNER_COMMAND",
+      'Start-Process -FilePath $command -ArgumentList @("exec", "playwright", "test") -PassThru',
+    ].join("\n");
+    files["scripts/windows-runner-forbidden.ps1"] =
+      'Start-Process -FilePath "pnpm.cmd" -ArgumentList @("--filter", "@elevator/web", "exec", "next", "start") -PassThru\n';
+
+    const report = await inspectScenario(files);
+    const codes = report.worktree.findings.map(
+      (value) => value.code,
+    );
+
+    expect(report.worktree.status).toBe("FAIL");
+    expect(codes).toContain(
+      "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+    );
+    expect(codes).toContain("SCRIPT_DIRECT_NEXT_START");
+  });
+});

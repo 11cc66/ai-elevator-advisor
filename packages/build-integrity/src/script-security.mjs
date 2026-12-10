@@ -455,6 +455,37 @@ function directWorkerDist(value) {
   );
 }
 
+function classifyPnpmStartProcess(value) {
+  // Only two literal pnpm background shapes used by the Windows runner are
+  // provable here. Dynamic FilePath or any other entry remains UNKNOWN.
+  const normalized = value
+    .replace(/^\s*(?:\$[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?/i, "")
+    .trim();
+  if (!/^Start-Process\b/i.test(normalized)) {
+    return null;
+  }
+  if (!/\s-FilePath\s+["']pnpm\.cmd["'](?:\s|$)/i.test(normalized)) {
+    return "unknown";
+  }
+  if (
+    directNextStart(normalized) ||
+    directWorkerDist(normalized) ||
+    /["']next["']\s*,\s*["']start["']/i.test(normalized) ||
+    /["']node(?:\.exe)?["'][\s\S]*["']dist[\\/]index\.js["']/i.test(
+      normalized,
+    )
+  ) {
+    return "dangerous";
+  }
+  const workerEntry =
+    /["']@elevator\/worker["']\s*,\s*["']exec["']\s*,\s*["']tsx["']\s*,\s*["']tests\/test-worker-entry\.ts["']/i;
+  const webDevServer =
+    /["']@elevator\/web["']\s*,\s*["']exec["']\s*,\s*["']next["']\s*,\s*["']dev["']/i;
+  return workerEntry.test(normalized) || webDevServer.test(normalized)
+    ? "safe"
+    : "unknown";
+}
+
 function shellTokens(value) {
   const tokens = [];
   let current = "";
@@ -5203,6 +5234,24 @@ function scanPowerShellLegacy(
       aliasNormalized,
       variables,
     );
+    const pnpmStartProcess = classifyPnpmStartProcess(expanded);
+    if (pnpmStartProcess === "dangerous") {
+      const nextStart =
+        directNextStart(expanded) ||
+        /["']next["']\s*,\s*["']start["']/i.test(expanded);
+      findings.push(
+        finding(
+          nextStart
+            ? "SCRIPT_DIRECT_NEXT_START"
+            : "SCRIPT_DIRECT_WORKER_DIST",
+          relativePath,
+          "Verified pnpm Start-Process invocation reaches a forbidden startup entry.",
+          "DANGEROUS",
+          scriptType,
+          lineNumber,
+        ),
+      );
+    }
     const scriptBlockAssignment = rawLine.match(
       /^\s*\$([A-Za-z_][A-Za-z0-9_.\[\]"'-]*)\s*=\s*([\s\S]*)$/,
     );
@@ -5647,6 +5696,10 @@ function scanPowerShellLegacy(
         nested == null
           ? undefined
           : expandPowerShellVariables(nested, variables);
+      const isAssignmentSegment =
+        /^(?:\[[^\]]+\]\s*)?@@[A-Za-z_][A-Za-z0-9_]*@@(?::[A-Za-z_][A-Za-z0-9_]*)?\s*=(?!=)/.test(
+          segment,
+        );
       if (
         directNextStart(segment) ||
         /&\s+(?:"?next"?)\s+(?:"?start"?)(?:\s|$)/i.test(
@@ -5697,6 +5750,8 @@ function scanPowerShellLegacy(
       }
       if (
         /@@[A-Za-z_][A-Za-z0-9_]*@@/.test(segment) &&
+        !isAssignmentSegment &&
+        pnpmStartProcess !== "safe" &&
         (/&\s+@@|^(?:Invoke-Command|Invoke-Expression|iex)\b|\bStart-Process\b|^(?:pwsh|powershell|cmd)\b/i.test(
           segment,
         ) ||
