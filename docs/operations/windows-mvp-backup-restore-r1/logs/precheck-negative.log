@@ -1,0 +1,8 @@
+Junction created for <LOCAL_EVIDENCE>\negative-prechecks-gates-r3\junction-fixture\root\nested\linked-child <<===>> <LOCAL_EVIDENCE>\negative-prechecks-gates-r3\junction-fixture\outside-target
+REPARSE_REJECTION=STORAGE_REPARSE_POINT_REJECTED:<LOCAL_EVIDENCE>\negative-prechecks-gates-r3\junction-fixture\root\nested\linked-child
+REPARSE_COPY_ATTEMPTED=False
+REPARSE_CHILD_NOT_TRAVERSED=true
+HASH_MISMATCH_REJECTION=RESTORE_STORAGE_MANIFEST_MISMATCH
+HASH_MISMATCH_SERVICE_STARTED=False
+PRECHECK_NEGATIVE_VALIDATION=PASS
+

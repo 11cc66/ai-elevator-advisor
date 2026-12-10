@@ -184,6 +184,9 @@ pnpm dev:worker
 Windows 下的空库初始化、Web/Worker 同库同存储启动和冷启动主链路复跑，
 见 [Windows MVP 可复跑启动](docs/operations/windows-mvp-rerun-r1/README.md)。
 
+Windows PostgreSQL 与私有存储同窗口备份、独立实例恢复和恢复后验收，
+见 [Windows MVP 备份恢复演练](docs/operations/windows-mvp-backup-restore-r1/README.md)。
+
 ## 测试与验证
 
 完整测试只能使用经身份保护的独立测试数据库。禁止用开发/共享数据库代替。

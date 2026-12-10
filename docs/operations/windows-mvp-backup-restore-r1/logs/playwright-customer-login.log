@@ -1,0 +1,14 @@
+PLAYWRIGHT_TEST_FILE=tests/e2e/customer-login-return.spec.ts
+
+Running 1 test using 1 worker
+
+(node:32336) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+LOGIN_RETURN_PROJECT_ID=6b980620-3477-4ec3-9020-85ec55d84878
+LOGIN_RETURN_PUBLICATION_ID=b92a8471-2060-48ff-9ba7-220de5ae3cc6
+LOGIN_RETURN_CROSS_PROJECT_ID=57c52188-18b3-4d99-bdd0-1eacb49a93b8
+  ok 1 tests\e2e\customer-login-return.spec.ts:33:1 › customer login returns to authorized application pages (28.7s)
+
+  1 passed (30.5s)
+PLAYWRIGHT_TEST_EXIT=tests/e2e/customer-login-return.spec.ts:0
+
