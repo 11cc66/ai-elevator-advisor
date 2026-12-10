@@ -6,9 +6,12 @@ import { TestDatabaseIdentityError } from "./guard.js";
 export interface TriRoleTargetConfig {
   ownerDatabaseUrl: string;
   webDatabaseUrl: string;
+  workerDatabaseUrl: string | null;
   expectedDatabaseName: string;
   expectedMarker: string;
   forbiddenDatabaseNames: string[];
+  expectedWebRole: string | null;
+  expectedWorkerRole: string | null;
 }
 
 interface DatabaseContext {
@@ -41,6 +44,10 @@ function targetKey(url: URL): string {
   ].join("|");
 }
 
+function databaseName(url: URL): string {
+  return decodeURIComponent(url.pathname.slice(1));
+}
+
 export function validateTriRoleTargetConfig(
   config: TriRoleTargetConfig,
 ): void {
@@ -63,19 +70,33 @@ export function validateTriRoleTargetConfig(
     config.webDatabaseUrl,
     "WEB_DATABASE",
   );
-  const ownerDatabaseName = decodeURIComponent(
-    owner.pathname.slice(1),
-  );
-  const webDatabaseName = decodeURIComponent(web.pathname.slice(1));
+  const worker =
+    config.workerDatabaseUrl === null
+      ? null
+      : parseDatabaseTarget(
+          config.workerDatabaseUrl,
+          "WORKER_DATABASE",
+        );
+  const ownerDatabaseName = databaseName(owner);
+  const webDatabaseName = databaseName(web);
+  const workerDatabaseName =
+    worker === null ? null : databaseName(worker);
 
   if (targetKey(owner) !== targetKey(web)) {
     throw new TestDatabaseIdentityError(
       "WEB_OWNER_DATABASE_MISMATCH",
     );
   }
+  if (worker !== null && targetKey(owner) !== targetKey(worker)) {
+    throw new TestDatabaseIdentityError(
+      "WORKER_OWNER_DATABASE_MISMATCH",
+    );
+  }
   if (
     ownerDatabaseName !== config.expectedDatabaseName ||
-    webDatabaseName !== config.expectedDatabaseName
+    webDatabaseName !== config.expectedDatabaseName ||
+    (workerDatabaseName !== null &&
+      workerDatabaseName !== config.expectedDatabaseName)
   ) {
     throw new TestDatabaseIdentityError(
       "EXPECTED_DATABASE_NAME_MISMATCH",
@@ -83,7 +104,9 @@ export function validateTriRoleTargetConfig(
   }
   if (
     config.forbiddenDatabaseNames.includes(ownerDatabaseName) ||
-    config.forbiddenDatabaseNames.includes(webDatabaseName)
+    config.forbiddenDatabaseNames.includes(webDatabaseName) ||
+    (workerDatabaseName !== null &&
+      config.forbiddenDatabaseNames.includes(workerDatabaseName))
   ) {
     throw new TestDatabaseIdentityError("FORBIDDEN_DATABASE_TARGET");
   }
@@ -92,7 +115,8 @@ export function validateTriRoleTargetConfig(
 async function readDatabaseContext(
   databaseUrl: string,
   expectedMarker: string,
-  label: "owner" | "web",
+  label: "owner" | "web" | "worker",
+  expectedRole: string | null,
 ): Promise<DatabaseContext> {
   const prisma = new PrismaClient({
     datasources: { db: { url: databaseUrl } },
@@ -135,6 +159,14 @@ async function readDatabaseContext(
         `${label.toUpperCase()}_MARKER_MISMATCH`,
       );
     }
+    if (
+      expectedRole !== null &&
+      context.databaseRole !== expectedRole
+    ) {
+      throw new TestDatabaseIdentityError(
+        `${label.toUpperCase()}_RUNTIME_ROLE_MISMATCH`,
+      );
+    }
 
     return {
       databaseName: context.databaseName,
@@ -151,6 +183,7 @@ export async function verifyTriRoleTarget(
 ): Promise<{
   owner: DatabaseContext;
   web: DatabaseContext;
+  worker: DatabaseContext | null;
   targetKey: string;
 }> {
   validateTriRoleTargetConfig(config);
@@ -158,17 +191,31 @@ export async function verifyTriRoleTarget(
     config.webDatabaseUrl,
     config.expectedMarker,
     "web",
+    config.expectedWebRole,
   );
   const owner = await readDatabaseContext(
     config.ownerDatabaseUrl,
     config.expectedMarker,
     "owner",
+    null,
   );
+  const worker =
+    config.workerDatabaseUrl === null
+      ? null
+      : await readDatabaseContext(
+          config.workerDatabaseUrl,
+          config.expectedMarker,
+          "worker",
+          config.expectedWorkerRole,
+        );
 
   if (
     owner.databaseName !== config.expectedDatabaseName ||
     web.databaseName !== config.expectedDatabaseName ||
-    owner.databaseName !== web.databaseName
+    owner.databaseName !== web.databaseName ||
+    (worker !== null &&
+      (worker.databaseName !== config.expectedDatabaseName ||
+        worker.databaseName !== owner.databaseName))
   ) {
     throw new TestDatabaseIdentityError(
       "RUNTIME_DATABASE_TARGET_MISMATCH",
@@ -178,6 +225,7 @@ export async function verifyTriRoleTarget(
   return {
     owner,
     web,
+    worker,
     targetKey: `${owner.databaseName}|${targetKey(
       parseDatabaseTarget(config.ownerDatabaseUrl, "OWNER_DATABASE"),
     )}`,
@@ -195,11 +243,15 @@ function requiredEnv(name: string): string {
 }
 
 async function main(): Promise<void> {
+  const workerDatabaseUrl =
+    process.env.TRI_ROLE_WORKER_DATABASE_URL?.trim() ?? "";
   const config: TriRoleTargetConfig = {
     ownerDatabaseUrl: requiredEnv(
       "TRI_ROLE_OWNER_DATABASE_URL",
     ),
     webDatabaseUrl: requiredEnv("TRI_ROLE_WEB_DATABASE_URL"),
+    workerDatabaseUrl:
+      workerDatabaseUrl.length > 0 ? workerDatabaseUrl : null,
     expectedDatabaseName: requiredEnv(
       "TRI_ROLE_EXPECTED_DATABASE_NAME",
     ),
@@ -210,6 +262,10 @@ async function main(): Promise<void> {
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean),
+    expectedWebRole:
+      process.env.TRI_ROLE_EXPECTED_WEB_ROLE?.trim() || null,
+    expectedWorkerRole:
+      process.env.TRI_ROLE_EXPECTED_WORKER_ROLE?.trim() || null,
   };
   validateTriRoleTargetConfig(config);
   const result = await verifyTriRoleTarget(config);
@@ -220,7 +276,15 @@ async function main(): Promise<void> {
       databaseName: result.owner.databaseName,
       ownerRole: result.owner.databaseRole,
       webRole: result.web.databaseRole,
+      workerRole: result.worker?.databaseRole ?? null,
       markerVerified: true,
+      webRuntimeRoleVerified:
+        config.expectedWebRole === null ||
+        config.expectedWebRole === result.web.databaseRole,
+      workerRuntimeRoleVerified:
+        result.worker === null ||
+        config.expectedWorkerRole === null ||
+        config.expectedWorkerRole === result.worker.databaseRole,
       targetKey: result.targetKey,
     }),
   );

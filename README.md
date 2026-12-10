@@ -181,6 +181,9 @@ pnpm dev:worker
 - 管理后台：`http://127.0.0.1:3000/admin`
 - 健康检查：`http://127.0.0.1:3000/api/health`
 
+Windows 下的空库初始化、Web/Worker 同库同存储启动和冷启动主链路复跑，
+见 [Windows MVP 可复跑启动](docs/operations/windows-mvp-rerun-r1/README.md)。
+
 ## 测试与验证
 
 完整测试只能使用经身份保护的独立测试数据库。禁止用开发/共享数据库代替。
