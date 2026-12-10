@@ -5,6 +5,7 @@ import {
 } from "@/modules/access/permissions";
 
 const APP_ORIGIN = "https://app.invalid";
+const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/;
 const ALLOWED_PATH_ROOTS = [
   "/projects",
   "/admin",
@@ -37,7 +38,8 @@ export function normalizeLoginNextPath(
     candidate.length > 2_048 ||
     !candidate.startsWith("/") ||
     candidate.startsWith("//") ||
-    candidate.includes("\\")
+    candidate.includes("\\") ||
+    CONTROL_CHARACTER_PATTERN.test(candidate)
   ) {
     return null;
   }
@@ -54,12 +56,12 @@ export function normalizeLoginNextPath(
     const decodedPath = decodeURIComponent(url.pathname);
     if (
       decodedPath.includes("\\") ||
-      /[\u0000-\u001f\u007f]/.test(decodedPath) ||
+      CONTROL_CHARACTER_PATTERN.test(decodedPath) ||
       !isAllowedApplicationPath(decodedPath)
     ) {
       return null;
     }
-    return `${decodedPath}${url.search}${url.hash}`;
+    return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return null;
   }

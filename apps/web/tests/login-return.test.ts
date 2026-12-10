@@ -35,6 +35,17 @@ describe("login return paths", () => {
     ).toBe("/projects/DEMO-project/quotes/DEMO-publication/print");
   });
 
+  it("preserves encoded pathname, query and hash across repeated normalization", () => {
+    const encoded =
+      "/%70rojects/%E6%A1%88%E4%BB%B6/files" +
+      "?returnTo=checklist%20view&returnQ=DEMO%2D001" +
+      "#%E6%96%87%E4%BB%B6%E4%B8%8A%E4%BC%A0";
+    const normalized = normalizeLoginNextPath(encoded);
+
+    expect(normalized).toBe(encoded);
+    expect(normalizeLoginNextPath(normalized ?? undefined)).toBe(normalized);
+  });
+
   it("rejects external, protocol-relative and unknown paths", () => {
     expect(normalizeLoginNextPath("https://external.invalid")).toBeNull();
     expect(normalizeLoginNextPath("//external.invalid")).toBeNull();
@@ -42,6 +53,14 @@ describe("login return paths", () => {
     expect(normalizeLoginNextPath("/projects/%2fexternal.invalid")).toBeNull();
     expect(normalizeLoginNextPath("/login?next=/projects")).toBeNull();
     expect(normalizeLoginNextPath(undefined)).toBeNull();
+  });
+
+  it("rejects raw control characters before URL parsing", () => {
+    for (const control of ["\u0000", "\n", "\r", "\t", "\u007f"]) {
+      expect(
+        normalizeLoginNextPath(`/projects/DEMO-project${control}`),
+      ).toBeNull();
+    }
   });
 
   it("normalizes only supported query parameters", () => {
