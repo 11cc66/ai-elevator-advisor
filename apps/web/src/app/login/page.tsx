@@ -1,7 +1,11 @@
 import { redirect } from "next/navigation";
 
+import { loadActor } from "@/modules/access/actor";
+import {
+  normalizeLoginNextPath,
+  resolveLoginLandingPath,
+} from "@/modules/auth/login-return";
 import { getCurrentSession } from "@/modules/auth/session";
-import { safeAdminNextPath } from "@/modules/auth/page-session";
 
 import { LoginForm } from "./login-form";
 
@@ -12,11 +16,12 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ next?: string }>;
 }) {
-  if (await getCurrentSession()) {
-    redirect("/admin");
-  }
-
   const { next } = await searchParams;
+  const session = await getCurrentSession();
+  if (session) {
+    const actor = await loadActor(session.user.id);
+    redirect(resolveLoginLandingPath(actor, next));
+  }
 
   return (
     <main className="flex min-h-screen items-center justify-center px-6 py-12">
@@ -27,9 +32,9 @@ export default async function LoginPage({
         </h1>
         <p className="mt-3 leading-7 text-slate-600">
           当前阶段不开放注册、验证码或密码找回。请使用本地 Seed
-          创建的开发管理员账号。
+          创建的客户或工作人员演示账号。
         </p>
-        <LoginForm nextPath={safeAdminNextPath(next)} />
+        <LoginForm nextPath={normalizeLoginNextPath(next)} />
       </section>
     </main>
   );
