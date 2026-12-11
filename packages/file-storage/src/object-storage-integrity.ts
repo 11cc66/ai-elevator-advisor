@@ -95,14 +95,8 @@ export function assertObjectStorageContentIntegrity(input: {
   }
 
   const actualSizeBytes = BigInt(input.content.bytes.byteLength);
-  const actualChecksumSha256 = createHash("sha256")
-    .update(input.content.bytes)
-    .digest("hex");
   const reportedSizeBytes =
     input.content.sizeBytes ?? actualSizeBytes;
-  const reportedChecksum =
-    input.content.checksumSha256?.toLowerCase() ??
-    actualChecksumSha256;
   if (
     reportedSizeBytes !== input.expectedSizeBytes ||
     actualSizeBytes !== input.expectedSizeBytes
@@ -122,6 +116,12 @@ export function assertObjectStorageContentIntegrity(input: {
     );
   }
 
+  const actualChecksumSha256 = createHash("sha256")
+    .update(input.content.bytes)
+    .digest("hex");
+  const reportedChecksum =
+    input.content.checksumSha256?.toLowerCase() ??
+    actualChecksumSha256;
   const expectedChecksum =
     input.expectedChecksumSha256.toLowerCase();
   if (

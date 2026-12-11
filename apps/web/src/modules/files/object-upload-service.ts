@@ -1259,7 +1259,7 @@ async function discoverObservedVersion(input: {
     expectedProvider: input.chain.provider,
     expectedObjectKey: input.chain.canonicalKey,
   });
-  await readExactVerified({
+  const verified = await readExactVerified({
     adapter: input.adapter,
     chain: input.chain,
     version: discovered.version,
@@ -1269,8 +1269,8 @@ async function discoverObservedVersion(input: {
     providerVersionId: discovered.version.providerVersionId,
     providerGeneration: discovered.version.providerGeneration,
     providerRequestId: discovered.requestId,
-    sizeBytes: discovered.sizeBytes,
-    checksumSha256: discovered.checksumSha256,
+    sizeBytes: verified.sizeBytes,
+    checksumSha256: verified.checksumSha256,
   };
 }
 
@@ -1431,7 +1431,7 @@ async function dispatchAndFinalize(input: {
       );
     }
 
-    await readExactVerified({
+    const verified = await readExactVerified({
       adapter: input.adapter,
       chain: input.chain,
       version: write.version,
@@ -1441,8 +1441,8 @@ async function dispatchAndFinalize(input: {
       providerVersionId: write.version.providerVersionId,
       providerGeneration: write.version.providerGeneration,
       providerRequestId: write.requestId,
-      sizeBytes: write.sizeBytes,
-      checksumSha256: write.checksumSha256,
+      sizeBytes: verified.sizeBytes,
+      checksumSha256: verified.checksumSha256,
     };
     await recordBindingObservation({
       database: input.database,
