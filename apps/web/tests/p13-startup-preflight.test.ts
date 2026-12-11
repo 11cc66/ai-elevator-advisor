@@ -2650,6 +2650,36 @@ describe("Windows runner command resolution", () => {
     );
   }
 
+  function mutateRunnerCommand(input: {
+    source: string;
+    anchor: string;
+    spelling: string;
+    operand: string;
+    replacement: string;
+  }): string {
+    const start = input.source.indexOf(input.anchor);
+    if (start < 0) {
+      throw new Error(`RUNNER_ANCHOR_NOT_FOUND:${input.anchor}`);
+    }
+    const passThru = input.source.indexOf("-PassThru", start);
+    if (passThru < 0) {
+      throw new Error(`RUNNER_PASSTHRU_NOT_FOUND:${input.anchor}`);
+    }
+    const end = passThru + "-PassThru".length;
+    const originalCommand = input.source.slice(start, end);
+    const command = originalCommand
+      .replace("Start-Process", input.spelling)
+      .replace(input.operand, input.replacement);
+    if (command === originalCommand) {
+      throw new Error(
+        `RUNNER_COMMAND_MUTATION_DID_NOT_APPLY:${input.anchor}`,
+      );
+    }
+    return (
+      input.source.slice(0, start) + command + input.source.slice(end)
+    );
+  }
+
   it("passes the real runner source unchanged", async () => {
     const report = await scanRunnerVariant();
     expect(report.worktree).toMatchObject({
@@ -2803,4 +2833,137 @@ describe("Windows runner command resolution", () => {
       findings: [],
     });
   });
+
+  const startProcessSpellings = [
+    "Start-Process",
+    "start-process",
+    "StArT-PrOcEsS",
+  ] as const;
+  const runnerCommands = [
+    {
+      label: "Worker",
+      anchor: "$workerProcess = Start-Process",
+      operands: [
+        {
+          label: "WorkingDirectory",
+          source: "-WorkingDirectory $webRoot",
+          replacement:
+            "-WorkingDirectory $env:UNPROVEN_WORKING_DIRECTORY",
+        },
+        {
+          label: "RedirectStandardOutput",
+          source: "-RedirectStandardOutput $workerOutputLog",
+          replacement:
+            "-RedirectStandardOutput $env:UNPROVEN_WORKER_STDOUT",
+        },
+        {
+          label: "RedirectStandardError",
+          source: "-RedirectStandardError $workerErrorLog",
+          replacement:
+            "-RedirectStandardError $env:UNPROVEN_WORKER_STDERR",
+        },
+      ],
+    },
+    {
+      label: "Web",
+      anchor: "$serverProcess = Start-Process",
+      operands: [
+        {
+          label: "WorkingDirectory",
+          source: "-WorkingDirectory $webRoot",
+          replacement:
+            "-WorkingDirectory $env:UNPROVEN_WORKING_DIRECTORY",
+        },
+        {
+          label: "RedirectStandardOutput",
+          source: "-RedirectStandardOutput $webOutputLog",
+          replacement:
+            "-RedirectStandardOutput $env:UNPROVEN_WEB_STDOUT",
+        },
+        {
+          label: "RedirectStandardError",
+          source: "-RedirectStandardError $webErrorLog",
+          replacement:
+            "-RedirectStandardError $env:UNPROVEN_WEB_STDERR",
+        },
+      ],
+    },
+  ] as const;
+
+  it("classifies Start-Process command-name spellings consistently", async () => {
+    for (const command of runnerCommands) {
+      for (const operand of command.operands) {
+        const outcomes: Array<
+          Array<{
+            classification: string | undefined;
+            code: string;
+            file: string;
+            line: number | undefined;
+          }>
+        > = [];
+        for (const spelling of startProcessSpellings) {
+          const report = await scanRunnerVariant((source) =>
+            mutateRunnerCommand({
+              source,
+              anchor: command.anchor,
+              spelling,
+              operand: operand.source,
+              replacement: operand.replacement,
+            }),
+          );
+          outcomes.push(
+            report.worktree.findings
+              .filter(
+                (finding) =>
+                  finding.file === runnerRelativePath,
+              )
+              .map((finding) => ({
+                classification: finding.classification,
+                code: finding.code,
+                file: finding.file,
+                line: finding.line,
+              })),
+          );
+        }
+        expect(outcomes.slice(1)).toEqual(
+          outcomes.slice(0, -1).map(() => outcomes[0]),
+        );
+      }
+    }
+  });
+
+  for (const command of runnerCommands) {
+    for (const operand of command.operands) {
+      for (const spelling of startProcessSpellings) {
+        it(`rejects unproven ${command.label} ${operand.label} for ${spelling}`, async () => {
+          const report = await scanRunnerVariant((source) =>
+            mutateRunnerCommand({
+              source,
+              anchor: command.anchor,
+              spelling,
+              operand: operand.source,
+              replacement: operand.replacement,
+            }),
+          );
+
+          expectRunnerFinding(
+            report,
+            "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+          );
+          expect(
+            report.worktree.findings.filter(
+              (finding) =>
+                finding.file === runnerRelativePath,
+            ),
+          ).toEqual([
+            expect.objectContaining({
+              classification: "UNKNOWN",
+              code: "SCRIPT_UNKNOWN_DYNAMIC_INVOCATION",
+              file: runnerRelativePath,
+            }),
+          ]);
+        });
+      }
+    }
+  }
 });

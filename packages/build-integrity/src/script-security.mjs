@@ -508,6 +508,7 @@ function findPowerShellCommandEnd(value, startIndex) {
 }
 
 function findPowerShellStartProcessSpans(value) {
+  const commandName = "start-process";
   const spans = [];
   let quote = null;
   let escaped = false;
@@ -531,11 +532,15 @@ function findPowerShellStartProcessSpans(value) {
       quote = character;
       continue;
     }
-    if (!value.startsWith("Start-Process", index)) {
+    if (
+      value
+        .slice(index, index + commandName.length)
+        .toLowerCase() !== commandName
+    ) {
       continue;
     }
     const before = value[index - 1] ?? "";
-    const after = value[index + "Start-Process".length] ?? "";
+    const after = value[index + commandName.length] ?? "";
     if (/[A-Za-z0-9_-]/.test(before) || /[A-Za-z0-9_-]/.test(after)) {
       continue;
     }
@@ -921,9 +926,15 @@ function classifyPnpmStartProcess(value) {
   if (!isWorker && !isWebDev) {
     return "unknown";
   }
-  return startProcessTokens[5] &&
-    startProcessTokens[7] &&
-    startProcessTokens[9]
+  const expectedOutput = isWorker
+    ? "@@workerOutputLog@@"
+    : "@@webOutputLog@@";
+  const expectedError = isWorker
+    ? "@@workerErrorLog@@"
+    : "@@webErrorLog@@";
+  return startProcessTokens[5] === "@@webRoot@@" &&
+    startProcessTokens[7] === expectedOutput &&
+    startProcessTokens[9] === expectedError
     ? "safe"
     : "unknown";
 }
