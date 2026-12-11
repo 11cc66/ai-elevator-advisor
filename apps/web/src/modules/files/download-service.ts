@@ -1,5 +1,8 @@
 import {
   ALLOWED_FILE_MIME_TYPES,
+  assertObjectStorageContentIntegrity,
+  assertObjectStorageProviderIdentity,
+  assertObjectStorageVersionIdentity,
   classifyObjectStorageFailure,
   isExplicitLocalObjectStorageEnvironment,
   isObjectStorageAdapterAllowed,
@@ -546,24 +549,45 @@ export async function prepareFileDownload(input: {
         );
       }
 
+      const persistedProvider = {
+        providerKind: binding.providerKind,
+        accountScopeRef: binding.accountScopeRef,
+        region: binding.region,
+        bucketOrContainer: binding.bucketOrContainer,
+      };
+      assertObjectStorageProviderIdentity({
+        actual: input.objectStorage.provider,
+        expected: persistedProvider,
+      });
+      const expectedVersion = {
+        ...persistedProvider,
+        objectKey: binding.objectKey,
+        providerVersionId: binding.providerVersionId,
+        providerGeneration: binding.providerGeneration,
+      };
+      assertObjectStorageVersionIdentity({
+        version: expectedVersion,
+        expectedProvider: persistedProvider,
+        expectedObjectKey: version.storageKey,
+      });
       const exactRead = await input.objectStorage.readExact({
-        version: {
-          providerKind: binding.providerKind,
-          accountScopeRef: binding.accountScopeRef,
-          region: binding.region,
-          bucketOrContainer: binding.bucketOrContainer,
-          objectKey: binding.objectKey,
-          providerVersionId: binding.providerVersionId,
-          providerGeneration: binding.providerGeneration,
-        },
+        version: expectedVersion,
         expectedSizeBytes: version.sizeBytes,
         expectedChecksumSha256: version.checksumSha256.toLowerCase(),
         maxBytes: MAX_DOWNLOAD_BYTES,
       });
+      const verifiedContent =
+        assertObjectStorageContentIntegrity({
+          content: exactRead,
+          expectedSizeBytes: version.sizeBytes,
+          expectedChecksumSha256:
+            version.checksumSha256.toLowerCase(),
+          maxBytes: MAX_DOWNLOAD_BYTES,
+        });
       verifiedObject = {
-        bytes: exactRead.bytes,
-        sizeBytes: exactRead.sizeBytes,
-        checksumSha256: exactRead.checksumSha256,
+        bytes: verifiedContent.bytes,
+        sizeBytes: verifiedContent.sizeBytes,
+        checksumSha256: verifiedContent.checksumSha256,
       };
     } else {
       verifiedObject = await input.storage.readVerifiedObject({

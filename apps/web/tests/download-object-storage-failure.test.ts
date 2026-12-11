@@ -12,9 +12,41 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const update = vi.fn(async () => undefined);
   const securityCreate = vi.fn(async () => undefined);
+  const auditAppend = vi.fn(async () => undefined);
+  const version = {
+    id: "version-1",
+    fileId: "file-1",
+    storageKey: "objects/object-1",
+    storageBackend: "OBJECT_STORE",
+    sizeBytes: 32n,
+    checksumSha256: "0".repeat(64),
+    uploadStatus: "UPLOADED",
+    validationStatus: "PASSED",
+    integrityStatus: "VERIFIED",
+    malwareScanStatus: "CLEAN",
+    detectedMimeType: "application/pdf",
+    sanitizedFilename: "demo.pdf",
+    creationOperationAttemptId: "operation-1",
+    storageObjectBinding: {
+      state: "VERIFIED",
+      operationId: "operation-1",
+      objectKey: "objects/object-1",
+      sizeBytes: 32n,
+      checksumSha256: "0".repeat(64),
+      providerKind: "FAKE_TEST",
+      accountScopeRef: "TEST",
+      region: "TEST",
+      bucketOrContainer: "bucket",
+      providerVersionId: "version",
+      providerGeneration: 1n,
+      writeObservedAt: new Date(),
+    },
+  };
   return {
     update,
     securityCreate,
+    auditAppend,
+    version,
     prisma: {
       file: {
         findFirst: vi.fn(async () => ({
@@ -23,35 +55,7 @@ const mocks = vi.hoisted(() => {
         })),
       },
       fileVersion: {
-        findFirst: vi.fn(async () => ({
-          id: "version-1",
-          fileId: "file-1",
-          storageKey: "objects/object-1",
-          storageBackend: "OBJECT_STORE",
-          sizeBytes: 32n,
-          checksumSha256: "0".repeat(64),
-          uploadStatus: "UPLOADED",
-          validationStatus: "PASSED",
-          integrityStatus: "VERIFIED",
-          malwareScanStatus: "CLEAN",
-          detectedMimeType: "application/pdf",
-          sanitizedFilename: "demo.pdf",
-          creationOperationAttemptId: "operation-1",
-          storageObjectBinding: {
-            state: "VERIFIED",
-            operationId: "operation-1",
-            objectKey: "objects/object-1",
-            sizeBytes: 32n,
-            checksumSha256: "0".repeat(64),
-            providerKind: "FAKE_TEST",
-            accountScopeRef: "TEST",
-            region: "TEST",
-            bucketOrContainer: "bucket",
-            providerVersionId: "version",
-            providerGeneration: 1n,
-            writeObservedAt: new Date(),
-          },
-        })),
+        findFirst: vi.fn(async () => version),
         update,
       },
       fileSecurityEvent: {
@@ -81,7 +85,7 @@ vi.mock("@/server/prisma", () => ({
 }));
 
 vi.mock("@/modules/audit/log", () => ({
-  appendAuditLog: vi.fn(async () => undefined),
+  appendAuditLog: mocks.auditAppend,
 }));
 
 vi.mock("@/server/logger", () => ({
@@ -93,6 +97,9 @@ vi.mock("@/server/logger", () => ({
 }));
 
 import type { Actor } from "../src/modules/access/actor";
+import {
+  downloadResourcePool,
+} from "../src/modules/files/download-resource-pool";
 import { prepareFileDownload } from "../src/modules/files/download-service";
 
 const PDF_BYTES = Buffer.from(
@@ -133,6 +140,14 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
   };
 
   corrupt = false;
+  readCount = 0;
+  returnedBytes = PDF_BYTES;
+  reportedSizeBytes = BigInt(PDF_BYTES.byteLength);
+  reportedChecksumSha256 = PDF_HASH;
+  readFailureCode:
+    | "OBJECT_STORAGE_VERSION_MISMATCH"
+    | "OBJECT_STORAGE_CHECKSUM_MISMATCH"
+    | null = null;
   operationalFailureCode:
     | "OBJECT_STORAGE_PROVIDER_TEMPORARY_FAILURE"
     | "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE"
@@ -141,6 +156,13 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
   async readExact(
     _request: ObjectStorageExactReadRequest,
   ) {
+    this.readCount += 1;
+    if (this.readFailureCode) {
+      throw new ObjectStorageError(
+        this.readFailureCode,
+        "fake exact read failure",
+      );
+    }
     if (this.corrupt) {
       throw new ObjectStorageError(
         "OBJECT_STORAGE_CHECKSUM_MISMATCH",
@@ -154,9 +176,9 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
       );
     }
     return {
-      bytes: PDF_BYTES,
-      sizeBytes: BigInt(PDF_BYTES.byteLength),
-      checksumSha256: PDF_HASH,
+      bytes: this.returnedBytes,
+      sizeBytes: this.reportedSizeBytes,
+      checksumSha256: this.reportedChecksumSha256,
       requestId: "read-1",
     };
   }
@@ -210,9 +232,22 @@ function download(
   });
 }
 
+async function captureDownloadFailure(
+  objectStorage: ObjectStorageReadCapability,
+): Promise<unknown> {
+  try {
+    const prepared = await download(objectStorage);
+    prepared.release();
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+
 beforeEach(async () => {
   vi.clearAllMocks();
   await seedVersion();
+  expect(downloadResourcePool.snapshot().activeCount).toBe(0);
 });
 
 describe("download object storage operational failures", () => {
@@ -236,6 +271,7 @@ describe("download object storage operational failures", () => {
         }),
       }),
     );
+    expect(mocks.auditAppend).toHaveBeenCalledTimes(1);
   });
 
   it("marks a real object hash failure as integrity failure", async () => {
@@ -256,7 +292,8 @@ describe("download object storage operational failures", () => {
     const adapter = new ReadOnlyObjectStorage();
     adapter.operationalFailureCode =
       "OBJECT_STORAGE_PROVIDER_TEMPORARY_FAILURE";
-    await expect(download(adapter)).rejects.toMatchObject({
+    const failure = await captureDownloadFailure(adapter);
+    expect(failure).toMatchObject({
       code: "STORAGE_UNAVAILABLE",
       status: 503,
     });
@@ -285,5 +322,131 @@ describe("download object storage operational failures", () => {
       status: 503,
     });
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["providerKind", "OTHER_PROVIDER"],
+    ["accountScopeRef", "OTHER_ACCOUNT"],
+    ["region", "OTHER_REGION"],
+    ["bucketOrContainer", "other-bucket"],
+  ] as const)(
+    "rejects a Provider %s mismatch before exact read and keeps integrity state",
+    async (field, value) => {
+      const adapter = new ReadOnlyObjectStorage();
+      adapter.provider[field] = value;
+
+      const failure = await captureDownloadFailure(adapter);
+      expect(failure).toMatchObject({
+        code: "STORAGE_UNAVAILABLE",
+        status: 503,
+      });
+      expect(adapter.readCount).toBe(0);
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.securityCreate).toHaveBeenCalledTimes(1);
+      expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: "file.download_verified" }),
+      );
+      expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+    },
+  );
+
+  it.each([
+    {
+      label: "same-length different content",
+      bytes: Buffer.from(PDF_BYTES),
+      reportedSize: BigInt(PDF_BYTES.byteLength),
+      reportedChecksum: PDF_HASH,
+      flipByte: true,
+    },
+    {
+      label: "truncated content",
+      bytes: PDF_BYTES.subarray(0, PDF_BYTES.byteLength - 1),
+      reportedSize: BigInt(PDF_BYTES.byteLength - 1),
+      reportedChecksum: createHash("sha256")
+        .update(PDF_BYTES.subarray(0, PDF_BYTES.byteLength - 1))
+        .digest("hex"),
+      flipByte: false,
+    },
+    {
+      label: "appended content",
+      bytes: Buffer.concat([PDF_BYTES, Buffer.from("x")]),
+      reportedSize: BigInt(PDF_BYTES.byteLength + 1),
+      reportedChecksum: createHash("sha256")
+        .update(Buffer.concat([PDF_BYTES, Buffer.from("x")]))
+        .digest("hex"),
+      flipByte: false,
+    },
+    {
+      label: "false correct size",
+      bytes: PDF_BYTES.subarray(0, PDF_BYTES.byteLength - 1),
+      reportedSize: BigInt(PDF_BYTES.byteLength),
+      reportedChecksum: PDF_HASH,
+      flipByte: false,
+    },
+    {
+      label: "false correct checksum",
+      bytes: Buffer.from(PDF_BYTES),
+      reportedSize: BigInt(PDF_BYTES.byteLength),
+      reportedChecksum: PDF_HASH,
+      flipByte: true,
+    },
+    {
+      label: "correct content with wrong reported checksum",
+      bytes: PDF_BYTES,
+      reportedSize: BigInt(PDF_BYTES.byteLength),
+      reportedChecksum: "f".repeat(64),
+      flipByte: false,
+    },
+  ])(
+    "rejects $label without success audit",
+    async ({ bytes, reportedSize, reportedChecksum, flipByte }) => {
+      const adapter = new ReadOnlyObjectStorage();
+      adapter.returnedBytes = bytes;
+      adapter.reportedSizeBytes = reportedSize;
+      adapter.reportedChecksumSha256 = reportedChecksum;
+      if (flipByte) {
+        adapter.returnedBytes = Buffer.from(bytes);
+        adapter.returnedBytes[0] =
+          (adapter.returnedBytes[0] ?? 0) ^ 1;
+      }
+
+      const failure = await captureDownloadFailure(adapter);
+      expect(failure).toMatchObject({
+        code: "FILE_INTEGRITY_FAILED",
+        status: 409,
+      });
+      expect(adapter.readCount).toBe(1);
+      expect(mocks.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { integrityStatus: "FAILED" },
+        }),
+      );
+      expect(mocks.securityCreate).toHaveBeenCalledTimes(1);
+      expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: "file.download_verified" }),
+      );
+      expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+    },
+  );
+
+  it("rejects a wrong Provider object version", async () => {
+    const adapter = new ReadOnlyObjectStorage();
+    adapter.readFailureCode = "OBJECT_STORAGE_VERSION_MISMATCH";
+
+    const failure = await captureDownloadFailure(adapter);
+    expect(failure).toMatchObject({
+      code: "FILE_INTEGRITY_FAILED",
+      status: 409,
+    });
+    expect(adapter.readCount).toBe(1);
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { integrityStatus: "FAILED" },
+      }),
+    );
+    expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "file.download_verified" }),
+    );
+    expect(downloadResourcePool.snapshot().activeCount).toBe(0);
   });
 });

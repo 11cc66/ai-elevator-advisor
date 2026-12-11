@@ -1,0 +1,675 @@
+import { createHash } from "node:crypto";
+
+import type { FileRecognitionJob } from "@elevator/contracts";
+import {
+  ObjectStorageError,
+  type ObjectStorageExactReadRequest,
+  type ObjectStorageReadCapability,
+} from "@elevator/file-storage";
+import type { PrismaClient } from "@prisma/client";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { processFileRecognitionJob } from "../src/file-processing.js";
+
+const PDF_BYTES = Buffer.from(
+  "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF",
+);
+
+type ExtractionRow = {
+  id: string;
+  fileVersionId: string;
+  extractionVersion: number;
+  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+  attempt: number;
+  processingToken: string | null;
+  leaseExpiresAt: Date | null;
+  nextAttemptAt: Date | null;
+  startedAt: Date | null;
+  completedAt: Date | null;
+  safeErrorCode: string | null;
+  safeErrorMessage: string | null;
+};
+
+type FileVersionRow = {
+  id: string;
+  storageKey: string;
+  storageBackend: "OBJECT_STORE" | "LEGACY_LOCAL";
+  sizeBytes: bigint;
+  checksumSha256: string;
+  detectedMimeType: string;
+  uploadStatus: "UPLOADED";
+  validationStatus: "PASSED";
+  integrityStatus: "VERIFIED" | "FAILED";
+  malwareScanStatus: "SCAN_UNAVAILABLE";
+  recognitionStatus: string;
+  creationOperationAttemptId: string;
+  uploadedById: string;
+};
+
+type SecurityEventRow = {
+  eventType: string;
+  severity: string;
+  policyCode: string;
+  safeErrorCode?: string;
+};
+
+type AuditRow = {
+  action: string;
+  reason?: string;
+};
+
+function cloneDate(value: Date | null): Date | null {
+  return value ? new Date(value.getTime()) : null;
+}
+
+class WorkerIntegrityPrismaHarness {
+  extraction: ExtractionRow = {
+    id: "extraction-1",
+    fileVersionId: "version-1",
+    extractionVersion: 1,
+    status: "QUEUED",
+    attempt: 0,
+    processingToken: null,
+    leaseExpiresAt: null,
+    nextAttemptAt: null,
+    startedAt: null,
+    completedAt: null,
+    safeErrorCode: null,
+    safeErrorMessage: null,
+  };
+
+  version: FileVersionRow = {
+    id: "version-1",
+    storageKey: "objects/object-1",
+    storageBackend: "OBJECT_STORE",
+    sizeBytes: BigInt(PDF_BYTES.byteLength),
+    checksumSha256: createHash("sha256")
+      .update(PDF_BYTES)
+      .digest("hex"),
+    detectedMimeType: "application/pdf",
+    uploadStatus: "UPLOADED",
+    validationStatus: "PASSED",
+    integrityStatus: "VERIFIED",
+    malwareScanStatus: "SCAN_UNAVAILABLE",
+    recognitionStatus: "QUEUED",
+    creationOperationAttemptId: "operation-1",
+    uploadedById: "user-1",
+  };
+
+  binding = {
+    state: "VERIFIED",
+    operationId: "operation-1",
+    objectKey: "objects/object-1",
+    providerKind: "FAKE_TEST",
+    accountScopeRef: "ACCOUNT_A",
+    region: "REGION_A",
+    bucketOrContainer: "bucket-a",
+    providerVersionId: "version-1",
+    providerGeneration: 1n,
+    sizeBytes: BigInt(PDF_BYTES.byteLength),
+    checksumSha256: createHash("sha256")
+      .update(PDF_BYTES)
+      .digest("hex"),
+    writeObservedAt: new Date(),
+  };
+
+  readonly securityEvents: SecurityEventRow[] = [];
+  readonly auditLogs: AuditRow[] = [];
+
+  reset(): void {
+    this.extraction = {
+      id: "extraction-1",
+      fileVersionId: "version-1",
+      extractionVersion: 1,
+      status: "QUEUED",
+      attempt: 0,
+      processingToken: null,
+      leaseExpiresAt: null,
+      nextAttemptAt: null,
+      startedAt: null,
+      completedAt: null,
+      safeErrorCode: null,
+      safeErrorMessage: null,
+    };
+    this.version = {
+      id: "version-1",
+      storageKey: "objects/object-1",
+      storageBackend: "OBJECT_STORE",
+      sizeBytes: BigInt(PDF_BYTES.byteLength),
+      checksumSha256: createHash("sha256")
+        .update(PDF_BYTES)
+        .digest("hex"),
+      detectedMimeType: "application/pdf",
+      uploadStatus: "UPLOADED",
+      validationStatus: "PASSED",
+      integrityStatus: "VERIFIED",
+      malwareScanStatus: "SCAN_UNAVAILABLE",
+      recognitionStatus: "QUEUED",
+      creationOperationAttemptId: "operation-1",
+      uploadedById: "user-1",
+    };
+    this.binding = {
+      state: "VERIFIED",
+      operationId: "operation-1",
+      objectKey: "objects/object-1",
+      providerKind: "FAKE_TEST",
+      accountScopeRef: "ACCOUNT_A",
+      region: "REGION_A",
+      bucketOrContainer: "bucket-a",
+      providerVersionId: "version-1",
+      providerGeneration: 1n,
+      sizeBytes: BigInt(PDF_BYTES.byteLength),
+      checksumSha256: createHash("sha256")
+        .update(PDF_BYTES)
+        .digest("hex"),
+      writeObservedAt: new Date(),
+    };
+    this.securityEvents.length = 0;
+    this.auditLogs.length = 0;
+  }
+
+  readonly fileExtraction = {
+    findUnique: async (args: {
+      where: { id: string };
+      include?: unknown;
+    }) => {
+      if (args.where.id !== this.extraction.id) {
+        return null;
+      }
+      return {
+        ...this.extraction,
+        fileVersion: {
+          ...this.version,
+          storageObjectBinding: { ...this.binding },
+          file: {
+            id: "file-1",
+            customerId: "customer-1",
+            projectId: "project-1",
+            buildingId: null,
+            installationUnitId: null,
+            dataClassification: "DEMO_MOCK",
+          },
+        },
+      };
+    },
+    findUniqueOrThrow: async (args: {
+      where: { id: string };
+      select?: unknown;
+    }) => {
+      if (args.where.id !== this.extraction.id) {
+        throw new Error("EXTRACTION_NOT_FOUND");
+      }
+      return { attempt: this.extraction.attempt };
+    },
+    findFirst: async () => ({
+      id: this.extraction.id,
+      extractionVersion: this.extraction.extractionVersion,
+    }),
+    updateMany: async (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => {
+      if (args.where.id !== this.extraction.id) {
+        return { count: 0 };
+      }
+      const or = Array.isArray(args.where.OR)
+        ? args.where.OR
+        : [];
+      const queued = or.some(
+        (candidate) =>
+          typeof candidate === "object" &&
+          candidate !== null &&
+          "status" in candidate &&
+          candidate.status === "QUEUED",
+      );
+      const expiredProcessing = or.some((candidate) => {
+        if (
+          typeof candidate !== "object" ||
+          candidate === null ||
+          !("status" in candidate) ||
+          candidate.status !== "PROCESSING" ||
+          !("leaseExpiresAt" in candidate) ||
+          typeof candidate.leaseExpiresAt !== "object" ||
+          candidate.leaseExpiresAt === null ||
+          !("lt" in candidate.leaseExpiresAt) ||
+          !(candidate.leaseExpiresAt.lt instanceof Date)
+        ) {
+          return false;
+        }
+        return (
+          this.extraction.leaseExpiresAt !== null &&
+          this.extraction.leaseExpiresAt.getTime() <
+            candidate.leaseExpiresAt.lt.getTime()
+        );
+      });
+      const claimable =
+        args.where.status === undefined
+          ? queued || expiredProcessing
+          : args.where.status === this.extraction.status;
+      const tokenMatches =
+        args.where.processingToken === undefined ||
+        args.where.processingToken === this.extraction.processingToken;
+      const leaseGreater = args.where.leaseExpiresAt as
+        | { gt?: Date }
+        | undefined;
+      const leaseStillValid =
+        !leaseGreater?.gt ||
+        (this.extraction.leaseExpiresAt !== null &&
+          this.extraction.leaseExpiresAt.getTime() >
+            leaseGreater.gt.getTime());
+      if (!claimable || !tokenMatches || !leaseStillValid) {
+        return { count: 0 };
+      }
+
+      const data = args.data;
+      if (
+        data.status === undefined &&
+        data.leaseExpiresAt instanceof Date
+      ) {
+        this.extraction.leaseExpiresAt =
+          cloneDate(data.leaseExpiresAt);
+      } else if (data.status === "PROCESSING") {
+        this.extraction.status = "PROCESSING";
+        this.extraction.processingToken =
+          typeof data.processingToken === "string"
+            ? data.processingToken
+            : null;
+        this.extraction.leaseExpiresAt =
+          data.leaseExpiresAt instanceof Date
+            ? cloneDate(data.leaseExpiresAt)
+            : null;
+        this.extraction.nextAttemptAt = null;
+        this.extraction.startedAt =
+          data.startedAt instanceof Date
+            ? cloneDate(data.startedAt)
+            : null;
+        this.extraction.completedAt = null;
+        this.extraction.attempt += 1;
+      } else {
+        this.extraction.status =
+          data.status === "FAILED" ? "FAILED" : this.extraction.status;
+        this.extraction.processingToken = null;
+        this.extraction.leaseExpiresAt = null;
+        this.extraction.nextAttemptAt = null;
+        this.extraction.safeErrorCode =
+          typeof data.safeErrorCode === "string"
+            ? data.safeErrorCode
+            : null;
+        this.extraction.safeErrorMessage =
+          typeof data.safeErrorMessage === "string"
+            ? data.safeErrorMessage
+            : null;
+        this.extraction.completedAt =
+          data.completedAt instanceof Date
+            ? cloneDate(data.completedAt)
+            : null;
+      }
+      return { count: 1 };
+    },
+  };
+
+  readonly fileVersion = {
+    update: async (args: {
+      where: { id: string };
+      data: {
+        integrityStatus?: "VERIFIED" | "FAILED";
+        recognitionStatus?: string;
+      };
+    }) => {
+      if (args.where.id !== this.version.id) {
+        throw new Error("FILE_VERSION_NOT_FOUND");
+      }
+      if (args.data.integrityStatus) {
+        this.version.integrityStatus =
+          args.data.integrityStatus;
+      }
+      if (args.data.recognitionStatus) {
+        this.version.recognitionStatus =
+          args.data.recognitionStatus;
+      }
+      return { ...this.version };
+    },
+  };
+
+  readonly user = {
+    findUnique: async () => ({ id: "user-1" }),
+  };
+
+  readonly userRole = {
+    findMany: async () => [
+      {
+        scope: "GLOBAL",
+        role: {
+          permissions: [
+            { permissionCode: "file.upload" },
+            { permissionCode: "file.unscanned.test_access" },
+          ],
+        },
+      },
+    ],
+  };
+
+  readonly fileSecurityEvent = {
+    create: async (args: {
+      data: SecurityEventRow;
+    }) => {
+      this.securityEvents.push({ ...args.data });
+      return { id: `security-${this.securityEvents.length}` };
+    },
+  };
+
+  readonly auditLog = {
+    create: async (args: { data: AuditRow }) => {
+      this.auditLogs.push({ ...args.data });
+      return { id: `audit-${this.auditLogs.length}` };
+    },
+  };
+
+  async $queryRaw(
+    strings: TemplateStringsArray,
+  ): Promise<unknown> {
+    const query = strings.join("?");
+    if (query.includes("current_database()")) {
+      return [
+        {
+          databaseName: "elevator_advisor_test",
+          databaseRole: "elevator_test_app",
+        },
+      ];
+    }
+    if (query.includes('FROM "system_metadata"')) {
+      return [{ value: "worker-integrity-marker" }];
+    }
+    throw new Error(`UNSUPPORTED_RAW_QUERY:${query}`);
+  }
+
+  async $transaction<T>(
+    callback: (tx: this) => Promise<T>,
+  ): Promise<T> {
+    return callback(this);
+  }
+}
+
+class FaultInjectingObjectStorage
+  implements ObjectStorageReadCapability
+{
+  readonly provider = {
+    providerKind: "FAKE_TEST",
+    accountScopeRef: "ACCOUNT_A",
+    region: "REGION_A",
+    bucketOrContainer: "bucket-a",
+  };
+
+  readonly capabilities = {
+    immutableWrite: "UNSUPPORTED" as const,
+    exactVersionRead: "SUPPORTED" as const,
+    exactVersionIdentity: "SUPPORTED" as const,
+    checksumReadback: "SUPPORTED" as const,
+    exactWriteDiscovery: "UNSUPPORTED" as const,
+  };
+
+  bytes = PDF_BYTES;
+  reportedSizeBytes = BigInt(PDF_BYTES.byteLength);
+  reportedChecksumSha256 = createHash("sha256")
+    .update(PDF_BYTES)
+    .digest("hex");
+  failureCode: ObjectStorageError["code"] | null = null;
+  readCount = 0;
+
+  async readExact(
+    _request: ObjectStorageExactReadRequest,
+  ) {
+    this.readCount += 1;
+    if (this.failureCode) {
+      throw new ObjectStorageError(
+        this.failureCode,
+        "injected Provider failure",
+      );
+    }
+    return {
+      bytes: this.bytes,
+      sizeBytes: this.reportedSizeBytes,
+      checksumSha256: this.reportedChecksumSha256,
+      requestId: "request-1",
+    };
+  }
+}
+
+const harness = new WorkerIntegrityPrismaHarness();
+
+function job(): FileRecognitionJob {
+  return {
+    extractionId: "extraction-1",
+    fileVersionId: "version-1",
+    requestedByUserId: "user-1",
+    trigger: "UPLOAD",
+  };
+}
+
+function processWith(
+  objectStorage: FaultInjectingObjectStorage | undefined,
+  readObject?: (
+    storage: {
+      verifyObjectChecksum: (
+        objectKey: string,
+        expectedChecksumSha256: string,
+      ) => Promise<{
+        valid: boolean;
+        actualChecksumSha256: string;
+      }>;
+      readVerifiedObject: (input: {
+        objectKey: string;
+        expectedSizeBytes: bigint;
+        expectedChecksumSha256: string;
+        maxBytes: bigint;
+      }) => Promise<{
+        bytes: Buffer;
+        sizeBytes: bigint;
+        checksumSha256: string;
+      }>;
+      openReadStream: (objectKey: string) => NodeJS.ReadableStream;
+    },
+    storageKey: string,
+    expectedSizeBytes: bigint,
+    expectedChecksumSha256: string,
+  ) => Promise<Buffer>,
+) {
+  return processFileRecognitionJob(job(), {
+    prisma: harness as unknown as PrismaClient,
+    objectStorage,
+    storage: {
+      verifyObjectChecksum: vi.fn(async () => ({
+        valid: true,
+        actualChecksumSha256: harness.version.checksumSha256,
+      })),
+      readVerifiedObject: vi.fn(async () => ({
+        bytes: PDF_BYTES,
+        sizeBytes: BigInt(PDF_BYTES.byteLength),
+        checksumSha256: harness.version.checksumSha256,
+      })),
+      openReadStream: vi.fn(() => {
+        throw new Error("OPEN_READ_STREAM_UNUSED");
+      }),
+    },
+    readObject,
+    parsePdf: vi.fn(async () => {
+      throw new Error("PDF_PARSE_SHOULD_NOT_RUN");
+    }),
+  });
+}
+
+beforeEach(() => {
+  harness.reset();
+  vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("DATABASE_URL", "postgresql://redacted");
+  vi.stubEnv("FILE_ACCESS_MODE", "test");
+  vi.stubEnv("TEST_DATABASE_MARKER", "worker-integrity-marker");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("Worker object storage Provider and content integrity", () => {
+  it.each([
+    ["providerKind", "OTHER_PROVIDER"],
+    ["accountScopeRef", "ACCOUNT_B"],
+    ["region", "REGION_B"],
+    ["bucketOrContainer", "bucket-b"],
+  ] as const)(
+    "rejects a persisted Provider %s mismatch before Adapter read",
+    async (field, value) => {
+      const storage = new FaultInjectingObjectStorage();
+      storage.provider[field] = value;
+
+      await expect(processWith(storage)).resolves.toBe("BLOCKED");
+
+      expect(storage.readCount).toBe(0);
+      expect(harness.version.integrityStatus).toBe("VERIFIED");
+      expect(harness.extraction).toMatchObject({
+        status: "FAILED",
+        safeErrorCode:
+          "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE",
+      });
+      expect(harness.version.recognitionStatus).toBe("BLOCKED");
+      expect(harness.securityEvents).toEqual([
+        expect.objectContaining({
+          eventType: "VALIDATION_FAILED",
+          policyCode:
+            "PROCESSING_OBJECT_STORAGE_OPERATIONAL_FAILURE",
+        }),
+      ]);
+      expect(harness.auditLogs).toEqual([
+        expect.objectContaining({
+          action: "file.extraction.blocked",
+        }),
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      label: "same-length different content",
+      bytes: Buffer.concat([
+        Buffer.from(PDF_BYTES.subarray(0, 1)),
+        Buffer.from([PDF_BYTES[1]! ^ 1]),
+        PDF_BYTES.subarray(2),
+      ]),
+      reportedSizeBytes: BigInt(PDF_BYTES.byteLength),
+      reportedChecksumSha256: createHash("sha256")
+        .update(PDF_BYTES)
+        .digest("hex"),
+      expectedCode: "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+    },
+    {
+      label: "truncated content",
+      bytes: PDF_BYTES.subarray(0, PDF_BYTES.byteLength - 1),
+      reportedSizeBytes: BigInt(PDF_BYTES.byteLength - 1),
+      reportedChecksumSha256: createHash("sha256")
+        .update(PDF_BYTES.subarray(0, PDF_BYTES.byteLength - 1))
+        .digest("hex"),
+      expectedCode: "OBJECT_STORAGE_SIZE_MISMATCH",
+    },
+    {
+      label: "appended content",
+      bytes: Buffer.concat([PDF_BYTES, Buffer.from("x")]),
+      reportedSizeBytes: BigInt(PDF_BYTES.byteLength + 1),
+      reportedChecksumSha256: createHash("sha256")
+        .update(Buffer.concat([PDF_BYTES, Buffer.from("x")]))
+        .digest("hex"),
+      expectedCode: "OBJECT_STORAGE_SIZE_MISMATCH",
+    },
+    {
+      label: "correct bytes with a false Adapter checksum",
+      bytes: PDF_BYTES,
+      reportedSizeBytes: BigInt(PDF_BYTES.byteLength),
+      reportedChecksumSha256: "f".repeat(64),
+      expectedCode: "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+    },
+    {
+      label: "wrong Provider object version",
+      bytes: PDF_BYTES,
+      reportedSizeBytes: BigInt(PDF_BYTES.byteLength),
+      reportedChecksumSha256: createHash("sha256")
+        .update(PDF_BYTES)
+        .digest("hex"),
+      adapterFailureCode:
+        "OBJECT_STORAGE_VERSION_MISMATCH" as const,
+      expectedCode: "OBJECT_STORAGE_VERSION_MISMATCH",
+    },
+  ])(
+    "blocks $label and marks the FileVersion failed",
+    async ({
+      bytes,
+      reportedSizeBytes,
+      reportedChecksumSha256,
+      adapterFailureCode,
+      expectedCode,
+    }) => {
+      const storage = new FaultInjectingObjectStorage();
+      storage.bytes = bytes;
+      storage.reportedSizeBytes = reportedSizeBytes;
+      storage.reportedChecksumSha256 = reportedChecksumSha256;
+      storage.failureCode = adapterFailureCode ?? null;
+
+      await expect(processWith(storage)).resolves.toBe("FAILED");
+
+      expect(storage.readCount).toBe(1);
+      expect(harness.version.integrityStatus).toBe("FAILED");
+      expect(harness.extraction).toMatchObject({
+        status: "FAILED",
+        safeErrorCode: expectedCode,
+      });
+      expect(harness.version.recognitionStatus).toBe("FAILED");
+      expect(harness.securityEvents).toHaveLength(1);
+      expect(
+        harness.securityEvents[0]?.eventType,
+      ).toMatch(
+        expectedCode === "OBJECT_STORAGE_CHECKSUM_MISMATCH"
+          ? "CHECKSUM_MISMATCH"
+          : "VALIDATION_FAILED",
+      );
+      expect(harness.auditLogs).toEqual([
+        expect.objectContaining({
+          action: "file.extraction.failed",
+        }),
+      ]);
+      expect(harness.auditLogs).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            action: "file.extraction.completed",
+          }),
+        ]),
+      );
+    },
+  );
+
+  it("re-verifies Legacy or injected bytes before parsing", async () => {
+    harness.version.storageBackend = "LEGACY_LOCAL";
+    const corrupt = Buffer.from(PDF_BYTES);
+    corrupt[0] = (corrupt[0] ?? 0) ^ 1;
+
+    await expect(
+      processWith(undefined, async () => corrupt),
+    ).resolves.toBe("FAILED");
+
+    expect(harness.version.integrityStatus).toBe("FAILED");
+    expect(harness.extraction).toMatchObject({
+      status: "FAILED",
+      safeErrorCode: "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+    });
+    expect(harness.securityEvents).toHaveLength(1);
+    expect(harness.auditLogs).toEqual([
+      expect.objectContaining({
+        action: "file.extraction.failed",
+      }),
+    ]);
+  });
+});

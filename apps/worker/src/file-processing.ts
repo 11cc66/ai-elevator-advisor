@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
-
 import {
   isVerifiedTestRuntime,
   type FileRecognitionJob,
 } from "@elevator/contracts";
 import {
+  assertObjectStorageContentIntegrity,
+  assertObjectStorageProviderIdentity,
+  assertObjectStorageVersionIdentity,
   classifyObjectStorageFailure,
   detectAllowedFileType,
   isExplicitLocalObjectStorageEnvironment,
@@ -551,22 +552,42 @@ export async function processFileRecognitionJob(
           );
         }
 
+        const persistedProvider = {
+          providerKind: binding.providerKind,
+          accountScopeRef: binding.accountScopeRef,
+          region: binding.region,
+          bucketOrContainer: binding.bucketOrContainer,
+        };
+        assertObjectStorageProviderIdentity({
+          actual: runtime.objectStorage.provider,
+          expected: persistedProvider,
+        });
+        const expectedVersion = {
+          ...persistedProvider,
+          objectKey: binding.objectKey,
+          providerVersionId: binding.providerVersionId,
+          providerGeneration: binding.providerGeneration,
+        };
+        assertObjectStorageVersionIdentity({
+          version: expectedVersion,
+          expectedProvider: persistedProvider,
+          expectedObjectKey:
+            extraction.fileVersion.storageKey,
+        });
         const exact = await runtime.objectStorage.readExact({
-          version: {
-            providerKind: binding.providerKind,
-            accountScopeRef: binding.accountScopeRef,
-            region: binding.region,
-            bucketOrContainer: binding.bucketOrContainer,
-            objectKey: binding.objectKey,
-            providerVersionId: binding.providerVersionId,
-            providerGeneration: binding.providerGeneration,
-          },
+          version: expectedVersion,
           expectedSizeBytes: extraction.fileVersion.sizeBytes,
           expectedChecksumSha256:
             extraction.fileVersion.checksumSha256.toLowerCase(),
           maxBytes: MAX_FILE_BYTES,
         });
-        objectBytes = exact.bytes;
+        objectBytes = assertObjectStorageContentIntegrity({
+          content: exact,
+          expectedSizeBytes: extraction.fileVersion.sizeBytes,
+          expectedChecksumSha256:
+            extraction.fileVersion.checksumSha256.toLowerCase(),
+          maxBytes: MAX_FILE_BYTES,
+        }).bytes;
       } else {
         if (
           !isExplicitLocalObjectStorageEnvironment(process.env.NODE_ENV)
@@ -591,6 +612,13 @@ export async function processFileRecognitionJob(
           extraction.fileVersion.sizeBytes,
           extraction.fileVersion.checksumSha256,
         );
+        objectBytes = assertObjectStorageContentIntegrity({
+          content: { bytes: objectBytes },
+          expectedSizeBytes: extraction.fileVersion.sizeBytes,
+          expectedChecksumSha256:
+            extraction.fileVersion.checksumSha256.toLowerCase(),
+          maxBytes: MAX_FILE_BYTES,
+        }).bytes;
       }
     } catch (error) {
       if (error instanceof SimulatedWorkerCrashError) {
@@ -693,31 +721,6 @@ export async function processFileRecognitionJob(
 
     await lease.assertHeld();
     await runCheckpoint(dependencies, "AFTER_READ");
-
-    const actualChecksum = createHash("sha256")
-      .update(objectBytes)
-      .digest("hex");
-    if (actualChecksum !== extraction.fileVersion.checksumSha256) {
-      await lease.assertHeld();
-      await prisma.fileVersion.update({
-        where: { id: extraction.fileVersion.id },
-        data: { integrityStatus: "FAILED" },
-      });
-      await recordSecurityEvent(prisma, {
-        fileVersionId: extraction.fileVersion.id,
-        eventType: "CHECKSUM_MISMATCH",
-        severity: "CRITICAL",
-        expectedChecksum: extraction.fileVersion.checksumSha256,
-        actualChecksum,
-        actorUserId,
-        jobId: dependencies.jobId,
-        policyCode: "PROCESSING_INTEGRITY_PREFLIGHT",
-      });
-      throw permanentProcessingError(
-        "FILE_INTEGRITY_FAILED",
-        "文件完整性校验失败。",
-      );
-    }
 
     let detected;
     try {
