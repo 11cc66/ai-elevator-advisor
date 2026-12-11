@@ -192,7 +192,7 @@ class FakeSandboxClient implements TosSandboxClient {
     };
   }
 
-  async deleteObject() {
+  async probeDestructivePermissionDenied() {
     this.callCount += 1;
     return this.role === "web"
       ? { statusCode: 403, headers: {}, errorCode: "AccessDenied" }

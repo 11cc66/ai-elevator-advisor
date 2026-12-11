@@ -36,6 +36,9 @@ UNKNOWN / NOT RUN -> 2
 `NOT_RUN=2` 证据时，在 `apps/web` 中直接执行
 `.\\node_modules\\.bin\\tsx.cmd scripts/provider-qualification/tos-sandbox-cli.ts --online`。
 
+包装器的 `probeDestructivePermissionDenied` 必须调用对应的 Provider 删除尝试
+并原样返回拒绝状态；runner 只把它作为权限探针，不获得生产删除能力。
+
 ## 必需配置
 
 以下值仅从本机安全环境提供，不写入仓库或日志：

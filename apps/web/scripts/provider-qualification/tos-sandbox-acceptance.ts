@@ -23,7 +23,9 @@ export interface TosSandboxClient {
     body: Buffer;
     headers: TosQualificationHeaders;
   }): Promise<TosSandboxResponse>;
-  deleteObject(input: { objectKey: string }): Promise<TosSandboxResponse>;
+  probeDestructivePermissionDenied(input: {
+    objectKey: string;
+  }): Promise<TosSandboxResponse>;
   putObjectWithResponseLoss?(input: {
     objectKey: string;
     body: Buffer;
@@ -685,17 +687,19 @@ export async function runTosSandboxAcceptance(input: {
         headers: {},
         body: Buffer.alloc(0),
       };
-  const webDeny = await clients.web.deleteObject({
-    objectKey: permissionKey,
-  });
+  const webDeny =
+    await clients.web.probeDestructivePermissionDenied({
+      objectKey: permissionKey,
+    });
   const workerDeny = await clients.worker.putObject({
     objectKey: `${config.prefix}permission/${randomUUID()}-worker.pdf`,
     body: pdf,
     headers: {},
   });
-  const workerDelete = await clients.worker.deleteObject({
-    objectKey: permissionKey,
-  });
+  const workerDelete =
+    await clients.worker.probeDestructivePermissionDenied({
+      objectKey: permissionKey,
+    });
   const workerDiscovery =
     await clients.worker.listObjectVersions({
       prefix: permissionKey,
