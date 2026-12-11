@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   mapTosGetObjectResponse,
   type TosGetObjectQualificationResponse,
@@ -47,9 +49,9 @@ if (mode === "online") {
     response,
     expectedVersion,
     expectedSizeBytes: BigInt(response.body.byteLength),
-    expectedChecksumSha256: (
-      await import("node:crypto")
-    ).createHash("sha256").update(response.body).digest("hex"),
+    expectedChecksumSha256: createHash("sha256")
+      .update(response.body)
+      .digest("hex"),
     maxBytes: 1024n * 1024n,
   });
   process.stdout.write(
