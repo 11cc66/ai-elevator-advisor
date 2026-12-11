@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import {
   assertObjectStorageDiscoveryResult,
   assertObjectStorageExactReadResult,
+  assertObjectStorageAdapterIdentity,
   assertObjectStorageMetadataMatches,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
@@ -1387,23 +1388,16 @@ async function dispatchAndFinalize(input: {
       actual: input.adapter.provider,
       expected: input.chain.provider,
     });
-    let write;
+    let rawWrite: unknown;
     try {
-      write = assertObjectStorageWriteResult({
-        result: await input.adapter.writeImmutable({
-          objectKey: input.chain.canonicalKey,
-          source: Readable.from([input.buffered.bytes]),
-          expectedSizeBytes: input.chain.expectedSizeBytes,
-          expectedChecksumSha256:
-            input.chain.expectedChecksumSha256,
-          idempotencyKey: input.chain.writeIdempotencyKey,
-          signal: lease.signal,
-        }),
-        expectedProvider: input.chain.provider,
-        expectedObjectKey: input.chain.canonicalKey,
+      rawWrite = await input.adapter.writeImmutable({
+        objectKey: input.chain.canonicalKey,
+        source: Readable.from([input.buffered.bytes]),
         expectedSizeBytes: input.chain.expectedSizeBytes,
         expectedChecksumSha256:
           input.chain.expectedChecksumSha256,
+        idempotencyKey: input.chain.writeIdempotencyKey,
+        signal: lease.signal,
       });
     } catch (writeError) {
       if (
@@ -1437,6 +1431,14 @@ async function dispatchAndFinalize(input: {
       }
       throw writeError;
     }
+    const write = assertObjectStorageWriteResult({
+      result: rawWrite,
+      expectedProvider: input.chain.provider,
+      expectedObjectKey: input.chain.canonicalKey,
+      expectedSizeBytes: input.chain.expectedSizeBytes,
+      expectedChecksumSha256:
+        input.chain.expectedChecksumSha256,
+    });
 
     const verified = await readExactVerified({
       adapter: input.adapter,
@@ -1786,9 +1788,20 @@ export async function completeObjectUpload(
     input.leaseRenewIntervalMs ?? DEFAULT_RENEW_INTERVAL_MS;
   const nodeEnvironment =
     input.nodeEnvironment ?? process.env.NODE_ENV;
+  let configuredProvider: ObjectStorageProviderIdentity;
+  try {
+    configuredProvider = assertObjectStorageAdapterIdentity(
+      input.objectStorage,
+    );
+  } catch (error) {
+    if (error instanceof ObjectStorageError) {
+      throw mapStorageFailure(error);
+    }
+    throw error;
+  }
   if (
     !isObjectStorageAdapterAllowed(
-      input.objectStorage.provider.providerKind,
+      configuredProvider.providerKind,
       nodeEnvironment,
     )
   ) {
@@ -1947,7 +1960,7 @@ export async function completeObjectUpload(
   const chain = await prepareObjectChain({
     database,
     intent,
-    provider: input.objectStorage.provider,
+    provider: configuredProvider,
     upload: buffered,
     now: new Date(),
     leaseMs,

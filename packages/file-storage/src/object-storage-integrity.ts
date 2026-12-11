@@ -113,6 +113,23 @@ export function assertObjectStorageProviderIdentity(input: {
   }
 }
 
+export function assertObjectStorageAdapterIdentity(
+  adapter: unknown,
+): ObjectStorageProviderIdentity {
+  if (!isRecord(adapter)) {
+    throw protocolError(
+      "Object Storage Adapter is missing or invalid.",
+    );
+  }
+  return readProviderIdentity(
+    adapter.provider,
+    () =>
+      protocolError(
+        "Object Storage Adapter returned an invalid Provider identity.",
+      ),
+  );
+}
+
 export function assertObjectStorageVersionIdentity(input: {
   version: unknown;
   expectedProvider: unknown;

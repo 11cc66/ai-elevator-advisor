@@ -4,6 +4,7 @@ import {
 } from "@elevator/contracts";
 import {
   assertObjectBytesIntegrity,
+  assertObjectStorageAdapterIdentity,
   assertObjectStorageExactReadResult,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
@@ -90,6 +91,12 @@ interface WorkerRuntime {
   prisma: PrismaClient;
   storage: StorageReadCapability;
   objectStorage?: ObjectStorageReadCapability;
+  objectStorageProvider?: {
+    providerKind: string;
+    accountScopeRef: string;
+    region: string;
+    bucketOrContainer: string;
+  };
 }
 
 function createRuntime(
@@ -98,11 +105,16 @@ function createRuntime(
   objectStorage?: ObjectStorageReadCapability,
 ): WorkerRuntime {
   const env = readWorkerEnv();
+  const resolvedObjectStorage =
+    objectStorage ?? createWorkerObjectStorage(env);
   return {
     env,
     prisma,
     storage: storage ?? createWorkerStorage(env),
-    objectStorage: objectStorage ?? createWorkerObjectStorage(env),
+    objectStorage: resolvedObjectStorage,
+    objectStorageProvider: resolvedObjectStorage
+      ? assertObjectStorageAdapterIdentity(resolvedObjectStorage)
+      : undefined,
   };
 }
 
@@ -481,10 +493,15 @@ export async function processFileRecognitionJob(
     try {
       await lease.assertHeld();
       if (extraction.fileVersion.storageBackend === "OBJECT_STORE") {
+        if (!runtime.objectStorage) {
+          throw new ObjectStorageError(
+            "OBJECT_STORAGE_ADAPTER_UNAVAILABLE",
+            "Worker object storage adapter is unavailable.",
+          );
+        }
         if (
-          runtime.objectStorage &&
           !isObjectStorageAdapterAllowed(
-            runtime.objectStorage.provider.providerKind,
+            runtime.objectStorageProvider?.providerKind ?? "",
             process.env.NODE_ENV,
           )
         ) {
@@ -494,12 +511,6 @@ export async function processFileRecognitionJob(
           );
         }
         const binding = extraction.fileVersion.storageObjectBinding;
-        if (!runtime.objectStorage) {
-          throw new ObjectStorageError(
-            "OBJECT_STORAGE_ADAPTER_UNAVAILABLE",
-            "Worker object storage adapter is unavailable.",
-          );
-        }
         if (
           !binding ||
           binding.state !== "VERIFIED" ||
@@ -525,7 +536,7 @@ export async function processFileRecognitionJob(
           bucketOrContainer: binding.bucketOrContainer,
         };
         assertObjectStorageProviderIdentity({
-          actual: runtime.objectStorage.provider,
+          actual: runtime.objectStorageProvider,
           expected: persistedProvider,
         });
         const expectedVersion = {

@@ -102,6 +102,9 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
   writeRawOverride: unknown = null;
   useWriteRequestIdOverride = false;
   writeRequestIdOverride: unknown = null;
+  writeResultTransform:
+    | ((result: ObjectStorageWriteResult) => unknown)
+    | null = null;
   delayMs = 0;
   onWrite?: () => void;
 
@@ -290,6 +293,9 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
         ...result,
         requestId: this.writeRequestIdOverride,
       } as ObjectStorageWriteResult;
+    }
+    if (this.writeResultTransform) {
+      return this.writeResultTransform(result) as ObjectStorageWriteResult;
     }
     return result;
   }
@@ -562,9 +568,14 @@ describe("completeObjectUpload service fault injection", () => {
 
     expect(adapter.writeCount).toBe(1);
     expect(adapter.discoveryCount).toBe(1);
+    expect(adapter.readCount).toBe(2);
     expect(adapter.discoveryKeys[0]).toBe(adapter.writeKeys[0]);
     expect(result.version.id).toBe(state.fileVersions[0]?.id);
     expect(state.fileVersions).toHaveLength(1);
+    expect(harness.extractions.size).toBe(1);
+    expect(state.binding).toMatchObject({
+      state: "VERIFIED",
+    });
   });
 
   it("recovers an Observation DB failure by exact discovery on reentry", async () => {
@@ -804,6 +815,77 @@ describe("completeObjectUpload service fault injection", () => {
   });
 
   it.each([
+    {
+      label: "Provider account",
+      expectedCode:
+        "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE",
+      mutate(result: ObjectStorageWriteResult) {
+        return {
+          ...result,
+          version: {
+            ...result.version,
+            accountScopeRef: "OTHER_ACCOUNT",
+          },
+        };
+      },
+    },
+    {
+      label: "object key",
+      expectedCode: "OBJECT_STORAGE_VERSION_MISMATCH",
+      mutate(result: ObjectStorageWriteResult) {
+        return {
+          ...result,
+          version: {
+            ...result.version,
+            objectKey: "objects/wrong",
+          },
+        };
+      },
+    },
+    {
+      label: "size",
+      expectedCode: "OBJECT_STORAGE_SIZE_MISMATCH",
+      mutate(result: ObjectStorageWriteResult) {
+        return {
+          ...result,
+          sizeBytes: result.sizeBytes + 1n,
+        };
+      },
+    },
+    {
+      label: "checksum",
+      expectedCode: "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+      mutate(result: ObjectStorageWriteResult) {
+        return {
+          ...result,
+          checksumSha256: "f".repeat(64),
+        };
+      },
+    },
+  ])(
+    "rejects a successful write response with conflicting $label before discovery",
+    async ({ expectedCode, mutate }) => {
+      const adapter = new StrictObjectStorageAdapter();
+      adapter.writeResultTransform = mutate;
+
+      await expect(upload(adapter)).rejects.toMatchObject({
+        code: expectedCode,
+      });
+
+      expect(adapter.writeCount).toBe(1);
+      expect(adapter.discoveryCount).toBe(0);
+      expect(adapter.readCount).toBe(0);
+      const state = harness.currentState();
+      expect(state.intent?.status).toBe("UPLOADING");
+      expect(state.attempt?.status).toBe("RECOVERY_REQUIRED");
+      expect(state.operation?.state).toBe("UNKNOWN");
+      expect(state.binding?.writeObservedAt).toBeNull();
+      expect(state.fileVersions).toHaveLength(0);
+      expect(harness.extractions.size).toBe(0);
+    },
+  );
+
+  it.each([
     null,
     undefined,
     {},
@@ -826,6 +908,40 @@ describe("completeObjectUpload service fault injection", () => {
       });
       expect(harness.currentState().binding?.writeObservedAt)
         .toBeNull();
+      expect(harness.currentState().fileVersions).toHaveLength(0);
+      expect(harness.extractions.size).toBe(0);
+    },
+  );
+
+  it.each([
+    ["null Provider", null],
+    ["undefined Provider", undefined],
+    [
+      "wrong Provider field type",
+      {
+        providerKind: "FAKE_TEST",
+        accountScopeRef: 42,
+        region: "TEST_REGION",
+        bucketOrContainer: "test-bucket",
+      },
+    ],
+  ])(
+    "rejects malformed Adapter %s before environment and external calls",
+    async (_label, providerValue) => {
+      const adapter = new StrictObjectStorageAdapter();
+      Object.defineProperty(adapter, "provider", {
+        configurable: true,
+        value: providerValue,
+      });
+
+      await expect(upload(adapter)).rejects.toMatchObject({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+        status: 503,
+      });
+
+      expect(adapter.writeCount).toBe(0);
+      expect(adapter.discoveryCount).toBe(0);
+      expect(adapter.readCount).toBe(0);
       expect(harness.currentState().fileVersions).toHaveLength(0);
       expect(harness.extractions.size).toBe(0);
     },

@@ -357,6 +357,41 @@ describe("download object storage operational failures", () => {
   );
 
   it.each([
+    ["null Provider", null],
+    ["undefined Provider", undefined],
+    [
+      "wrong Provider field type",
+      {
+        providerKind: "FAKE_TEST",
+        accountScopeRef: "TEST",
+        region: 42,
+        bucketOrContainer: "bucket",
+      },
+    ],
+  ])(
+    "rejects malformed Adapter %s before environment and exact read",
+    async (_label, providerValue) => {
+      const adapter = new ReadOnlyObjectStorage();
+      Object.defineProperty(adapter, "provider", {
+        configurable: true,
+        value: providerValue,
+      });
+
+      const failure = await captureDownloadFailure(adapter);
+      expect(failure).toMatchObject({
+        code: "STORAGE_UNAVAILABLE",
+        status: 503,
+      });
+      expect(adapter.readCount).toBe(0);
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: "file.download_verified" }),
+      );
+      expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+    },
+  );
+
+  it.each([
     {
       label: "same-length different content",
       bytes: Buffer.from(PDF_BYTES),

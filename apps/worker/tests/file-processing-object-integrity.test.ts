@@ -660,6 +660,42 @@ describe("Worker object storage Provider and content integrity", () => {
   );
 
   it.each([
+    ["null Provider", null],
+    ["undefined Provider", undefined],
+    [
+      "wrong Provider field type",
+      {
+        providerKind: "FAKE_TEST",
+        accountScopeRef: 42,
+        region: "REGION_A",
+        bucketOrContainer: "bucket-a",
+      },
+    ],
+  ])(
+    "rejects malformed Adapter %s before claim or external read",
+    async (_label, providerValue) => {
+      const storage = new FaultInjectingObjectStorage();
+      Object.defineProperty(storage, "provider", {
+        configurable: true,
+        value: providerValue,
+      });
+
+      await expect(processWith(storage)).rejects.toMatchObject({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+      });
+
+      expect(storage.readCount).toBe(0);
+      expect(harness.version.integrityStatus).toBe("VERIFIED");
+      expect(harness.extraction).toMatchObject({
+        status: "QUEUED",
+        processingToken: null,
+      });
+      expect(harness.securityEvents).toHaveLength(0);
+      expect(harness.auditLogs).toHaveLength(0);
+    },
+  );
+
+  it.each([
     {
       label: "same-length different content",
       bytes: Buffer.concat([

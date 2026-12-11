@@ -13,7 +13,10 @@ const DEFAULT_FORBIDDEN_DATABASES = [
   "elevator_merge57_r1_20261211",
   "elevator_provider_r1_20261211",
   "elevator_provider_r2_20261211",
+  "elevator_provider_r3_20261211",
 ];
+const FIXED_WORKER_ROLE = "elevator_worker_runtime_v2";
+const FIXED_EPHEMERAL_PREFIX = "elevator_provider_r4_";
 
 export interface FaultInjectionTargetConfig
   extends TriRoleTargetConfig {
@@ -43,6 +46,26 @@ function requiredEnv(
 export function readFaultInjectionTargetConfig(
   source: NodeJS.ProcessEnv = process.env,
 ): FaultInjectionTargetConfig {
+  const attemptedWorkerRole =
+    source.R3_EXPECTED_WORKER_ROLE?.trim();
+  if (
+    attemptedWorkerRole &&
+    attemptedWorkerRole !== FIXED_WORKER_ROLE
+  ) {
+    throw new TestDatabaseIdentityError(
+      "WORKER_ROLE_OVERRIDE_FORBIDDEN",
+    );
+  }
+  const attemptedPrefix =
+    source.R3_EPHEMERAL_DATABASE_PREFIX?.trim();
+  if (
+    attemptedPrefix &&
+    attemptedPrefix !== FIXED_EPHEMERAL_PREFIX
+  ) {
+    throw new TestDatabaseIdentityError(
+      "EPHEMERAL_PREFIX_OVERRIDE_FORBIDDEN",
+    );
+  }
   const workerDatabaseUrl = requiredEnv(
     source,
     "R3_WORKER_DATABASE_URL",
@@ -62,21 +85,15 @@ export function readFaultInjectionTargetConfig(
       source,
       "R3_ISOLATION_MARKER",
     ),
-    forbiddenDatabaseNames:
-      source.R3_FORBIDDEN_DATABASES?.trim()
-        ? source.R3_FORBIDDEN_DATABASES.split(",")
-            .map((value) => value.trim())
-            .filter(Boolean)
-        : DEFAULT_FORBIDDEN_DATABASES,
-    expectedWebRole:
-      source.R3_EXPECTED_WORKER_ROLE?.trim() ||
-      "elevator_worker_runtime_v2",
-    expectedWorkerRole:
-      source.R3_EXPECTED_WORKER_ROLE?.trim() ||
-      "elevator_worker_runtime_v2",
-    ephemeralDatabasePrefix:
-      source.R3_EPHEMERAL_DATABASE_PREFIX?.trim() ||
-      "elevator_provider_r3_",
+    forbiddenDatabaseNames: [
+      ...DEFAULT_FORBIDDEN_DATABASES,
+      ...(source.R3_FORBIDDEN_DATABASES?.split(",") ?? [])
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ],
+    expectedWebRole: FIXED_WORKER_ROLE,
+    expectedWorkerRole: FIXED_WORKER_ROLE,
+    ephemeralDatabasePrefix: FIXED_EPHEMERAL_PREFIX,
   };
 }
 
@@ -86,7 +103,7 @@ export function assertFaultInjectionTargetResult(
 ): FaultInjectionPreflightResult {
   if (
     !config.expectedDatabaseName.startsWith(
-      config.ephemeralDatabasePrefix,
+      FIXED_EPHEMERAL_PREFIX,
     )
   ) {
     throw new TestDatabaseIdentityError(
@@ -102,7 +119,7 @@ export function assertFaultInjectionTargetResult(
     );
   }
   if (
-    result.worker.databaseRole !== config.expectedWorkerRole
+    result.worker.databaseRole !== FIXED_WORKER_ROLE
   ) {
     throw new TestDatabaseIdentityError(
       "WORKER_RUNTIME_ROLE_MISMATCH",

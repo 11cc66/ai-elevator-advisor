@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   assertObjectBytesIntegrity,
+  assertObjectStorageAdapterIdentity,
   assertObjectStorageDiscoveryResult,
   assertObjectStorageExactReadResult,
   assertObjectStorageContentIntegrity,
@@ -455,4 +456,17 @@ describe("shared object storage integrity", () => {
       );
     },
   );
+
+  it.each([
+    null,
+    undefined,
+    {},
+    { provider: null },
+    { provider: { providerKind: 1 } },
+  ])("rejects malformed Adapter identity %s", (adapter) => {
+    expectCode(
+      () => assertObjectStorageAdapterIdentity(adapter),
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
+  });
 });
