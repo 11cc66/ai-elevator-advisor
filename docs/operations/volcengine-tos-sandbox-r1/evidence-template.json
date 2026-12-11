@@ -28,8 +28,11 @@
       "status": "NOT_RUN",
       "successCount": null,
       "failureStatusCodes": [],
+      "failureErrorCodes": [],
       "versions": [],
       "deleteMarkers": [],
+      "requestIdDigests": [],
+      "versionIdDigests": [],
       "expectedAtMostOneObjectVersion": null,
       "actualObjectVersionCount": null,
       "versionInventoryCollectedBy": null
@@ -44,12 +47,32 @@
       "writeAcknowledged": null,
       "ownershipProven": false,
       "ownershipStatus": "NOT_VERIFIED",
+      "operationIdentityDigest": null,
+      "servedVersionIdDigest": null,
+      "exactReadSizeBytes": null,
+      "exactReadChecksumSha256": null,
+      "associationMethod": "EXPLICIT_SERVER_EVIDENCE_REQUIRED",
       "unknownRetained": null,
       "conflictResponseUsedForOwnership": false
     },
     "TOS-S09": { "status": "NOT_RUN" },
     "TOS-S10": { "status": "NOT_RUN" },
-    "TOS-S11": { "status": "NOT_RUN" },
+    "TOS-S11": {
+      "status": "NOT_RUN",
+      "web": {
+        "conditionalPut": "NOT_RUN",
+        "exactVersionRead": "NOT_RUN",
+        "versionDiscovery": "NOT_RUN",
+        "delete": "NOT_RUN"
+      },
+      "worker": {
+        "exactVersionRead": "NOT_RUN",
+        "put": "NOT_RUN",
+        "delete": "NOT_RUN",
+        "versionDiscovery": "NOT_RUN"
+      },
+      "observations": []
+    },
     "TOS-S12": { "status": "NOT_RUN" }
   },
   "integrity": {
