@@ -27,7 +27,8 @@ param(
 
   [string]$WorkerLogDir = "",
 
-  [string]$NextDistDir = "",
+  [Alias("NextDistDir")]
+  [string]$ReleaseOutputDir = "",
 
   [string]$PlaywrightOutputDir = "",
 
@@ -288,15 +289,15 @@ if (
 }
 $resolvedPrivateStorageRoot = $privateStorageItem.FullName
 
-$effectiveNextDistDir = if (
-  [string]::IsNullOrWhiteSpace($NextDistDir)
+$effectiveReleaseOutputDir = if (
+  [string]::IsNullOrWhiteSpace($ReleaseOutputDir)
 ) {
   ".p13-releases/tri-role-$port"
 } else {
-  $NextDistDir
+  $ReleaseOutputDir
 }
 if (
-  $effectiveNextDistDir -notmatch
+  $effectiveReleaseOutputDir -notmatch
   '^\.p13-releases/[A-Za-z0-9._-]+$'
 ) {
   throw "NEXT_DIST_DIR_MUST_BE_RELATIVE_UNDER_P13_RELEASES"
@@ -331,8 +332,8 @@ New-Item `
   -ItemType Directory `
   -Path $resolvedPlaywrightOutputDir `
   -Force | Out-Null
-$nextEnvPath = Join-Path $webRoot "next-env.d.ts"
-$nextEnvSnapshot = [IO.File]::ReadAllBytes($nextEnvPath)
+$appEnvTypesPath = Join-Path $webRoot "next-env.d.ts"
+$appEnvTypesSnapshot = [IO.File]::ReadAllBytes($appEnvTypesPath)
 
 Push-Location $webRoot
 $serverProcess = $null
@@ -364,10 +365,10 @@ try {
     $preflightTargetLine
     "worker_queue=$effectiveWorkerQueueName"
     "private_storage_root=$resolvedPrivateStorageRoot"
-    "next_dist_dir=$effectiveNextDistDir"
+    "p13_release_dir=$effectiveReleaseOutputDir"
     "playwright_output_dir=$resolvedPlaywrightOutputDir"
   ) + @(
-    & pnpm exec tsx scripts/test-db/verify-tri-role-target.ts 2>&1
+    pnpm.cmd exec tsx scripts/test-db/verify-tri-role-target.ts 2>&1
   )
   $preflightExitCode = $LASTEXITCODE
   $preflightOutput | Tee-Object -FilePath $preflightLog
@@ -396,7 +397,7 @@ try {
     $workerErrorLog =
       Join-Path $resolvedWorkerLogDir "worker.stderr.log"
     $workerProcess = Start-Process `
-      -FilePath (Get-Command pnpm).Source `
+      -FilePath "pnpm.cmd" `
       -ArgumentList @(
         "--filter",
         "@elevator/worker",
@@ -458,7 +459,7 @@ try {
   $env:TEST_DATABASE_ROLE = "elevator_web_runtime_v2"
   $env:TEST_DATABASE_MARKER = $IsolationMarker
   $env:NODE_ENV = "test"
-  $env:P13_NEXT_DIST_DIR = $effectiveNextDistDir
+  $env:P13_NEXT_DIST_DIR = $effectiveReleaseOutputDir
   $env:NEXT_TELEMETRY_DISABLED = "1"
   if (-not [string]::IsNullOrWhiteSpace($effectiveWorkerQueueName)) {
     $env:WORKER_QUEUE_NAME = $effectiveWorkerQueueName
@@ -478,7 +479,7 @@ try {
   $webOutputLog = Join-Path $resolvedWebLogDir "web-$port.stdout.log"
   $webErrorLog = Join-Path $resolvedWebLogDir "web-$port.stderr.log"
   $serverProcess = Start-Process `
-    -FilePath (Get-Command pnpm).Source `
+    -FilePath "pnpm.cmd" `
     -ArgumentList @(
       "--filter",
       "@elevator/web",
@@ -564,7 +565,7 @@ try {
     "databaseRole=elevator_web_runtime_v2"
     "workerQueueName=$effectiveWorkerQueueName"
     "privateStorageRoot=$resolvedPrivateStorageRoot"
-    "nextDistDir=$effectiveNextDistDir"
+    "p13ReleaseDir=$effectiveReleaseOutputDir"
     "loginReady=true"
   ) | Tee-Object -FilePath $instanceLog
 
@@ -587,15 +588,8 @@ try {
   $playwrightOutputs = @()
   foreach ($testPath in $TestFile) {
     "PLAYWRIGHT_TEST_START=$testPath"
-    $playwrightArguments = @(
-      "exec",
-      "playwright",
-      "test",
-      "--config",
-      "playwright.external.config.ts",
-      $testPath
-    )
-    $testOutput = & pnpm @playwrightArguments 2>&1
+    $testOutput = pnpm.cmd exec playwright test `
+      --config playwright.external.config.ts $testPath 2>&1
     $testExitCode = $LASTEXITCODE
     $playwrightOutputs += @(
       "PLAYWRIGHT_TEST_FILE=$testPath"
@@ -621,7 +615,7 @@ try {
   )
   throw
 } finally {
-  [IO.File]::WriteAllBytes($nextEnvPath, $nextEnvSnapshot)
+  [IO.File]::WriteAllBytes($appEnvTypesPath, $appEnvTypesSnapshot)
   if (
     $StartWorker -and
     -not $KeepWorkerRunning -and
