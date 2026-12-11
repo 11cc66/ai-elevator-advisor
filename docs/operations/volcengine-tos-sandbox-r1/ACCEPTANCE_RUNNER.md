@@ -1,4 +1,4 @@
-# TOS 沙箱验收工具 R1
+# TOS 沙箱验收工具 R2
 
 ## 一键离线验收
 
@@ -37,7 +37,8 @@ UNKNOWN / NOT RUN -> 2
 `.\\node_modules\\.bin\\tsx.cmd scripts/provider-qualification/tos-sandbox-cli.ts --online`。
 
 包装器的 `probeDestructivePermissionDenied` 必须调用对应的 Provider 删除尝试
-并原样返回拒绝状态；runner 只把它作为权限探针，不获得生产删除能力。
+并原样返回拒绝状态；只有本次新建的合成对象通过操作身份、版本清单和精确回读
+确认归属后才调用该探针。runner 不获得生产删除能力。
 
 ## 必需配置
 
@@ -45,6 +46,7 @@ UNKNOWN / NOT RUN -> 2
 
 ```text
 TOS_SANDBOX_AUTHORIZATION_REF
+TOS_SANDBOX_AUTHORIZATION_TARGET_DIGEST
 TOS_SANDBOX_ACCOUNT_ID
 TOS_SANDBOX_REGION
 TOS_SANDBOX_BUCKET
@@ -69,33 +71,45 @@ TOS_WORKER_ACCESS_KEY_SECRET
 
 `runTosSandboxAcceptance` 在写任何对象前必须确认：
 
-- 授权引用、账号、Region、Bucket 和专用前缀均非空。
+- 授权引用、授权目标摘要、账号、Region、Bucket 和专用前缀均非空。
+- `TOS_SANDBOX_AUTHORIZATION_TARGET_DIGEST` 与账号、Region、Bucket、前缀的
+  规范化摘要一致。
 - 前缀以 `tos-sandbox-r1/` 开始且不含 `..`。
+- Qualification、Web、Worker 三个实例彼此不同，且各自 `getTarget()` 返回
+  对应角色、`OFFLINE_REPLICA` 或 `SANDBOX` 环境、同一账号、Region、Bucket
+  和本轮前缀。
 - Qualification 客户端 `HeadBucket` 返回 200。
 - Bucket Versioning 为 `Enabled`。
 - Bucket ACL 为私有。
 
-任一失败时 `writeCount=0`。
+目标绑定失败发生在 `HeadBucket`、写入和权限探针前。任一失败时写入与探针调用
+均为 0。
 
 ## 用例
 
 1. 同一新键并发 `If-None-Match: *`。
    - 记录成功数、409/412、Error Code。
    - Qualification Reader 采集 Versions/DeleteMarkers。
-   - 仅当成功数 1、对象版本数 1、DeleteMarker 0 时 PASS。
+   - 成功 Put 返回的 VersionId 必须等于完整版本清单中唯一对象版本。
+   - 仅当成功数 1、对象版本数 1、VersionId 相等、DeleteMarker 0 时 PASS。
 
 2. 首次写入成功但客户端丢失响应。
    - 原写入和重试均使用同一持久化 operation identity 和对象键。
    - 重试预期 409/412。
    - 唯一版本、精确回读 VersionId、长度和 SHA-256 一致只记为
      `fieldMatch=true`。
-   - 只有本地包装器的 `confirmOperationOwnership` 从服务端持久化操作身份
-     独立关联原操作、对象键、服务端版本和同次精确回读时，才记录
-     `PROVEN_IN_SANDBOX`。409/412、重试响应或字段匹配不得用于归属证明。
+   - 本地包装器通过 `readServerOperationAssociation` 返回服务端对象元数据或
+     持久化操作存储中的独立证据。
+   - 证据必须同时包含原操作、对象键、写入 Request ID/Version ID、同次精确
+     回读 Request ID/Version ID、大小和 SHA-256。回调复述输入或单个布尔值
+     不构成证据。
+   - 只有真实 `SANDBOX` 环境完整匹配时才记录 `PROVEN_IN_SANDBOX`；
+     `OFFLINE_REPLICA` 即使流程匹配也保持 `NOT_VERIFIED`。
    - 缺少显式关联或关联字段不一致时保持 `UNKNOWN` / `NOT_VERIFIED`。
 
 3. 相同 PDF 两版本。
-   - 同一对象键顺序写入两次。
+   - 使用本轮明确授权的 Qualification 身份，在同一对象键顺序写入两次。
+   - 两次写入都必须返回有效完成响应和 VersionId。
    - 两次指定 VersionId GET，分别比较同次响应 `x-tos-version-id`、长度、
      SHA-256。
 
@@ -105,6 +119,8 @@ TOS_WORKER_ACCESS_KEY_SECRET
 - Worker：指定版本 Get 允许，Put、Delete 和 Versions 发现必须拒绝。
 - Web 与 Worker 任一允许项被拒绝、任一拒绝项被允许，或返回其他状态，
   对应项即 FAIL。
+- Delete 探针仅针对本轮 Web 新建、版本清单唯一且精确回读/操作关联均已确认的
+  合成对象；归属未确认时两类 Delete 探针均不调用。
 
 ## 证据与脱敏
 
@@ -115,6 +131,7 @@ runner 输出不保存原始对象内容、AccessKey、SecretKey、STS Token 或
 - 条件写冲突 HTTP 409/412。
 - TOS Error Code，例如 `PreconditionFailed`。
 - Versions 与 DeleteMarkers 的完整计数。
+- 三个客户端各自绑定后的目标摘要和匹配结论。
 - 每次允许/拒绝检查的状态和 Error Code。
 - 精确回读的应用侧大小与 SHA-256。
 

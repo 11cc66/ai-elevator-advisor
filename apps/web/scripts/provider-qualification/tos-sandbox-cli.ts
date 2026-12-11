@@ -8,6 +8,8 @@ const online = process.argv.includes("--online");
 const config: TosSandboxConfig = {
   authorizationRef:
     process.env.TOS_SANDBOX_AUTHORIZATION_REF ?? "",
+  authorizationTargetDigest:
+    process.env.TOS_SANDBOX_AUTHORIZATION_TARGET_DIGEST ?? "",
   accountId: process.env.TOS_SANDBOX_ACCOUNT_ID ?? "",
   region: process.env.TOS_SANDBOX_REGION ?? "",
   bucket: process.env.TOS_SANDBOX_BUCKET ?? "",

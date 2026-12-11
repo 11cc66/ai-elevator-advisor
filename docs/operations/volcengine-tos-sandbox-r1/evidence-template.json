@@ -11,8 +11,15 @@
   },
   "authorization": {
     "explicitSandboxApprovalRef": null,
+    "targetDigest": null,
     "credentialSource": null,
     "budgetCapApprovalRef": null
+  },
+  "targetBindings": {
+    "status": "NOT_RUN",
+    "validatedTargetDigest": null,
+    "reasons": [],
+    "clients": []
   },
   "cases": {
     "TOS-S01": {
@@ -33,6 +40,8 @@
       "deleteMarkers": [],
       "requestIdDigests": [],
       "versionIdDigests": [],
+      "acknowledgedVersionIdDigest": null,
+      "acknowledgedMatchesInventory": null,
       "expectedAtMostOneObjectVersion": null,
       "actualObjectVersionCount": null,
       "versionInventoryCollectedBy": null
@@ -48,14 +57,29 @@
       "ownershipProven": false,
       "ownershipStatus": "NOT_VERIFIED",
       "operationIdentityDigest": null,
+      "operationIdentityConsistent": null,
       "servedVersionIdDigest": null,
       "exactReadSizeBytes": null,
       "exactReadChecksumSha256": null,
       "associationMethod": "EXPLICIT_SERVER_EVIDENCE_REQUIRED",
+      "associationEvidence": {
+        "source": null,
+        "matched": false,
+        "writeRequestIdDigest": null,
+        "exactReadRequestIdDigest": null
+      },
       "unknownRetained": null,
       "conflictResponseUsedForOwnership": false
     },
-    "TOS-S09": { "status": "NOT_RUN" },
+    "TOS-S09": {
+      "status": "NOT_RUN",
+      "fixtureCreatedBy": "QUALIFICATION_IDENTITY",
+      "writeAcknowledged": [],
+      "versionIdDigests": [],
+      "servedHeaderMatches": [],
+      "sizeBytes": [],
+      "checksumSha256": []
+    },
     "TOS-S10": { "status": "NOT_RUN" },
     "TOS-S11": {
       "status": "NOT_RUN",
@@ -70,6 +94,14 @@
         "put": "NOT_RUN",
         "delete": "NOT_RUN",
         "versionDiscovery": "NOT_RUN"
+      },
+      "ownedProbeObject": {
+        "confirmed": false,
+        "existenceConfirmed": false,
+        "webPutAcknowledged": false,
+        "webExactReadConfirmed": false,
+        "inventoryMatched": false,
+        "versionIdDigest": null
       },
       "observations": []
     },

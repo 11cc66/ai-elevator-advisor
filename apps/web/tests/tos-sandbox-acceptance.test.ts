@@ -3,8 +3,10 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
+  computeTosSandboxTargetDigest,
   runTosSandboxAcceptance,
   type TosSandboxClient,
+  type TosSandboxClientTarget,
   type TosSandboxConfig,
   type TosSandboxResponse,
 } from "../scripts/provider-qualification/tos-sandbox-acceptance";
@@ -34,68 +36,125 @@ class ConditionalWriteBarrier {
   }
 }
 
+type StoredVersion = {
+  versionId: string;
+  body: Buffer;
+  isDeleteMarker: boolean;
+  operationIdentity: string | null;
+  writeRequestId: string;
+};
+
+type ReadEvidence = {
+  requestId: string;
+  versionId: string;
+  sizeBytes: string;
+  checksumSha256: string;
+};
+
+const pdf = Buffer.from(
+  "%PDF-1.7\nDEMO_MOCK TOS sandbox acceptance\n%%EOF",
+);
+
+function targetFor(
+  role: TosSandboxClientTarget["role"],
+): TosSandboxClientTarget {
+  return {
+    providerKind: "VOLCENGINE_TOS",
+    role,
+    environment: "OFFLINE_REPLICA",
+    accountId: "account-123",
+    region: "cn-beijing",
+    bucket: "private-versioned-bucket",
+    prefix: "tos-sandbox-r1/run-1/",
+  };
+}
+
+const config: TosSandboxConfig = {
+  authorizationRef: "approval-2026-12-12",
+  authorizationTargetDigest: computeTosSandboxTargetDigest({
+    accountId: "account-123",
+    region: "cn-beijing",
+    bucket: "private-versioned-bucket",
+    prefix: "tos-sandbox-r1/run-1/",
+  }),
+  accountId: "account-123",
+  region: "cn-beijing",
+  bucket: "private-versioned-bucket",
+  prefix: "tos-sandbox-r1/run-1/",
+  mode: "OFFLINE",
+};
+
 class FakeSandboxClient implements TosSandboxClient {
-  writeCount = 0;
+  target: TosSandboxClientTarget;
+  targetReadCount = 0;
   callCount = 0;
-  readonly operationOwners = new Map<string, string>();
+  writeCount = 0;
+  putAttemptCount = 0;
+  readonly writeCalls: Array<
+    Parameters<TosSandboxClient["putObject"]>[0]
+  > = [];
+  readonly destructiveProbeCalls: Array<{
+    objectKey: string;
+  }> = [];
+  readonly lastReads: Map<string, ReadEvidence>;
   conditionalBarrier?: ConditionalWriteBarrier;
+  associationOverride?: TosSandboxClient["readServerOperationAssociation"];
+  private sequence = 0;
 
   constructor(
-    readonly role: "qualification" | "web" | "worker",
-    readonly versions: Map<
-      string,
-      Array<{
-        versionId: string;
-        body: Buffer;
-        isDeleteMarker: boolean;
-      }>
-    > = new Map(),
-    readonly expectedBucket = config.bucket,
+    readonly role: TosSandboxClientTarget["role"],
+    readonly versions: Map<string, StoredVersion[]> = new Map(),
+    sharedReads: Map<string, ReadEvidence> = new Map(),
   ) {
-    this.versions = versions;
+    this.lastReads = sharedReads;
+    this.target = targetFor(role);
     if (role === "web") {
       this.putObjectWithResponseLoss = async (input) => {
-        const response = await this.putObject(input);
-        const versionId =
-          response.headers["x-tos-version-id"];
-        if (versionId) {
-          this.operationOwners.set(
-            `${input.objectKey}\0${versionId}`,
-            input.operationIdentity,
-          );
-        }
+        await this.putObject(input);
         return { requestDispatched: true as const };
       };
-      this.confirmOperationOwnership = async (input) => {
-        this.callCount += 1;
-        const owner =
-          this.operationOwners.get(
-            `${input.objectKey}\0${input.providerVersionId}`,
-          ) ?? null;
+      this.readServerOperationAssociation = async (input) => {
+        if (this.associationOverride) {
+          return this.associationOverride(input);
+        }
+        const version = (this.versions.get(input.objectKey) ?? []).find(
+          (candidate) =>
+            candidate.versionId === input.writeVersionId,
+        );
+        const read = this.lastReads.get(input.exactReadRequestId);
         return {
-          operationIdentity: owner,
-          objectKey: owner ? input.objectKey : null,
-          providerVersionId: owner
-            ? input.providerVersionId
-            : null,
-          exactReadVersionId: owner
-            ? input.exactReadVersionId
-            : null,
-          exactReadVerified: owner !== null,
-          requestId: owner ? "ownership-proof-request" : null,
+          evidenceSource: "DURABLE_OPERATION_STORE",
+          operationIdentity:
+            version?.operationIdentity ?? null,
+          objectKey:
+            version?.operationIdentity === input.operationIdentity
+              ? input.objectKey
+              : null,
+          writeRequestId: version?.writeRequestId ?? null,
+          writeVersionId: version?.versionId ?? null,
+          exactReadRequestId: read?.requestId ?? null,
+          exactReadVersionId: read?.versionId ?? null,
+          exactReadSizeBytes: read?.sizeBytes ?? null,
+          exactReadChecksumSha256:
+            read?.checksumSha256 ?? null,
         };
       };
     }
   }
 
   putObjectWithResponseLoss?: TosSandboxClient["putObjectWithResponseLoss"];
-  confirmOperationOwnership?: TosSandboxClient["confirmOperationOwnership"];
+  readServerOperationAssociation?: TosSandboxClient["readServerOperationAssociation"];
+
+  async getTarget() {
+    this.targetReadCount += 1;
+    return { ...this.target };
+  }
 
   async headBucket(input: { bucket: string }) {
     this.callCount += 1;
     return {
       statusCode:
-        input.bucket === this.expectedBucket ? 200 : 404,
+        input.bucket === this.target.bucket ? 200 : 404,
     };
   }
 
@@ -103,7 +162,7 @@ class FakeSandboxClient implements TosSandboxClient {
     this.callCount += 1;
     return {
       status:
-        input.bucket === this.expectedBucket
+        input.bucket === this.target.bucket
           ? ("Enabled" as const)
           : ("Unversioned" as const),
     };
@@ -111,22 +170,30 @@ class FakeSandboxClient implements TosSandboxClient {
 
   async getBucketAcl(input: { bucket: string }) {
     this.callCount += 1;
-    return { isPrivate: input.bucket === this.expectedBucket };
+    return { isPrivate: input.bucket === this.target.bucket };
   }
 
   async putObject(input: {
     objectKey: string;
     body: Buffer;
     headers: Record<string, string | undefined>;
+    operationIdentity?: string;
   }): Promise<TosSandboxResponse> {
     this.callCount += 1;
+    this.putAttemptCount += 1;
+    this.writeCalls.push({ ...input });
     if (this.role === "worker") {
-      return { statusCode: 403, headers: {}, errorCode: "AccessDenied" };
+      return {
+        statusCode: 403,
+        headers: {},
+        errorCode: "AccessDenied",
+      };
     }
     if (input.headers["If-None-Match"] === "*") {
       await this.conditionalBarrier?.wait();
     }
     this.writeCount += 1;
+    this.sequence += 1;
     const existing = this.versions.get(input.objectKey) ?? [];
     if (
       input.headers["If-None-Match"] === "*" &&
@@ -135,41 +202,75 @@ class FakeSandboxClient implements TosSandboxClient {
       return {
         statusCode: 412,
         headers: {
-          "x-tos-request-id": `conflict-${this.writeCount}`,
+          "x-tos-request-id":
+            `conflict-${this.role}-${this.sequence}`,
         },
         errorCode: "PreconditionFailed",
       };
     }
-    const versionId = `${this.role.toUpperCase()}-${this.writeCount}`;
+    const versionId =
+      `${this.role.toUpperCase()}-${this.sequence}`;
+    const writeRequestId =
+      `write-${this.role}-${this.sequence}`;
     this.versions.set(input.objectKey, [
       ...existing,
-      { versionId, body: Buffer.from(input.body), isDeleteMarker: false },
+      {
+        versionId,
+        body: Buffer.from(input.body),
+        isDeleteMarker: false,
+        operationIdentity: input.operationIdentity ?? null,
+        writeRequestId,
+      },
     ]);
     return {
       statusCode: 200,
       headers: {
         "x-tos-version-id": versionId,
-        "x-tos-request-id": `request-${this.writeCount}`,
+        "x-tos-request-id": writeRequestId,
       },
     };
   }
 
-  async getObjectV2(input: { objectKey: string; versionId: string }) {
+  async getObjectV2(input: {
+    objectKey: string;
+    versionId: string;
+  }) {
     this.callCount += 1;
     const item = (this.versions.get(input.objectKey) ?? []).find(
       (candidate) => candidate.versionId === input.versionId,
     );
     if (!item) {
-      return { statusCode: 404, headers: {}, body: Buffer.alloc(0) };
+      return {
+        statusCode: 404,
+        headers: {},
+        body: Buffer.alloc(0),
+      };
     }
+    this.sequence += 1;
+    const requestId =
+      `read-${this.role}-${this.sequence}`;
+    const checksumSha256 = createHash("sha256")
+      .update(item.body)
+      .digest("hex");
+    this.lastReads.set(requestId, {
+      requestId,
+      versionId: item.versionId,
+      sizeBytes: String(item.body.byteLength),
+      checksumSha256,
+    });
     return {
       statusCode: 200,
-      headers: { "x-tos-version-id": item.versionId },
+      headers: {
+        "x-tos-version-id": item.versionId,
+        "x-tos-request-id": requestId,
+      },
       body: Buffer.from(item.body),
     };
   }
 
-  async listObjectVersions(input: { prefix: string }) {
+  async listObjectVersions(input: {
+    prefix: string;
+  }): ReturnType<TosSandboxClient["listObjectVersions"]> {
     this.callCount += 1;
     if (this.role === "worker") {
       return {
@@ -192,41 +293,50 @@ class FakeSandboxClient implements TosSandboxClient {
     };
   }
 
-  async probeDestructivePermissionDenied() {
+  async probeDestructivePermissionDenied(input: {
+    objectKey: string;
+  }) {
     this.callCount += 1;
-    return this.role === "web"
-      ? { statusCode: 403, headers: {}, errorCode: "AccessDenied" }
-      : { statusCode: 403, headers: {}, errorCode: "AccessDenied" };
+    this.destructiveProbeCalls.push({ ...input });
+    return {
+      statusCode: 403,
+      headers: {},
+      errorCode: "AccessDenied",
+    };
   }
-
 }
 
-const pdf = Buffer.from(
-  "%PDF-1.7\nDEMO_MOCK TOS sandbox acceptance\n%%EOF",
-);
-const config: TosSandboxConfig = {
-  authorizationRef: "approval-2026-12-12",
-  accountId: "account-123",
-  region: "cn-beijing",
-  bucket: "private-versioned-bucket",
-  prefix: "tos-sandbox-r1/run-1/",
-  mode: "OFFLINE",
-};
-
 function clients() {
-  const store = new Map<
-    string,
-    Array<{ versionId: string; body: Buffer; isDeleteMarker: boolean }>
-  >();
+  const store = new Map<string, StoredVersion[]>();
+  const reads = new Map<string, ReadEvidence>();
   return {
-    qualification: new FakeSandboxClient("qualification", store),
-    web: new FakeSandboxClient("web", store),
-    worker: new FakeSandboxClient("worker", store),
+    qualification: new FakeSandboxClient(
+      "qualification",
+      store,
+      reads,
+    ),
+    web: new FakeSandboxClient("web", store, reads),
+    worker: new FakeSandboxClient("worker", store, reads),
   };
 }
 
+function mutationAndProbeCounts(input: {
+  qualification: FakeSandboxClient;
+  web: FakeSandboxClient;
+  worker: FakeSandboxClient;
+}): number {
+  return (
+    input.qualification.putAttemptCount +
+    input.web.putAttemptCount +
+    input.worker.putAttemptCount +
+    input.qualification.destructiveProbeCalls.length +
+    input.web.destructiveProbeCalls.length +
+    input.worker.destructiveProbeCalls.length
+  );
+}
+
 describe("TOS sandbox acceptance runner", () => {
-  it("runs all sandbox cases with injected SDK clients", async () => {
+  it("binds all targets and runs the complete injected flow", async () => {
     const fake = clients();
     fake.web.conditionalBarrier =
       new ConditionalWriteBarrier();
@@ -235,15 +345,25 @@ describe("TOS sandbox acceptance runner", () => {
       clients: fake,
       pdf,
     });
+
+    expect(evidence.targetBindings.status).toBe("PASS");
+    expect(evidence.targetBindings.clients).toEqual([
+      expect.objectContaining({ role: "qualification", matches: true }),
+      expect.objectContaining({ role: "web", matches: true }),
+      expect.objectContaining({ role: "worker", matches: true }),
+    ]);
     expect(evidence.concurrentConditionalCreate).toMatchObject({
       status: "PASS",
       successCount: 1,
       objectVersionCount: 1,
       deleteMarkerCount: 0,
+      acknowledgedMatchesInventory: true,
     });
-    expect(evidence.concurrentConditionalCreate.conflictStatuses).toEqual([
-      412,
-    ]);
+    expect(
+      evidence.concurrentConditionalCreate.acknowledgedVersionIdDigest,
+    ).toBe(
+      evidence.concurrentConditionalCreate.versionIdDigests[0],
+    );
     expect(
       evidence.concurrentConditionalCreate.conflictEvidence,
     ).toEqual([
@@ -257,85 +377,237 @@ describe("TOS sandbox acceptance runner", () => {
     expect(fake.web.conditionalBarrier?.observedOverlap).toBe(
       true,
     );
-    expect(evidence.responseLossRecovery.status).toBe("PASS");
-    expect(evidence.responseLossRecovery.ownershipStatus).toBe(
-      "PROVEN_IN_SANDBOX",
-    );
-    expect(evidence.responseLossRecovery.fieldMatch).toBe(true);
-    expect(evidence.sameContentTwoVersions.status).toBe("PASS");
-    expect(evidence.sameContentTwoVersions.servedHeaderMatches).toEqual([
-      true,
-      true,
-    ]);
-    expect(evidence.permissions).toEqual({
-      web: "PASS",
-      worker: "PASS",
-      status: "PASS",
-      observations: {
-        webConditionalPut: expect.objectContaining({
-          expected: "ALLOW",
-          actual: "ALLOW",
-          statusCode: 200,
-          pass: true,
-        }),
-        webExactRead: expect.objectContaining({
-          expected: "ALLOW",
-          actual: "ALLOW",
-          pass: true,
-        }),
-        webDiscovery: expect.objectContaining({
-          expected: "ALLOW",
-          actual: "ALLOW",
-          pass: true,
-        }),
-        webDelete: expect.objectContaining({
-          expected: "DENY",
-          actual: "DENY",
-          statusCode: 403,
-          pass: true,
-        }),
-        workerExactRead: expect.objectContaining({
-          expected: "ALLOW",
-          actual: "ALLOW",
-          pass: true,
-        }),
-        workerPut: expect.objectContaining({
-          expected: "DENY",
-          actual: "DENY",
-          statusCode: 403,
-          pass: true,
-        }),
-        workerDelete: expect.objectContaining({
-          expected: "DENY",
-          actual: "DENY",
-          statusCode: 403,
-          pass: true,
-        }),
-        workerDiscovery: expect.objectContaining({
-          expected: "DENY",
-          actual: "DENY",
-          statusCode: 403,
-          pass: true,
-        }),
+
+    expect(evidence.responseLossRecovery).toMatchObject({
+      status: "UNKNOWN",
+      ownershipStatus: "NOT_VERIFIED",
+      fieldMatch: true,
+      operationIdentityConsistent: true,
+      associationEvidence: {
+        source: "DURABLE_OPERATION_STORE",
+        matched: true,
       },
     });
+    const responseLossWrites = fake.web.writeCalls.filter(
+      (call) => call.objectKey.includes("/response-loss/"),
+    );
+    expect(responseLossWrites).toHaveLength(2);
+    expect(responseLossWrites[0]!.operationIdentity).toBeTruthy();
+    expect(responseLossWrites[1]!.operationIdentity).toBe(
+      responseLossWrites[0]!.operationIdentity,
+    );
+
+    expect(evidence.sameContentTwoVersions).toMatchObject({
+      status: "PASS",
+      fixtureCreatedBy: "QUALIFICATION_IDENTITY",
+      writeAcknowledged: [true, true],
+      servedHeaderMatches: [true, true],
+    });
+    const pdfSha256 = createHash("sha256")
+      .update(pdf)
+      .digest("hex");
+    expect(
+      evidence.sameContentTwoVersions.sizeBytes,
+    ).toEqual([
+      String(pdf.byteLength),
+      String(pdf.byteLength),
+    ]);
+    expect(
+      evidence.sameContentTwoVersions.checksumSha256,
+    ).toEqual([pdfSha256, pdfSha256]);
+    expect(
+      fake.qualification.writeCalls.filter((call) =>
+        call.objectKey.includes("/same-content/"),
+      ),
+    ).toHaveLength(2);
+
+    expect(evidence.permissions.status).toBe("PASS");
+    expect(evidence.permissions.ownedProbeObject).toMatchObject({
+      confirmed: true,
+      existenceConfirmed: true,
+      webPutAcknowledged: true,
+      webExactReadConfirmed: true,
+      inventoryMatched: true,
+    });
+    expect(fake.web.destructiveProbeCalls).toHaveLength(1);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(1);
+    expect(fake.web.destructiveProbeCalls[0]!.objectKey).toBe(
+      fake.worker.destructiveProbeCalls[0]!.objectKey,
+    );
+    expect(fake.web.destructiveProbeCalls[0]!.objectKey).toContain(
+      "/permission/",
+    );
+    expect(evidence.status).toBe("UNKNOWN");
     expect(evidence.secretPolicy).toEqual({
       credentialsStored: false,
       rawBodiesStored: false,
     });
   });
 
-  it("rejects wrong bucket before any write", async () => {
+  it.each([
+    {
+      role: "web" as const,
+      field: "bucket" as const,
+      reason: "WEB_TARGET_BUCKET_MISMATCH",
+    },
+    {
+      role: "worker" as const,
+      field: "bucket" as const,
+      reason: "WORKER_TARGET_BUCKET_MISMATCH",
+    },
+    {
+      role: "web" as const,
+      field: "accountId" as const,
+      reason: "WEB_TARGET_ACCOUNT_MISMATCH",
+    },
+    {
+      role: "worker" as const,
+      field: "region" as const,
+      reason: "WORKER_TARGET_REGION_MISMATCH",
+    },
+  ])(
+    "rejects $role target mismatch before writes or probes",
+    async ({ role, field, reason }) => {
+      const fake = clients();
+      fake[role].target = {
+        ...fake[role].target,
+        [field]: "wrong-observed-target",
+      };
+      const evidence = await runTosSandboxAcceptance({
+        config,
+        clients: fake,
+        pdf,
+      });
+      expect(evidence.status).toBe("FAIL");
+      expect(evidence.preflight.reasons).toContain(reason);
+      expect(mutationAndProbeCounts(fake)).toBe(0);
+      expect(fake.qualification.callCount).toBe(0);
+      expect(fake.web.callCount).toBe(0);
+      expect(fake.worker.callCount).toBe(0);
+    },
+  );
+
+  it("rejects an authorization reference bound to another target", async () => {
     const fake = clients();
     const evidence = await runTosSandboxAcceptance({
-      config: { ...config, bucket: "wrong-bucket" },
+      config: {
+        ...config,
+        authorizationTargetDigest:
+          "0000000000000000",
+      },
       clients: fake,
       pdf,
     });
-    expect(evidence.status).toBe("FAIL");
-    expect(fake.web.writeCount).toBe(0);
-    expect(fake.qualification.writeCount).toBe(0);
-    expect(fake.worker.writeCount).toBe(0);
+    expect(evidence.preflight.reasons).toContain(
+      "AUTHORIZATION_TARGET_MISMATCH",
+    );
+    expect(mutationAndProbeCounts(fake)).toBe(0);
+    expect(
+      fake.qualification.callCount +
+        fake.web.callCount +
+        fake.worker.callCount,
+    ).toBe(0);
+  });
+
+  it("rejects an observed client role that does not match its slot", async () => {
+    const fake = clients();
+    fake.web.target = {
+      ...fake.web.target,
+      role: "worker",
+    };
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.preflight.reasons).toContain(
+      "WEB_TARGET_ROLE_MISMATCH",
+    );
+    expect(mutationAndProbeCounts(fake)).toBe(0);
+  });
+
+  it("rejects an observed client prefix outside the authorized target", async () => {
+    const fake = clients();
+    fake.worker.target = {
+      ...fake.worker.target,
+      prefix: "tos-sandbox-r1/other-run/",
+    };
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.preflight.reasons).toContain(
+      "WORKER_TARGET_PREFIX_MISMATCH",
+    );
+    expect(mutationAndProbeCounts(fake)).toBe(0);
+  });
+
+  it("fails concurrency when the acknowledged version differs from inventory", async () => {
+    const fake = clients();
+    const original =
+      fake.qualification.listObjectVersions.bind(
+        fake.qualification,
+      );
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        const result = await original(input);
+        if (!input.prefix.includes("/concurrent/")) {
+          return result;
+        }
+        return {
+          ...result,
+          versions: result.versions.map((version) => ({
+            ...version,
+            versionId: "INVENTORY_MISMATCH",
+          })),
+        };
+      };
+    fake.qualification.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(
+      evidence.concurrentConditionalCreate.status,
+    ).toBe("FAIL");
+    expect(
+      evidence.concurrentConditionalCreate
+        .acknowledgedMatchesInventory,
+    ).toBe(false);
+  });
+
+  it("fails the two-version case unless both writes are acknowledged", async () => {
+    const fake = clients();
+    const original = fake.qualification.putObject.bind(
+      fake.qualification,
+    );
+    let sameContentWrites = 0;
+    const override: TosSandboxClient["putObject"] =
+      async (input) => {
+        if (input.objectKey.includes("/same-content/")) {
+          sameContentWrites += 1;
+          if (sameContentWrites === 2) {
+            return {
+              statusCode: 500,
+              headers: {},
+              errorCode: "InternalError",
+            };
+          }
+        }
+        return original(input);
+      };
+    fake.qualification.putObject = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.sameContentTwoVersions.status).toBe("FAIL");
+    expect(
+      evidence.sameContentTwoVersions.writeAcknowledged,
+    ).toEqual([true, false]);
   });
 
   it("rejects empty configuration before any client call", async () => {
@@ -344,6 +616,7 @@ describe("TOS sandbox acceptance runner", () => {
       config: {
         ...config,
         authorizationRef: "",
+        authorizationTargetDigest: "",
         accountId: "",
         region: "",
         bucket: "",
@@ -355,6 +628,7 @@ describe("TOS sandbox acceptance runner", () => {
     expect(evidence.preflight.reasons).toEqual(
       expect.arrayContaining([
         "AUTHORIZATION_REF_MISSING",
+        "AUTHORIZATION_TARGET_DIGEST_MISSING",
         "ACCOUNT_ID_MISSING",
         "REGION_MISSING",
         "BUCKET_MISSING",
@@ -369,9 +643,19 @@ describe("TOS sandbox acceptance runner", () => {
     expect(evidence.status).toBe("FAIL");
   });
 
-  it("keeps ownership UNKNOWN when no explicit association is available", async () => {
+  it("does not treat an echoed callback as ownership evidence", async () => {
     const fake = clients();
-    fake.web.confirmOperationOwnership = undefined;
+    fake.web.associationOverride = async (input) => ({
+      evidenceSource: "DURABLE_OPERATION_STORE",
+      operationIdentity: input.operationIdentity,
+      objectKey: input.objectKey,
+      writeRequestId: null,
+      writeVersionId: input.writeVersionId,
+      exactReadRequestId: null,
+      exactReadVersionId: input.writeVersionId,
+      exactReadSizeBytes: null,
+      exactReadChecksumSha256: null,
+    });
     const evidence = await runTosSandboxAcceptance({
       config,
       clients: fake,
@@ -382,19 +666,16 @@ describe("TOS sandbox acceptance runner", () => {
     expect(evidence.responseLossRecovery.ownershipStatus).toBe(
       "NOT_VERIFIED",
     );
-    expect(evidence.status).toBe("UNKNOWN");
+    expect(
+      evidence.responseLossRecovery.associationEvidence.matched,
+    ).toBe(false);
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
   });
 
-  it("keeps ownership UNKNOWN when explicit association disagrees", async () => {
+  it("skips destructive probes when association evidence is absent", async () => {
     const fake = clients();
-    fake.web.confirmOperationOwnership = async (input) => ({
-      operationIdentity: "another-operation",
-      objectKey: input.objectKey,
-      providerVersionId: input.providerVersionId,
-      exactReadVersionId: input.exactReadVersionId,
-      exactReadVerified: true,
-      requestId: "mismatched-proof-request",
-    });
+    fake.web.readServerOperationAssociation = undefined;
     const evidence = await runTosSandboxAcceptance({
       config,
       clients: fake,
@@ -404,6 +685,11 @@ describe("TOS sandbox acceptance runner", () => {
     expect(evidence.responseLossRecovery.ownershipStatus).toBe(
       "NOT_VERIFIED",
     );
+    expect(evidence.permissions.ownedProbeObject.confirmed).toBe(
+      false,
+    );
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
   });
 
   it("fails when Worker unexpectedly receives discovery permission", async () => {
@@ -418,7 +704,9 @@ describe("TOS sandbox acceptance runner", () => {
       pdf,
     });
     expect(evidence.permissions.worker).toBe("FAIL");
-    expect(evidence.permissions.observations.workerDiscovery).toMatchObject({
+    expect(
+      evidence.permissions.observations.workerDiscovery,
+    ).toMatchObject({
       expected: "DENY",
       actual: "ALLOW",
       statusCode: 200,

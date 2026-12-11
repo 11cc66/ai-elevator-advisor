@@ -12,7 +12,37 @@ export interface TosSandboxResponse {
   errorCode?: string;
 }
 
+export type TosSandboxClientRole =
+  | "qualification"
+  | "web"
+  | "worker";
+
+export interface TosSandboxClientTarget {
+  providerKind: "VOLCENGINE_TOS";
+  role: TosSandboxClientRole;
+  environment: "SANDBOX" | "OFFLINE_REPLICA";
+  accountId: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+}
+
+export interface TosServerOperationAssociation {
+  evidenceSource:
+    | "SERVER_OBJECT_METADATA"
+    | "DURABLE_OPERATION_STORE";
+  operationIdentity: string | null;
+  objectKey: string | null;
+  writeRequestId: string | null;
+  writeVersionId: string | null;
+  exactReadRequestId: string | null;
+  exactReadVersionId: string | null;
+  exactReadSizeBytes: string | null;
+  exactReadChecksumSha256: string | null;
+}
+
 export interface TosSandboxClient {
+  getTarget(): Promise<TosSandboxClientTarget>;
   headBucket(input: { bucket: string }): Promise<{ statusCode: number }>;
   getBucketVersioning(input: { bucket: string }): Promise<{
     status: "Enabled" | "Suspended" | "Unversioned";
@@ -22,6 +52,7 @@ export interface TosSandboxClient {
     objectKey: string;
     body: Buffer;
     headers: TosQualificationHeaders;
+    operationIdentity?: string;
   }): Promise<TosSandboxResponse>;
   probeDestructivePermissionDenied(input: {
     objectKey: string;
@@ -52,28 +83,22 @@ export interface TosSandboxClient {
     errorCode?: string;
   }>;
   /*
-   * Implemented by the separately reviewed local SDK wrapper. It must
-   * resolve ownership from durable operation metadata on the server or a
-   * durable operation store. It must not infer ownership from a 409/412 or
-   * echo values supplied by this runner.
+   * Implemented by the separately reviewed local SDK wrapper. It must return
+   * independently observed server/durable evidence, including distinct write
+   * and exact-read request IDs plus exact-read size and checksum. Echoing the
+   * runner input alone is not ownership evidence.
    */
-  confirmOperationOwnership?(input: {
+  readServerOperationAssociation?(input: {
     operationIdentity: string;
     objectKey: string;
-    providerVersionId: string;
-    exactReadVersionId: string;
-  }): Promise<{
-    operationIdentity: string | null;
-    objectKey: string | null;
-    providerVersionId: string | null;
-    exactReadVersionId: string | null;
-    exactReadVerified: boolean;
-    requestId: string | null;
-  }>;
+    writeVersionId: string;
+    exactReadRequestId: string;
+  }): Promise<TosServerOperationAssociation>;
 }
 
 export interface TosSandboxConfig {
   authorizationRef: string;
+  authorizationTargetDigest: string;
   accountId: string;
   region: string;
   bucket: string;
@@ -100,6 +125,17 @@ export interface TosSandboxEvidence {
     status: "PASS" | "FAIL" | "NOT_RUN";
     reasons: string[];
   };
+  targetBindings: {
+    status: "PASS" | "FAIL" | "NOT_RUN";
+    validatedTargetDigest: string | null;
+    reasons: string[];
+    clients: Array<{
+      role: TosSandboxClientRole;
+      targetDigest: string | null;
+      matches: boolean;
+      reasons: string[];
+    }>;
+  };
   concurrentConditionalCreate: {
     status: "PASS" | "FAIL" | "NOT_RUN";
     successCount: number;
@@ -114,10 +150,13 @@ export interface TosSandboxEvidence {
     deleteMarkerCount: number;
     versionIdDigests: string[];
     requestIdDigests: string[];
+    acknowledgedVersionIdDigest: string | null;
+    acknowledgedMatchesInventory: boolean;
   };
   responseLossRecovery: {
     status: "PASS" | "FAIL" | "UNKNOWN" | "NOT_RUN";
     operationIdentityDigest: string | null;
+    operationIdentityConsistent: boolean;
     fieldMatch: boolean;
     ownershipStatus: "NOT_VERIFIED" | "PROVEN_IN_SANDBOX";
     retryStatus: number | null;
@@ -126,9 +165,20 @@ export interface TosSandboxEvidence {
     sizeBytes: string | null;
     checksumSha256: string | null;
     ownershipRequestIdDigest: string | null;
+    associationEvidence: {
+      source:
+        | "SERVER_OBJECT_METADATA"
+        | "DURABLE_OPERATION_STORE"
+        | null;
+      matched: boolean;
+      writeRequestIdDigest: string | null;
+      exactReadRequestIdDigest: string | null;
+    };
   };
   sameContentTwoVersions: {
     status: "PASS" | "FAIL" | "NOT_RUN";
+    fixtureCreatedBy: "QUALIFICATION_IDENTITY";
+    writeAcknowledged: boolean[];
     versionIdDigests: string[];
     servedHeaderMatches: boolean[];
     sizeBytes: string[];
@@ -138,6 +188,14 @@ export interface TosSandboxEvidence {
     web: "PASS" | "FAIL" | "NOT_RUN";
     worker: "PASS" | "FAIL" | "NOT_RUN";
     status: "PASS" | "FAIL" | "NOT_RUN";
+    ownedProbeObject: {
+      confirmed: boolean;
+      existenceConfirmed: boolean;
+      webPutAcknowledged: boolean;
+      webExactReadConfirmed: boolean;
+      inventoryMatched: boolean;
+      versionIdDigest: string | null;
+    };
     observations: {
       webConditionalPut: TosPermissionObservation;
       webExactRead: TosPermissionObservation;
@@ -168,6 +226,23 @@ function digest(value: string): string {
     .update(value, "utf8")
     .digest("hex")
     .slice(0, 16);
+}
+
+export function computeTosSandboxTargetDigest(input: {
+  accountId: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+}): string {
+  return digest(
+    JSON.stringify({
+      providerKind: "VOLCENGINE_TOS",
+      accountId: input.accountId,
+      region: input.region,
+      bucket: input.bucket,
+      prefix: input.prefix,
+    }),
+  );
 }
 
 function requestIdDigest(headers: TosQualificationHeaders): string | null {
@@ -215,6 +290,107 @@ function permissionGroup(
   return entries.every((entry) => entry.pass) ? "PASS" : "FAIL";
 }
 
+function targetDigest(target: {
+  accountId: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+}): string {
+  return computeTosSandboxTargetDigest(target);
+}
+
+async function validateClientTargets(input: {
+  clients: TosSandboxClients;
+  config: TosSandboxConfig;
+}): Promise<TosSandboxEvidence["targetBindings"]> {
+  const reasons: string[] = [];
+  if (
+    input.clients.qualification === input.clients.web ||
+    input.clients.qualification === input.clients.worker ||
+    input.clients.web === input.clients.worker
+  ) {
+    reasons.push("CLIENT_ROLES_NOT_DISTINCT");
+  }
+  const expectedEnvironment =
+    input.config.mode === "SANDBOX"
+      ? "SANDBOX"
+      : "OFFLINE_REPLICA";
+  const bindings = await Promise.all(
+    (
+      [
+        ["qualification", input.clients.qualification],
+        ["web", input.clients.web],
+        ["worker", input.clients.worker],
+      ] as const
+    ).map(async ([role, client]) => {
+      const bindingReasons: string[] = [];
+      let observed: TosSandboxClientTarget;
+      try {
+        observed = await client.getTarget();
+      } catch {
+        return {
+          role,
+          targetDigest: null,
+          matches: false,
+          reasons: [`${role.toUpperCase()}_TARGET_UNAVAILABLE`],
+        };
+      }
+      if (observed.providerKind !== "VOLCENGINE_TOS") {
+        bindingReasons.push(
+          `${role.toUpperCase()}_TARGET_PROVIDER_MISMATCH`,
+        );
+      }
+      if (observed.role !== role) {
+        bindingReasons.push(
+          `${role.toUpperCase()}_TARGET_ROLE_MISMATCH`,
+        );
+      }
+      if (observed.environment !== expectedEnvironment) {
+        bindingReasons.push(
+          `${role.toUpperCase()}_TARGET_ENVIRONMENT_MISMATCH`,
+        );
+      }
+      if (observed.accountId !== input.config.accountId) {
+        bindingReasons.push(
+          `${role.toUpperCase()}_TARGET_ACCOUNT_MISMATCH`,
+        );
+      }
+      if (observed.region !== input.config.region) {
+        bindingReasons.push(
+          `${role.toUpperCase()}_TARGET_REGION_MISMATCH`,
+        );
+      }
+      if (observed.bucket !== input.config.bucket) {
+        bindingReasons.push(
+          `${role.toUpperCase()}_TARGET_BUCKET_MISMATCH`,
+        );
+      }
+      if (observed.prefix !== input.config.prefix) {
+        bindingReasons.push(
+          `${role.toUpperCase()}_TARGET_PREFIX_MISMATCH`,
+        );
+      }
+      reasons.push(...bindingReasons);
+      return {
+        role,
+        targetDigest: targetDigest(observed),
+        matches: bindingReasons.length === 0,
+        reasons: bindingReasons,
+      };
+    }),
+  );
+  return {
+    status:
+      bindings.every((binding) => binding.matches) &&
+      reasons.length === 0
+        ? "PASS"
+        : "FAIL",
+    validatedTargetDigest: targetDigest(input.config),
+    reasons,
+    clients: bindings,
+  };
+}
+
 function versionIdFrom(
   response: TosSandboxResponse,
 ): string | null {
@@ -230,6 +406,14 @@ export function validateSandboxConfig(
   const reasons: string[] = [];
   if (!config.authorizationRef.trim()) {
     reasons.push("AUTHORIZATION_REF_MISSING");
+  }
+  if (!config.authorizationTargetDigest.trim()) {
+    reasons.push("AUTHORIZATION_TARGET_DIGEST_MISSING");
+  } else if (
+    config.authorizationTargetDigest !==
+    targetDigest(config)
+  ) {
+    reasons.push("AUTHORIZATION_TARGET_MISMATCH");
   }
   if (!config.accountId.trim()) {
     reasons.push("ACCOUNT_ID_MISSING");
@@ -257,6 +441,7 @@ async function putForTest(
     objectKey: string;
     body: Buffer;
     conditional: boolean;
+    operationIdentity?: string;
   },
 ): Promise<TosSandboxResponse> {
   return client.putObject({
@@ -265,6 +450,7 @@ async function putForTest(
     headers: input.conditional
       ? { "If-None-Match": "*" }
       : {},
+    operationIdentity: input.operationIdentity,
   });
 }
 
@@ -287,6 +473,12 @@ export async function runTosSandboxAcceptance(input: {
     bucketDigest: config.bucket ? digest(config.bucket) : null,
     prefix: config.prefix || null,
     preflight: { status: "NOT_RUN", reasons },
+    targetBindings: {
+      status: "NOT_RUN",
+      validatedTargetDigest: null,
+      reasons: [],
+      clients: [],
+    },
     concurrentConditionalCreate: {
       status: "NOT_RUN",
       successCount: 0,
@@ -296,10 +488,13 @@ export async function runTosSandboxAcceptance(input: {
       deleteMarkerCount: 0,
       versionIdDigests: [],
       requestIdDigests: [],
+      acknowledgedVersionIdDigest: null,
+      acknowledgedMatchesInventory: false,
     },
     responseLossRecovery: {
       status: "NOT_RUN",
       operationIdentityDigest: null,
+      operationIdentityConsistent: false,
       fieldMatch: false,
       ownershipStatus: "NOT_VERIFIED",
       retryStatus: null,
@@ -308,9 +503,17 @@ export async function runTosSandboxAcceptance(input: {
       sizeBytes: null,
       checksumSha256: null,
       ownershipRequestIdDigest: null,
+      associationEvidence: {
+        source: null,
+        matched: false,
+        writeRequestIdDigest: null,
+        exactReadRequestIdDigest: null,
+      },
     },
     sameContentTwoVersions: {
       status: "NOT_RUN",
+      fixtureCreatedBy: "QUALIFICATION_IDENTITY",
+      writeAcknowledged: [],
       versionIdDigests: [],
       servedHeaderMatches: [],
       sizeBytes: [],
@@ -320,6 +523,14 @@ export async function runTosSandboxAcceptance(input: {
       web: "NOT_RUN",
       worker: "NOT_RUN",
       status: "NOT_RUN",
+      ownedProbeObject: {
+        confirmed: false,
+        existenceConfirmed: false,
+        webPutAcknowledged: false,
+        webExactReadConfirmed: false,
+        inventoryMatched: false,
+        versionIdDigest: null,
+      },
       observations: {
         webConditionalPut: observation({
           expected: "ALLOW",
@@ -374,12 +585,38 @@ export async function runTosSandboxAcceptance(input: {
     return base;
   }
 
-  const admin = clients.qualification;
-  const head = await admin.headBucket({ bucket: config.bucket });
-  const versioning = await admin.getBucketVersioning({
-    bucket: config.bucket,
+  base.targetBindings = await validateClientTargets({
+    clients,
+    config,
   });
-  const acl = await admin.getBucketAcl({ bucket: config.bucket });
+  if (base.targetBindings.status !== "PASS") {
+    reasons.push(...base.targetBindings.reasons);
+    base.preflight = {
+      status: "FAIL",
+      reasons,
+    };
+    base.status = "FAIL";
+    return base;
+  }
+
+  const validatedTarget = Object.freeze({
+    accountId: config.accountId,
+    region: config.region,
+    bucket: config.bucket,
+    prefix: config.prefix,
+    targetDigest:
+      base.targetBindings.validatedTargetDigest!,
+  });
+  const admin = clients.qualification;
+  const head = await admin.headBucket({
+    bucket: validatedTarget.bucket,
+  });
+  const versioning = await admin.getBucketVersioning({
+    bucket: validatedTarget.bucket,
+  });
+  const acl = await admin.getBucketAcl({
+    bucket: validatedTarget.bucket,
+  });
   if (head.statusCode !== 200) {
     reasons.push("BUCKET_UNREACHABLE");
   }
@@ -403,13 +640,13 @@ export async function runTosSandboxAcceptance(input: {
     .digest("hex");
   const provider = {
     providerKind: "VOLCENGINE_TOS",
-    accountScopeRef: config.accountId,
-    region: config.region,
-    bucketOrContainer: config.bucket,
+    accountScopeRef: validatedTarget.accountId,
+    region: validatedTarget.region,
+    bucketOrContainer: validatedTarget.bucket,
   };
 
   const concurrentKey =
-    `${config.prefix}concurrent/${randomUUID()}.pdf`;
+    `${validatedTarget.prefix}concurrent/${randomUUID()}.pdf`;
   const concurrent = await Promise.all([
     putForTest(clients.web, {
       objectKey: concurrentKey,
@@ -438,6 +675,18 @@ export async function runTosSandboxAcceptance(input: {
   const successCount = classified.filter(
     (item) => item.writeAcknowledged,
   ).length;
+  const acknowledged =
+    classified.find(
+      (item) => item.outcome === "ACKNOWLEDGED",
+    ) ?? null;
+  const acknowledgedVersionId =
+    acknowledged?.outcome === "ACKNOWLEDGED"
+      ? acknowledged.versionId
+      : null;
+  const acknowledgedMatchesInventory =
+    acknowledgedVersionId !== null &&
+    versions.length === 1 &&
+    versions[0]!.versionId === acknowledgedVersionId;
   const conflictResponses = concurrent.filter(
     (response) =>
       response.statusCode === 409 || response.statusCode === 412,
@@ -470,6 +719,7 @@ export async function runTosSandboxAcceptance(input: {
       ) &&
       concurrentInventory.statusCode === 200 &&
       versions.length === 1 &&
+      acknowledgedMatchesInventory &&
       deleteMarkers.length === 0
         ? "PASS"
         : "FAIL",
@@ -484,9 +734,14 @@ export async function runTosSandboxAcceptance(input: {
     requestIdDigests: concurrent
       .map((response) => requestIdDigest(response.headers))
       .filter((value): value is string => value !== null),
+    acknowledgedVersionIdDigest: acknowledgedVersionId
+      ? digest(acknowledgedVersionId)
+      : null,
+    acknowledgedMatchesInventory,
   };
 
-  const lossKey = `${config.prefix}response-loss/${randomUUID()}.pdf`;
+  const lossKey =
+    `${validatedTarget.prefix}response-loss/${randomUUID()}.pdf`;
   const operationIdentity = randomUUID();
   if (clients.web.putObjectWithResponseLoss) {
     await clients.web.putObjectWithResponseLoss({
@@ -499,6 +754,7 @@ export async function runTosSandboxAcceptance(input: {
       objectKey: lossKey,
       body: pdf,
       conditional: true,
+      operationIdentity,
     });
     const retryClass = classifyTosConditionalWriteResponse(retry);
     const inventory =
@@ -508,6 +764,7 @@ export async function runTosSandboxAcceptance(input: {
     base.responseLossRecovery = {
       status: "UNKNOWN",
       operationIdentityDigest: digest(operationIdentity),
+      operationIdentityConsistent: true,
       fieldMatch: false,
       ownershipStatus: "NOT_VERIFIED",
       retryStatus: retry.statusCode,
@@ -516,6 +773,12 @@ export async function runTosSandboxAcceptance(input: {
       sizeBytes: null,
       checksumSha256: null,
       ownershipRequestIdDigest: null,
+      associationEvidence: {
+        source: null,
+        matched: false,
+        writeRequestIdDigest: null,
+        exactReadRequestIdDigest: null,
+      },
     };
     const lossVersions = inventory.versions.filter(
       (item) => item.key === lossKey && !item.isDeleteMarker,
@@ -546,37 +809,71 @@ export async function runTosSandboxAcceptance(input: {
         const fieldMatch =
           retryClass.outcome === "PRECONDITION_CONFLICT" &&
           mapped.servedVersion.providerVersionId === versionId;
-        let ownershipProven = false;
+        let associationMatched = false;
         let ownershipRequestIdDigest: string | null = null;
+        let associationEvidence =
+          base.responseLossRecovery.associationEvidence;
         if (
           fieldMatch &&
-          clients.web.confirmOperationOwnership
+          mapped.requestId !== null &&
+          clients.web.readServerOperationAssociation
         ) {
           try {
-            const ownership =
-              await clients.web.confirmOperationOwnership({
+            const association =
+              await clients.web.readServerOperationAssociation({
                 operationIdentity,
                 objectKey: lossKey,
-                providerVersionId: versionId,
-                exactReadVersionId:
-                  mapped.servedVersion.providerVersionId,
+                writeVersionId: versionId,
+                exactReadRequestId: mapped.requestId,
               });
-            ownershipProven =
-              ownership.exactReadVerified &&
-              ownership.operationIdentity === operationIdentity &&
-              ownership.objectKey === lossKey &&
-              ownership.providerVersionId === versionId &&
-              ownership.exactReadVersionId === versionId;
-            ownershipRequestIdDigest = ownership.requestId
-              ? digest(ownership.requestId)
-              : null;
+            associationMatched =
+              (association.evidenceSource ===
+                "SERVER_OBJECT_METADATA" ||
+                association.evidenceSource ===
+                  "DURABLE_OPERATION_STORE") &&
+              association.operationIdentity ===
+                operationIdentity &&
+              association.objectKey === lossKey &&
+              association.writeVersionId === versionId &&
+              association.writeRequestId !== null &&
+              association.writeRequestId.length > 0 &&
+              association.writeRequestId !==
+                association.exactReadRequestId &&
+              association.exactReadVersionId ===
+                mapped.servedVersion.providerVersionId &&
+              association.exactReadRequestId !== null &&
+              association.exactReadRequestId.length > 0 &&
+              association.exactReadRequestId ===
+                mapped.requestId &&
+              association.exactReadSizeBytes ===
+                mapped.sizeBytes.toString() &&
+              association.exactReadChecksumSha256 ===
+                mapped.checksumSha256;
+            ownershipRequestIdDigest =
+              association.writeRequestId
+                ? digest(association.writeRequestId)
+                : null;
+            associationEvidence = {
+              source: association.evidenceSource,
+              matched: associationMatched,
+              writeRequestIdDigest:
+                ownershipRequestIdDigest,
+              exactReadRequestIdDigest:
+                association.exactReadRequestId
+                  ? digest(association.exactReadRequestId)
+                  : null,
+            };
           } catch {
-            ownershipProven = false;
+            associationMatched = false;
           }
         }
+        const ownershipProven =
+          associationMatched &&
+          config.mode === "SANDBOX";
         base.responseLossRecovery = {
           status: ownershipProven ? "PASS" : "UNKNOWN",
           operationIdentityDigest: digest(operationIdentity),
+          operationIdentityConsistent: true,
           fieldMatch,
           ownershipStatus: ownershipProven
             ? "PROVEN_IN_SANDBOX"
@@ -589,6 +886,7 @@ export async function runTosSandboxAcceptance(input: {
           sizeBytes: mapped.sizeBytes.toString(),
           checksumSha256: mapped.checksumSha256,
           ownershipRequestIdDigest,
+          associationEvidence,
         };
       } catch {
         base.responseLossRecovery.objectVersionCount =
@@ -597,20 +895,39 @@ export async function runTosSandboxAcceptance(input: {
     }
   }
 
-  const twoKey = `${config.prefix}same-content/${randomUUID()}.pdf`;
-  const first = await putForTest(clients.web, {
+  const twoKey =
+    `${validatedTarget.prefix}same-content/${randomUUID()}.pdf`;
+  const first = await putForTest(clients.qualification, {
     objectKey: twoKey,
     body: pdf,
     conditional: true,
   });
-  const second = await putForTest(clients.web, {
+  const second = await putForTest(clients.qualification, {
     objectKey: twoKey,
     body: pdf,
     conditional: false,
   });
-  const firstVersion = versionIdFrom(first);
-  const secondVersion = versionIdFrom(second);
-  if (firstVersion && secondVersion && firstVersion !== secondVersion) {
+  const firstClass =
+    classifyTosConditionalWriteResponse(first);
+  const secondClass =
+    classifyTosConditionalWriteResponse(second);
+  const firstVersion =
+    firstClass.outcome === "ACKNOWLEDGED"
+      ? firstClass.versionId
+      : null;
+  const secondVersion =
+    secondClass.outcome === "ACKNOWLEDGED"
+      ? secondClass.versionId
+      : null;
+  base.sameContentTwoVersions.writeAcknowledged = [
+    firstVersion !== null,
+    secondVersion !== null,
+  ];
+  if (
+    firstVersion &&
+    secondVersion &&
+    firstVersion !== secondVersion
+  ) {
     const reads = await Promise.all([
       clients.worker.getObjectV2({
         objectKey: twoKey,
@@ -638,6 +955,8 @@ export async function runTosSandboxAcceptance(input: {
     );
     base.sameContentTwoVersions = {
       status: "PASS",
+      fixtureCreatedBy: "QUALIFICATION_IDENTITY",
+      writeAcknowledged: [true, true],
       versionIdDigests: [digest(firstVersion), digest(secondVersion)],
       servedHeaderMatches: [
         mappedReads[0]!.servedVersion.providerVersionId === firstVersion,
@@ -651,11 +970,13 @@ export async function runTosSandboxAcceptance(input: {
   }
 
   const permissionKey =
-    `${config.prefix}permission/${randomUUID()}.pdf`;
+    `${validatedTarget.prefix}permission/${randomUUID()}.pdf`;
+  const permissionOperationIdentity = randomUUID();
   const webPermissionWrite = await putForTest(clients.web, {
     objectKey: permissionKey,
     body: pdf,
     conditional: true,
+    operationIdentity: permissionOperationIdentity,
   });
   const webPermissionClass =
     classifyTosConditionalWriteResponse(webPermissionWrite);
@@ -687,28 +1008,25 @@ export async function runTosSandboxAcceptance(input: {
         headers: {},
         body: Buffer.alloc(0),
       };
-  const webDeny =
-    await clients.web.probeDestructivePermissionDenied({
-      objectKey: permissionKey,
-    });
   const workerDeny = await clients.worker.putObject({
-    objectKey: `${config.prefix}permission/${randomUUID()}-worker.pdf`,
+    objectKey:
+      `${validatedTarget.prefix}permission/` +
+      `${randomUUID()}-worker.pdf`,
     body: pdf,
     headers: {},
   });
-  const workerDelete =
-    await clients.worker.probeDestructivePermissionDenied({
-      objectKey: permissionKey,
-    });
   const workerDiscovery =
     await clients.worker.listObjectVersions({
       prefix: permissionKey,
     });
   let webExactReadPass = false;
   let workerExactReadPass = false;
+  let webPermissionMapped: ReturnType<
+    typeof mapTosGetObjectResponse
+  > | null = null;
   if (webPermissionVersion) {
     try {
-      const mappedWeb = mapTosGetObjectResponse({
+      webPermissionMapped = mapTosGetObjectResponse({
         response: {
           ...webPermissionRead,
           provider,
@@ -725,7 +1043,7 @@ export async function runTosSandboxAcceptance(input: {
         maxBytes: 20n * 1024n * 1024n,
       });
       webExactReadPass =
-        mappedWeb.servedVersion.providerVersionId ===
+        webPermissionMapped.servedVersion.providerVersionId ===
         webPermissionVersion;
     } catch {
       webExactReadPass = false;
@@ -762,6 +1080,82 @@ export async function runTosSandboxAcceptance(input: {
         item.versionId === webPermissionVersion &&
         !item.isDeleteMarker,
     );
+  let destructiveProbeOwnershipConfirmed = false;
+  if (
+    webPermissionVersion &&
+    webPermissionMapped &&
+    webPermissionMapped.requestId !== null &&
+    clients.web.readServerOperationAssociation
+  ) {
+    try {
+      const association =
+        await clients.web.readServerOperationAssociation({
+          operationIdentity: permissionOperationIdentity,
+          objectKey: permissionKey,
+          writeVersionId: webPermissionVersion,
+          exactReadRequestId:
+            webPermissionMapped.requestId,
+        });
+      destructiveProbeOwnershipConfirmed =
+        (association.evidenceSource ===
+          "SERVER_OBJECT_METADATA" ||
+          association.evidenceSource ===
+            "DURABLE_OPERATION_STORE") &&
+        association.operationIdentity ===
+          permissionOperationIdentity &&
+        association.objectKey === permissionKey &&
+        association.writeVersionId === webPermissionVersion &&
+        association.writeRequestId !== null &&
+        association.writeRequestId.length > 0 &&
+        association.writeRequestId !==
+          association.exactReadRequestId &&
+        association.exactReadVersionId ===
+          webPermissionVersion &&
+        association.exactReadRequestId ===
+          webPermissionMapped.requestId &&
+        association.exactReadSizeBytes ===
+          webPermissionMapped.sizeBytes.toString() &&
+        association.exactReadChecksumSha256 ===
+          webPermissionMapped.checksumSha256;
+    } catch {
+      destructiveProbeOwnershipConfirmed = false;
+    }
+  }
+  const webDeny = destructiveProbeOwnershipConfirmed
+    ? await clients.web.probeDestructivePermissionDenied({
+        objectKey: permissionKey,
+      })
+    : {
+        statusCode: 0,
+        headers: {},
+        errorCode: "OWNERSHIP_NOT_CONFIRMED",
+      };
+  const workerDelete = destructiveProbeOwnershipConfirmed
+    ? await clients.worker.probeDestructivePermissionDenied({
+        objectKey: permissionKey,
+      })
+    : {
+        statusCode: 0,
+        headers: {},
+        errorCode: "OWNERSHIP_NOT_CONFIRMED",
+      };
+  base.permissions.ownedProbeObject = {
+    confirmed: destructiveProbeOwnershipConfirmed,
+    existenceConfirmed:
+      webDiscoveryPass &&
+      webPermissionInventory.versions.some(
+        (item) =>
+          item.key === permissionKey &&
+          item.versionId === webPermissionVersion &&
+          !item.isDeleteMarker,
+      ),
+    webPutAcknowledged: webPermissionVersion !== null,
+    webExactReadConfirmed: webExactReadPass,
+    inventoryMatched: webDiscoveryPass,
+    versionIdDigest: webPermissionVersion
+      ? digest(webPermissionVersion)
+      : null,
+  };
   const permissionObservations = {
     webConditionalPut: observation({
       expected: "ALLOW",
@@ -829,6 +1223,7 @@ export async function runTosSandboxAcceptance(input: {
       permissionObservations.workerDiscovery,
     ]),
     status: permissionGroup(Object.values(permissionObservations)),
+    ownedProbeObject: base.permissions.ownedProbeObject,
     observations: permissionObservations,
   };
 
