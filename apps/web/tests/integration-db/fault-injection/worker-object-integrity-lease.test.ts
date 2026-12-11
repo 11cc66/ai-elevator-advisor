@@ -148,6 +148,9 @@ class ControlledObjectStorage implements ObjectStorageAdapter {
       checksumSha256: createHash("sha256")
         .update(actual)
         .digest("hex"),
+      servedVersion: this.versionIdentity(
+        request.version.objectKey,
+      ),
       requestId: request.version.providerVersionId,
     };
   }

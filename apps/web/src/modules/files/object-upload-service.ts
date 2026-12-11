@@ -150,6 +150,12 @@ function mapStorageFailure(error: ObjectStorageError): AppError {
         "对象存储返回了错误的版本。",
         409,
       );
+    case "OBJECT_STORAGE_SERVED_VERSION_MISMATCH":
+      return new AppError(
+        "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+        "对象存储实际读取版本与请求版本不一致。",
+        409,
+      );
     case "OBJECT_STORAGE_CHECKSUM_MISMATCH":
       return new AppError(
         "OBJECT_STORAGE_CHECKSUM_MISMATCH",
@@ -1214,13 +1220,14 @@ async function readExactVerified(input: {
     actual: input.adapter.provider,
     expected: input.chain.provider,
   });
-  assertObjectStorageVersionIdentity({
+  const expectedVersion = assertObjectStorageVersionIdentity({
     version: input.version,
     expectedProvider: input.chain.provider,
     expectedObjectKey: input.chain.canonicalKey,
   });
+  const adapterVersion = { ...expectedVersion };
   const readback = await input.adapter.readExact({
-    version: input.version,
+    version: adapterVersion,
     expectedSizeBytes: input.chain.expectedSizeBytes,
     expectedChecksumSha256: input.chain.expectedChecksumSha256,
     maxBytes: MAX_FILE_SIZE_BYTES,
@@ -1228,6 +1235,7 @@ async function readExactVerified(input: {
   });
   return assertObjectStorageExactReadResult({
     result: readback,
+    expectedVersion,
     expectedSizeBytes: input.chain.expectedSizeBytes,
     expectedChecksumSha256:
       input.chain.expectedChecksumSha256,

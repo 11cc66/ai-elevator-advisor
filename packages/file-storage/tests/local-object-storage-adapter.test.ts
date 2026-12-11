@@ -58,6 +58,12 @@ describe("LocalObjectStorageAdapter", () => {
       maxBytes: 1024n,
     });
     expect(read.bytes).toEqual(PDF_BYTES);
+    expect(read.servedVersion).toEqual({
+      ...adapter.provider,
+      objectKey: "objects/exact-1",
+      providerVersionId: written.version.providerVersionId,
+      providerGeneration: null,
+    });
   });
 
   it("returns NOT_FOUND without inventing a version", async () => {

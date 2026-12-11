@@ -135,11 +135,13 @@ export function assertObjectStorageVersionIdentity(input: {
   expectedProvider: unknown;
   expectedObjectKey: unknown;
 }): ObjectStorageVersionIdentity {
-  if (!isRecord(input.version)) {
-    throw protocolError(
-      "Object Storage Provider returned a missing or invalid version identity.",
-    );
-  }
+  const version = readObjectStorageVersionIdentity(
+    input.version,
+    () =>
+      protocolError(
+        "Object Storage Provider returned a missing or invalid version identity.",
+      ),
+  );
   if (typeof input.expectedObjectKey !== "string") {
     throw new ObjectStorageError(
       "OBJECT_STORAGE_VERSION_MISMATCH",
@@ -147,14 +149,35 @@ export function assertObjectStorageVersionIdentity(input: {
     );
   }
   assertObjectStorageProviderIdentity({
-    actual: input.version,
+    actual: version,
     expected: input.expectedProvider,
   });
-  const objectKey = input.version.objectKey;
-  const providerVersionId = input.version.providerVersionId;
-  const providerGeneration = input.version.providerGeneration;
+  if (
+    !isNonEmptyTrimmed(input.expectedObjectKey) ||
+    version.objectKey !== input.expectedObjectKey
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_VERSION_MISMATCH",
+      "Provider version identity does not match the persisted object binding.",
+    );
+  }
+  return version;
+}
+
+function readObjectStorageVersionIdentity(
+  value: unknown,
+  invalid: () => ObjectStorageError,
+): ObjectStorageVersionIdentity {
+  if (!isRecord(value)) {
+    throw invalid();
+  }
+  const provider = readProviderIdentity(value, invalid);
+  const objectKey = value.objectKey;
+  const providerVersionId = value.providerVersionId;
+  const providerGeneration = value.providerGeneration;
   if (
     typeof objectKey !== "string" ||
+    !isNonEmptyTrimmed(objectKey) ||
     typeof providerVersionId !== "string" ||
     !isNonEmptyTrimmed(providerVersionId) ||
     providerVersionId.length > 255 ||
@@ -163,31 +186,74 @@ export function assertObjectStorageVersionIdentity(input: {
         providerGeneration < 0n ||
         providerGeneration > MAX_POSTGRES_BIGINT))
   ) {
-    throw protocolError(
-      "Object Storage Provider returned an invalid exact version identity.",
-    );
-  }
-  if (
-    !isNonEmptyTrimmed(input.expectedObjectKey) ||
-    objectKey !== input.expectedObjectKey
-  ) {
-    throw new ObjectStorageError(
-      "OBJECT_STORAGE_VERSION_MISMATCH",
-      "Provider version identity does not match the persisted object binding.",
-    );
+    throw invalid();
   }
   return {
-    ...readProviderIdentity(
-      input.version,
-      () =>
-        protocolError(
-          "Object Storage Provider returned an invalid Provider identity.",
-        ),
-    ),
+    ...provider,
     objectKey,
     providerVersionId,
     providerGeneration,
   };
+}
+
+function assertObjectStorageServedVersion(input: {
+  servedVersion: unknown;
+  expectedVersion: unknown;
+}): ObjectStorageVersionIdentity {
+  const served = readObjectStorageVersionIdentity(
+    input.servedVersion,
+    () =>
+      protocolError(
+        "Object Storage Provider returned a missing or invalid served version.",
+      ),
+  );
+  const expected = readObjectStorageVersionIdentity(
+    input.expectedVersion,
+    () =>
+      protocolError(
+        "Object Storage expected version identity is missing or invalid.",
+      ),
+  );
+  const mismatchedFields: string[] = [];
+  if (served.providerKind !== expected.providerKind) {
+    mismatchedFields.push("providerKind");
+  }
+  if (served.accountScopeRef !== expected.accountScopeRef) {
+    mismatchedFields.push("accountScopeRef");
+  }
+  if (served.region !== expected.region) {
+    mismatchedFields.push("region");
+  }
+  if (served.bucketOrContainer !== expected.bucketOrContainer) {
+    mismatchedFields.push("bucketOrContainer");
+  }
+  if (served.objectKey !== expected.objectKey) {
+    mismatchedFields.push("objectKey");
+  }
+  if (served.providerVersionId !== expected.providerVersionId) {
+    mismatchedFields.push("providerVersionId");
+  }
+  if (served.providerGeneration !== expected.providerGeneration) {
+    mismatchedFields.push("providerGeneration");
+  }
+  if (mismatchedFields.length > 0) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      "Object Storage Provider returned content for a different version.",
+      {
+        details: {
+          mismatchedFields,
+          expectedProviderVersionId: expected.providerVersionId,
+          servedProviderVersionId: served.providerVersionId,
+          expectedProviderGeneration:
+            expected.providerGeneration?.toString() ?? null,
+          servedProviderGeneration:
+            served.providerGeneration?.toString() ?? null,
+        },
+      },
+    );
+  }
+  return served;
 }
 
 export function assertObjectStorageMetadataMatches(input: {
@@ -318,6 +384,7 @@ export function assertObjectStorageContentIntegrity(input: {
 
 export function assertObjectStorageExactReadResult(input: {
   result: unknown;
+  expectedVersion: unknown;
   expectedSizeBytes: bigint;
   expectedChecksumSha256: string;
   maxBytes: bigint;
@@ -327,6 +394,15 @@ export function assertObjectStorageExactReadResult(input: {
       "Object Storage Provider returned a missing exact-read result.",
     );
   }
+  if (!("servedVersion" in input.result)) {
+    throw protocolError(
+      "Object Storage Provider omitted the served version identity.",
+    );
+  }
+  const servedVersion = assertObjectStorageServedVersion({
+    servedVersion: input.result.servedVersion,
+    expectedVersion: input.expectedVersion,
+  });
   const content = assertObjectStorageContentIntegrity({
     content: input.result,
     expectedSizeBytes: input.expectedSizeBytes,
@@ -337,6 +413,7 @@ export function assertObjectStorageExactReadResult(input: {
     bytes: content.bytes,
     sizeBytes: content.sizeBytes,
     checksumSha256: content.checksumSha256,
+    servedVersion,
     requestId: assertNullableString(
       input.result.requestId,
       "requestId",

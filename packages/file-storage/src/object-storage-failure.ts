@@ -7,6 +7,7 @@ export type ObjectStorageFailureKind =
   | "PROTOCOL_ERROR"
   | "OBJECT_NOT_FOUND"
   | "OBJECT_VERSION_MISMATCH"
+  | "SERVED_VERSION_MISMATCH"
   | "OBJECT_SIZE_MISMATCH"
   | "OBJECT_HASH_MISMATCH"
   | "BINDING_INVALID"
@@ -62,6 +63,12 @@ export function classifyObjectStorageFailure(
       return {
         kind: "OBJECT_VERSION_MISMATCH",
         integrityFailure: true,
+        transient: false,
+      };
+    case "OBJECT_STORAGE_SERVED_VERSION_MISMATCH":
+      return {
+        kind: "SERVED_VERSION_MISMATCH",
+        integrityFailure: false,
         transient: false,
       };
     case "OBJECT_STORAGE_SIZE_MISMATCH":

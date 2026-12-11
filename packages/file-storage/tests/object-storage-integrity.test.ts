@@ -25,6 +25,15 @@ const provider = {
   region: "REGION_A",
   bucketOrContainer: "bucket-a",
 };
+const expectedVersion = {
+  ...provider,
+  objectKey: "objects/expected",
+  providerVersionId: "version-A",
+  providerGeneration: 1n,
+};
+const servedVersion = {
+  ...expectedVersion,
+};
 
 function expectCode(
   callback: () => unknown,
@@ -408,11 +417,224 @@ describe("shared object storage integrity", () => {
       () =>
         assertObjectStorageExactReadResult({
           result,
+          expectedVersion,
           expectedSizeBytes: BigInt(bytes.byteLength),
           expectedChecksumSha256: checksumSha256,
           maxBytes: 1024n,
         }),
       "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
+  });
+
+  it.each([
+    {
+      label: "version id",
+      served: { ...servedVersion, providerVersionId: "version-B" },
+    },
+    {
+      label: "generation",
+      served: { ...servedVersion, providerGeneration: 2n },
+    },
+    {
+      label: "null versus bigint generation",
+      served: { ...servedVersion, providerGeneration: null },
+    },
+    {
+      label: "object key",
+      served: { ...servedVersion, objectKey: "objects/other" },
+    },
+    {
+      label: "provider kind",
+      served: { ...servedVersion, providerKind: "OTHER_PROVIDER" },
+    },
+    {
+      label: "account",
+      served: { ...servedVersion, accountScopeRef: "ACCOUNT_B" },
+    },
+    {
+      label: "region",
+      served: { ...servedVersion, region: "REGION_B" },
+    },
+    {
+      label: "bucket",
+      served: { ...servedVersion, bucketOrContainer: "bucket-b" },
+    },
+  ])(
+    "rejects same-content served version mismatch: $label",
+    ({ served }) => {
+      expectCode(
+        () =>
+          assertObjectStorageExactReadResult({
+            result: {
+              bytes,
+              sizeBytes: BigInt(bytes.byteLength),
+              checksumSha256,
+              servedVersion: served,
+              requestId: "read-1",
+            },
+            expectedVersion,
+            expectedSizeBytes: BigInt(bytes.byteLength),
+            expectedChecksumSha256: checksumSha256,
+            maxBytes: 1024n,
+          }),
+        "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      );
+    },
+  );
+
+  it("accepts a matching served version and returns it", () => {
+    expect(
+      assertObjectStorageExactReadResult({
+        result: {
+          bytes,
+          sizeBytes: BigInt(bytes.byteLength),
+          checksumSha256,
+          servedVersion,
+          requestId: "read-1",
+        },
+        expectedVersion,
+        expectedSizeBytes: BigInt(bytes.byteLength),
+        expectedChecksumSha256: checksumSha256,
+        maxBytes: 1024n,
+      }).servedVersion,
+    ).toEqual(servedVersion);
+  });
+
+  it("keeps null and bigint generations distinct in both directions", () => {
+    const nullVersion = {
+      ...expectedVersion,
+      providerGeneration: null,
+    };
+    expectCode(
+      () =>
+        assertObjectStorageExactReadResult({
+          result: {
+            bytes,
+            sizeBytes: BigInt(bytes.byteLength),
+            checksumSha256,
+            servedVersion: {
+              ...nullVersion,
+              providerGeneration: 0n,
+            },
+            requestId: "read-1",
+          },
+          expectedVersion: nullVersion,
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+          maxBytes: 1024n,
+        }),
+      "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+    );
+    expect(
+      assertObjectStorageExactReadResult({
+        result: {
+          bytes,
+          sizeBytes: BigInt(bytes.byteLength),
+          checksumSha256,
+          servedVersion: nullVersion,
+          requestId: "read-1",
+        },
+        expectedVersion: nullVersion,
+        expectedSizeBytes: BigInt(bytes.byteLength),
+        expectedChecksumSha256: checksumSha256,
+        maxBytes: 1024n,
+      }).servedVersion.providerGeneration,
+    ).toBeNull();
+  });
+
+  it.each([
+    ["missing served version", undefined],
+    ["null served version", null],
+    [
+      "invalid served provider",
+      { ...servedVersion, region: 42 },
+    ],
+    [
+      "invalid served generation",
+      { ...servedVersion, providerGeneration: "1" },
+    ],
+  ])("rejects malformed served version: %s", (_label, value) => {
+    expectCode(
+      () =>
+        assertObjectStorageExactReadResult({
+          result: {
+            bytes,
+            sizeBytes: BigInt(bytes.byteLength),
+            checksumSha256,
+            ...(value === undefined ? {} : { servedVersion: value }),
+            requestId: "read-1",
+          },
+          expectedVersion,
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+          maxBytes: 1024n,
+        }),
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
+  });
+
+  it.each([
+    {
+      label: "different digest",
+      returned: Buffer.from(
+        bytes.map((value, index) =>
+          index === 0 ? value ^ 1 : value,
+        ),
+      ),
+    },
+    {
+      label: "different length",
+      returned: bytes.subarray(0, bytes.byteLength - 1),
+    },
+  ])(
+    "prioritizes served-version mismatch over $label",
+    ({ returned }) => {
+      expectCode(
+        () =>
+          assertObjectStorageExactReadResult({
+            result: {
+              bytes: returned,
+              sizeBytes: BigInt(returned.byteLength),
+              checksumSha256: createHash("sha256")
+                .update(returned)
+                .digest("hex"),
+              servedVersion: {
+                ...servedVersion,
+                providerVersionId: "version-B",
+              },
+              requestId: "read-1",
+            },
+            expectedVersion,
+            expectedSizeBytes: BigInt(bytes.byteLength),
+            expectedChecksumSha256: checksumSha256,
+            maxBytes: 1024n,
+          }),
+        "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      );
+    },
+  );
+
+  it("reports byte integrity failure when the served version is A", () => {
+    const corrupt = Buffer.from(bytes);
+    corrupt[0] = (corrupt[0] ?? 0) ^ 1;
+    expectCode(
+      () =>
+        assertObjectStorageExactReadResult({
+          result: {
+            bytes: corrupt,
+            sizeBytes: BigInt(corrupt.byteLength),
+            checksumSha256: createHash("sha256")
+              .update(corrupt)
+              .digest("hex"),
+            servedVersion,
+            requestId: "read-1",
+          },
+          expectedVersion,
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+          maxBytes: 1024n,
+        }),
+      "OBJECT_STORAGE_CHECKSUM_MISMATCH",
     );
   });
 
