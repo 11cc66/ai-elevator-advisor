@@ -1,5 +1,5 @@
 import type { ApiError } from "@elevator/contracts";
-import { NextResponse } from "next/server";
+import { NextResponse } from "next/server.js";
 
 export class AppError extends Error {
   constructor(

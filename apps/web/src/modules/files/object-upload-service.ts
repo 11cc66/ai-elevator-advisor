@@ -2,11 +2,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 
 import {
+  assertObjectStorageDiscoveryResult,
+  assertObjectStorageExactReadResult,
+  assertObjectStorageAdapterIdentity,
+  assertObjectStorageMetadataMatches,
+  assertObjectStorageProviderIdentity,
+  assertObjectStorageVersionIdentity,
+  assertObjectStorageWriteResult,
   detectAllowedFileType,
   filenameMatchesMimeType,
   isObjectStorageAdapterAllowed,
   ObjectStorageError,
   type ObjectStorageAdapter,
+  type ObjectStorageProviderIdentity,
   type ObjectStorageVersionIdentity,
 } from "@elevator/file-storage";
 import {
@@ -76,6 +84,7 @@ interface PreparedObjectChain {
   expectedSizeBytes: bigint;
   expectedChecksumSha256: string;
   writeIdempotencyKey: string;
+  provider: ObjectStorageProviderIdentity;
   malwareScan: MalwareScanResult | null;
 }
 
@@ -114,9 +123,12 @@ function mapStorageFailure(error: ObjectStorageError): AppError {
         503,
       );
     case "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE":
+    case "OBJECT_STORAGE_PROTOCOL_ERROR":
       return new AppError(
         error.code,
-        "对象存储配置不可用。",
+        error.code === "OBJECT_STORAGE_PROTOCOL_ERROR"
+          ? "对象存储响应不符合协议。"
+          : "对象存储配置不可用。",
         503,
       );
     case "OBJECT_STORAGE_PERMISSION_DENIED":
@@ -222,31 +234,6 @@ async function bufferUploadSource(
     checksumSha256: hash.digest("hex"),
     detectedMimeType: detected.mimeType,
   };
-}
-
-function assertVersionIdentity(input: {
-  version: ObjectStorageVersionIdentity;
-  provider: ObjectStorageAdapter["provider"];
-  objectKey: string;
-  sizeBytes: bigint;
-  checksumSha256: string;
-}): void {
-  if (
-    input.version.providerKind !== input.provider.providerKind ||
-    input.version.accountScopeRef !== input.provider.accountScopeRef ||
-    input.version.region !== input.provider.region ||
-    input.version.bucketOrContainer !==
-      input.provider.bucketOrContainer ||
-    input.version.objectKey !== input.objectKey ||
-    !isValidObjectStorageVersionId(input.version.providerVersionId) ||
-    input.sizeBytes <= 0n ||
-    !/^[0-9a-f]{64}$/i.test(input.checksumSha256)
-  ) {
-    throw new ObjectStorageError(
-      "OBJECT_STORAGE_VERSION_MISMATCH",
-      "Provider returned an invalid exact object identity.",
-    );
-  }
 }
 
 async function findIntent(
@@ -508,6 +495,12 @@ async function prepareObjectChain(input: {
     expectedSizeBytes: BigInt(input.upload.bytes.byteLength),
     expectedChecksumSha256: input.upload.checksumSha256,
     writeIdempotencyKey,
+    provider: {
+      providerKind: input.provider.providerKind,
+      accountScopeRef: input.provider.accountScopeRef,
+      region: input.provider.region,
+      bucketOrContainer: input.provider.bucketOrContainer,
+    },
     malwareScan: input.malwareScan,
   };
 }
@@ -636,6 +629,11 @@ async function loadAttemptChain(
     !canonical ||
     !operation ||
     !binding ||
+    !binding.providerKind.trim() ||
+    !binding.accountScopeRef.trim() ||
+    !binding.region.trim() ||
+    !binding.bucketOrContainer.trim() ||
+    !binding.objectKey.trim() ||
     binding.objectLifecycleId !== canonical.id ||
     (attempt.canonicalStorageKey !== null &&
       binding.objectKey !== attempt.canonicalStorageKey)
@@ -745,6 +743,19 @@ async function recordBindingObservation(input: {
   chain: PreparedObjectChain;
   observed: ObservedVersion;
 }): Promise<void> {
+  if (
+    !isValidObjectStorageVersionId(
+      input.observed.providerVersionId,
+    ) ||
+    input.observed.sizeBytes !== input.chain.expectedSizeBytes ||
+    input.observed.checksumSha256.toLowerCase() !==
+      input.chain.expectedChecksumSha256.toLowerCase()
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_VERSION_MISMATCH",
+      "Observed Provider version does not match the upload chain.",
+    );
+  }
   await input.database.$transaction(async (tx) => {
     const operationRows = await tx.$queryRaw<
       Array<{ id: string }>
@@ -763,6 +774,12 @@ async function recordBindingObservation(input: {
     const updated = await tx.storageObjectBinding.updateMany({
       where: {
         id: input.chain.bindingId,
+        providerKind: input.chain.provider.providerKind,
+        accountScopeRef: input.chain.provider.accountScopeRef,
+        region: input.chain.provider.region,
+        bucketOrContainer:
+          input.chain.provider.bucketOrContainer,
+        objectKey: input.chain.canonicalKey,
         state: "PENDING",
         writeObservedAt: null,
       },
@@ -784,6 +801,13 @@ async function recordBindingObservation(input: {
     if (
       !existing ||
       existing.state !== "PENDING" ||
+      existing.providerKind !== input.chain.provider.providerKind ||
+      existing.accountScopeRef !==
+        input.chain.provider.accountScopeRef ||
+      existing.region !== input.chain.provider.region ||
+      existing.bucketOrContainer !==
+        input.chain.provider.bucketOrContainer ||
+      existing.objectKey !== input.chain.canonicalKey ||
       existing.providerVersionId !== input.observed.providerVersionId ||
       existing.providerGeneration !== input.observed.providerGeneration ||
       existing.providerRequestId !== input.observed.providerRequestId ||
@@ -998,8 +1022,17 @@ async function finalizeObjectChain(input: {
     const binding = await tx.storageObjectBinding.updateMany({
       where: {
         id: input.chain.bindingId,
+        providerKind: input.chain.provider.providerKind,
+        accountScopeRef: input.chain.provider.accountScopeRef,
+        region: input.chain.provider.region,
+        bucketOrContainer:
+          input.chain.provider.bucketOrContainer,
+        objectKey: input.chain.canonicalKey,
         state: "PENDING",
         providerVersionId: input.observed.providerVersionId,
+        providerGeneration: input.observed.providerGeneration,
+        sizeBytes: input.observed.sizeBytes,
+        checksumSha256: input.observed.checksumSha256,
         writeObservedAt: { not: null },
       },
       data: {
@@ -1177,12 +1210,14 @@ async function readExactVerified(input: {
   version: ObjectStorageVersionIdentity;
   signal: AbortSignal;
 }) {
-  assertVersionIdentity({
+  assertObjectStorageProviderIdentity({
+    actual: input.adapter.provider,
+    expected: input.chain.provider,
+  });
+  assertObjectStorageVersionIdentity({
     version: input.version,
-    provider: input.adapter.provider,
-    objectKey: input.chain.canonicalKey,
-    sizeBytes: input.chain.expectedSizeBytes,
-    checksumSha256: input.chain.expectedChecksumSha256,
+    expectedProvider: input.chain.provider,
+    expectedObjectKey: input.chain.canonicalKey,
   });
   const readback = await input.adapter.readExact({
     version: input.version,
@@ -1191,22 +1226,13 @@ async function readExactVerified(input: {
     maxBytes: MAX_FILE_SIZE_BYTES,
     signal: input.signal,
   });
-  const actualChecksum = createHash("sha256")
-    .update(readback.bytes)
-    .digest("hex");
-  if (
-    readback.sizeBytes !== input.chain.expectedSizeBytes ||
-    BigInt(readback.bytes.byteLength) !== input.chain.expectedSizeBytes ||
-    readback.checksumSha256.toLowerCase() !==
-      input.chain.expectedChecksumSha256.toLowerCase() ||
-    actualChecksum !== input.chain.expectedChecksumSha256.toLowerCase()
-  ) {
-    throw new ObjectStorageError(
-      "OBJECT_STORAGE_VERSION_MISMATCH",
-      "Provider exact readback does not match the request snapshot.",
-    );
-  }
-  return readback;
+  return assertObjectStorageExactReadResult({
+    result: readback,
+    expectedSizeBytes: input.chain.expectedSizeBytes,
+    expectedChecksumSha256:
+      input.chain.expectedChecksumSha256,
+    maxBytes: MAX_FILE_SIZE_BYTES,
+  });
 }
 
 async function discoverObservedVersion(input: {
@@ -1214,36 +1240,47 @@ async function discoverObservedVersion(input: {
   chain: PreparedObjectChain;
   signal: AbortSignal;
 }): Promise<ObservedVersion | null> {
-  const discovered = await input.adapter.discoverExact({
-    objectKey: input.chain.canonicalKey,
-    idempotencyKey: input.chain.writeIdempotencyKey,
+  assertObjectStorageProviderIdentity({
+    actual: input.adapter.provider,
+    expected: input.chain.provider,
+  });
+  const discovered = assertObjectStorageDiscoveryResult({
+    result: await input.adapter.discoverExact({
+      objectKey: input.chain.canonicalKey,
+      idempotencyKey: input.chain.writeIdempotencyKey,
+      expectedSizeBytes: input.chain.expectedSizeBytes,
+      expectedChecksumSha256:
+        input.chain.expectedChecksumSha256,
+      maxBytes: MAX_FILE_SIZE_BYTES,
+      signal: input.signal,
+    }),
+    expectedProvider: input.chain.provider,
+    expectedObjectKey: input.chain.canonicalKey,
     expectedSizeBytes: input.chain.expectedSizeBytes,
-    expectedChecksumSha256: input.chain.expectedChecksumSha256,
-    maxBytes: MAX_FILE_SIZE_BYTES,
-    signal: input.signal,
+    expectedChecksumSha256:
+      input.chain.expectedChecksumSha256,
   });
   if (discovered.status === "NOT_FOUND") {
     return null;
   }
-  assertVersionIdentity({
-    version: discovered.version,
-    provider: input.adapter.provider,
-    objectKey: input.chain.canonicalKey,
-    sizeBytes: discovered.sizeBytes,
-    checksumSha256: discovered.checksumSha256,
-  });
-  await readExactVerified({
+  const verified = await readExactVerified({
     adapter: input.adapter,
     chain: input.chain,
     version: discovered.version,
     signal: input.signal,
   });
+  assertObjectStorageMetadataMatches({
+    sizeBytes: discovered.sizeBytes,
+    checksumSha256: discovered.checksumSha256,
+    expectedSizeBytes: verified.sizeBytes,
+    expectedChecksumSha256: verified.checksumSha256,
+  });
   return {
     providerVersionId: discovered.version.providerVersionId,
     providerGeneration: discovered.version.providerGeneration,
     providerRequestId: discovered.requestId,
-    sizeBytes: discovered.sizeBytes,
-    checksumSha256: discovered.checksumSha256,
+    sizeBytes: verified.sizeBytes,
+    checksumSha256: verified.checksumSha256,
   };
 }
 
@@ -1260,7 +1297,7 @@ async function completeFromObserved(input: {
 }) {
   await input.lease.assertHeld();
   const version: ObjectStorageVersionIdentity = {
-    ...input.adapter.provider,
+    ...input.chain.provider,
     objectKey: input.chain.canonicalKey,
     providerVersionId: input.observed.providerVersionId,
     providerGeneration: input.observed.providerGeneration,
@@ -1347,17 +1384,28 @@ async function dispatchAndFinalize(input: {
 
   try {
     await lease.assertHeld();
-    let write;
+    assertObjectStorageProviderIdentity({
+      actual: input.adapter.provider,
+      expected: input.chain.provider,
+    });
+    let rawWrite: unknown;
     try {
-      write = await input.adapter.writeImmutable({
+      rawWrite = await input.adapter.writeImmutable({
         objectKey: input.chain.canonicalKey,
         source: Readable.from([input.buffered.bytes]),
         expectedSizeBytes: input.chain.expectedSizeBytes,
-        expectedChecksumSha256: input.chain.expectedChecksumSha256,
+        expectedChecksumSha256:
+          input.chain.expectedChecksumSha256,
         idempotencyKey: input.chain.writeIdempotencyKey,
         signal: lease.signal,
       });
     } catch (writeError) {
+      if (
+        writeError instanceof ObjectStorageError &&
+        writeError.code === "OBJECT_STORAGE_PROTOCOL_ERROR"
+      ) {
+        throw writeError;
+      }
       const discovered = await discoverObservedVersion({
         adapter: input.adapter,
         chain: input.chain,
@@ -1383,37 +1431,33 @@ async function dispatchAndFinalize(input: {
       }
       throw writeError;
     }
-
-    assertVersionIdentity({
-      version: write.version,
-      provider: input.adapter.provider,
-      objectKey: input.chain.canonicalKey,
-      sizeBytes: write.sizeBytes,
-      checksumSha256: write.checksumSha256,
+    const write = assertObjectStorageWriteResult({
+      result: rawWrite,
+      expectedProvider: input.chain.provider,
+      expectedObjectKey: input.chain.canonicalKey,
+      expectedSizeBytes: input.chain.expectedSizeBytes,
+      expectedChecksumSha256:
+        input.chain.expectedChecksumSha256,
     });
-    if (
-      write.sizeBytes !== input.chain.expectedSizeBytes ||
-      write.checksumSha256.toLowerCase() !==
-        input.chain.expectedChecksumSha256.toLowerCase()
-    ) {
-      throw new ObjectStorageError(
-        "OBJECT_STORAGE_VERSION_MISMATCH",
-        "Provider write result does not match the upload snapshot.",
-      );
-    }
 
-    await readExactVerified({
+    const verified = await readExactVerified({
       adapter: input.adapter,
       chain: input.chain,
       version: write.version,
       signal: lease.signal,
     });
+    assertObjectStorageMetadataMatches({
+      sizeBytes: write.sizeBytes,
+      checksumSha256: write.checksumSha256,
+      expectedSizeBytes: verified.sizeBytes,
+      expectedChecksumSha256: verified.checksumSha256,
+    });
     const observed: ObservedVersion = {
       providerVersionId: write.version.providerVersionId,
       providerGeneration: write.version.providerGeneration,
       providerRequestId: write.requestId,
-      sizeBytes: write.sizeBytes,
-      checksumSha256: write.checksumSha256,
+      sizeBytes: verified.sizeBytes,
+      checksumSha256: verified.checksumSha256,
     };
     await recordBindingObservation({
       database: input.database,
@@ -1483,6 +1527,23 @@ async function recoverObjectUpload(input: {
     select: { id: true },
   });
   const loaded = await loadAttemptChain(input.database, input.intent);
+  const persistedProvider: ObjectStorageProviderIdentity = {
+    providerKind: loaded.binding.providerKind,
+    accountScopeRef: loaded.binding.accountScopeRef,
+    region: loaded.binding.region,
+    bucketOrContainer: loaded.binding.bucketOrContainer,
+  };
+  try {
+    assertObjectStorageProviderIdentity({
+      actual: input.adapter.provider,
+      expected: persistedProvider,
+    });
+  } catch (error) {
+    if (error instanceof ObjectStorageError) {
+      throw mapStorageFailure(error);
+    }
+    throw error;
+  }
   const decision = classifyObjectUploadRecovery({
     intentCompleted: Boolean(input.intent.completedFileVersionId),
     fileVersionExists: Boolean(fileVersion),
@@ -1550,6 +1611,7 @@ async function recoverObjectUpload(input: {
       loaded.operation.expectedChecksumSha256 ??
       input.buffered.checksumSha256,
     writeIdempotencyKey: loaded.operation.writeIdempotencyKey ?? "",
+    provider: persistedProvider,
     malwareScan: input.malwareScan,
   };
   if (
@@ -1726,9 +1788,20 @@ export async function completeObjectUpload(
     input.leaseRenewIntervalMs ?? DEFAULT_RENEW_INTERVAL_MS;
   const nodeEnvironment =
     input.nodeEnvironment ?? process.env.NODE_ENV;
+  let configuredProvider: ObjectStorageProviderIdentity;
+  try {
+    configuredProvider = assertObjectStorageAdapterIdentity(
+      input.objectStorage,
+    );
+  } catch (error) {
+    if (error instanceof ObjectStorageError) {
+      throw mapStorageFailure(error);
+    }
+    throw error;
+  }
   if (
     !isObjectStorageAdapterAllowed(
-      input.objectStorage.provider.providerKind,
+      configuredProvider.providerKind,
       nodeEnvironment,
     )
   ) {
@@ -1887,7 +1960,7 @@ export async function completeObjectUpload(
   const chain = await prepareObjectChain({
     database,
     intent,
-    provider: input.objectStorage.provider,
+    provider: configuredProvider,
     upload: buffered,
     now: new Date(),
     leaseMs,

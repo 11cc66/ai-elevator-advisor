@@ -15,6 +15,7 @@ describe("object storage failure classification", () => {
       "PROVIDER_TEMPORARY_FAILURE",
       false,
     ],
+    ["OBJECT_STORAGE_PROTOCOL_ERROR", "PROTOCOL_ERROR", false],
     ["OBJECT_STORAGE_NOT_FOUND", "OBJECT_NOT_FOUND", true],
     [
       "OBJECT_STORAGE_VERSION_MISMATCH",

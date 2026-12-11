@@ -580,6 +580,7 @@ try {
   $env:E2E_SALES_OTHER_PASSWORD = $env:DEMO_SALES_OTHER_PASSWORD
   $env:E2E_DATABASE_OWNER_URL = $OwnerDatabaseUrl
   $env:E2E_SCREENSHOT_DIR = $resolvedScreenshotDir
+  $env:E2E_PRIVATE_STORAGE_ROOT = $resolvedPrivateStorageRoot
   $env:TZ = "UTC"
 
   $currentPhase = "BUSINESS_PLAYWRIGHT"

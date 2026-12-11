@@ -1,10 +1,13 @@
-import { createHash } from "node:crypto";
-
 import {
   isVerifiedTestRuntime,
   type FileRecognitionJob,
 } from "@elevator/contracts";
 import {
+  assertObjectBytesIntegrity,
+  assertObjectStorageAdapterIdentity,
+  assertObjectStorageExactReadResult,
+  assertObjectStorageProviderIdentity,
+  assertObjectStorageVersionIdentity,
   classifyObjectStorageFailure,
   detectAllowedFileType,
   isExplicitLocalObjectStorageEnvironment,
@@ -41,6 +44,7 @@ import {
   scheduleFileExtractionRetry,
   type CompletionBlock,
   type ProcessingClaim,
+  type ProcessingSecurityEventEvidence,
 } from "./file-processing-state.js";
 import { extractImageMetadata } from "./image-metadata.js";
 import { logger } from "./logger.js";
@@ -87,6 +91,12 @@ interface WorkerRuntime {
   prisma: PrismaClient;
   storage: StorageReadCapability;
   objectStorage?: ObjectStorageReadCapability;
+  objectStorageProvider?: {
+    providerKind: string;
+    accountScopeRef: string;
+    region: string;
+    bucketOrContainer: string;
+  };
 }
 
 function createRuntime(
@@ -95,11 +105,16 @@ function createRuntime(
   objectStorage?: ObjectStorageReadCapability,
 ): WorkerRuntime {
   const env = readWorkerEnv();
+  const resolvedObjectStorage =
+    objectStorage ?? createWorkerObjectStorage(env);
   return {
     env,
     prisma,
     storage: storage ?? createWorkerStorage(env),
-    objectStorage: objectStorage ?? createWorkerObjectStorage(env),
+    objectStorage: resolvedObjectStorage,
+    objectStorageProvider: resolvedObjectStorage
+      ? assertObjectStorageAdapterIdentity(resolvedObjectStorage)
+      : undefined,
   };
 }
 
@@ -207,41 +222,6 @@ async function runCheckpoint(
   checkpoint: ProcessingCheckpoint,
 ): Promise<void> {
   await dependencies.checkpoint?.(checkpoint);
-}
-
-async function recordSecurityEvent(
-  prisma: PrismaClient,
-  input: {
-    fileVersionId: string;
-    eventType:
-      | "CHECKSUM_MISMATCH"
-      | "MIME_MISMATCH"
-      | "VALIDATION_FAILED"
-      | "POLICY_BLOCKED"
-      | "SCAN_UNAVAILABLE_BLOCK"
-      | "STORAGE_OBJECT_MISSING";
-    severity: "INFO" | "WARNING" | "HIGH" | "CRITICAL";
-    actorUserId: string | null;
-    jobId?: string;
-    policyCode: string;
-    expectedChecksum?: string;
-    actualChecksum?: string;
-    details?: Prisma.InputJsonObject;
-  },
-): Promise<void> {
-  await prisma.fileSecurityEvent.create({
-    data: {
-      fileVersionId: input.fileVersionId,
-      eventType: input.eventType,
-      severity: input.severity,
-      actorUserId: input.actorUserId,
-      jobId: input.jobId,
-      policyCode: input.policyCode,
-      expectedChecksum: input.expectedChecksum,
-      actualChecksum: input.actualChecksum,
-      details: input.details,
-    },
-  });
 }
 
 export function classifyFileProcessingError(
@@ -368,6 +348,7 @@ export async function processFileRecognitionJob(
   let claim: ProcessingClaim | null = null;
   let lease: FileProcessingLeaseController | null = null;
   let actorUserId: string | null = null;
+  let securityEvent: ProcessingSecurityEventEvidence | null = null;
 
   try {
     const extraction = await prisma.fileExtraction.findUnique({
@@ -492,18 +473,16 @@ export async function processFileRecognitionJob(
     });
 
     if (!policy.allowed) {
-      await lease.assertHeld();
-      await recordSecurityEvent(prisma, {
-        fileVersionId: extraction.fileVersion.id,
+      securityEvent = {
+        markFileVersionIntegrityFailed: false,
         eventType:
           policy.reason === "MALWARE_SCAN_REQUIRED"
             ? "SCAN_UNAVAILABLE_BLOCK"
             : "POLICY_BLOCKED",
         severity: "HIGH",
-        actorUserId,
         jobId: dependencies.jobId,
         policyCode: policy.reason,
-      });
+      };
       throw blockedProcessingError(
         policy.reason,
         "当前环境不允许处理该文件。",
@@ -514,10 +493,15 @@ export async function processFileRecognitionJob(
     try {
       await lease.assertHeld();
       if (extraction.fileVersion.storageBackend === "OBJECT_STORE") {
+        if (!runtime.objectStorage) {
+          throw new ObjectStorageError(
+            "OBJECT_STORAGE_ADAPTER_UNAVAILABLE",
+            "Worker object storage adapter is unavailable.",
+          );
+        }
         if (
-          runtime.objectStorage &&
           !isObjectStorageAdapterAllowed(
-            runtime.objectStorage.provider.providerKind,
+            runtime.objectStorageProvider?.providerKind ?? "",
             process.env.NODE_ENV,
           )
         ) {
@@ -527,12 +511,6 @@ export async function processFileRecognitionJob(
           );
         }
         const binding = extraction.fileVersion.storageObjectBinding;
-        if (!runtime.objectStorage) {
-          throw new ObjectStorageError(
-            "OBJECT_STORAGE_ADAPTER_UNAVAILABLE",
-            "Worker object storage adapter is unavailable.",
-          );
-        }
         if (
           !binding ||
           binding.state !== "VERIFIED" ||
@@ -551,16 +529,36 @@ export async function processFileRecognitionJob(
           );
         }
 
-        const exact = await runtime.objectStorage.readExact({
-          version: {
-            providerKind: binding.providerKind,
-            accountScopeRef: binding.accountScopeRef,
-            region: binding.region,
-            bucketOrContainer: binding.bucketOrContainer,
-            objectKey: binding.objectKey,
-            providerVersionId: binding.providerVersionId,
-            providerGeneration: binding.providerGeneration,
-          },
+        const persistedProvider = {
+          providerKind: binding.providerKind,
+          accountScopeRef: binding.accountScopeRef,
+          region: binding.region,
+          bucketOrContainer: binding.bucketOrContainer,
+        };
+        assertObjectStorageProviderIdentity({
+          actual: runtime.objectStorageProvider,
+          expected: persistedProvider,
+        });
+        const expectedVersion = {
+          ...persistedProvider,
+          objectKey: binding.objectKey,
+          providerVersionId: binding.providerVersionId,
+          providerGeneration: binding.providerGeneration,
+        };
+        assertObjectStorageVersionIdentity({
+          version: expectedVersion,
+          expectedProvider: persistedProvider,
+          expectedObjectKey:
+            extraction.fileVersion.storageKey,
+        });
+        const exact = assertObjectStorageExactReadResult({
+          result: await runtime.objectStorage.readExact({
+            version: expectedVersion,
+            expectedSizeBytes: extraction.fileVersion.sizeBytes,
+            expectedChecksumSha256:
+              extraction.fileVersion.checksumSha256.toLowerCase(),
+            maxBytes: MAX_FILE_BYTES,
+          }),
           expectedSizeBytes: extraction.fileVersion.sizeBytes,
           expectedChecksumSha256:
             extraction.fileVersion.checksumSha256.toLowerCase(),
@@ -571,15 +569,13 @@ export async function processFileRecognitionJob(
         if (
           !isExplicitLocalObjectStorageEnvironment(process.env.NODE_ENV)
         ) {
-          await lease.assertHeld();
-          await recordSecurityEvent(prisma, {
-            fileVersionId: extraction.fileVersion.id,
+          securityEvent = {
+            markFileVersionIntegrityFailed: false,
             eventType: "VALIDATION_FAILED",
             severity: "HIGH",
-            actorUserId,
             jobId: dependencies.jobId,
             policyCode: "PROCESSING_LEGACY_LOCAL_STORAGE_DISABLED",
-          });
+          };
           throw blockedProcessingError(
             "LEGACY_LOCAL_STORAGE_DISABLED",
             "当前环境禁止通过 Legacy 本地路径读取对象。",
@@ -591,6 +587,13 @@ export async function processFileRecognitionJob(
           extraction.fileVersion.sizeBytes,
           extraction.fileVersion.checksumSha256,
         );
+        objectBytes = assertObjectBytesIntegrity({
+          bytes: objectBytes,
+          expectedSizeBytes: extraction.fileVersion.sizeBytes,
+          expectedChecksumSha256:
+            extraction.fileVersion.checksumSha256.toLowerCase(),
+          maxBytes: MAX_FILE_BYTES,
+        }).bytes;
       }
     } catch (error) {
       if (error instanceof SimulatedWorkerCrashError) {
@@ -600,14 +603,8 @@ export async function processFileRecognitionJob(
       if (error instanceof ObjectStorageError) {
         const disposition = classifyObjectStorageFailure(error.code);
         if (disposition.integrityFailure) {
-          await prisma.$transaction(async (tx) => {
-            await tx.fileVersion.update({
-              where: { id: extraction.fileVersion.id },
-              data: { integrityStatus: "FAILED" },
-            });
-          });
-          await recordSecurityEvent(prisma, {
-            fileVersionId: extraction.fileVersion.id,
+          securityEvent = {
+            markFileVersionIntegrityFailed: true,
             eventType:
               error.code === "OBJECT_STORAGE_NOT_FOUND"
                 ? "STORAGE_OBJECT_MISSING"
@@ -621,7 +618,6 @@ export async function processFileRecognitionJob(
               typeof error.details?.actualChecksumSha256 === "string"
                 ? error.details.actualChecksumSha256
                 : undefined,
-            actorUserId,
             jobId: dependencies.jobId,
             policyCode: "PROCESSING_OBJECT_BINDING_PREFLIGHT",
             details: {
@@ -631,27 +627,26 @@ export async function processFileRecognitionJob(
                   ? error.details.actualChecksumSha256
                   : null,
             },
-          });
+          };
           throw permanentProcessingError(
             error.code,
             "对象存储版本与已存文件版本不一致。",
           );
         }
-        await recordSecurityEvent(prisma, {
-          fileVersionId: extraction.fileVersion.id,
+        if (disposition.transient) {
+          throw error;
+        }
+        securityEvent = {
+          markFileVersionIntegrityFailed: false,
           eventType: "VALIDATION_FAILED",
           severity: "HIGH",
-          actorUserId,
           jobId: dependencies.jobId,
           policyCode: "PROCESSING_OBJECT_STORAGE_OPERATIONAL_FAILURE",
           details: {
             errorCode: error.code,
             failureKind: disposition.kind,
           },
-        });
-        if (disposition.transient) {
-          throw error;
-        }
+        };
         throw blockedProcessingError(
           error.code,
           "对象存储配置不可用，已停止处理。",
@@ -660,24 +655,17 @@ export async function processFileRecognitionJob(
 
       const code = getSafeErrorCode(error);
       if (code === "ENOENT" || code === "FILE_TOO_LARGE") {
-        await prisma.$transaction(async (tx) => {
-          await tx.fileVersion.update({
-            where: { id: extraction.fileVersion.id },
-            data: { integrityStatus: "FAILED" },
-          });
-        });
-        await recordSecurityEvent(prisma, {
-          fileVersionId: extraction.fileVersion.id,
+        securityEvent = {
+          markFileVersionIntegrityFailed: true,
           eventType:
             code === "ENOENT"
               ? "STORAGE_OBJECT_MISSING"
               : "VALIDATION_FAILED",
           severity: "CRITICAL",
           expectedChecksum: extraction.fileVersion.checksumSha256,
-          actorUserId,
           jobId: dependencies.jobId,
           policyCode: "PROCESSING_INTEGRITY_PREFLIGHT",
-        });
+        };
         throw permanentProcessingError(
           code === "ENOENT"
             ? "STORAGE_OBJECT_MISSING"
@@ -694,31 +682,6 @@ export async function processFileRecognitionJob(
     await lease.assertHeld();
     await runCheckpoint(dependencies, "AFTER_READ");
 
-    const actualChecksum = createHash("sha256")
-      .update(objectBytes)
-      .digest("hex");
-    if (actualChecksum !== extraction.fileVersion.checksumSha256) {
-      await lease.assertHeld();
-      await prisma.fileVersion.update({
-        where: { id: extraction.fileVersion.id },
-        data: { integrityStatus: "FAILED" },
-      });
-      await recordSecurityEvent(prisma, {
-        fileVersionId: extraction.fileVersion.id,
-        eventType: "CHECKSUM_MISMATCH",
-        severity: "CRITICAL",
-        expectedChecksum: extraction.fileVersion.checksumSha256,
-        actualChecksum,
-        actorUserId,
-        jobId: dependencies.jobId,
-        policyCode: "PROCESSING_INTEGRITY_PREFLIGHT",
-      });
-      throw permanentProcessingError(
-        "FILE_INTEGRITY_FAILED",
-        "文件完整性校验失败。",
-      );
-    }
-
     let detected;
     try {
       detected = await detectAllowedFileType(
@@ -729,15 +692,13 @@ export async function processFileRecognitionJob(
         error instanceof PrivateStorageError
           ? error.code
           : "FILE_TYPE_UNKNOWN";
-      await lease.assertHeld();
-      await recordSecurityEvent(prisma, {
-        fileVersionId: extraction.fileVersion.id,
+      securityEvent = {
+        markFileVersionIntegrityFailed: false,
         eventType: "VALIDATION_FAILED",
         severity: "HIGH",
-        actorUserId,
         jobId: dependencies.jobId,
         policyCode: "PROCESSING_TYPE_PREFLIGHT",
-      });
+      };
       throw permanentProcessingError(
         code,
         "文件类型无法确认或不受支持。",
@@ -745,12 +706,10 @@ export async function processFileRecognitionJob(
     }
 
     if (detected.mimeType !== extraction.fileVersion.detectedMimeType) {
-      await lease.assertHeld();
-      await recordSecurityEvent(prisma, {
-        fileVersionId: extraction.fileVersion.id,
+      securityEvent = {
+        markFileVersionIntegrityFailed: false,
         eventType: "MIME_MISMATCH",
         severity: "HIGH",
-        actorUserId,
         jobId: dependencies.jobId,
         policyCode: "PROCESSING_TYPE_PREFLIGHT",
         details: {
@@ -758,7 +717,7 @@ export async function processFileRecognitionJob(
             extraction.fileVersion.detectedMimeType ?? "UNKNOWN",
           actualMimeType: detected.mimeType,
         },
-      });
+      };
       throw permanentProcessingError(
         "MIME_MISMATCH",
         "文件实际类型与已存版本不一致。",
@@ -939,7 +898,16 @@ export async function processFileRecognitionJob(
         ? "file.extraction.blocked"
         : "file.extraction.failed",
       failedAt: currentTime(),
+      details: {
+        ...(dependencies.jobId
+          ? { jobId: dependencies.jobId }
+          : {}),
+      },
+      securityEvent: securityEvent ?? undefined,
     });
+    if (!failed) {
+      throw new FileProcessingLeaseLostError();
+    }
     logger.error(
       {
         event: isBlocked
@@ -951,7 +919,7 @@ export async function processFileRecognitionJob(
       },
       "File processing stopped",
     );
-    return failed ? (isBlocked ? "BLOCKED" : "FAILED") : "IGNORED";
+    return isBlocked ? "BLOCKED" : "FAILED";
   } finally {
     await lease?.stop();
     if (ownsPrisma) {

@@ -1,5 +1,9 @@
 import {
   ALLOWED_FILE_MIME_TYPES,
+  assertObjectStorageAdapterIdentity,
+  assertObjectStorageExactReadResult,
+  assertObjectStorageProviderIdentity,
+  assertObjectStorageVersionIdentity,
   classifyObjectStorageFailure,
   isExplicitLocalObjectStorageEnvironment,
   isObjectStorageAdapterAllowed,
@@ -284,6 +288,28 @@ export async function prepareFileDownload(input: {
   storage: StorageReadCapability;
   objectStorage?: ObjectStorageReadCapability;
 }): Promise<PreparedDownload> {
+  let configuredObjectStorageProvider: {
+    providerKind: string;
+    accountScopeRef: string;
+    region: string;
+    bucketOrContainer: string;
+  } | null = null;
+  if (input.objectStorage) {
+    try {
+      configuredObjectStorageProvider =
+        assertObjectStorageAdapterIdentity(input.objectStorage);
+    } catch (error) {
+      if (error instanceof ObjectStorageError) {
+        const failure = classifyObjectStorageDownloadFailure(error);
+        throw new AppError(
+          failure.clientCode,
+          failure.clientMessage,
+          failure.status,
+        );
+      }
+      throw error;
+    }
+  }
   const file = await prisma.file.findFirst({
     where: {
       id: input.fileId,
@@ -510,10 +536,15 @@ export async function prepareFileDownload(input: {
     };
 
     if (version.storageBackend === "OBJECT_STORE") {
+      if (!configuredObjectStorageProvider) {
+        throw new ObjectStorageError(
+          "OBJECT_STORAGE_ADAPTER_UNAVAILABLE",
+          "对象存储 Adapter 当前不可用。",
+        );
+      }
       if (
-        input.objectStorage &&
         !isObjectStorageAdapterAllowed(
-          input.objectStorage.provider.providerKind,
+          configuredObjectStorageProvider.providerKind,
           input.env.NODE_ENV,
         )
       ) {
@@ -546,24 +577,45 @@ export async function prepareFileDownload(input: {
         );
       }
 
-      const exactRead = await input.objectStorage.readExact({
-        version: {
-          providerKind: binding.providerKind,
-          accountScopeRef: binding.accountScopeRef,
-          region: binding.region,
-          bucketOrContainer: binding.bucketOrContainer,
-          objectKey: binding.objectKey,
-          providerVersionId: binding.providerVersionId,
-          providerGeneration: binding.providerGeneration,
-        },
-        expectedSizeBytes: version.sizeBytes,
-        expectedChecksumSha256: version.checksumSha256.toLowerCase(),
-        maxBytes: MAX_DOWNLOAD_BYTES,
+      const persistedProvider = {
+        providerKind: binding.providerKind,
+        accountScopeRef: binding.accountScopeRef,
+        region: binding.region,
+        bucketOrContainer: binding.bucketOrContainer,
+      };
+      assertObjectStorageProviderIdentity({
+        actual: configuredObjectStorageProvider,
+        expected: persistedProvider,
       });
+      const expectedVersion = {
+        ...persistedProvider,
+        objectKey: binding.objectKey,
+        providerVersionId: binding.providerVersionId,
+        providerGeneration: binding.providerGeneration,
+      };
+      assertObjectStorageVersionIdentity({
+        version: expectedVersion,
+        expectedProvider: persistedProvider,
+        expectedObjectKey: version.storageKey,
+      });
+      const verifiedContent =
+        assertObjectStorageExactReadResult({
+          result: await input.objectStorage.readExact({
+            version: expectedVersion,
+            expectedSizeBytes: version.sizeBytes,
+            expectedChecksumSha256:
+              version.checksumSha256.toLowerCase(),
+            maxBytes: MAX_DOWNLOAD_BYTES,
+          }),
+          expectedSizeBytes: version.sizeBytes,
+          expectedChecksumSha256:
+            version.checksumSha256.toLowerCase(),
+          maxBytes: MAX_DOWNLOAD_BYTES,
+        });
       verifiedObject = {
-        bytes: exactRead.bytes,
-        sizeBytes: exactRead.sizeBytes,
-        checksumSha256: exactRead.checksumSha256,
+        bytes: verifiedContent.bytes,
+        sizeBytes: verifiedContent.sizeBytes,
+        checksumSha256: verifiedContent.checksumSha256,
       };
     } else {
       verifiedObject = await input.storage.readVerifiedObject({

@@ -20,7 +20,7 @@ const outputDir = path.resolve(
 );
 
 export default defineConfig({
-  testDir: "./tests/e2e",
+  testDir: "./tests",
   outputDir,
   fullyParallel: false,
   workers: 1,

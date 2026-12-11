@@ -54,6 +54,19 @@ export {
   type ObjectStorageErrorCode,
 } from "./object-storage-errors.js";
 export {
+  assertObjectStorageContentIntegrity,
+  assertObjectStorageAdapterIdentity,
+  assertObjectStorageDiscoveryResult,
+  assertObjectStorageExactReadResult,
+  assertObjectBytesIntegrity,
+  assertObjectStorageMetadataMatches,
+  assertObjectStorageProviderIdentity,
+  assertObjectStorageVersionIdentity,
+  assertObjectStorageWriteResult,
+  type ObjectStorageProviderIdentity,
+  type ObjectStorageVerifiedContent,
+} from "./object-storage-integrity.js";
+export {
   classifyObjectStorageFailure,
   type ObjectStorageFailureDisposition,
   type ObjectStorageFailureKind,
