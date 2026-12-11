@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "provider": "VOLCENGINE_TOS",
+  "sdkVersion": "2.9.1",
+  "accountSubject": "MAINLAND_PERSONAL",
+  "accountEligibility": "PENDING_OFFICIAL_CONFIRMATION",
+  "region": "cn-beijing",
+  "bucket": {
+    "private": true,
+    "versioning": "ENABLED"
+  },
+  "authorization": {
+    "explicitSandboxApprovalRef": null,
+    "credentialSource": null,
+    "budgetCapApprovalRef": null
+  },
+  "cases": {
+    "TOS-S01": {
+      "status": "NOT_RUN",
+      "successCount": null,
+      "failureStatusCodes": [],
+      "versions": [],
+      "deleteMarkers": [],
+      "requestIds": []
+    },
+    "TOS-S03": { "status": "NOT_RUN" },
+    "TOS-S04": { "status": "NOT_RUN" },
+    "TOS-S05": { "status": "NOT_RUN" },
+    "TOS-S06": { "status": "NOT_RUN" },
+    "TOS-S07": { "status": "NOT_RUN" },
+    "TOS-S09": { "status": "NOT_RUN" },
+    "TOS-S10": { "status": "NOT_RUN" },
+    "TOS-S11": { "status": "NOT_RUN" },
+    "TOS-S12": { "status": "NOT_RUN" }
+  },
+  "integrity": {
+    "applicationSha256": "REQUIRED",
+    "providerNativeSha256": "NOT_VERIFIED",
+    "providerCrc64": "AUXILIARY_ONLY"
+  },
+  "secretPolicy": {
+    "credentialsStored": false,
+    "signedUrlsStored": false,
+    "realCustomerDataUsed": false
+  }
+}
