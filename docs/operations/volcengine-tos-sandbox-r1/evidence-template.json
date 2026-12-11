@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "provider": "VOLCENGINE_TOS",
+  "sdkVersion": "2.9.1",
+  "accountSubject": "MAINLAND_PERSONAL",
+  "accountEligibility": "PENDING_OFFICIAL_CONFIRMATION",
+  "region": "cn-beijing",
+  "bucket": {
+    "private": true,
+    "versioning": "ENABLED"
+  },
+  "authorization": {
+    "explicitSandboxApprovalRef": null,
+    "credentialSource": null,
+    "budgetCapApprovalRef": null
+  },
+  "cases": {
+    "TOS-S01": {
+      "status": "NOT_RUN",
+      "successCount": null,
+      "failureStatusCodes": [],
+      "versions": [],
+      "deleteMarkers": [],
+      "requestIds": [],
+      "versionInventoryCollectedBy": null
+    },
+    "TOS-S02": {
+      "status": "NOT_RUN",
+      "successCount": null,
+      "failureStatusCodes": [],
+      "versions": [],
+      "deleteMarkers": [],
+      "expectedAtMostOneObjectVersion": null,
+      "actualObjectVersionCount": null,
+      "versionInventoryCollectedBy": null
+    },
+    "TOS-S03": { "status": "NOT_RUN" },
+    "TOS-S04": { "status": "NOT_RUN" },
+    "TOS-S05": { "status": "NOT_RUN" },
+    "TOS-S06": { "status": "NOT_RUN" },
+    "TOS-S07": { "status": "NOT_RUN" },
+    "TOS-S08": {
+      "status": "NOT_RUN",
+      "writeAcknowledged": null,
+      "ownershipProven": false,
+      "ownershipStatus": "NOT_VERIFIED",
+      "unknownRetained": null,
+      "conflictResponseUsedForOwnership": false
+    },
+    "TOS-S09": { "status": "NOT_RUN" },
+    "TOS-S10": { "status": "NOT_RUN" },
+    "TOS-S11": { "status": "NOT_RUN" },
+    "TOS-S12": { "status": "NOT_RUN" }
+  },
+  "integrity": {
+    "applicationSha256": "REQUIRED",
+    "providerNativeSha256": "NOT_VERIFIED",
+    "providerCrc64": "AUXILIARY_ONLY"
+  },
+  "mvpWriteMode": {
+    "singlePutObjectMaxBytes": 20971520,
+    "multipartStatus": "SEPARATE_NOT_REQUIRED_FOR_MVP_MAIN_PATH"
+  },
+  "permissions": {
+    "web": [
+      "CONDITIONAL_PUT_OBJECT",
+      "EXACT_VERSION_GET_OR_HEAD",
+      "VERSION_DISCOVERY"
+    ],
+    "worker": [
+      "EXACT_VERSION_GET",
+      "EXACT_VERSION_HEAD"
+    ],
+    "versionInventoryCollector": "QUALIFICATION_IDENTITY_OR_WEB_DISCOVERY"
+  },
+  "secretPolicy": {
+    "credentialsStored": false,
+    "signedUrlsStored": false,
+    "realCustomerDataUsed": false
+  }
+}
