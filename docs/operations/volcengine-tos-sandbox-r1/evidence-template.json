@@ -43,6 +43,7 @@
       "status": "NOT_RUN",
       "writeAcknowledged": null,
       "ownershipProven": false,
+      "ownershipStatus": "NOT_VERIFIED",
       "unknownRetained": null,
       "conflictResponseUsedForOwnership": false
     },

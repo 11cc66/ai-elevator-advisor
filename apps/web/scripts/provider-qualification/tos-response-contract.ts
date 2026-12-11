@@ -205,37 +205,3 @@ export function classifyTosConditionalWriteResponse(input: {
   };
 }
 
-export function proveTosWriteOwnership(input: {
-  acknowledgement: TosConditionalWriteClassification;
-  request: {
-    operationIdentity: string;
-    objectKey: string;
-  };
-  exactRead: {
-    operationIdentity: string;
-    objectKey: string;
-    servedVersionId: string;
-  };
-}): {
-  ownershipProven: boolean;
-  versionId: string | null;
-} {
-  if (
-    input.acknowledgement.outcome !== "ACKNOWLEDGED" ||
-    !input.acknowledgement.writeAcknowledged
-  ) {
-    return { ownershipProven: false, versionId: null };
-  }
-  const matches =
-    input.request.operationIdentity ===
-      input.exactRead.operationIdentity &&
-    input.request.objectKey === input.exactRead.objectKey &&
-    input.acknowledgement.versionId ===
-      input.exactRead.servedVersionId;
-  return matches
-    ? {
-        ownershipProven: true,
-        versionId: input.acknowledgement.versionId,
-      }
-    : { ownershipProven: false, versionId: null };
-}

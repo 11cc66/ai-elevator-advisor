@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import {
   classifyTosConditionalWriteResponse,
   mapTosGetObjectResponse,
-  proveTosWriteOwnership,
 } from "../scripts/provider-qualification/tos-response-contract";
 
 const body = Buffer.from(
@@ -26,6 +25,32 @@ const expectedVersion = {
   providerVersionId: "VERSION-A",
   providerGeneration: null,
 };
+
+function simulatedFieldMatch(input: {
+  request: { operationIdentity: string; objectKey: string };
+  exactRead:
+    | {
+        operationIdentity: string;
+        objectKey: string;
+        servedVersionId: string;
+      }
+    | null;
+  acknowledgedVersionId: string;
+}): boolean {
+  if (
+    input.exactRead === null ||
+    !input.request.operationIdentity ||
+    !input.exactRead.operationIdentity
+  ) {
+    return false;
+  }
+  return (
+    input.request.operationIdentity ===
+      input.exactRead.operationIdentity &&
+    input.request.objectKey === input.exactRead.objectKey &&
+    input.acknowledgedVersionId === input.exactRead.servedVersionId
+  );
+}
 
 function getResponse(overrides: {
   versionId?: string | null;
@@ -286,15 +311,17 @@ describe("Volcengine TOS offline qualification", () => {
     );
   });
 
-  it("separates write acknowledgement from operation ownership proof", () => {
+  it("keeps real ownership NOT VERIFIED and only simulates field matching", () => {
     const ack = classifyTosConditionalWriteResponse({
       statusCode: 200,
       headers: { "x-tos-version-id": "VERSION-A" },
     });
     expect(ack.ownershipProven).toBe(false);
+    if (ack.outcome !== "ACKNOWLEDGED") {
+      throw new Error("EXPECTED_ACKNOWLEDGED_WRITE");
+    }
     expect(
-      proveTosWriteOwnership({
-        acknowledgement: ack,
+      simulatedFieldMatch({
         request: {
           operationIdentity: "attempt-1",
           objectKey: expectedVersion.objectKey,
@@ -304,27 +331,51 @@ describe("Volcengine TOS offline qualification", () => {
           objectKey: expectedVersion.objectKey,
           servedVersionId: "VERSION-A",
         },
+        acknowledgedVersionId: ack.versionId,
       }),
-    ).toEqual({
-      ownershipProven: true,
-      versionId: "VERSION-A",
-    });
+    ).toBe(true);
+  });
+
+  it.each([
+    {
+      label: "no GET evidence",
+      request: {
+        operationIdentity: "attempt-1",
+        objectKey: expectedVersion.objectKey,
+      },
+      exactRead: null,
+    },
+    {
+      label: "other operation confirmation",
+      request: {
+        operationIdentity: "attempt-1",
+        objectKey: expectedVersion.objectKey,
+      },
+      exactRead: {
+        operationIdentity: "attempt-2",
+        objectKey: expectedVersion.objectKey,
+        servedVersionId: "VERSION-A",
+      },
+    },
+    {
+      label: "empty operation identity",
+      request: {
+        operationIdentity: "",
+        objectKey: expectedVersion.objectKey,
+      },
+      exactRead: {
+        operationIdentity: "",
+        objectKey: expectedVersion.objectKey,
+        servedVersionId: "VERSION-A",
+      },
+    },
+  ])("rejects simulated field match: $label", (fixture) => {
     expect(
-      proveTosWriteOwnership({
-        acknowledgement: ack,
-        request: {
-          operationIdentity: "attempt-1",
-          objectKey: expectedVersion.objectKey,
-        },
-        exactRead: {
-          operationIdentity: "attempt-2",
-          objectKey: expectedVersion.objectKey,
-          servedVersionId: "VERSION-A",
-        },
+      simulatedFieldMatch({
+        request: fixture.request,
+        exactRead: fixture.exactRead,
+        acknowledgedVersionId: "VERSION-A",
       }),
-    ).toEqual({
-      ownershipProven: false,
-      versionId: null,
-    });
+    ).toBe(false);
   });
 });

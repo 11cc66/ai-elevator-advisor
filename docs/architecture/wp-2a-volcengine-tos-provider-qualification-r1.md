@@ -120,9 +120,10 @@ apps/web/scripts/provider-qualification/tos-response-contract.ts
 
 `TOS-S02` 的 Versions/DeleteMarkers 清单必须由独立 Qualification Reader
 身份或 Web 的受控发现权限采集，不能由 Publisher 的成功响应推断。
-`TOS-S08` 分别记录 `writeAcknowledged` 与 `ownershipProven`；只有原请求、
-对象键、操作身份和精确回读版本全部绑定后才可把 ownershipProven 设为 true。
-409/412 不得用于归属证明。
+`TOS-S08` 记录 `writeAcknowledged`，但离线工具不提供真实操作归属证明。
+`ownershipProven` 在离线证据中固定为 `false`，真实归属统一保持
+`NOT VERIFIED`。只有未来授权沙箱中的原请求、对象键、操作身份和精确回读
+证据全部闭环后，才可由沙箱验收单独记录；409/412 不得用于归属证明。
 
 MVP 主验证只使用 20 MiB 内单次 PutObject。Multipart 条件完成与
 Provider-native SHA-256 是独立缺口，不能阻塞单次 PutObject 测试，也不能被
