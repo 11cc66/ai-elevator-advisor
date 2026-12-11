@@ -55,10 +55,13 @@ export {
 } from "./object-storage-errors.js";
 export {
   assertObjectStorageContentIntegrity,
+  assertObjectStorageDiscoveryResult,
+  assertObjectStorageExactReadResult,
   assertObjectBytesIntegrity,
   assertObjectStorageMetadataMatches,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
+  assertObjectStorageWriteResult,
   type ObjectStorageProviderIdentity,
   type ObjectStorageVerifiedContent,
 } from "./object-storage-integrity.js";

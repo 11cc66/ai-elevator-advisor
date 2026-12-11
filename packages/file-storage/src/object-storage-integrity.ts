@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
 
 import type {
+  ObjectStorageExactDiscoveryResult,
+  ObjectStorageExactReadResult,
   ObjectStorageVersionIdentity,
+  ObjectStorageWriteResult,
 } from "./object-storage-adapter.js";
 import { ObjectStorageError } from "./object-storage-errors.js";
+
+const MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807n;
 
 export interface ObjectStorageProviderIdentity {
   providerKind: string;
@@ -18,6 +23,10 @@ export interface ObjectStorageVerifiedContent {
   checksumSha256: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 function isNonEmptyTrimmed(value: string): boolean {
   return value.length > 0 && value.trim() === value;
 }
@@ -29,62 +38,183 @@ function protocolError(message: string): ObjectStorageError {
   );
 }
 
-export function assertObjectStorageProviderIdentity(input: {
-  actual: ObjectStorageProviderIdentity;
-  expected: ObjectStorageProviderIdentity;
-}): void {
+function configurationError(): ObjectStorageError {
+  return new ObjectStorageError(
+    "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE",
+    "Current Object Storage Adapter does not match the persisted Provider identity.",
+  );
+}
+
+function readProviderIdentity(
+  value: unknown,
+  invalid: () => ObjectStorageError,
+): ObjectStorageProviderIdentity {
+  if (!isRecord(value)) {
+    throw invalid();
+  }
+  const providerKind = value.providerKind;
+  const accountScopeRef = value.accountScopeRef;
+  const region = value.region;
+  const bucketOrContainer = value.bucketOrContainer;
   if (
-    !isNonEmptyTrimmed(input.actual.providerKind) ||
-    !isNonEmptyTrimmed(input.actual.accountScopeRef) ||
-    !isNonEmptyTrimmed(input.actual.region) ||
-    !isNonEmptyTrimmed(input.actual.bucketOrContainer) ||
-    !isNonEmptyTrimmed(input.expected.providerKind) ||
-    !isNonEmptyTrimmed(input.expected.accountScopeRef) ||
-    !isNonEmptyTrimmed(input.expected.region) ||
-    !isNonEmptyTrimmed(input.expected.bucketOrContainer) ||
-    input.actual.providerKind !== input.expected.providerKind ||
-    input.actual.accountScopeRef !== input.expected.accountScopeRef ||
-    input.actual.region !== input.expected.region ||
-    input.actual.bucketOrContainer !==
-      input.expected.bucketOrContainer
+    typeof providerKind !== "string" ||
+    typeof accountScopeRef !== "string" ||
+    typeof region !== "string" ||
+    typeof bucketOrContainer !== "string" ||
+    !isNonEmptyTrimmed(providerKind) ||
+    !isNonEmptyTrimmed(accountScopeRef) ||
+    !isNonEmptyTrimmed(region) ||
+    !isNonEmptyTrimmed(bucketOrContainer)
   ) {
-    throw new ObjectStorageError(
-      "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE",
-      "Current Object Storage Adapter does not match the persisted Provider identity.",
+    throw invalid();
+  }
+  return {
+    providerKind,
+    accountScopeRef,
+    region,
+    bucketOrContainer,
+  };
+}
+
+function assertNullableString(
+  value: unknown,
+  field: string,
+): string | null {
+  if (value !== null && typeof value !== "string") {
+    throw protocolError(
+      `Object Storage Provider returned an invalid ${field}.`,
     );
+  }
+  return value;
+}
+
+export function assertObjectStorageProviderIdentity(input: {
+  actual: unknown;
+  expected: unknown;
+}): void {
+  const expected = readProviderIdentity(
+    input.expected,
+    configurationError,
+  );
+  const actual = readProviderIdentity(
+    input.actual,
+    () =>
+      protocolError(
+        "Object Storage Adapter returned an invalid Provider identity.",
+      ),
+  );
+  if (
+    actual.providerKind !== expected.providerKind ||
+    actual.accountScopeRef !== expected.accountScopeRef ||
+    actual.region !== expected.region ||
+    actual.bucketOrContainer !== expected.bucketOrContainer
+  ) {
+    throw configurationError();
   }
 }
 
 export function assertObjectStorageVersionIdentity(input: {
-  version: ObjectStorageVersionIdentity;
-  expectedProvider: ObjectStorageProviderIdentity;
-  expectedObjectKey: string;
-}): void {
+  version: unknown;
+  expectedProvider: unknown;
+  expectedObjectKey: unknown;
+}): ObjectStorageVersionIdentity {
+  if (!isRecord(input.version)) {
+    throw protocolError(
+      "Object Storage Provider returned a missing or invalid version identity.",
+    );
+  }
+  if (typeof input.expectedObjectKey !== "string") {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_VERSION_MISMATCH",
+      "Persisted object key is invalid.",
+    );
+  }
   assertObjectStorageProviderIdentity({
     actual: input.version,
     expected: input.expectedProvider,
   });
+  const objectKey = input.version.objectKey;
+  const providerVersionId = input.version.providerVersionId;
+  const providerGeneration = input.version.providerGeneration;
+  if (
+    typeof objectKey !== "string" ||
+    typeof providerVersionId !== "string" ||
+    !isNonEmptyTrimmed(providerVersionId) ||
+    providerVersionId.length > 255 ||
+    (providerGeneration !== null &&
+      (typeof providerGeneration !== "bigint" ||
+        providerGeneration < 0n ||
+        providerGeneration > MAX_POSTGRES_BIGINT))
+  ) {
+    throw protocolError(
+      "Object Storage Provider returned an invalid exact version identity.",
+    );
+  }
   if (
     !isNonEmptyTrimmed(input.expectedObjectKey) ||
-    input.version.objectKey !== input.expectedObjectKey ||
-    !isNonEmptyTrimmed(input.version.providerVersionId) ||
-    input.version.providerVersionId.length > 255 ||
-    (input.version.providerGeneration !== null &&
-      input.version.providerGeneration < 0n)
+    objectKey !== input.expectedObjectKey
   ) {
     throw new ObjectStorageError(
       "OBJECT_STORAGE_VERSION_MISMATCH",
       "Provider version identity does not match the persisted object binding.",
     );
   }
+  return {
+    ...readProviderIdentity(
+      input.version,
+      () =>
+        protocolError(
+          "Object Storage Provider returned an invalid Provider identity.",
+        ),
+    ),
+    objectKey,
+    providerVersionId,
+    providerGeneration,
+  };
+}
+
+export function assertObjectStorageMetadataMatches(input: {
+  sizeBytes: unknown;
+  checksumSha256: unknown;
+  expectedSizeBytes: bigint;
+  expectedChecksumSha256: string;
+}): {
+  sizeBytes: bigint;
+  checksumSha256: string;
+} {
+  if (
+    typeof input.sizeBytes !== "bigint" ||
+    input.sizeBytes <= 0n ||
+    typeof input.checksumSha256 !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(input.checksumSha256)
+  ) {
+    throw protocolError(
+      "Object Storage Provider returned incomplete or invalid metadata.",
+    );
+  }
+  if (input.sizeBytes !== input.expectedSizeBytes) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_SIZE_MISMATCH",
+      "Object Storage Provider metadata size does not match the expected object.",
+    );
+  }
+  if (
+    input.checksumSha256.toLowerCase() !==
+    input.expectedChecksumSha256.toLowerCase()
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+      "Object Storage Provider metadata checksum does not match the expected object.",
+    );
+  }
+  return {
+    sizeBytes: input.sizeBytes,
+    checksumSha256: input.checksumSha256.toLowerCase(),
+  };
 }
 
 export function assertObjectStorageContentIntegrity(input: {
-  content: {
-    bytes: unknown;
-    sizeBytes: unknown;
-    checksumSha256: unknown;
-  };
+  content: unknown;
   expectedSizeBytes: bigint;
   expectedChecksumSha256: string;
   maxBytes: bigint;
@@ -100,23 +230,28 @@ export function assertObjectStorageContentIntegrity(input: {
       "Object content integrity request is invalid.",
     );
   }
-
+  if (!isRecord(input.content)) {
+    throw protocolError(
+      "Object Storage Provider returned a missing or invalid content result.",
+    );
+  }
+  const bytes = input.content.bytes;
+  const reportedSizeBytes = input.content.sizeBytes;
+  const reportedChecksumSha256 = input.content.checksumSha256;
   if (
-    !Buffer.isBuffer(input.content.bytes) ||
-    typeof input.content.sizeBytes !== "bigint" ||
-    input.content.sizeBytes <= 0n ||
-    typeof input.content.checksumSha256 !== "string" ||
-    !/^[0-9a-f]{64}$/i.test(input.content.checksumSha256)
+    !Buffer.isBuffer(bytes) ||
+    typeof reportedSizeBytes !== "bigint" ||
+    reportedSizeBytes <= 0n ||
+    typeof reportedChecksumSha256 !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(reportedChecksumSha256)
   ) {
     throw protocolError(
       "Object Storage Provider returned incomplete or invalid content metadata.",
     );
   }
 
-  const actualSizeBytes = BigInt(input.content.bytes.byteLength);
-  if (
-    actualSizeBytes !== input.expectedSizeBytes
-  ) {
+  const actualSizeBytes = BigInt(bytes.byteLength);
+  if (actualSizeBytes !== input.expectedSizeBytes) {
     throw new ObjectStorageError(
       "OBJECT_STORAGE_SIZE_MISMATCH",
       "Object content size does not match the persisted file version.",
@@ -124,24 +259,19 @@ export function assertObjectStorageContentIntegrity(input: {
         details: {
           expectedSizeBytes:
             input.expectedSizeBytes.toString(),
-          reportedSizeBytes:
-            input.content.sizeBytes.toString(),
+          reportedSizeBytes: reportedSizeBytes.toString(),
           actualSizeBytes: actualSizeBytes.toString(),
         },
       },
     );
   }
-
   const actualChecksumSha256 = createHash("sha256")
-    .update(input.content.bytes)
+    .update(bytes)
     .digest("hex");
-  const reportedChecksum =
-    input.content.checksumSha256.toLowerCase();
+  const reportedChecksum = reportedChecksumSha256.toLowerCase();
   const expectedChecksum =
     input.expectedChecksumSha256.toLowerCase();
-  if (
-    actualChecksumSha256 !== expectedChecksum
-  ) {
+  if (actualChecksumSha256 !== expectedChecksum) {
     throw new ObjectStorageError(
       "OBJECT_STORAGE_CHECKSUM_MISMATCH",
       "Object content checksum does not match the persisted file version.",
@@ -155,28 +285,132 @@ export function assertObjectStorageContentIntegrity(input: {
     );
   }
   if (
-    input.content.sizeBytes !== actualSizeBytes ||
+    reportedSizeBytes !== actualSizeBytes ||
     reportedChecksum !== actualChecksumSha256
   ) {
-    throw new ObjectStorageError(
-      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    throw protocolError(
       "Object Storage Provider metadata contradicts the returned bytes.",
-      {
-        details: {
-          reportedSizeBytes:
-            input.content.sizeBytes.toString(),
-          actualSizeBytes: actualSizeBytes.toString(),
-          reportedChecksumSha256: reportedChecksum,
-          actualChecksumSha256,
-        },
-      },
     );
   }
-
   return {
-    bytes: input.content.bytes,
+    bytes,
     sizeBytes: actualSizeBytes,
     checksumSha256: actualChecksumSha256,
+  };
+}
+
+export function assertObjectStorageExactReadResult(input: {
+  result: unknown;
+  expectedSizeBytes: bigint;
+  expectedChecksumSha256: string;
+  maxBytes: bigint;
+}): ObjectStorageExactReadResult {
+  if (!isRecord(input.result)) {
+    throw protocolError(
+      "Object Storage Provider returned a missing exact-read result.",
+    );
+  }
+  const content = assertObjectStorageContentIntegrity({
+    content: input.result,
+    expectedSizeBytes: input.expectedSizeBytes,
+    expectedChecksumSha256: input.expectedChecksumSha256,
+    maxBytes: input.maxBytes,
+  });
+  return {
+    bytes: content.bytes,
+    sizeBytes: content.sizeBytes,
+    checksumSha256: content.checksumSha256,
+    requestId: assertNullableString(
+      input.result.requestId,
+      "requestId",
+    ),
+  };
+}
+
+export function assertObjectStorageWriteResult(input: {
+  result: unknown;
+  expectedProvider: unknown;
+  expectedObjectKey: unknown;
+  expectedSizeBytes: bigint;
+  expectedChecksumSha256: string;
+}): ObjectStorageWriteResult {
+  if (!isRecord(input.result)) {
+    throw protocolError(
+      "Object Storage Provider returned a missing immutable-write result.",
+    );
+  }
+  const version = assertObjectStorageVersionIdentity({
+    version: input.result.version,
+    expectedProvider: input.expectedProvider,
+    expectedObjectKey: input.expectedObjectKey,
+  });
+  const metadata = assertObjectStorageMetadataMatches({
+    sizeBytes: input.result.sizeBytes,
+    checksumSha256: input.result.checksumSha256,
+    expectedSizeBytes: input.expectedSizeBytes,
+    expectedChecksumSha256:
+      input.expectedChecksumSha256,
+  });
+  return {
+    version,
+    sizeBytes: metadata.sizeBytes,
+    checksumSha256: metadata.checksumSha256,
+    etag: assertNullableString(input.result.etag, "etag"),
+    requestId: assertNullableString(
+      input.result.requestId,
+      "requestId",
+    ),
+  };
+}
+
+export function assertObjectStorageDiscoveryResult(input: {
+  result: unknown;
+  expectedProvider: unknown;
+  expectedObjectKey: unknown;
+  expectedSizeBytes: bigint;
+  expectedChecksumSha256: string;
+}): ObjectStorageExactDiscoveryResult {
+  if (!isRecord(input.result)) {
+    throw protocolError(
+      "Object Storage Provider returned a missing discovery result.",
+    );
+  }
+  if (input.result.status === "NOT_FOUND") {
+    return {
+      status: "NOT_FOUND",
+      requestId: assertNullableString(
+        input.result.requestId,
+        "requestId",
+      ),
+    };
+  }
+  if (input.result.status !== "FOUND") {
+    throw protocolError(
+      "Object Storage Provider returned an unknown discovery status.",
+    );
+  }
+  const version = assertObjectStorageVersionIdentity({
+    version: input.result.version,
+    expectedProvider: input.expectedProvider,
+    expectedObjectKey: input.expectedObjectKey,
+  });
+  const metadata = assertObjectStorageMetadataMatches({
+    sizeBytes: input.result.sizeBytes,
+    checksumSha256: input.result.checksumSha256,
+    expectedSizeBytes: input.expectedSizeBytes,
+    expectedChecksumSha256:
+      input.expectedChecksumSha256,
+  });
+  return {
+    status: "FOUND",
+    version,
+    sizeBytes: metadata.sizeBytes,
+    checksumSha256: metadata.checksumSha256,
+    etag: assertNullableString(input.result.etag, "etag"),
+    requestId: assertNullableString(
+      input.result.requestId,
+      "requestId",
+    ),
   };
 }
 
@@ -231,37 +465,4 @@ export function assertObjectBytesIntegrity(input: {
     sizeBytes: actualSizeBytes,
     checksumSha256: actualChecksumSha256,
   };
-}
-
-export function assertObjectStorageMetadataMatches(input: {
-  sizeBytes: unknown;
-  checksumSha256: unknown;
-  expectedSizeBytes: bigint;
-  expectedChecksumSha256: string;
-}): void {
-  if (
-    typeof input.sizeBytes !== "bigint" ||
-    input.sizeBytes <= 0n ||
-    typeof input.checksumSha256 !== "string" ||
-    !/^[0-9a-f]{64}$/i.test(input.checksumSha256)
-  ) {
-    throw protocolError(
-      "Object Storage Provider returned incomplete or invalid metadata.",
-    );
-  }
-  if (input.sizeBytes !== input.expectedSizeBytes) {
-    throw new ObjectStorageError(
-      "OBJECT_STORAGE_SIZE_MISMATCH",
-      "Object Storage Provider metadata size does not match the expected object.",
-    );
-  }
-  if (
-    input.checksumSha256.toLowerCase() !==
-    input.expectedChecksumSha256.toLowerCase()
-  ) {
-    throw new ObjectStorageError(
-      "OBJECT_STORAGE_CHECKSUM_MISMATCH",
-      "Object Storage Provider metadata checksum does not match the expected object.",
-    );
-  }
 }

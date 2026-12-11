@@ -334,21 +334,26 @@ export async function failFileExtraction(
           throw new Error("FILE_VERSION_INTEGRITY_TARGET_MISSING");
         }
       }
-      await tx.fileSecurityEvent.create({
-        data: {
-          fileVersionId: input.claim.fileVersionId,
-          eventType: input.securityEvent.eventType,
-          severity: input.securityEvent.severity,
-          actorUserId: input.actorUserId,
-          jobId: input.securityEvent.jobId,
-          expectedChecksum:
-            input.securityEvent.expectedChecksum ?? undefined,
-          actualChecksum:
-            input.securityEvent.actualChecksum ?? undefined,
-          policyCode: input.securityEvent.policyCode,
-          details: input.securityEvent.details,
-        },
+      const event = await tx.fileSecurityEvent.createMany({
+        data: [
+          {
+            fileVersionId: input.claim.fileVersionId,
+            eventType: input.securityEvent.eventType,
+            severity: input.securityEvent.severity,
+            actorUserId: input.actorUserId,
+            jobId: input.securityEvent.jobId,
+            expectedChecksum:
+              input.securityEvent.expectedChecksum ?? undefined,
+            actualChecksum:
+              input.securityEvent.actualChecksum ?? undefined,
+            policyCode: input.securityEvent.policyCode,
+            details: input.securityEvent.details,
+          },
+        ],
       });
+      if (event.count !== 1) {
+        throw new Error("FILE_SECURITY_EVENT_WRITE_COUNT_MISMATCH");
+      }
     }
 
     await updateLatestRecognitionStatus(

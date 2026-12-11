@@ -1,6 +1,6 @@
 import {
   ALLOWED_FILE_MIME_TYPES,
-  assertObjectStorageContentIntegrity,
+  assertObjectStorageExactReadResult,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
   classifyObjectStorageFailure,
@@ -570,15 +570,15 @@ export async function prepareFileDownload(input: {
         expectedProvider: persistedProvider,
         expectedObjectKey: version.storageKey,
       });
-      const exactRead = await input.objectStorage.readExact({
-        version: expectedVersion,
-        expectedSizeBytes: version.sizeBytes,
-        expectedChecksumSha256: version.checksumSha256.toLowerCase(),
-        maxBytes: MAX_DOWNLOAD_BYTES,
-      });
       const verifiedContent =
-        assertObjectStorageContentIntegrity({
-          content: exactRead,
+        assertObjectStorageExactReadResult({
+          result: await input.objectStorage.readExact({
+            version: expectedVersion,
+            expectedSizeBytes: version.sizeBytes,
+            expectedChecksumSha256:
+              version.checksumSha256.toLowerCase(),
+            maxBytes: MAX_DOWNLOAD_BYTES,
+          }),
           expectedSizeBytes: version.sizeBytes,
           expectedChecksumSha256:
             version.checksumSha256.toLowerCase(),

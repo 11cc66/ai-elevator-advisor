@@ -3,8 +3,8 @@ import {
   type FileRecognitionJob,
 } from "@elevator/contracts";
 import {
-  assertObjectStorageContentIntegrity,
   assertObjectBytesIntegrity,
+  assertObjectStorageExactReadResult,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
   classifyObjectStorageFailure,
@@ -540,20 +540,20 @@ export async function processFileRecognitionJob(
           expectedObjectKey:
             extraction.fileVersion.storageKey,
         });
-        const exact = await runtime.objectStorage.readExact({
-          version: expectedVersion,
+        const exact = assertObjectStorageExactReadResult({
+          result: await runtime.objectStorage.readExact({
+            version: expectedVersion,
+            expectedSizeBytes: extraction.fileVersion.sizeBytes,
+            expectedChecksumSha256:
+              extraction.fileVersion.checksumSha256.toLowerCase(),
+            maxBytes: MAX_FILE_BYTES,
+          }),
           expectedSizeBytes: extraction.fileVersion.sizeBytes,
           expectedChecksumSha256:
             extraction.fileVersion.checksumSha256.toLowerCase(),
           maxBytes: MAX_FILE_BYTES,
         });
-        objectBytes = assertObjectStorageContentIntegrity({
-          content: exact,
-          expectedSizeBytes: extraction.fileVersion.sizeBytes,
-          expectedChecksumSha256:
-            extraction.fileVersion.checksumSha256.toLowerCase(),
-          maxBytes: MAX_FILE_BYTES,
-        }).bytes;
+        objectBytes = exact.bytes;
       } else {
         if (
           !isExplicitLocalObjectStorageEnvironment(process.env.NODE_ENV)

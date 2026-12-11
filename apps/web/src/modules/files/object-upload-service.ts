@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 
 import {
-  assertObjectStorageContentIntegrity,
+  assertObjectStorageDiscoveryResult,
+  assertObjectStorageExactReadResult,
   assertObjectStorageMetadataMatches,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
+  assertObjectStorageWriteResult,
   detectAllowedFileType,
   filenameMatchesMimeType,
   isObjectStorageAdapterAllowed,
@@ -1223,19 +1225,13 @@ async function readExactVerified(input: {
     maxBytes: MAX_FILE_SIZE_BYTES,
     signal: input.signal,
   });
-  const verified = assertObjectStorageContentIntegrity({
-    content: readback,
+  return assertObjectStorageExactReadResult({
+    result: readback,
     expectedSizeBytes: input.chain.expectedSizeBytes,
     expectedChecksumSha256:
       input.chain.expectedChecksumSha256,
     maxBytes: MAX_FILE_SIZE_BYTES,
   });
-  return {
-    ...readback,
-    bytes: verified.bytes,
-    sizeBytes: verified.sizeBytes,
-    checksumSha256: verified.checksumSha256,
-  };
 }
 
 async function discoverObservedVersion(input: {
@@ -1247,29 +1243,25 @@ async function discoverObservedVersion(input: {
     actual: input.adapter.provider,
     expected: input.chain.provider,
   });
-  const discovered = await input.adapter.discoverExact({
-    objectKey: input.chain.canonicalKey,
-    idempotencyKey: input.chain.writeIdempotencyKey,
-    expectedSizeBytes: input.chain.expectedSizeBytes,
-    expectedChecksumSha256: input.chain.expectedChecksumSha256,
-    maxBytes: MAX_FILE_SIZE_BYTES,
-    signal: input.signal,
-  });
-  if (discovered.status === "NOT_FOUND") {
-    return null;
-  }
-  assertObjectStorageVersionIdentity({
-    version: discovered.version,
+  const discovered = assertObjectStorageDiscoveryResult({
+    result: await input.adapter.discoverExact({
+      objectKey: input.chain.canonicalKey,
+      idempotencyKey: input.chain.writeIdempotencyKey,
+      expectedSizeBytes: input.chain.expectedSizeBytes,
+      expectedChecksumSha256:
+        input.chain.expectedChecksumSha256,
+      maxBytes: MAX_FILE_SIZE_BYTES,
+      signal: input.signal,
+    }),
     expectedProvider: input.chain.provider,
     expectedObjectKey: input.chain.canonicalKey,
-  });
-  assertObjectStorageMetadataMatches({
-    sizeBytes: discovered.sizeBytes,
-    checksumSha256: discovered.checksumSha256,
     expectedSizeBytes: input.chain.expectedSizeBytes,
     expectedChecksumSha256:
       input.chain.expectedChecksumSha256,
   });
+  if (discovered.status === "NOT_FOUND") {
+    return null;
+  }
   const verified = await readExactVerified({
     adapter: input.adapter,
     chain: input.chain,
@@ -1397,15 +1389,29 @@ async function dispatchAndFinalize(input: {
     });
     let write;
     try {
-      write = await input.adapter.writeImmutable({
-        objectKey: input.chain.canonicalKey,
-        source: Readable.from([input.buffered.bytes]),
+      write = assertObjectStorageWriteResult({
+        result: await input.adapter.writeImmutable({
+          objectKey: input.chain.canonicalKey,
+          source: Readable.from([input.buffered.bytes]),
+          expectedSizeBytes: input.chain.expectedSizeBytes,
+          expectedChecksumSha256:
+            input.chain.expectedChecksumSha256,
+          idempotencyKey: input.chain.writeIdempotencyKey,
+          signal: lease.signal,
+        }),
+        expectedProvider: input.chain.provider,
+        expectedObjectKey: input.chain.canonicalKey,
         expectedSizeBytes: input.chain.expectedSizeBytes,
-        expectedChecksumSha256: input.chain.expectedChecksumSha256,
-        idempotencyKey: input.chain.writeIdempotencyKey,
-        signal: lease.signal,
+        expectedChecksumSha256:
+          input.chain.expectedChecksumSha256,
       });
     } catch (writeError) {
+      if (
+        writeError instanceof ObjectStorageError &&
+        writeError.code === "OBJECT_STORAGE_PROTOCOL_ERROR"
+      ) {
+        throw writeError;
+      }
       const discovered = await discoverObservedVersion({
         adapter: input.adapter,
         chain: input.chain,
@@ -1431,19 +1437,6 @@ async function dispatchAndFinalize(input: {
       }
       throw writeError;
     }
-
-    assertObjectStorageVersionIdentity({
-      version: write.version,
-      expectedProvider: input.chain.provider,
-      expectedObjectKey: input.chain.canonicalKey,
-    });
-    assertObjectStorageMetadataMatches({
-      sizeBytes: write.sizeBytes,
-      checksumSha256: write.checksumSha256,
-      expectedSizeBytes: input.chain.expectedSizeBytes,
-      expectedChecksumSha256:
-        input.chain.expectedChecksumSha256,
-    });
 
     const verified = await readExactVerified({
       adapter: input.adapter,

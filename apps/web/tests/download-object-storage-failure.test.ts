@@ -145,6 +145,8 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
   returnedBytes: unknown = PDF_BYTES;
   reportedSizeBytes: unknown = BigInt(PDF_BYTES.byteLength);
   reportedChecksumSha256: unknown = PDF_HASH;
+  useRawOverride = false;
+  rawOverride: unknown = null;
   readFailureCode:
     | "OBJECT_STORAGE_VERSION_MISMATCH"
     | "OBJECT_STORAGE_CHECKSUM_MISMATCH"
@@ -158,6 +160,9 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
     _request: ObjectStorageExactReadRequest,
   ) {
     this.readCount += 1;
+    if (this.useRawOverride) {
+      return this.rawOverride as ObjectStorageExactReadResult;
+    }
     if (this.readFailureCode) {
       throw new ObjectStorageError(
         this.readFailureCode,
@@ -484,6 +489,36 @@ describe("download object storage operational failures", () => {
       expect(adapter.readCount).toBe(1);
       expect(mocks.update).not.toHaveBeenCalled();
       expect(mocks.securityCreate).toHaveBeenCalledTimes(1);
+      expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: "file.download_verified" }),
+      );
+      expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+    },
+  );
+
+  it.each([
+    null,
+    undefined,
+    {},
+    {
+      bytes: PDF_BYTES,
+      sizeBytes: BigInt(PDF_BYTES.byteLength),
+      checksumSha256: PDF_HASH,
+      requestId: 42,
+    },
+  ])(
+    "rejects a malformed exact-read result without damaging the FileVersion",
+    async (rawResult) => {
+      const adapter = new ReadOnlyObjectStorage();
+      adapter.useRawOverride = true;
+      adapter.rawOverride = rawResult;
+
+      const failure = await captureDownloadFailure(adapter);
+      expect(failure).toMatchObject({
+        code: "STORAGE_UNAVAILABLE",
+        status: 503,
+      });
+      expect(mocks.update).not.toHaveBeenCalled();
       expect(mocks.auditAppend).not.toHaveBeenCalledWith(
         expect.objectContaining({ action: "file.download_verified" }),
       );

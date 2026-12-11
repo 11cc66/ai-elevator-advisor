@@ -94,6 +94,14 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
   writeMetadataOverride:
     | { sizeBytes: unknown; checksumSha256: unknown }
     | null = null;
+  useDiscoveryRawOverride = false;
+  discoveryRawOverride: unknown = null;
+  useReadRawOverride = false;
+  readRawOverride: unknown = null;
+  useWriteRawOverride = false;
+  writeRawOverride: unknown = null;
+  useWriteRequestIdOverride = false;
+  writeRequestIdOverride: unknown = null;
   delayMs = 0;
   onWrite?: () => void;
 
@@ -101,6 +109,9 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
     request: ObjectStorageWriteRequest,
   ): Promise<ObjectStorageWriteResult> {
     this.writeCount += 1;
+    if (this.useWriteRawOverride) {
+      return this.writeRawOverride as ObjectStorageWriteResult;
+    }
     this.writeKeys.push(request.idempotencyKey);
     if (this.temporaryUnavailableOnce) {
       this.temporaryUnavailableOnce = false;
@@ -162,6 +173,9 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
     if (!object) {
       return { status: "NOT_FOUND", requestId: request.idempotencyKey };
     }
+    if (this.useDiscoveryRawOverride) {
+      return this.discoveryRawOverride as ObjectStorageExactDiscoveryResult;
+    }
     if (object.idempotencyKey !== request.idempotencyKey) {
       throw new ObjectStorageError(
         "OBJECT_STORAGE_BINDING_INVALID",
@@ -206,6 +220,9 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
     request: ObjectStorageExactReadRequest,
   ): Promise<ObjectStorageExactReadResult> {
     this.readCount += 1;
+    if (this.useReadRawOverride) {
+      return this.readRawOverride as ObjectStorageExactReadResult;
+    }
     const object = this.objects.get(request.version.objectKey);
     if (!object) {
       throw new ObjectStorageError(
@@ -266,6 +283,12 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
         sizeBytes: this.writeMetadataOverride.sizeBytes,
         checksumSha256:
           this.writeMetadataOverride.checksumSha256,
+      } as ObjectStorageWriteResult;
+    }
+    if (this.useWriteRequestIdOverride) {
+      return {
+        ...result,
+        requestId: this.writeRequestIdOverride,
       } as ObjectStorageWriteResult;
     }
     return result;
@@ -686,6 +709,121 @@ describe("completeObjectUpload service fault injection", () => {
       });
 
       expect(adapter.writeCount).toBe(1);
+      expect(harness.currentState().binding?.writeObservedAt)
+        .toBeNull();
+      expect(harness.currentState().fileVersions).toHaveLength(0);
+      expect(harness.extractions.size).toBe(0);
+    },
+  );
+
+  it.each([
+    ["null result", null],
+    ["missing status", {}],
+    ["unknown status", { status: "UNKNOWN", requestId: null }],
+    [
+      "null version",
+      {
+        status: "FOUND",
+        version: null,
+        sizeBytes: PDF_SIZE,
+        checksumSha256: PDF_HASH,
+        etag: null,
+        requestId: "r3",
+      },
+    ],
+    [
+      "undefined generation",
+      {
+        status: "FOUND",
+        version: {
+          providerKind: "FAKE_TEST",
+          accountScopeRef: "TEST_ACCOUNT",
+          region: "TEST_REGION",
+          bucketOrContainer: "test-bucket",
+          objectKey: "objects/recovery",
+          providerVersionId: "version-1",
+          providerGeneration: undefined,
+        },
+        sizeBytes: PDF_SIZE,
+        checksumSha256: PDF_HASH,
+        etag: null,
+        requestId: "r3",
+      },
+    ],
+  ])(
+    "rejects malformed discovery result without publishing: %s",
+    async (_label, rawResult) => {
+      const adapter = new StrictObjectStorageAdapter();
+      adapter.dropWriteResponseOnce = true;
+      adapter.useDiscoveryRawOverride = true;
+      adapter.discoveryRawOverride = rawResult;
+
+      await expect(upload(adapter)).rejects.toMatchObject({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+        status: 503,
+      });
+
+      expect(adapter.readCount).toBe(0);
+      expect(harness.currentState().binding?.writeObservedAt)
+        .toBeNull();
+      expect(harness.currentState().fileVersions).toHaveLength(0);
+      expect(harness.extractions.size).toBe(0);
+    },
+  );
+
+  it.each([
+    ["null write result", null],
+    ["undefined write result", undefined],
+  ])(
+    "rejects malformed immutable-write result: %s",
+    async (_label, rawResult) => {
+      const adapter = new StrictObjectStorageAdapter();
+      adapter.useWriteRawOverride = true;
+      adapter.writeRawOverride = rawResult;
+
+      await expect(upload(adapter)).rejects.toMatchObject({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+        status: 503,
+      });
+      expect(harness.currentState().fileVersions).toHaveLength(0);
+      expect(harness.extractions.size).toBe(0);
+    },
+  );
+
+  it("rejects an invalid immutable-write requestId", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+    adapter.useWriteRequestIdOverride = true;
+    adapter.writeRequestIdOverride = 42;
+
+    await expect(upload(adapter)).rejects.toMatchObject({
+      code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+      status: 503,
+    });
+    expect(harness.currentState().fileVersions).toHaveLength(0);
+    expect(harness.extractions.size).toBe(0);
+  });
+
+  it.each([
+    null,
+    undefined,
+    {},
+    {
+      bytes: PDF_BYTES,
+      sizeBytes: PDF_SIZE,
+      checksumSha256: PDF_HASH,
+      requestId: 42,
+    },
+  ])(
+    "rejects malformed exact-read result without publication",
+    async (rawResult) => {
+      const adapter = new StrictObjectStorageAdapter();
+      adapter.useReadRawOverride = true;
+      adapter.readRawOverride = rawResult;
+
+      await expect(upload(adapter)).rejects.toMatchObject({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+        status: 503,
+      });
       expect(harness.currentState().binding?.writeObservedAt)
         .toBeNull();
       expect(harness.currentState().fileVersions).toHaveLength(0);

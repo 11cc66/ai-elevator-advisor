@@ -399,15 +399,17 @@ class WorkerIntegrityPrismaHarness {
   };
 
   readonly fileSecurityEvent = {
-    create: async (args: {
-      data: SecurityEventRow;
+    createMany: async (args: {
+      data: SecurityEventRow[];
     }) => {
       if (this.failNextSecurityEvent) {
         this.failNextSecurityEvent = false;
         throw new Error("SIMULATED_SECURITY_EVENT_FAILURE");
       }
-      this.securityEvents.push({ ...args.data });
-      return { id: `security-${this.securityEvents.length}` };
+      this.securityEvents.push(
+        ...args.data.map((event) => ({ ...event })),
+      );
+      return { count: args.data.length };
     },
   };
 
@@ -517,6 +519,8 @@ class FaultInjectingObjectStorage
   failureCode: ObjectStorageError["code"] | null = null;
   readCount = 0;
   onRead?: () => void;
+  useRawRead = false;
+  rawRead: unknown = null;
 
   async readExact(
     _request: ObjectStorageExactReadRequest,
@@ -528,6 +532,11 @@ class FaultInjectingObjectStorage
         this.failureCode,
         "injected Provider failure",
       );
+    }
+    if (this.useRawRead) {
+      return this.rawRead as Awaited<
+        ReturnType<ObjectStorageReadCapability["readExact"]>
+      >;
     }
     return {
       bytes: this.bytes,
@@ -786,6 +795,38 @@ describe("Worker object storage Provider and content integrity", () => {
           action: "file.extraction.blocked",
         }),
       ]);
+    },
+  );
+
+  it.each([
+    ["null result", null],
+    ["undefined result", undefined],
+    ["empty object", {}],
+    [
+      "invalid requestId",
+      {
+        bytes: PDF_BYTES,
+        sizeBytes: BigInt(PDF_BYTES.byteLength),
+        checksumSha256: createHash("sha256")
+          .update(PDF_BYTES)
+          .digest("hex"),
+        requestId: 42,
+      },
+    ],
+  ])(
+    "rejects malformed exact-read result: %s",
+    async (_label, rawRead) => {
+      const storage = new FaultInjectingObjectStorage();
+      storage.useRawRead = true;
+      storage.rawRead = rawRead;
+
+      await expect(processWith(storage)).resolves.toBe("BLOCKED");
+      expect(harness.version.integrityStatus).toBe("VERIFIED");
+      expect(harness.extraction).toMatchObject({
+        status: "FAILED",
+        safeErrorCode: "OBJECT_STORAGE_PROTOCOL_ERROR",
+      });
+      expect(harness.securityEvents).toHaveLength(1);
     },
   );
 

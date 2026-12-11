@@ -17,10 +17,12 @@ export default defineConfig({
   },
   test: {
     include: [
-      "tests/integration/worker-object-integrity-lease.test.ts",
+      "tests/integration-db/fault-injection/**/*.test.ts",
     ],
     fileParallelism: false,
     maxWorkers: 1,
     testTimeout: 30_000,
+    globalSetup:
+      "./tests/integration-db/fault-injection/global-setup.ts",
   },
 });

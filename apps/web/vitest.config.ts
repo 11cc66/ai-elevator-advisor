@@ -17,7 +17,12 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.ts"],
-    exclude: ["tests/e2e/**", "tests/integration/**"],
+    exclude: [
+      "tests/e2e/**",
+      "tests/e2e-external/**",
+      "tests/integration/**",
+      "tests/integration-db/**",
+    ],
     testTimeout: 20_000,
   },
 });

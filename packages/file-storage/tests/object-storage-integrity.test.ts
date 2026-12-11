@@ -4,10 +4,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   assertObjectBytesIntegrity,
+  assertObjectStorageDiscoveryResult,
+  assertObjectStorageExactReadResult,
   assertObjectStorageContentIntegrity,
   assertObjectStorageMetadataMatches,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
+  assertObjectStorageWriteResult,
   ObjectStorageError,
 } from "../src/index.js";
 
@@ -131,7 +134,7 @@ describe("shared object storage integrity", () => {
             actual: { ...provider, [field]: value },
             expected: provider,
           }),
-        "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE",
+        "OBJECT_STORAGE_PROTOCOL_ERROR",
       );
     },
   );
@@ -171,7 +174,7 @@ describe("shared object storage integrity", () => {
           expectedProvider: provider,
           expectedObjectKey: "objects/expected",
         }),
-      "OBJECT_STORAGE_VERSION_MISMATCH",
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
     );
   });
 
@@ -309,4 +312,147 @@ describe("shared object storage integrity", () => {
       "OBJECT_STORAGE_PROTOCOL_ERROR",
     );
   });
+
+  it.each([
+    ["null discovery", null],
+    ["missing status", {}],
+    ["unknown status", { status: "UNKNOWN", requestId: null }],
+    [
+      "null version",
+      {
+        status: "FOUND",
+        version: null,
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256,
+        etag: null,
+        requestId: null,
+      },
+    ],
+    [
+      "undefined generation",
+      {
+        status: "FOUND",
+        version: {
+          ...provider,
+          objectKey: "objects/expected",
+          providerVersionId: "version-1",
+          providerGeneration: undefined,
+        },
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256,
+        etag: null,
+        requestId: null,
+      },
+    ],
+    [
+      "string generation",
+      {
+        status: "FOUND",
+        version: {
+          ...provider,
+          objectKey: "objects/expected",
+          providerVersionId: "version-1",
+          providerGeneration: "1",
+        },
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256,
+        etag: null,
+        requestId: null,
+      },
+    ],
+    [
+      "out-of-range generation",
+      {
+        status: "FOUND",
+        version: {
+          ...provider,
+          objectKey: "objects/expected",
+          providerVersionId: "version-1",
+          providerGeneration: 9_223_372_036_854_775_808n,
+        },
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256,
+        etag: null,
+        requestId: null,
+      },
+    ],
+  ])("rejects malformed discovery result: %s", (_label, result) => {
+    expectCode(
+      () =>
+        assertObjectStorageDiscoveryResult({
+          result,
+          expectedProvider: provider,
+          expectedObjectKey: "objects/expected",
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+        }),
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
+  });
+
+  it.each([
+    ["null exact read", null],
+    ["undefined exact read", undefined],
+    [
+      "exact read wrong metadata type",
+      {
+        bytes,
+        sizeBytes: String(bytes.byteLength),
+        checksumSha256,
+        requestId: null,
+      },
+    ],
+  ])("rejects malformed exact-read result: %s", (_label, result) => {
+    expectCode(
+      () =>
+        assertObjectStorageExactReadResult({
+          result,
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+          maxBytes: 1024n,
+        }),
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
+  });
+
+  it.each([
+    ["null write", null],
+    ["missing version write", { sizeBytes: BigInt(bytes.byteLength), checksumSha256 }],
+    [
+      "null Provider identity",
+      {
+        version: null,
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256,
+        etag: null,
+        requestId: null,
+      },
+    ],
+  ])("rejects malformed immutable-write result: %s", (_label, result) => {
+    expectCode(
+      () =>
+        assertObjectStorageWriteResult({
+          result,
+          expectedProvider: provider,
+          expectedObjectKey: "objects/expected",
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+        }),
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
+  });
+
+  it.each([null, undefined, {}, "provider"])(
+    "rejects malformed actual Provider identity %s",
+    (actual) => {
+      expectCode(
+        () =>
+          assertObjectStorageProviderIdentity({
+            actual,
+            expected: provider,
+          }),
+        "OBJECT_STORAGE_PROTOCOL_ERROR",
+      );
+    },
+  );
 });

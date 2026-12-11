@@ -63,4 +63,16 @@ describe("Worker object storage integrity classification", () => {
       "!isExplicitLocalObjectStorageEnvironment(process.env.NODE_ENV)",
     );
   });
+
+  it("writes security events without requiring SELECT or RETURNING", async () => {
+    const source = await fs.readFile(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../src/file-processing-state.ts",
+      ),
+      "utf8",
+    );
+    expect(source).toContain("tx.fileSecurityEvent.createMany({");
+    expect(source).not.toContain("tx.fileSecurityEvent.create({");
+  });
 });
