@@ -17,6 +17,8 @@ import {
 } from "vitest";
 
 import { processFileRecognitionJob } from "../src/file-processing.js";
+import { FileProcessingLeaseLostError } from "../src/file-processing-lease.js";
+import { PdfParserError } from "../src/pdf-parser-client.js";
 
 const PDF_BYTES = Buffer.from(
   "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF",
@@ -65,6 +67,27 @@ type AuditRow = {
   reason?: string;
 };
 
+type BindingRow = {
+  state: string;
+  operationId: string;
+  objectKey: string;
+  providerKind: string;
+  accountScopeRef: string;
+  region: string;
+  bucketOrContainer: string;
+  providerVersionId: string;
+  providerGeneration: bigint | null;
+  sizeBytes: bigint;
+  checksumSha256: string;
+  writeObservedAt: Date | null;
+};
+
+type HarnessSnapshot = {
+  extraction: ExtractionRow;
+  version: FileVersionRow;
+  binding: BindingRow;
+};
+
 function cloneDate(value: Date | null): Date | null {
   return value ? new Date(value.getTime()) : null;
 }
@@ -103,7 +126,7 @@ class WorkerIntegrityPrismaHarness {
     uploadedById: "user-1",
   };
 
-  binding = {
+  binding: BindingRow = {
     state: "VERIFIED",
     operationId: "operation-1",
     objectKey: "objects/object-1",
@@ -122,6 +145,8 @@ class WorkerIntegrityPrismaHarness {
 
   readonly securityEvents: SecurityEventRow[] = [];
   readonly auditLogs: AuditRow[] = [];
+  failNextSecurityEvent = false;
+  failNextAudit = false;
 
   reset(): void {
     this.extraction = {
@@ -173,6 +198,8 @@ class WorkerIntegrityPrismaHarness {
     };
     this.securityEvents.length = 0;
     this.auditLogs.length = 0;
+    this.failNextSecurityEvent = false;
+    this.failNextAudit = false;
   }
 
   readonly fileExtraction = {
@@ -316,6 +343,21 @@ class WorkerIntegrityPrismaHarness {
   };
 
   readonly fileVersion = {
+    updateMany: async (args: {
+      where: { id: string };
+      data: {
+        integrityStatus?: "VERIFIED" | "FAILED";
+      };
+    }) => {
+      if (args.where.id !== this.version.id) {
+        return { count: 0 };
+      }
+      if (args.data.integrityStatus) {
+        this.version.integrityStatus =
+          args.data.integrityStatus;
+      }
+      return { count: 1 };
+    },
     update: async (args: {
       where: { id: string };
       data: {
@@ -360,6 +402,10 @@ class WorkerIntegrityPrismaHarness {
     create: async (args: {
       data: SecurityEventRow;
     }) => {
+      if (this.failNextSecurityEvent) {
+        this.failNextSecurityEvent = false;
+        throw new Error("SIMULATED_SECURITY_EVENT_FAILURE");
+      }
       this.securityEvents.push({ ...args.data });
       return { id: `security-${this.securityEvents.length}` };
     },
@@ -367,6 +413,10 @@ class WorkerIntegrityPrismaHarness {
 
   readonly auditLog = {
     create: async (args: { data: AuditRow }) => {
+      if (this.failNextAudit) {
+        this.failNextAudit = false;
+        throw new Error("SIMULATED_AUDIT_FAILURE");
+      }
       this.auditLogs.push({ ...args.data });
       return { id: `audit-${this.auditLogs.length}` };
     },
@@ -393,7 +443,51 @@ class WorkerIntegrityPrismaHarness {
   async $transaction<T>(
     callback: (tx: this) => Promise<T>,
   ): Promise<T> {
-    return callback(this);
+    const before = this.#snapshot();
+    const events = structuredClone(this.securityEvents);
+    const audit = structuredClone(this.auditLogs);
+    try {
+      return await callback(this);
+    } catch (error) {
+      this.#restore(before);
+      this.securityEvents.splice(
+        0,
+        this.securityEvents.length,
+        ...events,
+      );
+      this.auditLogs.splice(0, this.auditLogs.length, ...audit);
+      throw error;
+    }
+  }
+
+  stealClaim(token = "worker-b-token"): void {
+    this.extraction.processingToken = token;
+    this.extraction.leaseExpiresAt = new Date(
+      Date.now() + 120_000,
+    );
+    this.extraction.attempt += 1;
+  }
+
+  expireClaim(): void {
+    this.extraction.leaseExpiresAt = new Date(
+      Date.now() - 1_000,
+    );
+  }
+
+  #snapshot(): HarnessSnapshot {
+    return structuredClone({
+      extraction: this.extraction,
+      version: this.version,
+      binding: this.binding,
+    });
+  }
+
+  #restore(
+    snapshot: HarnessSnapshot,
+  ): void {
+    this.extraction = snapshot.extraction;
+    this.version = snapshot.version;
+    this.binding = snapshot.binding;
   }
 }
 
@@ -422,11 +516,13 @@ class FaultInjectingObjectStorage
     .digest("hex");
   failureCode: ObjectStorageError["code"] | null = null;
   readCount = 0;
+  onRead?: () => void;
 
   async readExact(
     _request: ObjectStorageExactReadRequest,
   ) {
     this.readCount += 1;
+    this.onRead?.();
     if (this.failureCode) {
       throw new ObjectStorageError(
         this.failureCode,
@@ -587,13 +683,6 @@ describe("Worker object storage Provider and content integrity", () => {
       expectedCode: "OBJECT_STORAGE_SIZE_MISMATCH",
     },
     {
-      label: "correct bytes with a false Adapter checksum",
-      bytes: PDF_BYTES,
-      reportedSizeBytes: BigInt(PDF_BYTES.byteLength),
-      reportedChecksumSha256: "f".repeat(64),
-      expectedCode: "OBJECT_STORAGE_CHECKSUM_MISMATCH",
-    },
-    {
       label: "wrong Provider object version",
       bytes: PDF_BYTES,
       reportedSizeBytes: BigInt(PDF_BYTES.byteLength),
@@ -650,6 +739,156 @@ describe("Worker object storage Provider and content integrity", () => {
       );
     },
   );
+
+  it.each([
+    ["wrong size", BigInt(PDF_BYTES.byteLength + 1), PDF_BYTES],
+    [
+      "wrong checksum",
+      BigInt(PDF_BYTES.byteLength),
+      "f".repeat(64),
+    ],
+    ["missing size", undefined, PDF_BYTES],
+    ["missing checksum", BigInt(PDF_BYTES.byteLength), null],
+    ["wrong types", PDF_BYTES.byteLength, 42n],
+    ["negative size", -1n, PDF_BYTES],
+    [
+      "invalid checksum",
+      BigInt(PDF_BYTES.byteLength),
+      "not-a-sha256",
+    ],
+  ] as const)(
+    "blocks Provider protocol metadata error: %s without damaging the FileVersion",
+    async (_label, reportedSizeBytes, reportedChecksumSha256) => {
+      const storage = new FaultInjectingObjectStorage();
+      storage.reportedSizeBytes =
+        reportedSizeBytes as unknown as bigint;
+      storage.reportedChecksumSha256 =
+        reportedChecksumSha256 as unknown as string;
+
+      await expect(processWith(storage)).resolves.toBe("BLOCKED");
+
+      expect(storage.readCount).toBe(1);
+      expect(harness.version.integrityStatus).toBe("VERIFIED");
+      expect(harness.extraction).toMatchObject({
+        status: "FAILED",
+        safeErrorCode: "OBJECT_STORAGE_PROTOCOL_ERROR",
+      });
+      expect(harness.version.recognitionStatus).toBe("BLOCKED");
+      expect(harness.securityEvents).toEqual([
+        expect.objectContaining({
+          eventType: "VALIDATION_FAILED",
+          policyCode:
+            "PROCESSING_OBJECT_STORAGE_OPERATIONAL_FAILURE",
+        }),
+      ]);
+      expect(harness.auditLogs).toEqual([
+        expect.objectContaining({
+          action: "file.extraction.blocked",
+        }),
+      ]);
+    },
+  );
+
+  it("does not write integrity evidence after another worker owns the claim", async () => {
+    const storage = new FaultInjectingObjectStorage();
+    storage.bytes = Buffer.from(PDF_BYTES);
+    storage.bytes[0] = (storage.bytes[0] ?? 0) ^ 1;
+    storage.onRead = () => harness.stealClaim();
+
+    await expect(processWith(storage)).rejects.toBeInstanceOf(
+      FileProcessingLeaseLostError,
+    );
+
+    expect(harness.version.integrityStatus).toBe("VERIFIED");
+    expect(harness.version.recognitionStatus).toBe("QUEUED");
+    expect(harness.extraction).toMatchObject({
+      status: "PROCESSING",
+      processingToken: "worker-b-token",
+    });
+    expect(harness.securityEvents).toHaveLength(0);
+    expect(harness.auditLogs).toHaveLength(0);
+  });
+
+  it("does not write integrity evidence after an expired claim", async () => {
+    const storage = new FaultInjectingObjectStorage();
+    storage.bytes = Buffer.from(PDF_BYTES);
+    storage.bytes[0] = (storage.bytes[0] ?? 0) ^ 1;
+    storage.onRead = () => harness.expireClaim();
+
+    await expect(processWith(storage)).rejects.toBeInstanceOf(
+      FileProcessingLeaseLostError,
+    );
+
+    expect(harness.version.integrityStatus).toBe("VERIFIED");
+    expect(harness.version.recognitionStatus).toBe("QUEUED");
+    expect(harness.extraction.status).toBe("PROCESSING");
+    expect(harness.securityEvents).toHaveLength(0);
+    expect(harness.auditLogs).toHaveLength(0);
+  });
+
+  it.each([
+    ["security event", "failNextSecurityEvent"],
+    ["audit", "failNextAudit"],
+  ] as const)(
+    "rolls back all integrity writes when the %s write fails",
+    async (_label, failureField) => {
+      const storage = new FaultInjectingObjectStorage();
+      storage.bytes = Buffer.from(PDF_BYTES);
+      storage.bytes[0] = (storage.bytes[0] ?? 0) ^ 1;
+      let tokenBefore: string | null = null;
+      storage.onRead = () => {
+        tokenBefore = harness.extraction.processingToken;
+      };
+      harness[failureField] = true;
+
+      await expect(processWith(storage)).rejects.toThrow(
+        failureField === "failNextSecurityEvent"
+          ? "SIMULATED_SECURITY_EVENT_FAILURE"
+          : "SIMULATED_AUDIT_FAILURE",
+      );
+
+      expect(harness.version.integrityStatus).toBe("VERIFIED");
+      expect(harness.version.recognitionStatus).toBe("QUEUED");
+      expect(harness.extraction).toMatchObject({
+        status: "PROCESSING",
+        processingToken: tokenBefore,
+      });
+      expect(harness.securityEvents).toHaveLength(0);
+      expect(harness.auditLogs).toHaveLength(0);
+    },
+  );
+
+  it("blocks active ENOENT and FILE_TOO_LARGE reads as integrity failures", async () => {
+    harness.version.storageBackend = "LEGACY_LOCAL";
+    for (const error of [
+      Object.assign(new Error("missing"), { code: "ENOENT" }),
+      new PdfParserError("FILE_TOO_LARGE"),
+    ]) {
+      harness.reset();
+      vi.stubEnv("NODE_ENV", "test");
+      vi.stubEnv("DATABASE_URL", "postgresql://redacted");
+      vi.stubEnv("FILE_ACCESS_MODE", "test");
+      vi.stubEnv(
+        "TEST_DATABASE_MARKER",
+        "worker-integrity-marker",
+      );
+      harness.version.storageBackend = "LEGACY_LOCAL";
+
+      await expect(
+        processWith(undefined, async () => {
+          throw error;
+        }),
+      ).resolves.toBe("FAILED");
+
+      expect(harness.version.integrityStatus).toBe("FAILED");
+      expect(harness.securityEvents).toHaveLength(1);
+      expect(harness.auditLogs).toEqual([
+        expect.objectContaining({
+          action: "file.extraction.failed",
+        }),
+      ]);
+    }
+  });
 
   it("re-verifies Legacy or injected bytes before parsing", async () => {
     harness.version.storageBackend = "LEGACY_LOCAL";

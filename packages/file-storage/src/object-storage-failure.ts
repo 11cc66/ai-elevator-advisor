@@ -4,6 +4,7 @@ export type ObjectStorageFailureKind =
   | "ADAPTER_UNAVAILABLE"
   | "PROVIDER_CONFIGURATION_UNAVAILABLE"
   | "PROVIDER_TEMPORARY_FAILURE"
+  | "PROTOCOL_ERROR"
   | "OBJECT_NOT_FOUND"
   | "OBJECT_VERSION_MISMATCH"
   | "OBJECT_SIZE_MISMATCH"
@@ -43,6 +44,12 @@ export function classifyObjectStorageFailure(
         kind: "PROVIDER_TEMPORARY_FAILURE",
         integrityFailure: false,
         transient: true,
+      };
+    case "OBJECT_STORAGE_PROTOCOL_ERROR":
+      return {
+        kind: "PROTOCOL_ERROR",
+        integrityFailure: false,
+        transient: false,
       };
     case "OBJECT_STORAGE_NOT_FOUND":
       return {

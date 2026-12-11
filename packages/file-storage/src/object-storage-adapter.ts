@@ -36,6 +36,14 @@ export interface ObjectStorageExactReadRequest {
 }
 
 export interface ObjectStorageExactReadResult {
+  /*
+   * This result intentionally carries only bytes and content metadata. The
+   * Adapter contract requires the request's exact version identity to be
+   * enforced by the Provider implementation. A Provider that silently serves
+   * a different version with identical bytes and checksum cannot be detected
+   * from this result alone; production Provider acceptance must prove the
+   * native SDK/API returns or conditionally binds the requested version.
+   */
   bytes: Buffer;
   sizeBytes: bigint;
   checksumSha256: string;

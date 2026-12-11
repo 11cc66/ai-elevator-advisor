@@ -6,6 +6,7 @@ import {
   ObjectStorageError,
   type ObjectStorageReadCapability,
   type ObjectStorageExactReadRequest,
+  type ObjectStorageExactReadResult,
 } from "@elevator/file-storage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -141,9 +142,9 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
 
   corrupt = false;
   readCount = 0;
-  returnedBytes = PDF_BYTES;
-  reportedSizeBytes = BigInt(PDF_BYTES.byteLength);
-  reportedChecksumSha256 = PDF_HASH;
+  returnedBytes: unknown = PDF_BYTES;
+  reportedSizeBytes: unknown = BigInt(PDF_BYTES.byteLength);
+  reportedChecksumSha256: unknown = PDF_HASH;
   readFailureCode:
     | "OBJECT_STORAGE_VERSION_MISMATCH"
     | "OBJECT_STORAGE_CHECKSUM_MISMATCH"
@@ -180,7 +181,7 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
       sizeBytes: this.reportedSizeBytes,
       checksumSha256: this.reportedChecksumSha256,
       requestId: "read-1",
-    };
+    } as ObjectStorageExactReadResult;
   }
 }
 
@@ -390,13 +391,6 @@ describe("download object storage operational failures", () => {
       reportedChecksum: PDF_HASH,
       flipByte: true,
     },
-    {
-      label: "correct content with wrong reported checksum",
-      bytes: PDF_BYTES,
-      reportedSize: BigInt(PDF_BYTES.byteLength),
-      reportedChecksum: "f".repeat(64),
-      flipByte: false,
-    },
   ])(
     "rejects $label without success audit",
     async ({ bytes, reportedSize, reportedChecksum, flipByte }) => {
@@ -405,9 +399,9 @@ describe("download object storage operational failures", () => {
       adapter.reportedSizeBytes = reportedSize;
       adapter.reportedChecksumSha256 = reportedChecksum;
       if (flipByte) {
-        adapter.returnedBytes = Buffer.from(bytes);
-        adapter.returnedBytes[0] =
-          (adapter.returnedBytes[0] ?? 0) ^ 1;
+        const corrupt = Buffer.from(bytes);
+        corrupt[0] = (corrupt[0] ?? 0) ^ 1;
+        adapter.returnedBytes = corrupt;
       }
 
       const failure = await captureDownloadFailure(adapter);
@@ -421,6 +415,74 @@ describe("download object storage operational failures", () => {
           data: { integrityStatus: "FAILED" },
         }),
       );
+      expect(mocks.securityCreate).toHaveBeenCalledTimes(1);
+      expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: "file.download_verified" }),
+      );
+      expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+    },
+  );
+
+  it.each([
+    {
+      label: "wrong reported size with correct bytes",
+      reportedSize: BigInt(PDF_BYTES.byteLength + 1),
+      reportedChecksum: PDF_HASH,
+    },
+    {
+      label: "wrong reported checksum with correct bytes",
+      reportedSize: BigInt(PDF_BYTES.byteLength),
+      reportedChecksum: "f".repeat(64),
+    },
+    {
+      label: "missing reported size",
+      reportedSize: undefined,
+      reportedChecksum: PDF_HASH,
+    },
+    {
+      label: "missing reported checksum",
+      reportedSize: BigInt(PDF_BYTES.byteLength),
+      reportedChecksum: undefined,
+    },
+    {
+      label: "both reported fields missing",
+      reportedSize: undefined,
+      reportedChecksum: undefined,
+    },
+    {
+      label: "null reported fields",
+      reportedSize: null,
+      reportedChecksum: null,
+    },
+    {
+      label: "wrong reported field types",
+      reportedSize: PDF_BYTES.byteLength,
+      reportedChecksum: 42n,
+    },
+    {
+      label: "negative reported size",
+      reportedSize: -1n,
+      reportedChecksum: PDF_HASH,
+    },
+    {
+      label: "invalid reported checksum",
+      reportedSize: BigInt(PDF_BYTES.byteLength),
+      reportedChecksum: "not-a-sha256",
+    },
+  ])(
+    "rejects $label as a Provider protocol error without damaging the FileVersion",
+    async ({ reportedSize, reportedChecksum }) => {
+      const adapter = new ReadOnlyObjectStorage();
+      adapter.reportedSizeBytes = reportedSize;
+      adapter.reportedChecksumSha256 = reportedChecksum;
+
+      const failure = await captureDownloadFailure(adapter);
+      expect(failure).toMatchObject({
+        code: "STORAGE_UNAVAILABLE",
+        status: 503,
+      });
+      expect(adapter.readCount).toBe(1);
+      expect(mocks.update).not.toHaveBeenCalled();
       expect(mocks.securityCreate).toHaveBeenCalledTimes(1);
       expect(mocks.auditAppend).not.toHaveBeenCalledWith(
         expect.objectContaining({ action: "file.download_verified" }),

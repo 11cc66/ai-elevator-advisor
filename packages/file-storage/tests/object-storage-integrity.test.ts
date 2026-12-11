@@ -3,7 +3,9 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
+  assertObjectBytesIntegrity,
   assertObjectStorageContentIntegrity,
+  assertObjectStorageMetadataMatches,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
   ObjectStorageError,
@@ -175,8 +177,8 @@ describe("shared object storage integrity", () => {
 
   it("independently verifies raw bytes without Adapter-reported metadata", () => {
     expect(
-      assertObjectStorageContentIntegrity({
-        content: { bytes },
+      assertObjectBytesIntegrity({
+        bytes,
         expectedSizeBytes: BigInt(bytes.byteLength),
         expectedChecksumSha256: checksumSha256,
         maxBytes: 1024n,
@@ -186,5 +188,125 @@ describe("shared object storage integrity", () => {
       sizeBytes: BigInt(bytes.byteLength),
       checksumSha256,
     });
+  });
+
+  it("classifies Provider metadata inconsistency as a protocol error", () => {
+    for (const content of [
+      {
+        bytes,
+        sizeBytes: BigInt(bytes.byteLength + 1),
+        checksumSha256,
+      },
+      {
+        bytes,
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256: "f".repeat(64),
+      },
+    ]) {
+      expectCode(
+        () =>
+          assertObjectStorageContentIntegrity({
+            content,
+            expectedSizeBytes: BigInt(bytes.byteLength),
+            expectedChecksumSha256: checksumSha256,
+            maxBytes: 1024n,
+          }),
+        "OBJECT_STORAGE_PROTOCOL_ERROR",
+      );
+    }
+  });
+
+  it.each([
+    ["missing size", { bytes, checksumSha256 }],
+    [
+      "missing checksum",
+      { bytes, sizeBytes: BigInt(bytes.byteLength) },
+    ],
+    [
+      "both missing",
+      { bytes, sizeBytes: undefined, checksumSha256: undefined },
+    ],
+    [
+      "null fields",
+      { bytes, sizeBytes: null, checksumSha256: null },
+    ],
+    [
+      "wrong field types",
+      {
+        bytes,
+        sizeBytes: bytes.byteLength,
+        checksumSha256: 42n,
+      },
+    ],
+    [
+      "negative size",
+      {
+        bytes,
+        sizeBytes: -1n,
+        checksumSha256,
+      },
+    ],
+    [
+      "invalid checksum",
+      {
+        bytes,
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256: "not-a-sha256",
+      },
+    ],
+    [
+      "non-buffer bytes",
+      {
+        bytes: bytes.toString("utf8"),
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256,
+      },
+    ],
+  ])("rejects malformed Provider metadata: %s", (_label, content) => {
+    expectCode(
+      () =>
+        assertObjectStorageContentIntegrity({
+          content: content as {
+            bytes: unknown;
+            sizeBytes: unknown;
+            checksumSha256: unknown;
+          },
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+          maxBytes: 1024n,
+        }),
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
+  });
+
+  it("validates discovery metadata independently", () => {
+    expect(() =>
+      assertObjectStorageMetadataMatches({
+        sizeBytes: BigInt(bytes.byteLength),
+        checksumSha256,
+        expectedSizeBytes: BigInt(bytes.byteLength),
+        expectedChecksumSha256: checksumSha256,
+      }),
+    ).not.toThrow();
+    expectCode(
+      () =>
+        assertObjectStorageMetadataMatches({
+          sizeBytes: BigInt(bytes.byteLength + 1),
+          checksumSha256,
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+        }),
+      "OBJECT_STORAGE_SIZE_MISMATCH",
+    );
+    expectCode(
+      () =>
+        assertObjectStorageMetadataMatches({
+          sizeBytes: undefined,
+          checksumSha256,
+          expectedSizeBytes: BigInt(bytes.byteLength),
+          expectedChecksumSha256: checksumSha256,
+        }),
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+    );
   });
 });

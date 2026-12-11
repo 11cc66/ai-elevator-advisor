@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 
 import {
   assertObjectStorageContentIntegrity,
+  assertObjectStorageMetadataMatches,
   assertObjectStorageProviderIdentity,
   assertObjectStorageVersionIdentity,
   detectAllowedFileType,
@@ -119,9 +120,12 @@ function mapStorageFailure(error: ObjectStorageError): AppError {
         503,
       );
     case "OBJECT_STORAGE_PROVIDER_CONFIGURATION_UNAVAILABLE":
+    case "OBJECT_STORAGE_PROTOCOL_ERROR":
       return new AppError(
         error.code,
-        "对象存储配置不可用。",
+        error.code === "OBJECT_STORAGE_PROTOCOL_ERROR"
+          ? "对象存储响应不符合协议。"
+          : "对象存储配置不可用。",
         503,
       );
     case "OBJECT_STORAGE_PERMISSION_DENIED":
@@ -1259,11 +1263,24 @@ async function discoverObservedVersion(input: {
     expectedProvider: input.chain.provider,
     expectedObjectKey: input.chain.canonicalKey,
   });
+  assertObjectStorageMetadataMatches({
+    sizeBytes: discovered.sizeBytes,
+    checksumSha256: discovered.checksumSha256,
+    expectedSizeBytes: input.chain.expectedSizeBytes,
+    expectedChecksumSha256:
+      input.chain.expectedChecksumSha256,
+  });
   const verified = await readExactVerified({
     adapter: input.adapter,
     chain: input.chain,
     version: discovered.version,
     signal: input.signal,
+  });
+  assertObjectStorageMetadataMatches({
+    sizeBytes: discovered.sizeBytes,
+    checksumSha256: discovered.checksumSha256,
+    expectedSizeBytes: verified.sizeBytes,
+    expectedChecksumSha256: verified.checksumSha256,
   });
   return {
     providerVersionId: discovered.version.providerVersionId,
@@ -1420,22 +1437,25 @@ async function dispatchAndFinalize(input: {
       expectedProvider: input.chain.provider,
       expectedObjectKey: input.chain.canonicalKey,
     });
-    if (
-      write.sizeBytes !== input.chain.expectedSizeBytes ||
-      write.checksumSha256.toLowerCase() !==
-        input.chain.expectedChecksumSha256.toLowerCase()
-    ) {
-      throw new ObjectStorageError(
-        "OBJECT_STORAGE_VERSION_MISMATCH",
-        "Provider write result does not match the upload snapshot.",
-      );
-    }
+    assertObjectStorageMetadataMatches({
+      sizeBytes: write.sizeBytes,
+      checksumSha256: write.checksumSha256,
+      expectedSizeBytes: input.chain.expectedSizeBytes,
+      expectedChecksumSha256:
+        input.chain.expectedChecksumSha256,
+    });
 
     const verified = await readExactVerified({
       adapter: input.adapter,
       chain: input.chain,
       version: write.version,
       signal: lease.signal,
+    });
+    assertObjectStorageMetadataMatches({
+      sizeBytes: write.sizeBytes,
+      checksumSha256: write.checksumSha256,
+      expectedSizeBytes: verified.sizeBytes,
+      expectedChecksumSha256: verified.checksumSha256,
     });
     const observed: ObservedVersion = {
       providerVersionId: write.version.providerVersionId,

@@ -22,6 +22,13 @@ function isNonEmptyTrimmed(value: string): boolean {
   return value.length > 0 && value.trim() === value;
 }
 
+function protocolError(message: string): ObjectStorageError {
+  return new ObjectStorageError(
+    "OBJECT_STORAGE_PROTOCOL_ERROR",
+    message,
+  );
+}
+
 export function assertObjectStorageProviderIdentity(input: {
   actual: ObjectStorageProviderIdentity;
   expected: ObjectStorageProviderIdentity;
@@ -74,9 +81,9 @@ export function assertObjectStorageVersionIdentity(input: {
 
 export function assertObjectStorageContentIntegrity(input: {
   content: {
-    bytes: Buffer;
-    sizeBytes?: bigint;
-    checksumSha256?: string;
+    bytes: unknown;
+    sizeBytes: unknown;
+    checksumSha256: unknown;
   };
   expectedSizeBytes: bigint;
   expectedChecksumSha256: string;
@@ -94,11 +101,20 @@ export function assertObjectStorageContentIntegrity(input: {
     );
   }
 
-  const actualSizeBytes = BigInt(input.content.bytes.byteLength);
-  const reportedSizeBytes =
-    input.content.sizeBytes ?? actualSizeBytes;
   if (
-    reportedSizeBytes !== input.expectedSizeBytes ||
+    !Buffer.isBuffer(input.content.bytes) ||
+    typeof input.content.sizeBytes !== "bigint" ||
+    input.content.sizeBytes <= 0n ||
+    typeof input.content.checksumSha256 !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(input.content.checksumSha256)
+  ) {
+    throw protocolError(
+      "Object Storage Provider returned incomplete or invalid content metadata.",
+    );
+  }
+
+  const actualSizeBytes = BigInt(input.content.bytes.byteLength);
+  if (
     actualSizeBytes !== input.expectedSizeBytes
   ) {
     throw new ObjectStorageError(
@@ -109,7 +125,7 @@ export function assertObjectStorageContentIntegrity(input: {
           expectedSizeBytes:
             input.expectedSizeBytes.toString(),
           reportedSizeBytes:
-            reportedSizeBytes.toString(),
+            input.content.sizeBytes.toString(),
           actualSizeBytes: actualSizeBytes.toString(),
         },
       },
@@ -120,13 +136,10 @@ export function assertObjectStorageContentIntegrity(input: {
     .update(input.content.bytes)
     .digest("hex");
   const reportedChecksum =
-    input.content.checksumSha256?.toLowerCase() ??
-    actualChecksumSha256;
+    input.content.checksumSha256.toLowerCase();
   const expectedChecksum =
     input.expectedChecksumSha256.toLowerCase();
   if (
-    !/^[0-9a-f]{64}$/.test(reportedChecksum) ||
-    reportedChecksum !== expectedChecksum ||
     actualChecksumSha256 !== expectedChecksum
   ) {
     throw new ObjectStorageError(
@@ -141,10 +154,114 @@ export function assertObjectStorageContentIntegrity(input: {
       },
     );
   }
+  if (
+    input.content.sizeBytes !== actualSizeBytes ||
+    reportedChecksum !== actualChecksumSha256
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+      "Object Storage Provider metadata contradicts the returned bytes.",
+      {
+        details: {
+          reportedSizeBytes:
+            input.content.sizeBytes.toString(),
+          actualSizeBytes: actualSizeBytes.toString(),
+          reportedChecksumSha256: reportedChecksum,
+          actualChecksumSha256,
+        },
+      },
+    );
+  }
 
   return {
     bytes: input.content.bytes,
     sizeBytes: actualSizeBytes,
     checksumSha256: actualChecksumSha256,
   };
+}
+
+export function assertObjectBytesIntegrity(input: {
+  bytes: unknown;
+  expectedSizeBytes: bigint;
+  expectedChecksumSha256: string;
+  maxBytes: bigint;
+}): ObjectStorageVerifiedContent {
+  if (!Buffer.isBuffer(input.bytes)) {
+    throw protocolError("Legacy storage did not return a byte buffer.");
+  }
+  if (
+    input.expectedSizeBytes <= 0n ||
+    input.expectedSizeBytes > input.maxBytes ||
+    input.maxBytes > BigInt(Number.MAX_SAFE_INTEGER) ||
+    !/^[0-9a-f]{64}$/i.test(input.expectedChecksumSha256)
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_SIZE_MISMATCH",
+      "Legacy object content integrity request is invalid.",
+    );
+  }
+  const actualSizeBytes = BigInt(input.bytes.byteLength);
+  if (actualSizeBytes !== input.expectedSizeBytes) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_SIZE_MISMATCH",
+      "Legacy object size does not match the persisted file version.",
+    );
+  }
+  const actualChecksumSha256 = createHash("sha256")
+    .update(input.bytes)
+    .digest("hex");
+  if (
+    actualChecksumSha256 !==
+    input.expectedChecksumSha256.toLowerCase()
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+      "Legacy object checksum does not match the persisted file version.",
+      {
+        details: {
+          expectedChecksumSha256:
+            input.expectedChecksumSha256.toLowerCase(),
+          actualChecksumSha256,
+        },
+      },
+    );
+  }
+  return {
+    bytes: input.bytes,
+    sizeBytes: actualSizeBytes,
+    checksumSha256: actualChecksumSha256,
+  };
+}
+
+export function assertObjectStorageMetadataMatches(input: {
+  sizeBytes: unknown;
+  checksumSha256: unknown;
+  expectedSizeBytes: bigint;
+  expectedChecksumSha256: string;
+}): void {
+  if (
+    typeof input.sizeBytes !== "bigint" ||
+    input.sizeBytes <= 0n ||
+    typeof input.checksumSha256 !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(input.checksumSha256)
+  ) {
+    throw protocolError(
+      "Object Storage Provider returned incomplete or invalid metadata.",
+    );
+  }
+  if (input.sizeBytes !== input.expectedSizeBytes) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_SIZE_MISMATCH",
+      "Object Storage Provider metadata size does not match the expected object.",
+    );
+  }
+  if (
+    input.checksumSha256.toLowerCase() !==
+    input.expectedChecksumSha256.toLowerCase()
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+      "Object Storage Provider metadata checksum does not match the expected object.",
+    );
+  }
 }

@@ -410,6 +410,9 @@ test("Provider identity binding and download integrity stay isolated", async ({
   let mainProjectId = "";
   let mainProjectCode = "";
   let faultProjectId = "";
+  let restoreFaultObject:
+    | { path: string; bytes: Buffer; checksumSha256: string }
+    | null = null;
 
   try {
     const otherCustomerId = await createSyntheticUser(ownerPrisma, {
@@ -555,6 +558,11 @@ test("Provider identity binding and download integrity stay isolated", async ({
       faultVersion.storageKey,
     );
     const originalBytes = fs.readFileSync(objectPath);
+    restoreFaultObject = {
+      path: objectPath,
+      bytes: originalBytes,
+      checksumSha256: faultVersion.checksumSha256,
+    };
     const corruptBytes = Buffer.from(originalBytes);
     corruptBytes[0] = (corruptBytes[0] ?? 0) ^ 1;
     fs.writeFileSync(objectPath, corruptBytes);
@@ -603,10 +611,18 @@ test("Provider identity binding and download integrity stay isolated", async ({
     ).toBe(1);
 
     fs.writeFileSync(objectPath, originalBytes);
-    await ownerPrisma.fileVersion.update({
-      where: { id: faultReceipt.fileVersion.id },
-      data: { integrityStatus: "VERIFIED" },
-    });
+    expect(
+      createHash("sha256")
+        .update(fs.readFileSync(objectPath))
+        .digest("hex"),
+    ).toBe(faultVersion.checksumSha256);
+    await expect(
+      ownerPrisma.fileVersion.findUniqueOrThrow({
+        where: { id: faultReceipt.fileVersion.id },
+        select: { integrityStatus: true },
+      }),
+    ).resolves.toEqual({ integrityStatus: "FAILED" });
+    restoreFaultObject = null;
 
     await page.goto(`/projects/${mainProjectId}#project-files`);
     await page.screenshot({
@@ -622,6 +638,20 @@ test("Provider identity binding and download integrity stay isolated", async ({
     console.log(`OBJECT_STORAGE_VERSION_ID=${mainReceipt.fileVersion.id}`);
     console.log(`OBJECT_STORAGE_FAULT_PROJECT_ID=${faultProjectId}`);
   } finally {
+    if (restoreFaultObject) {
+      fs.writeFileSync(
+        restoreFaultObject.path,
+        restoreFaultObject.bytes,
+      );
+      const restoredChecksum = createHash("sha256")
+        .update(
+          fs.readFileSync(restoreFaultObject.path),
+        )
+        .digest("hex");
+      if (restoredChecksum !== restoreFaultObject.checksumSha256) {
+        throw new Error("FAULT_OBJECT_RESTORE_CHECKSUM_MISMATCH");
+      }
+    }
     await ownerPrisma.$disconnect();
   }
 });

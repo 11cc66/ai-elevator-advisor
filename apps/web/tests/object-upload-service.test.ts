@@ -85,6 +85,15 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
   dropWriteResponseOnce = false;
   temporaryUnavailableOnce = false;
   wrongVersionOnce = false;
+  discoveryMetadataOverride:
+    | { sizeBytes: unknown; checksumSha256: unknown }
+    | null = null;
+  readMetadataOverride:
+    | { sizeBytes: unknown; checksumSha256: unknown }
+    | null = null;
+  writeMetadataOverride:
+    | { sizeBytes: unknown; checksumSha256: unknown }
+    | null = null;
   delayMs = 0;
   onWrite?: () => void;
 
@@ -168,8 +177,8 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
         "discovered object does not match snapshot",
       );
     }
-    return {
-      status: "FOUND",
+    const result = {
+      status: "FOUND" as const,
       version: {
         ...this.provider,
         objectKey: request.objectKey,
@@ -181,6 +190,16 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
       etag: null,
       requestId: request.idempotencyKey,
     };
+    if (this.discoveryMetadataOverride) {
+      return {
+        ...result,
+        sizeBytes:
+          this.discoveryMetadataOverride.sizeBytes,
+        checksumSha256:
+          this.discoveryMetadataOverride.checksumSha256,
+      } as ObjectStorageExactDiscoveryResult;
+    }
+    return result;
   }
 
   async readExact(
@@ -205,12 +224,21 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
         "fake exact read mismatch",
       );
     }
-    return {
+    const result = {
       bytes: object.bytes,
       sizeBytes: BigInt(object.bytes.byteLength),
       checksumSha256: object.checksumSha256,
       requestId: request.version.providerVersionId,
     };
+    if (this.readMetadataOverride) {
+      return {
+        ...result,
+        sizeBytes: this.readMetadataOverride.sizeBytes,
+        checksumSha256:
+          this.readMetadataOverride.checksumSha256,
+      } as ObjectStorageExactReadResult;
+    }
+    return result;
   }
 
   private writeResult(
@@ -218,7 +246,7 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
     bytes: Buffer,
     providerVersionId: string,
   ): ObjectStorageWriteResult {
-    return {
+    const result = {
       version: {
         ...this.provider,
         objectKey: request.objectKey,
@@ -232,6 +260,15 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
       etag: null,
       requestId: request.idempotencyKey,
     };
+    if (this.writeMetadataOverride) {
+      return {
+        ...result,
+        sizeBytes: this.writeMetadataOverride.sizeBytes,
+        checksumSha256:
+          this.writeMetadataOverride.checksumSha256,
+      } as ObjectStorageWriteResult;
+    }
+    return result;
   }
 }
 
@@ -571,6 +608,88 @@ describe("completeObjectUpload service fault injection", () => {
       expect(state.fileVersions).toHaveLength(1);
       expect(adapter.writeCount).toBe(1);
       expect(adapter.discoveryCount).toBe(1);
+    },
+  );
+
+  it.each([
+    {
+      label: "wrong discovery size",
+      override: {
+        sizeBytes: PDF_SIZE + 1n,
+        checksumSha256: PDF_HASH,
+      },
+      code: "OBJECT_STORAGE_SIZE_MISMATCH",
+    },
+    {
+      label: "wrong discovery checksum",
+      override: {
+        sizeBytes: PDF_SIZE,
+        checksumSha256: "f".repeat(64),
+      },
+      code: "OBJECT_STORAGE_CHECKSUM_MISMATCH",
+    },
+    {
+      label: "malformed discovery metadata",
+      override: {
+        sizeBytes: undefined,
+        checksumSha256: PDF_HASH,
+      },
+      code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+    },
+  ])(
+    "rejects $label before exact read and never records Observation",
+    async ({ override, code }) => {
+      const adapter = new StrictObjectStorageAdapter();
+      adapter.dropWriteResponseOnce = true;
+      adapter.discoveryMetadataOverride = override;
+
+      await expect(upload(adapter)).rejects.toMatchObject({ code });
+
+      expect(adapter.writeCount).toBe(1);
+      expect(adapter.discoveryCount).toBe(1);
+      expect(adapter.readCount).toBe(0);
+      expect(harness.currentState().binding?.writeObservedAt)
+        .toBeNull();
+      expect(harness.currentState().fileVersions).toHaveLength(0);
+      expect(harness.extractions.size).toBe(0);
+    },
+  );
+
+  it.each([
+    {
+      label: "write result",
+      configure(adapter: StrictObjectStorageAdapter) {
+        adapter.writeMetadataOverride = {
+          sizeBytes: undefined,
+          checksumSha256: PDF_HASH,
+        };
+      },
+    },
+    {
+      label: "exact read result",
+      configure(adapter: StrictObjectStorageAdapter) {
+        adapter.readMetadataOverride = {
+          sizeBytes: PDF_SIZE,
+          checksumSha256: undefined,
+        };
+      },
+    },
+  ])(
+    "rejects malformed $label metadata as a protocol error",
+    async ({ configure }) => {
+      const adapter = new StrictObjectStorageAdapter();
+      configure(adapter);
+
+      await expect(upload(adapter)).rejects.toMatchObject({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+        status: 503,
+      });
+
+      expect(adapter.writeCount).toBe(1);
+      expect(harness.currentState().binding?.writeObservedAt)
+        .toBeNull();
+      expect(harness.currentState().fileVersions).toHaveLength(0);
+      expect(harness.extractions.size).toBe(0);
     },
   );
 

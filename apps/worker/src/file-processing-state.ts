@@ -22,6 +22,23 @@ export interface CompletionBlock {
   characterCount: number;
 }
 
+export interface ProcessingSecurityEventEvidence {
+  markFileVersionIntegrityFailed: boolean;
+  eventType:
+    | "CHECKSUM_MISMATCH"
+    | "MIME_MISMATCH"
+    | "VALIDATION_FAILED"
+    | "POLICY_BLOCKED"
+    | "SCAN_UNAVAILABLE_BLOCK"
+    | "STORAGE_OBJECT_MISSING";
+  severity: "INFO" | "WARNING" | "HIGH" | "CRITICAL";
+  expectedChecksum?: string | null;
+  actualChecksum?: string | null;
+  policyCode: string;
+  details?: Prisma.InputJsonObject;
+  jobId?: string;
+}
+
 async function updateLatestRecognitionStatus(
   tx: Prisma.TransactionClient,
   fileVersionId: string,
@@ -280,12 +297,14 @@ export async function failFileExtraction(
       | "file.extraction.retry_exhausted";
     failedAt: Date;
     details?: Prisma.InputJsonObject;
+    securityEvent?: ProcessingSecurityEventEvidence;
   },
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const changed = await tx.fileExtraction.updateMany({
       where: {
         id: input.claim.extractionId,
+        fileVersionId: input.claim.fileVersionId,
         status: "PROCESSING",
         processingToken: input.claim.token,
         leaseExpiresAt: { gt: input.failedAt },
@@ -303,6 +322,33 @@ export async function failFileExtraction(
 
     if (changed.count !== 1) {
       return false;
+    }
+
+    if (input.securityEvent) {
+      if (input.securityEvent.markFileVersionIntegrityFailed) {
+        const version = await tx.fileVersion.updateMany({
+          where: { id: input.claim.fileVersionId },
+          data: { integrityStatus: "FAILED" },
+        });
+        if (version.count !== 1) {
+          throw new Error("FILE_VERSION_INTEGRITY_TARGET_MISSING");
+        }
+      }
+      await tx.fileSecurityEvent.create({
+        data: {
+          fileVersionId: input.claim.fileVersionId,
+          eventType: input.securityEvent.eventType,
+          severity: input.securityEvent.severity,
+          actorUserId: input.actorUserId,
+          jobId: input.securityEvent.jobId,
+          expectedChecksum:
+            input.securityEvent.expectedChecksum ?? undefined,
+          actualChecksum:
+            input.securityEvent.actualChecksum ?? undefined,
+          policyCode: input.securityEvent.policyCode,
+          details: input.securityEvent.details,
+        },
+      });
     }
 
     await updateLatestRecognitionStatus(
@@ -323,6 +369,14 @@ export async function failFileExtraction(
           attempt: input.claim.attempt,
           retryable: false,
           ...(input.details ?? {}),
+          ...(input.securityEvent
+            ? {
+                policyCode:
+                  input.securityEvent.policyCode,
+                securityEventType:
+                  input.securityEvent.eventType,
+              }
+            : {}),
         },
       },
     });
