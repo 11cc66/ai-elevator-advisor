@@ -15,6 +15,9 @@ const config: TosSandboxConfig = {
   bucket: process.env.TOS_SANDBOX_BUCKET ?? "",
   prefix: process.env.TOS_SANDBOX_PREFIX ?? "",
   mode: online ? "SANDBOX" : "OFFLINE",
+  destructiveProbeAuthorized:
+    process.env
+      .TOS_SANDBOX_DESTRUCTIVE_PROBE_AUTHORIZED === "true",
 };
 
 if (!online) {

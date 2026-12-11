@@ -13,7 +13,8 @@
     "explicitSandboxApprovalRef": null,
     "targetDigest": null,
     "credentialSource": null,
-    "budgetCapApprovalRef": null
+    "budgetCapApprovalRef": null,
+    "destructiveProbeAuthorized": false
   },
   "targetBindings": {
     "status": "NOT_RUN",
@@ -29,6 +30,7 @@
       "versions": [],
       "deleteMarkers": [],
       "requestIds": [],
+      "versionInventoryComplete": null,
       "versionInventoryCollectedBy": null
     },
     "TOS-S02": {
@@ -40,6 +42,7 @@
       "deleteMarkers": [],
       "requestIdDigests": [],
       "versionIdDigests": [],
+      "versionInventoryComplete": null,
       "acknowledgedVersionIdDigest": null,
       "acknowledgedMatchesInventory": null,
       "expectedAtMostOneObjectVersion": null,
@@ -53,12 +56,16 @@
     "TOS-S07": { "status": "NOT_RUN" },
     "TOS-S08": {
       "status": "NOT_RUN",
+      "reason": "NOT_RUN",
       "writeAcknowledged": null,
       "ownershipProven": false,
       "ownershipStatus": "NOT_VERIFIED",
       "operationIdentityDigest": null,
       "operationIdentityConsistent": null,
       "servedVersionIdDigest": null,
+      "objectVersionCount": null,
+      "deleteMarkerCount": null,
+      "versionInventoryComplete": false,
       "exactReadSizeBytes": null,
       "exactReadChecksumSha256": null,
       "associationMethod": "EXPLICIT_SERVER_EVIDENCE_REQUIRED",
@@ -97,9 +104,15 @@
       },
       "ownedProbeObject": {
         "confirmed": false,
+        "destructiveProbeAuthorized": false,
+        "probesExecuted": false,
         "existenceConfirmed": false,
         "webPutAcknowledged": false,
+        "originalPutRequestIdMatched": false,
         "webExactReadConfirmed": false,
+        "versionInventoryComplete": false,
+        "objectVersionCount": 0,
+        "deleteMarkerCount": 0,
         "inventoryMatched": false,
         "versionIdDigest": null
       },

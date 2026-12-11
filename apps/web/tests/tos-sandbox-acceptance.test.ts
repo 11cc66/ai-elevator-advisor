@@ -82,6 +82,7 @@ const config: TosSandboxConfig = {
   bucket: "private-versioned-bucket",
   prefix: "tos-sandbox-r1/run-1/",
   mode: "OFFLINE",
+  destructiveProbeAuthorized: true,
 };
 
 class FakeSandboxClient implements TosSandboxClient {
@@ -93,9 +94,11 @@ class FakeSandboxClient implements TosSandboxClient {
   readonly writeCalls: Array<
     Parameters<TosSandboxClient["putObject"]>[0]
   > = [];
-  readonly destructiveProbeCalls: Array<{
-    objectKey: string;
-  }> = [];
+  readonly destructiveProbeCalls: Array<
+    Parameters<
+      TosSandboxClient["probeDestructivePermissionDenied"]
+    >[0]
+  > = [];
   readonly lastReads: Map<string, ReadEvidence>;
   conditionalBarrier?: ConditionalWriteBarrier;
   associationOverride?: TosSandboxClient["readServerOperationAssociation"];
@@ -275,12 +278,14 @@ class FakeSandboxClient implements TosSandboxClient {
     if (this.role === "worker") {
       return {
         statusCode: 403,
+        isComplete: false,
         versions: [],
         errorCode: "AccessDenied",
       };
     }
     return {
       statusCode: 200,
+      isComplete: true,
       versions: [...this.versions.entries()]
         .filter(([key]) => key.startsWith(input.prefix))
         .flatMap(([key, versions]) =>
@@ -293,9 +298,11 @@ class FakeSandboxClient implements TosSandboxClient {
     };
   }
 
-  async probeDestructivePermissionDenied(input: {
-    objectKey: string;
-  }) {
+  async probeDestructivePermissionDenied(
+    input: Parameters<
+      TosSandboxClient["probeDestructivePermissionDenied"]
+    >[0],
+  ) {
     this.callCount += 1;
     this.destructiveProbeCalls.push({ ...input });
     return {
@@ -380,9 +387,13 @@ describe("TOS sandbox acceptance runner", () => {
 
     expect(evidence.responseLossRecovery).toMatchObject({
       status: "UNKNOWN",
+      reason: "OFFLINE_REPLICA_NOT_VERIFIED",
       ownershipStatus: "NOT_VERIFIED",
       fieldMatch: true,
       operationIdentityConsistent: true,
+      objectVersionCount: 1,
+      deleteMarkerCount: 0,
+      inventoryComplete: true,
       associationEvidence: {
         source: "DURABLE_OPERATION_STORE",
         matched: true,
@@ -424,9 +435,15 @@ describe("TOS sandbox acceptance runner", () => {
     expect(evidence.permissions.status).toBe("PASS");
     expect(evidence.permissions.ownedProbeObject).toMatchObject({
       confirmed: true,
+      destructiveProbeAuthorized: true,
+      probesExecuted: true,
       existenceConfirmed: true,
       webPutAcknowledged: true,
+      originalPutRequestIdMatched: true,
       webExactReadConfirmed: true,
+      inventoryComplete: true,
+      inventoryObjectVersionCount: 1,
+      inventoryDeleteMarkerCount: 0,
       inventoryMatched: true,
     });
     expect(fake.web.destructiveProbeCalls).toHaveLength(1);
@@ -436,6 +453,15 @@ describe("TOS sandbox acceptance runner", () => {
     );
     expect(fake.web.destructiveProbeCalls[0]!.objectKey).toContain(
       "/permission/",
+    );
+    expect(fake.web.destructiveProbeCalls[0]!.versionId).toBeTruthy();
+    expect(
+      fake.web.destructiveProbeCalls[0]!.target.targetDigest,
+    ).toBe(
+      evidence.targetBindings.validatedTargetDigest,
+    );
+    expect(fake.worker.destructiveProbeCalls[0]!.versionId).toBe(
+      fake.web.destructiveProbeCalls[0]!.versionId,
     );
     expect(evidence.status).toBe("UNKNOWN");
     expect(evidence.secretPolicy).toEqual({
@@ -541,6 +567,173 @@ describe("TOS sandbox acceptance runner", () => {
       "WORKER_TARGET_PREFIX_MISMATCH",
     );
     expect(mutationAndProbeCounts(fake)).toBe(0);
+  });
+
+  it("skips destructive probes when the permission inventory is denied", async () => {
+    const fake = clients();
+    fake.web.listObjectVersions = async () => ({
+      statusCode: 403,
+      isComplete: false,
+      versions: [],
+      errorCode: "AccessDenied",
+    });
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(
+      evidence.permissions.ownedProbeObject.inventoryComplete,
+    ).toBe(false);
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
+  });
+
+  it("skips destructive probes when the inventory is incomplete", async () => {
+    const fake = clients();
+    const original =
+      fake.web.listObjectVersions.bind(fake.web);
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        const result = await original(input);
+        return {
+          ...result,
+          isComplete: false,
+        };
+      };
+    fake.web.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(
+      evidence.permissions.ownedProbeObject.inventoryComplete,
+    ).toBe(false);
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
+  });
+
+  it("skips destructive probes when an extra object version exists", async () => {
+    const fake = clients();
+    const original =
+      fake.web.listObjectVersions.bind(fake.web);
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        const result = await original(input);
+        return {
+          ...result,
+          versions: [
+            ...result.versions,
+            ...result.versions.map((version) => ({
+              ...version,
+              versionId: "EXTRA-VERSION",
+            })),
+          ],
+        };
+      };
+    fake.web.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(
+      evidence.permissions.ownedProbeObject
+        .inventoryObjectVersionCount,
+    ).toBe(2);
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
+  });
+
+  it("skips destructive probes when a Delete Marker exists", async () => {
+    const fake = clients();
+    const original =
+      fake.web.listObjectVersions.bind(fake.web);
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        const result = await original(input);
+        return {
+          ...result,
+          versions: [
+            ...result.versions,
+            ...result.versions.map((version) => ({
+              ...version,
+              versionId: "DELETE-MARKER",
+              isDeleteMarker: true,
+            })),
+          ],
+        };
+      };
+    fake.web.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(
+      evidence.permissions.ownedProbeObject
+        .inventoryDeleteMarkerCount,
+    ).toBe(1);
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
+  });
+
+  it("skips destructive probes when the callback write Request ID differs", async () => {
+    const fake = clients();
+    fake.web.associationOverride = async (input) => {
+      const version = (
+        fake.web.versions.get(input.objectKey) ?? []
+      ).find(
+        (candidate) =>
+          candidate.versionId === input.writeVersionId,
+      );
+      const read = fake.web.lastReads.get(
+        input.exactReadRequestId,
+      );
+      return {
+        evidenceSource: "DURABLE_OPERATION_STORE",
+        operationIdentity: input.operationIdentity,
+        objectKey: input.objectKey,
+        writeRequestId: "WRONG-WRITE-REQUEST",
+        writeVersionId: version?.versionId ?? null,
+        exactReadRequestId: read?.requestId ?? null,
+        exactReadVersionId: read?.versionId ?? null,
+        exactReadSizeBytes: read?.sizeBytes ?? null,
+        exactReadChecksumSha256:
+          read?.checksumSha256 ?? null,
+      };
+    };
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(
+      evidence.permissions.ownedProbeObject
+        .originalPutRequestIdMatched,
+    ).toBe(false);
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
+  });
+
+  it("skips real destructive probes without explicit authorization", async () => {
+    const fake = clients();
+    const evidence = await runTosSandboxAcceptance({
+      config: {
+        ...config,
+        destructiveProbeAuthorized: false,
+      },
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.permissions.ownedProbeObject).toMatchObject({
+      confirmed: true,
+      destructiveProbeAuthorized: false,
+      probesExecuted: false,
+    });
+    expect(fake.web.destructiveProbeCalls).toHaveLength(0);
+    expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
   });
 
   it("fails concurrency when the acknowledged version differs from inventory", async () => {
@@ -673,6 +866,154 @@ describe("TOS sandbox acceptance runner", () => {
     expect(fake.worker.destructiveProbeCalls).toHaveLength(0);
   });
 
+  it("keeps response-loss UNKNOWN when the complete inventory read is denied", async () => {
+    const fake = clients();
+    const original =
+      fake.qualification.listObjectVersions.bind(
+        fake.qualification,
+      );
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        if (input.prefix.includes("/response-loss/")) {
+          return {
+            statusCode: 403,
+            isComplete: false,
+            versions: [],
+            errorCode: "AccessDenied",
+          };
+        }
+        return original(input);
+      };
+    fake.qualification.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.responseLossRecovery).toMatchObject({
+      status: "UNKNOWN",
+      reason: "INVENTORY_READ_FAILED",
+      ownershipStatus: "NOT_VERIFIED",
+      objectVersionCount: null,
+      deleteMarkerCount: null,
+      inventoryComplete: false,
+    });
+  });
+
+  it("keeps response-loss UNKNOWN when the inventory is incomplete", async () => {
+    const fake = clients();
+    const original =
+      fake.qualification.listObjectVersions.bind(
+        fake.qualification,
+      );
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        const result = await original(input);
+        return input.prefix.includes("/response-loss/")
+          ? { ...result, isComplete: false }
+          : result;
+      };
+    fake.qualification.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.responseLossRecovery).toMatchObject({
+      status: "UNKNOWN",
+      reason: "INVENTORY_INCOMPLETE",
+      ownershipStatus: "NOT_VERIFIED",
+      objectVersionCount: 1,
+      deleteMarkerCount: 0,
+      inventoryComplete: false,
+    });
+  });
+
+  it("records multiple response-loss versions and blocks ownership", async () => {
+    const fake = clients();
+    const original =
+      fake.qualification.listObjectVersions.bind(
+        fake.qualification,
+      );
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        const result = await original(input);
+        if (!input.prefix.includes("/response-loss/")) {
+          return result;
+        }
+        return {
+          ...result,
+          versions: [
+            ...result.versions,
+            ...result.versions.map((version) => ({
+              ...version,
+              versionId: "LOSS-EXTRA-VERSION",
+            })),
+          ],
+        };
+      };
+    fake.qualification.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.responseLossRecovery).toMatchObject({
+      status: "UNKNOWN",
+      reason: "MULTIPLE_VERSIONS",
+      ownershipStatus: "NOT_VERIFIED",
+      objectVersionCount: 2,
+      deleteMarkerCount: 0,
+      inventoryComplete: true,
+      associationEvidence: {
+        matched: false,
+      },
+    });
+  });
+
+  it("records a response-loss Delete Marker and blocks ownership", async () => {
+    const fake = clients();
+    const original =
+      fake.qualification.listObjectVersions.bind(
+        fake.qualification,
+      );
+    const override: TosSandboxClient["listObjectVersions"] =
+      async (input) => {
+        const result = await original(input);
+        if (!input.prefix.includes("/response-loss/")) {
+          return result;
+        }
+        return {
+          ...result,
+          versions: [
+            ...result.versions,
+            ...result.versions.map((version) => ({
+              ...version,
+              versionId: "LOSS-DELETE-MARKER",
+              isDeleteMarker: true,
+            })),
+          ],
+        };
+      };
+    fake.qualification.listObjectVersions = override;
+    const evidence = await runTosSandboxAcceptance({
+      config,
+      clients: fake,
+      pdf,
+    });
+    expect(evidence.responseLossRecovery).toMatchObject({
+      status: "UNKNOWN",
+      reason: "DELETE_MARKER_PRESENT",
+      ownershipStatus: "NOT_VERIFIED",
+      objectVersionCount: 1,
+      deleteMarkerCount: 1,
+      inventoryComplete: true,
+      associationEvidence: {
+        matched: false,
+      },
+    });
+  });
+
   it("skips destructive probes when association evidence is absent", async () => {
     const fake = clients();
     fake.web.readServerOperationAssociation = undefined;
@@ -696,6 +1037,7 @@ describe("TOS sandbox acceptance runner", () => {
     const fake = clients();
     fake.worker.listObjectVersions = async () => ({
       statusCode: 200,
+      isComplete: true,
       versions: [],
     });
     const evidence = await runTosSandboxAcceptance({

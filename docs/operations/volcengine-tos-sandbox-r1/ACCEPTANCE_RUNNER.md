@@ -1,4 +1,4 @@
-# TOS 沙箱验收工具 R2
+# TOS 沙箱验收工具 R3
 
 ## 一键离线验收
 
@@ -38,7 +38,8 @@ UNKNOWN / NOT RUN -> 2
 
 包装器的 `probeDestructivePermissionDenied` 必须调用对应的 Provider 删除尝试
 并原样返回拒绝状态；只有本次新建的合成对象通过操作身份、版本清单和精确回读
-确认归属后才调用该探针。runner 不获得生产删除能力。
+确认归属，且显式启用删除探针授权后才调用。探针入参必须包含已核验目标摘要、
+账号、Region、Bucket、前缀、对象键和 VersionId。runner 不获得生产删除能力。
 
 ## 必需配置
 
@@ -51,6 +52,7 @@ TOS_SANDBOX_ACCOUNT_ID
 TOS_SANDBOX_REGION
 TOS_SANDBOX_BUCKET
 TOS_SANDBOX_PREFIX=tos-sandbox-r1/<run-id>/
+TOS_SANDBOX_DESTRUCTIVE_PROBE_AUTHORIZED=false
 ```
 
 本机 SDK 包装器还须从安全来源取得：
@@ -66,6 +68,9 @@ TOS_WORKER_ACCESS_KEY_SECRET
 
 可选 STS Token 使用对应 `STS_TOKEN` 变量。任何凭据、签名 URL、真实文件或
 原始对象内容都不得写入证据。
+
+只有本轮书面授权明确允许真实删除探针时，才可把
+`TOS_SANDBOX_DESTRUCTIVE_PROBE_AUTHORIZED` 设置为精确字符串 `true`。
 
 ## 在线预检
 
@@ -106,6 +111,9 @@ TOS_WORKER_ACCESS_KEY_SECRET
    - 只有真实 `SANDBOX` 环境完整匹配时才记录 `PROVEN_IN_SANDBOX`；
      `OFFLINE_REPLICA` 即使流程匹配也保持 `NOT_VERIFIED`。
    - 缺少显式关联或关联字段不一致时保持 `UNKNOWN` / `NOT_VERIFIED`。
+   - 同键版本清单必须声明 `isComplete=true` 并记录对象版本数与 Delete Marker
+     数。清单 403、分页不完整、存在 Delete Marker 或多版本时保持 `UNKNOWN`
+     并记录实际原因与计数，不能升级归属。
 
 3. 相同 PDF 两版本。
    - 使用本轮明确授权的 Qualification 身份，在同一对象键顺序写入两次。
@@ -119,8 +127,11 @@ TOS_WORKER_ACCESS_KEY_SECRET
 - Worker：指定版本 Get 允许，Put、Delete 和 Versions 发现必须拒绝。
 - Web 与 Worker 任一允许项被拒绝、任一拒绝项被允许，或返回其他状态，
   对应项即 FAIL。
-- Delete 探针仅针对本轮 Web 新建、版本清单唯一且精确回读/操作关联均已确认的
-  合成对象；归属未确认时两类 Delete 探针均不调用。
+- Delete 探针调用前必须同时满足：条件 Put 获得 200 和 VersionId；原 Put
+  Request ID 与关联记录一致；指定版本精确回读通过；`isComplete=true` 的完整
+  清单仅含该键一个对象版本且无 Delete Marker；显式删除探针授权已开启。
+- 上述任一证据缺失、冲突或清单读取失败时，Web 与 Worker 两类 Delete 探针
+  调用均为 0。
 
 ## 证据与脱敏
 

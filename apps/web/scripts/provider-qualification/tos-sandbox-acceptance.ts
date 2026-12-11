@@ -41,6 +41,15 @@ export interface TosServerOperationAssociation {
   exactReadChecksumSha256: string | null;
 }
 
+export interface TosSandboxVerifiedTarget {
+  authorizationRefDigest: string;
+  targetDigest: string;
+  accountId: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+}
+
 export interface TosSandboxClient {
   getTarget(): Promise<TosSandboxClientTarget>;
   headBucket(input: { bucket: string }): Promise<{ statusCode: number }>;
@@ -55,7 +64,9 @@ export interface TosSandboxClient {
     operationIdentity?: string;
   }): Promise<TosSandboxResponse>;
   probeDestructivePermissionDenied(input: {
+    target: TosSandboxVerifiedTarget;
     objectKey: string;
+    versionId: string;
   }): Promise<TosSandboxResponse>;
   putObjectWithResponseLoss?(input: {
     objectKey: string;
@@ -75,6 +86,7 @@ export interface TosSandboxClient {
     prefix: string;
   }): Promise<{
     statusCode: number;
+    isComplete: boolean;
     versions: Array<{
       key: string;
       versionId: string;
@@ -104,6 +116,7 @@ export interface TosSandboxConfig {
   bucket: string;
   prefix: string;
   mode: "OFFLINE" | "SANDBOX";
+  destructiveProbeAuthorized: boolean;
 }
 
 export interface TosSandboxClients {
@@ -155,12 +168,24 @@ export interface TosSandboxEvidence {
   };
   responseLossRecovery: {
     status: "PASS" | "FAIL" | "UNKNOWN" | "NOT_RUN";
+    reason:
+      | "COMPLETE_UNIQUE_VERSION"
+      | "INVENTORY_READ_FAILED"
+      | "INVENTORY_INCOMPLETE"
+      | "MULTIPLE_VERSIONS"
+      | "DELETE_MARKER_PRESENT"
+      | "EXACT_READ_FAILED"
+      | "ASSOCIATION_NOT_VERIFIED"
+      | "OFFLINE_REPLICA_NOT_VERIFIED"
+      | "NOT_RUN";
     operationIdentityDigest: string | null;
     operationIdentityConsistent: boolean;
     fieldMatch: boolean;
     ownershipStatus: "NOT_VERIFIED" | "PROVEN_IN_SANDBOX";
     retryStatus: number | null;
     objectVersionCount: number | null;
+    deleteMarkerCount: number | null;
+    inventoryComplete: boolean;
     servedVersionIdDigest: string | null;
     sizeBytes: string | null;
     checksumSha256: string | null;
@@ -190,9 +215,15 @@ export interface TosSandboxEvidence {
     status: "PASS" | "FAIL" | "NOT_RUN";
     ownedProbeObject: {
       confirmed: boolean;
+      destructiveProbeAuthorized: boolean;
+      probesExecuted: boolean;
       existenceConfirmed: boolean;
       webPutAcknowledged: boolean;
+      originalPutRequestIdMatched: boolean;
       webExactReadConfirmed: boolean;
+      inventoryComplete: boolean;
+      inventoryObjectVersionCount: number;
+      inventoryDeleteMarkerCount: number;
       inventoryMatched: boolean;
       versionIdDigest: string | null;
     };
@@ -245,11 +276,18 @@ export function computeTosSandboxTargetDigest(input: {
   );
 }
 
-function requestIdDigest(headers: TosQualificationHeaders): string | null {
+function requestIdFrom(
+  headers: TosQualificationHeaders,
+): string | null {
   const entry = Object.entries(headers).find(
     ([key]) => key.toLowerCase() === "x-tos-request-id",
   );
-  return entry?.[1] ? digest(entry[1]) : null;
+  return entry?.[1] ?? null;
+}
+
+function requestIdDigest(headers: TosQualificationHeaders): string | null {
+  const requestId = requestIdFrom(headers);
+  return requestId ? digest(requestId) : null;
 }
 
 function observation(input: {
@@ -493,12 +531,15 @@ export async function runTosSandboxAcceptance(input: {
     },
     responseLossRecovery: {
       status: "NOT_RUN",
+      reason: "NOT_RUN",
       operationIdentityDigest: null,
       operationIdentityConsistent: false,
       fieldMatch: false,
       ownershipStatus: "NOT_VERIFIED",
       retryStatus: null,
       objectVersionCount: null,
+      deleteMarkerCount: null,
+      inventoryComplete: false,
       servedVersionIdDigest: null,
       sizeBytes: null,
       checksumSha256: null,
@@ -525,9 +566,16 @@ export async function runTosSandboxAcceptance(input: {
       status: "NOT_RUN",
       ownedProbeObject: {
         confirmed: false,
+        destructiveProbeAuthorized:
+          config.destructiveProbeAuthorized,
+        probesExecuted: false,
         existenceConfirmed: false,
         webPutAcknowledged: false,
+        originalPutRequestIdMatched: false,
         webExactReadConfirmed: false,
+        inventoryComplete: false,
+        inventoryObjectVersionCount: 0,
+        inventoryDeleteMarkerCount: 0,
         inventoryMatched: false,
         versionIdDigest: null,
       },
@@ -599,14 +647,16 @@ export async function runTosSandboxAcceptance(input: {
     return base;
   }
 
-  const validatedTarget = Object.freeze({
+  const validatedTarget: Readonly<TosSandboxVerifiedTarget> =
+    Object.freeze({
+    authorizationRefDigest: digest(config.authorizationRef),
     accountId: config.accountId,
     region: config.region,
     bucket: config.bucket,
     prefix: config.prefix,
     targetDigest:
       base.targetBindings.validatedTargetDigest!,
-  });
+    });
   const admin = clients.qualification;
   const head = await admin.headBucket({
     bucket: validatedTarget.bucket,
@@ -718,6 +768,7 @@ export async function runTosSandboxAcceptance(input: {
           item.requestIdDigest !== null,
       ) &&
       concurrentInventory.statusCode === 200 &&
+      concurrentInventory.isComplete &&
       versions.length === 1 &&
       acknowledgedMatchesInventory &&
       deleteMarkers.length === 0
@@ -761,14 +812,39 @@ export async function runTosSandboxAcceptance(input: {
       await clients.qualification.listObjectVersions({
         prefix: lossKey,
       });
+    const lossVersions = inventory.versions.filter(
+      (item) => item.key === lossKey && !item.isDeleteMarker,
+    );
+    const lossDeleteMarkers = inventory.versions.filter(
+      (item) => item.key === lossKey && item.isDeleteMarker,
+    );
+    const inventoryReadSucceeded =
+      inventory.statusCode === 200;
+    const inventoryComplete =
+      inventoryReadSucceeded && inventory.isComplete;
     base.responseLossRecovery = {
       status: "UNKNOWN",
+      reason: inventoryReadSucceeded
+        ? !inventory.isComplete
+          ? "INVENTORY_INCOMPLETE"
+          : lossDeleteMarkers.length > 0
+            ? "DELETE_MARKER_PRESENT"
+            : lossVersions.length > 1
+              ? "MULTIPLE_VERSIONS"
+              : "EXACT_READ_FAILED"
+        : "INVENTORY_READ_FAILED",
       operationIdentityDigest: digest(operationIdentity),
       operationIdentityConsistent: true,
       fieldMatch: false,
       ownershipStatus: "NOT_VERIFIED",
       retryStatus: retry.statusCode,
-      objectVersionCount: null,
+      objectVersionCount: inventoryReadSucceeded
+        ? lossVersions.length
+        : null,
+      deleteMarkerCount: inventoryReadSucceeded
+        ? lossDeleteMarkers.length
+        : null,
+      inventoryComplete,
       servedVersionIdDigest: null,
       sizeBytes: null,
       checksumSha256: null,
@@ -780,10 +856,11 @@ export async function runTosSandboxAcceptance(input: {
         exactReadRequestIdDigest: null,
       },
     };
-    const lossVersions = inventory.versions.filter(
-      (item) => item.key === lossKey && !item.isDeleteMarker,
-    );
-    if (inventory.statusCode === 200 && lossVersions.length === 1) {
+    if (
+      inventoryComplete &&
+      lossDeleteMarkers.length === 0 &&
+      lossVersions.length === 1
+    ) {
       const versionId = lossVersions[0]!.versionId;
       try {
         const exact = await clients.worker.getObjectV2({
@@ -872,6 +949,11 @@ export async function runTosSandboxAcceptance(input: {
           config.mode === "SANDBOX";
         base.responseLossRecovery = {
           status: ownershipProven ? "PASS" : "UNKNOWN",
+          reason: ownershipProven
+            ? "COMPLETE_UNIQUE_VERSION"
+            : associationMatched
+              ? "OFFLINE_REPLICA_NOT_VERIFIED"
+              : "ASSOCIATION_NOT_VERIFIED",
           operationIdentityDigest: digest(operationIdentity),
           operationIdentityConsistent: true,
           fieldMatch,
@@ -880,6 +962,8 @@ export async function runTosSandboxAcceptance(input: {
             : "NOT_VERIFIED",
           retryStatus: retry.statusCode,
           objectVersionCount: lossVersions.length,
+          deleteMarkerCount: lossDeleteMarkers.length,
+          inventoryComplete: true,
           servedVersionIdDigest: digest(
             mapped.servedVersion.providerVersionId,
           ),
@@ -891,6 +975,8 @@ export async function runTosSandboxAcceptance(input: {
       } catch {
         base.responseLossRecovery.objectVersionCount =
           lossVersions.length;
+        base.responseLossRecovery.reason =
+          "EXACT_READ_FAILED";
       }
     }
   }
@@ -984,6 +1070,8 @@ export async function runTosSandboxAcceptance(input: {
     webPermissionClass.outcome === "ACKNOWLEDGED"
       ? webPermissionClass.versionId
       : null;
+  const webPermissionPutRequestId =
+    requestIdFrom(webPermissionWrite.headers);
   const webPermissionRead = webPermissionVersion
     ? await clients.web.getObjectV2({
         objectKey: permissionKey,
@@ -998,6 +1086,21 @@ export async function runTosSandboxAcceptance(input: {
     await clients.web.listObjectVersions({
       prefix: permissionKey,
     });
+  const permissionObjectVersions =
+    webPermissionInventory.versions.filter(
+      (item) =>
+        item.key === permissionKey &&
+        !item.isDeleteMarker,
+    );
+  const permissionDeleteMarkers =
+    webPermissionInventory.versions.filter(
+      (item) =>
+        item.key === permissionKey &&
+        item.isDeleteMarker,
+    );
+  const permissionInventoryComplete =
+    webPermissionInventory.statusCode === 200 &&
+    webPermissionInventory.isComplete;
   const workerPermissionRead = webPermissionVersion
     ? await clients.worker.getObjectV2({
         objectKey: permissionKey,
@@ -1073,18 +1176,19 @@ export async function runTosSandboxAcceptance(input: {
     }
   }
   const webDiscoveryPass =
-    webPermissionInventory.statusCode === 200 &&
-    webPermissionInventory.versions.some(
-      (item) =>
-        item.key === permissionKey &&
-        item.versionId === webPermissionVersion &&
-        !item.isDeleteMarker,
-    );
+    permissionInventoryComplete &&
+    permissionObjectVersions.length === 1 &&
+    permissionDeleteMarkers.length === 0 &&
+    permissionObjectVersions[0]!.versionId ===
+      webPermissionVersion;
   let destructiveProbeOwnershipConfirmed = false;
+  let originalPutRequestIdMatched = false;
   if (
     webPermissionVersion &&
     webPermissionMapped &&
     webPermissionMapped.requestId !== null &&
+    webPermissionPutRequestId !== null &&
+    webDiscoveryPass &&
     clients.web.readServerOperationAssociation
   ) {
     try {
@@ -1107,6 +1211,8 @@ export async function runTosSandboxAcceptance(input: {
         association.writeVersionId === webPermissionVersion &&
         association.writeRequestId !== null &&
         association.writeRequestId.length > 0 &&
+        association.writeRequestId ===
+          webPermissionPutRequestId &&
         association.writeRequestId !==
           association.exactReadRequestId &&
         association.exactReadVersionId ===
@@ -1117,22 +1223,33 @@ export async function runTosSandboxAcceptance(input: {
           webPermissionMapped.sizeBytes.toString() &&
         association.exactReadChecksumSha256 ===
           webPermissionMapped.checksumSha256;
+      originalPutRequestIdMatched =
+        association.writeRequestId ===
+        webPermissionPutRequestId;
     } catch {
       destructiveProbeOwnershipConfirmed = false;
+      originalPutRequestIdMatched = false;
     }
   }
-  const webDeny = destructiveProbeOwnershipConfirmed
+  const destructiveProbesExecuted =
+    destructiveProbeOwnershipConfirmed &&
+    config.destructiveProbeAuthorized;
+  const webDeny = destructiveProbesExecuted
     ? await clients.web.probeDestructivePermissionDenied({
+        target: validatedTarget,
         objectKey: permissionKey,
+        versionId: webPermissionVersion!,
       })
     : {
         statusCode: 0,
         headers: {},
         errorCode: "OWNERSHIP_NOT_CONFIRMED",
       };
-  const workerDelete = destructiveProbeOwnershipConfirmed
+  const workerDelete = destructiveProbesExecuted
     ? await clients.worker.probeDestructivePermissionDenied({
+        target: validatedTarget,
         objectKey: permissionKey,
+        versionId: webPermissionVersion!,
       })
     : {
         statusCode: 0,
@@ -1141,16 +1258,18 @@ export async function runTosSandboxAcceptance(input: {
       };
   base.permissions.ownedProbeObject = {
     confirmed: destructiveProbeOwnershipConfirmed,
-    existenceConfirmed:
-      webDiscoveryPass &&
-      webPermissionInventory.versions.some(
-        (item) =>
-          item.key === permissionKey &&
-          item.versionId === webPermissionVersion &&
-          !item.isDeleteMarker,
-      ),
+    destructiveProbeAuthorized:
+      config.destructiveProbeAuthorized,
+    probesExecuted: destructiveProbesExecuted,
+    existenceConfirmed: webDiscoveryPass,
     webPutAcknowledged: webPermissionVersion !== null,
+    originalPutRequestIdMatched,
     webExactReadConfirmed: webExactReadPass,
+    inventoryComplete: permissionInventoryComplete,
+    inventoryObjectVersionCount:
+      permissionObjectVersions.length,
+    inventoryDeleteMarkerCount:
+      permissionDeleteMarkers.length,
     inventoryMatched: webDiscoveryPass,
     versionIdDigest: webPermissionVersion
       ? digest(webPermissionVersion)
