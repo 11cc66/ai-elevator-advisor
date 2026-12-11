@@ -9,6 +9,7 @@ import {
   type ObjectStorageExactDiscoveryResult,
   type ObjectStorageExactReadRequest,
   type ObjectStorageExactReadResult,
+  type ObjectStorageVersionIdentity,
   type ObjectStorageWriteRequest,
   type ObjectStorageWriteResult,
 } from "@elevator/file-storage";
@@ -98,6 +99,9 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
   discoveryRawOverride: unknown = null;
   useReadRawOverride = false;
   readRawOverride: unknown = null;
+  servedVersionTransform:
+    | ((version: ObjectStorageVersionIdentity) => unknown)
+    | null = null;
   useWriteRawOverride = false;
   writeRawOverride: unknown = null;
   useWriteRequestIdOverride = false;
@@ -234,8 +238,9 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
       );
     }
     if (
-      request.version.providerVersionId !== versionIdFor(object.bytes) ||
-      request.version.providerGeneration !== 1n ||
+      (this.servedVersionTransform === null &&
+        (request.version.providerVersionId !== versionIdFor(object.bytes) ||
+          request.version.providerGeneration !== 1n)) ||
       object.checksumSha256 !== request.expectedChecksumSha256 ||
       BigInt(object.bytes.byteLength) !== request.expectedSizeBytes
     ) {
@@ -244,10 +249,19 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
         "fake exact read mismatch",
       );
     }
+    const servedVersion = {
+      ...this.provider,
+      objectKey: request.version.objectKey,
+      providerVersionId: request.version.providerVersionId,
+      providerGeneration: request.version.providerGeneration,
+    };
     const result = {
       bytes: object.bytes,
       sizeBytes: BigInt(object.bytes.byteLength),
       checksumSha256: object.checksumSha256,
+      servedVersion:
+        (this.servedVersionTransform?.(servedVersion) ??
+          servedVersion) as ObjectStorageVersionIdentity,
       requestId: request.version.providerVersionId,
     };
     if (this.readMetadataOverride) {
@@ -576,6 +590,50 @@ describe("completeObjectUpload service fault injection", () => {
     expect(state.binding).toMatchObject({
       state: "VERIFIED",
     });
+  });
+
+  it("rejects a served-version mismatch during first-write readback", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+    adapter.servedVersionTransform = (version) => ({
+      ...version,
+      providerVersionId: "served-version-B",
+    });
+
+    await expect(upload(adapter)).rejects.toMatchObject({
+      code: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      status: 409,
+    });
+
+    expect(adapter.writeCount).toBe(1);
+    expect(adapter.discoveryCount).toBe(0);
+    expect(adapter.readCount).toBe(1);
+    const state = harness.currentState();
+    expect(state.binding?.writeObservedAt).toBeNull();
+    expect(state.fileVersions).toHaveLength(0);
+    expect(harness.extractions.size).toBe(0);
+  });
+
+  it("rejects a served-version mismatch during response-loss discovery readback", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+    adapter.dropWriteResponseOnce = true;
+    adapter.servedVersionTransform = (version) => ({
+      ...version,
+      providerVersionId: "served-version-B",
+    });
+
+    await expect(upload(adapter)).rejects.toMatchObject({
+      code: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      status: 409,
+    });
+
+    expect(adapter.writeCount).toBe(1);
+    expect(adapter.discoveryCount).toBe(1);
+    expect(adapter.readCount).toBe(1);
+    expect(adapter.discoveryKeys[0]).toBe(adapter.writeKeys[0]);
+    const state = harness.currentState();
+    expect(state.binding?.writeObservedAt).toBeNull();
+    expect(state.fileVersions).toHaveLength(0);
+    expect(harness.extractions.size).toBe(0);
   });
 
   it("recovers an Observation DB failure by exact discovery on reentry", async () => {
@@ -1254,6 +1312,33 @@ describe("completeObjectUpload service fault injection", () => {
     expect(adapter.writeCount).toBe(1);
     expect(adapter.discoveryCount).toBe(0);
     expect(harness.currentState().fileVersions).toHaveLength(1);
+  });
+
+  it("rejects served-version mismatch when re-reading a persisted Observation", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+    harness.nextCommitResponseLoss = "BINDING_OBSERVATION";
+
+    await expect(upload(adapter)).rejects.toBeDefined();
+    const observedBinding = harness.currentState().binding;
+    expect(observedBinding?.writeObservedAt).toBeInstanceOf(Date);
+    const originalVersionId = observedBinding?.providerVersionId;
+    adapter.servedVersionTransform = (version) => ({
+      ...version,
+      providerVersionId: "served-version-B",
+    });
+    harness.expireCurrentLease("intent-1");
+
+    await expect(upload(adapter)).rejects.toMatchObject({
+      code: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      status: 409,
+    });
+
+    expect(adapter.discoveryCount).toBe(0);
+    expect(harness.currentState().binding?.providerVersionId).toBe(
+      originalVersionId,
+    );
+    expect(harness.currentState().fileVersions).toHaveLength(0);
+    expect(harness.extractions.size).toBe(0);
   });
 
   it("fails closed when the durable write identity is missing", async () => {

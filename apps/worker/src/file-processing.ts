@@ -559,6 +559,7 @@ export async function processFileRecognitionJob(
               extraction.fileVersion.checksumSha256.toLowerCase(),
             maxBytes: MAX_FILE_BYTES,
           }),
+          expectedVersion,
           expectedSizeBytes: extraction.fileVersion.sizeBytes,
           expectedChecksumSha256:
             extraction.fileVersion.checksumSha256.toLowerCase(),

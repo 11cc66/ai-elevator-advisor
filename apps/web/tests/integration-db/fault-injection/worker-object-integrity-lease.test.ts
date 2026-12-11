@@ -148,6 +148,10 @@ class ControlledObjectStorage implements ObjectStorageAdapter {
       checksumSha256: createHash("sha256")
         .update(actual)
         .digest("hex"),
+      servedVersion: this.versionIdentity(
+        request.version.objectKey,
+        actual,
+      ),
       requestId: request.version.providerVersionId,
     };
   }
@@ -170,14 +174,20 @@ class ControlledObjectStorage implements ObjectStorageAdapter {
 
   private versionIdentity(
     objectKey = this.objectKey,
+    bytes = this.bytes,
   ) {
     if (!objectKey) {
       throw new Error("CONTROLLED_OBJECT_KEY_MISSING");
     }
+    if (!bytes) {
+      throw new Error("CONTROLLED_OBJECT_MISSING");
+    }
     return {
       ...this.provider,
       objectKey,
-      providerVersionId: this.versionId(),
+      providerVersionId:
+        `${createHash("sha256").update(bytes).digest("hex")}:` +
+        `${bytes.byteLength}`,
       providerGeneration: 1n,
     };
   }

@@ -127,6 +127,17 @@ export function classifyStorageFailure(
 function classifyObjectStorageDownloadFailure(
   error: ObjectStorageError,
 ): StorageFailureClass {
+  if (error.code === "OBJECT_STORAGE_SERVED_VERSION_MISMATCH") {
+    return {
+      eventType: "VALIDATION_FAILED",
+      severity: "HIGH",
+      markIntegrityFailed: false,
+      clientCode: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      clientMessage:
+        "对象存储实际读取版本与请求版本不一致，已阻止下载。",
+      status: 503,
+    };
+  }
   const disposition = classifyObjectStorageFailure(error.code);
   if (disposition.kind === "BINDING_INVALID") {
     return {
@@ -607,6 +618,7 @@ export async function prepareFileDownload(input: {
               version.checksumSha256.toLowerCase(),
             maxBytes: MAX_DOWNLOAD_BYTES,
           }),
+          expectedVersion,
           expectedSizeBytes: version.sizeBytes,
           expectedChecksumSha256:
             version.checksumSha256.toLowerCase(),

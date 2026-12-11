@@ -348,6 +348,7 @@ class RecoveryObjectStorage implements ObjectStorageAdapter {
       bytes: this.bytes,
       sizeBytes: BigInt(this.bytes.byteLength),
       checksumSha256,
+      servedVersion: request.version,
       requestId: this.idempotencyKey,
     };
   }
@@ -505,6 +506,7 @@ test("Provider identity binding and download integrity stay isolated", async ({
       region: "LOCAL",
       bucketOrContainer: "LOCAL_DEVELOPMENT",
       objectKey: sourceVersion.storageKey,
+      providerGeneration: null,
       sizeBytes: sourceVersion.sizeBytes,
       checksumSha256: sourceVersion.checksumSha256,
       state: "VERIFIED",

@@ -90,6 +90,12 @@ class FakeObjectStorage implements ObjectStorageAdapter {
       bytes,
       sizeBytes: BigInt(bytes.byteLength),
       checksumSha256,
+      servedVersion: {
+        ...this.provider,
+        objectKey: request.version.objectKey,
+        providerVersionId: request.version.providerVersionId,
+        providerGeneration: request.version.providerGeneration,
+      },
       requestId: "fake-read",
     };
   }

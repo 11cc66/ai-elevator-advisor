@@ -22,6 +22,11 @@ describe("object storage failure classification", () => {
       "OBJECT_VERSION_MISMATCH",
       true,
     ],
+    [
+      "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      "SERVED_VERSION_MISMATCH",
+      false,
+    ],
     ["OBJECT_STORAGE_SIZE_MISMATCH", "OBJECT_SIZE_MISMATCH", true],
     [
       "OBJECT_STORAGE_CHECKSUM_MISMATCH",

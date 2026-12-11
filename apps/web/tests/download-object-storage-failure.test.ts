@@ -147,6 +147,9 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
   reportedChecksumSha256: unknown = PDF_HASH;
   useRawOverride = false;
   rawOverride: unknown = null;
+  servedVersionTransform:
+    | ((version: ObjectStorageExactReadRequest["version"]) => unknown)
+    | null = null;
   readFailureCode:
     | "OBJECT_STORAGE_VERSION_MISMATCH"
     | "OBJECT_STORAGE_CHECKSUM_MISMATCH"
@@ -157,7 +160,7 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
     | null = null;
 
   async readExact(
-    _request: ObjectStorageExactReadRequest,
+    request: ObjectStorageExactReadRequest,
   ) {
     this.readCount += 1;
     if (this.useRawOverride) {
@@ -181,10 +184,14 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
         "operational failure",
       );
     }
+    const servedVersion =
+      this.servedVersionTransform?.(request.version) ??
+      request.version;
     return {
       bytes: this.returnedBytes,
       sizeBytes: this.reportedSizeBytes,
       checksumSha256: this.reportedChecksumSha256,
+      servedVersion,
       requestId: "read-1",
     } as ObjectStorageExactReadResult;
   }
@@ -390,6 +397,38 @@ describe("download object storage operational failures", () => {
       expect(downloadResourcePool.snapshot().activeCount).toBe(0);
     },
   );
+
+  it("rejects same-content served-version mismatch without damaging the FileVersion", async () => {
+    const adapter = new ReadOnlyObjectStorage();
+    adapter.servedVersionTransform = (version) => ({
+      ...version,
+      providerVersionId: "served-version-B",
+      providerGeneration: 2n,
+    });
+
+    const failure = await captureDownloadFailure(adapter);
+    expect(failure).toMatchObject({
+      code: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      status: 503,
+    });
+    expect(adapter.readCount).toBe(1);
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.securityCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.securityCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "VALIDATION_FAILED",
+          details: expect.objectContaining({
+            errorCode: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+          }),
+        }),
+      }),
+    );
+    expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "file.download_verified" }),
+    );
+    expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+  });
 
   it.each([
     {

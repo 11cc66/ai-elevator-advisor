@@ -301,6 +301,12 @@ export class LocalObjectStorageAdapter implements ObjectStorageAdapter {
       bytes: result.bytes,
       sizeBytes: result.sizeBytes,
       checksumSha256: result.checksumSha256,
+      servedVersion: {
+        ...this.provider,
+        objectKey: request.version.objectKey,
+        providerVersionId: expectedVersion,
+        providerGeneration: null,
+      },
       requestId: null,
     };
   }
