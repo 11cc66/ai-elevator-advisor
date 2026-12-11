@@ -118,6 +118,16 @@ apps/web/scripts/provider-qualification/tos-response-contract.ts
 | TOS-S11 | Web 仅有条件写/发现/精确回读；Worker 仅有指定版本读 | `NOT VERIFIED` |
 | TOS-S12 | 真实 Provider-native SHA-256 能力（若存在） | `NOT VERIFIED` |
 
+`TOS-S02` 的 Versions/DeleteMarkers 清单必须由独立 Qualification Reader
+身份或 Web 的受控发现权限采集，不能由 Publisher 的成功响应推断。
+`TOS-S08` 分别记录 `writeAcknowledged` 与 `ownershipProven`；只有原请求、
+对象键、操作身份和精确回读版本全部绑定后才可把 ownershipProven 设为 true。
+409/412 不得用于归属证明。
+
+MVP 主验证只使用 20 MiB 内单次 PutObject。Multipart 条件完成与
+Provider-native SHA-256 是独立缺口，不能阻塞单次 PutObject 测试，也不能被
+其成功结果掩盖。应用侧 SHA-256 对精确回读字节始终必测。
+
 ## 6. 最小沙箱清单
 
 - 一个经明确授权的中国大陆个人实名账号，Region 候选
@@ -125,7 +135,9 @@ apps/web/scripts/provider-qualification/tos-response-contract.ts
 - 一个私有、开启 Versioning 的 Bucket，仅使用合成 PDF。
 - 独立 Web Publisher IAM 用户：条件写、发现、精确回读；无 Delete、版本删除、
   生命周期、桶策略和版本控制配置。
-- 独立 Worker Reader IAM 用户：仅指定版本 Get/Head/ListVersions；无写和删除。
+- 独立 Worker Reader IAM 用户：仅指定版本 Get/Head；不包含发现、写和删除。
+- 版本清单由隔离 Qualification Reader 或 Web 的受控发现权限采集，不授予
+  Worker。
 - 独立临时 Qualification Admin，最短有效期，测试后撤销。
 - 明确费用上限、低余额保护、证据留存和资源清理窗口。
 - 保存请求 ID、VersionId、HTTP 状态、TOS Error Code、操作身份和响应头；

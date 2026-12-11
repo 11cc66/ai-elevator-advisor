@@ -21,21 +21,50 @@ export interface TosGetObjectQualificationResponse {
   objectKey: string;
 }
 
-function findHeader(
+function findUniqueHeader(
   headers: TosQualificationHeaders,
   name: string,
 ): string | undefined {
   const expected = name.toLowerCase();
+  const values: string[] = [];
   for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === expected) {
-      return value;
+    if (key.toLowerCase() === expected && value !== undefined) {
+      values.push(value);
     }
   }
-  return undefined;
+  if (new Set(values).size > 1) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+      `TOS returned conflicting ${name} headers.`,
+    );
+  }
+  return values[0];
+}
+
+function readValidVersionHeader(
+  headers: TosQualificationHeaders,
+): string | null {
+  const versionId = findUniqueHeader(
+    headers,
+    "x-tos-version-id",
+  );
+  if (versionId === undefined) {
+    return null;
+  }
+  if (
+    versionId.trim().toLowerCase() === "null" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._~-]{0,254}$/.test(versionId)
+  ) {
+    throw new ObjectStorageError(
+      "OBJECT_STORAGE_PROTOCOL_ERROR",
+      "TOS returned an invalid x-tos-version-id.",
+    );
+  }
+  return versionId;
 }
 
 function classifyReadStatus(statusCode: number): ObjectStorageError | null {
-  if (statusCode >= 200 && statusCode < 300) {
+  if (statusCode === 200) {
     return null;
   }
   if (statusCode === 404) {
@@ -75,11 +104,10 @@ export function mapTosGetObjectResponse(input: {
   if (statusError) {
     throw statusError;
   }
-  const versionId = findHeader(
+  const versionId = readValidVersionHeader(
     input.response.headers,
-    "x-tos-version-id",
   );
-  if (versionId === undefined) {
+  if (versionId === null) {
     throw new ObjectStorageError(
       "OBJECT_STORAGE_PROTOCOL_ERROR",
       "TOS exact read omitted x-tos-version-id.",
@@ -103,7 +131,10 @@ export function mapTosGetObjectResponse(input: {
       checksumSha256,
       servedVersion,
       requestId:
-        findHeader(input.response.headers, "x-tos-request-id") ??
+        findUniqueHeader(
+          input.response.headers,
+          "x-tos-request-id",
+        ) ??
         null,
     },
     expectedVersion: input.expectedVersion,
@@ -115,18 +146,22 @@ export function mapTosGetObjectResponse(input: {
 
 export type TosConditionalWriteClassification =
   | {
-      outcome: "SUCCESS";
-      ownershipProven: true;
+      outcome: "ACKNOWLEDGED";
+      writeAcknowledged: true;
+      ownershipProven: false;
+      httpStatus: 200;
       versionId: string;
     }
   | {
       outcome: "PRECONDITION_CONFLICT";
+      writeAcknowledged: false;
       ownershipProven: false;
       httpStatus: 409 | 412;
       versionId: null;
     }
   | {
       outcome: "UNKNOWN";
+      writeAcknowledged: false;
       ownershipProven: false;
       httpStatus: number;
       versionId: null;
@@ -136,26 +171,26 @@ export function classifyTosConditionalWriteResponse(input: {
   statusCode: number;
   headers: TosQualificationHeaders;
 }): TosConditionalWriteClassification {
-  const versionId = findHeader(
-    input.headers,
-    "x-tos-version-id",
-  );
-  if (input.statusCode >= 200 && input.statusCode < 300) {
-    if (versionId === undefined) {
+  if (input.statusCode === 200) {
+    const versionId = readValidVersionHeader(input.headers);
+    if (versionId === null) {
       throw new ObjectStorageError(
         "OBJECT_STORAGE_PROTOCOL_ERROR",
         "TOS conditional write success omitted x-tos-version-id.",
       );
     }
     return {
-      outcome: "SUCCESS",
-      ownershipProven: true,
+      outcome: "ACKNOWLEDGED",
+      writeAcknowledged: true,
+      ownershipProven: false,
+      httpStatus: 200,
       versionId,
     };
   }
   if (input.statusCode === 409 || input.statusCode === 412) {
     return {
       outcome: "PRECONDITION_CONFLICT",
+      writeAcknowledged: false,
       ownershipProven: false,
       httpStatus: input.statusCode,
       versionId: null,
@@ -163,8 +198,44 @@ export function classifyTosConditionalWriteResponse(input: {
   }
   return {
     outcome: "UNKNOWN",
+    writeAcknowledged: false,
     ownershipProven: false,
     httpStatus: input.statusCode,
     versionId: null,
   };
+}
+
+export function proveTosWriteOwnership(input: {
+  acknowledgement: TosConditionalWriteClassification;
+  request: {
+    operationIdentity: string;
+    objectKey: string;
+  };
+  exactRead: {
+    operationIdentity: string;
+    objectKey: string;
+    servedVersionId: string;
+  };
+}): {
+  ownershipProven: boolean;
+  versionId: string | null;
+} {
+  if (
+    input.acknowledgement.outcome !== "ACKNOWLEDGED" ||
+    !input.acknowledgement.writeAcknowledged
+  ) {
+    return { ownershipProven: false, versionId: null };
+  }
+  const matches =
+    input.request.operationIdentity ===
+      input.exactRead.operationIdentity &&
+    input.request.objectKey === input.exactRead.objectKey &&
+    input.acknowledgement.versionId ===
+      input.exactRead.servedVersionId;
+  return matches
+    ? {
+        ownershipProven: true,
+        versionId: input.acknowledgement.versionId,
+      }
+    : { ownershipProven: false, versionId: null };
 }

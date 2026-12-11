@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyTosConditionalWriteResponse,
   mapTosGetObjectResponse,
+  proveTosWriteOwnership,
 } from "../scripts/provider-qualification/tos-response-contract";
 
 const body = Buffer.from(
@@ -154,6 +155,7 @@ describe("Volcengine TOS offline qualification", () => {
         }),
       ).toEqual({
         outcome: "PRECONDITION_CONFLICT",
+        writeAcknowledged: false,
         ownershipProven: false,
         httpStatus: status,
         versionId: null,
@@ -179,8 +181,149 @@ describe("Volcengine TOS offline qualification", () => {
       }),
     ).toEqual({
       outcome: "UNKNOWN",
+      writeAcknowledged: false,
       ownershipProven: false,
       httpStatus: 500,
+      versionId: null,
+    });
+  });
+
+  it("accepts only PutObject 200 as write completion", () => {
+    expect(
+      classifyTosConditionalWriteResponse({
+        statusCode: 200,
+        headers: {
+          "x-tos-version-id": "57AF1A32CECB56721267",
+        },
+      }),
+    ).toEqual({
+      outcome: "ACKNOWLEDGED",
+      writeAcknowledged: true,
+      ownershipProven: false,
+      httpStatus: 200,
+      versionId: "57AF1A32CECB56721267",
+    });
+    expect(
+      classifyTosConditionalWriteResponse({
+        statusCode: 202,
+        headers: {
+          "x-tos-version-id": "57AF1A32CECB56721267",
+        },
+      }),
+    ).toEqual({
+      outcome: "UNKNOWN",
+      writeAcknowledged: false,
+      ownershipProven: false,
+      httpStatus: 202,
+      versionId: null,
+    });
+  });
+
+  it.each(["", "   ", "null", "NULL", "bad version"])(
+    "rejects invalid acknowledged version %j",
+    (versionId) => {
+      expect(() =>
+        classifyTosConditionalWriteResponse({
+          statusCode: 200,
+          headers: { "x-tos-version-id": versionId },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+        }),
+      );
+    },
+  );
+
+  it("rejects conflicting case-insensitive version headers", () => {
+    expect(() =>
+      classifyTosConditionalWriteResponse({
+        statusCode: 200,
+        headers: {
+          "x-tos-version-id": "VERSION-A",
+          "X-Tos-Version-Id": "VERSION-B",
+        },
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+      }),
+    );
+    expect(() =>
+      mapTosGetObjectResponse({
+        response: {
+          ...getResponse({}),
+          headers: {
+            "x-tos-version-id": "VERSION-A",
+            "X-TOS-VERSION-ID": "VERSION-B",
+          },
+        },
+        expectedVersion,
+        expectedSizeBytes: BigInt(body.byteLength),
+        expectedChecksumSha256: checksumSha256,
+        maxBytes: 1024n,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+      }),
+    );
+  });
+
+  it("rejects non-full GetObject status 206", () => {
+    expect(() =>
+      mapTosGetObjectResponse({
+        response: getResponse({ statusCode: 206 }),
+        expectedVersion,
+        expectedSizeBytes: BigInt(body.byteLength),
+        expectedChecksumSha256: checksumSha256,
+        maxBytes: 1024n,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: "OBJECT_STORAGE_PROTOCOL_ERROR",
+      }),
+    );
+  });
+
+  it("separates write acknowledgement from operation ownership proof", () => {
+    const ack = classifyTosConditionalWriteResponse({
+      statusCode: 200,
+      headers: { "x-tos-version-id": "VERSION-A" },
+    });
+    expect(ack.ownershipProven).toBe(false);
+    expect(
+      proveTosWriteOwnership({
+        acknowledgement: ack,
+        request: {
+          operationIdentity: "attempt-1",
+          objectKey: expectedVersion.objectKey,
+        },
+        exactRead: {
+          operationIdentity: "attempt-1",
+          objectKey: expectedVersion.objectKey,
+          servedVersionId: "VERSION-A",
+        },
+      }),
+    ).toEqual({
+      ownershipProven: true,
+      versionId: "VERSION-A",
+    });
+    expect(
+      proveTosWriteOwnership({
+        acknowledgement: ack,
+        request: {
+          operationIdentity: "attempt-1",
+          objectKey: expectedVersion.objectKey,
+        },
+        exactRead: {
+          operationIdentity: "attempt-2",
+          objectKey: expectedVersion.objectKey,
+          servedVersionId: "VERSION-A",
+        },
+      }),
+    ).toEqual({
+      ownershipProven: false,
       versionId: null,
     });
   });
