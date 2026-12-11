@@ -525,6 +525,7 @@ class FaultInjectingObjectStorage
   servedVersionTransform:
     | ((version: ObjectStorageExactReadRequest["version"]) => unknown)
     | null = null;
+  mutateRequestVersionOnRead = false;
 
   async readExact(
     request: ObjectStorageExactReadRequest,
@@ -541,6 +542,9 @@ class FaultInjectingObjectStorage
       return this.rawRead as Awaited<
         ReturnType<ObjectStorageReadCapability["readExact"]>
       >;
+    }
+    if (this.mutateRequestVersionOnRead) {
+      request.version.providerVersionId = "served-version-B";
     }
     const servedVersion =
       this.servedVersionTransform?.(request.version) ??
@@ -736,6 +740,57 @@ describe("Worker object storage Provider and content integrity", () => {
         action: "file.extraction.blocked",
       }),
     ]);
+    expect(harness.auditLogs).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "file.extraction.completed",
+        }),
+      ]),
+    );
+  });
+
+  it("isolates Worker expectations from Adapter in-place mutation", async () => {
+    const storage = new FaultInjectingObjectStorage();
+    storage.mutateRequestVersionOnRead = true;
+
+    await expect(processWith(storage)).resolves.toBe("BLOCKED");
+
+    expect(harness.version.integrityStatus).toBe("VERIFIED");
+    expect(harness.extraction).toMatchObject({
+      status: "FAILED",
+      safeErrorCode: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+    });
+    expect(harness.version.recognitionStatus).toBe("BLOCKED");
+    expect(harness.auditLogs).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "file.extraction.completed",
+        }),
+      ]),
+    );
+  });
+
+  it("rejects served-version B before handling corrupt B content", async () => {
+    const storage = new FaultInjectingObjectStorage();
+    const corrupt = Buffer.from(PDF_BYTES);
+    corrupt[0] = (corrupt[0] ?? 0) ^ 1;
+    storage.bytes = corrupt;
+    storage.reportedChecksumSha256 = createHash("sha256")
+      .update(corrupt)
+      .digest("hex");
+    storage.servedVersionTransform = (version) => ({
+      ...version,
+      providerVersionId: "served-version-B",
+    });
+
+    await expect(processWith(storage)).resolves.toBe("BLOCKED");
+
+    expect(harness.version.integrityStatus).toBe("VERIFIED");
+    expect(harness.extraction).toMatchObject({
+      status: "FAILED",
+      safeErrorCode: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+    });
+    expect(harness.version.recognitionStatus).toBe("BLOCKED");
     expect(harness.auditLogs).not.toEqual(
       expect.arrayContaining([
         expect.objectContaining({

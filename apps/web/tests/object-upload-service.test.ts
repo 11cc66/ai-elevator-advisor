@@ -102,6 +102,7 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
   servedVersionTransform:
     | ((version: ObjectStorageVersionIdentity) => unknown)
     | null = null;
+  mutateRequestVersionOnRead = false;
   useWriteRawOverride = false;
   writeRawOverride: unknown = null;
   useWriteRequestIdOverride = false;
@@ -237,8 +238,12 @@ class StrictObjectStorageAdapter implements ObjectStorageAdapter {
         "fake object missing",
       );
     }
+    if (this.mutateRequestVersionOnRead) {
+      request.version.providerVersionId = "served-version-B";
+    }
     if (
       (this.servedVersionTransform === null &&
+        !this.mutateRequestVersionOnRead &&
         (request.version.providerVersionId !== versionIdFor(object.bytes) ||
           request.version.providerGeneration !== 1n)) ||
       object.checksumSha256 !== request.expectedChecksumSha256 ||
@@ -606,6 +611,23 @@ describe("completeObjectUpload service fault injection", () => {
 
     expect(adapter.writeCount).toBe(1);
     expect(adapter.discoveryCount).toBe(0);
+    expect(adapter.readCount).toBe(1);
+    const state = harness.currentState();
+    expect(state.binding?.writeObservedAt).toBeNull();
+    expect(state.fileVersions).toHaveLength(0);
+    expect(harness.extractions.size).toBe(0);
+  });
+
+  it("isolates the expected version from Adapter in-place mutation", async () => {
+    const adapter = new StrictObjectStorageAdapter();
+    adapter.mutateRequestVersionOnRead = true;
+
+    await expect(upload(adapter)).rejects.toMatchObject({
+      code: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      status: 409,
+    });
+
+    expect(adapter.writeCount).toBe(1);
     expect(adapter.readCount).toBe(1);
     const state = harness.currentState();
     expect(state.binding?.writeObservedAt).toBeNull();

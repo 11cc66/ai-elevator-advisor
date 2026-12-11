@@ -150,6 +150,7 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
   servedVersionTransform:
     | ((version: ObjectStorageExactReadRequest["version"]) => unknown)
     | null = null;
+  mutateRequestVersionOnRead = false;
   readFailureCode:
     | "OBJECT_STORAGE_VERSION_MISMATCH"
     | "OBJECT_STORAGE_CHECKSUM_MISMATCH"
@@ -183,6 +184,9 @@ class ReadOnlyObjectStorage implements ObjectStorageReadCapability {
         this.operationalFailureCode,
         "operational failure",
       );
+    }
+    if (this.mutateRequestVersionOnRead) {
+      request.version.providerVersionId = "served-version-B";
     }
     const servedVersion =
       this.servedVersionTransform?.(request.version) ??
@@ -428,6 +432,46 @@ describe("download object storage operational failures", () => {
       expect.objectContaining({ action: "file.download_verified" }),
     );
     expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+  });
+
+  it("isolates download expectations from Adapter in-place mutation", async () => {
+    const adapter = new ReadOnlyObjectStorage();
+    adapter.mutateRequestVersionOnRead = true;
+
+    const failure = await captureDownloadFailure(adapter);
+    expect(failure).toMatchObject({
+      code: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      status: 503,
+    });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "file.download_verified" }),
+    );
+    expect(downloadResourcePool.snapshot().activeCount).toBe(0);
+  });
+
+  it("rejects served-version B before handling corrupt B content", async () => {
+    const adapter = new ReadOnlyObjectStorage();
+    const corrupt = Buffer.from(PDF_BYTES);
+    corrupt[0] = (corrupt[0] ?? 0) ^ 1;
+    adapter.returnedBytes = corrupt;
+    adapter.reportedChecksumSha256 = createHash("sha256")
+      .update(corrupt)
+      .digest("hex");
+    adapter.servedVersionTransform = (version) => ({
+      ...version,
+      providerVersionId: "served-version-B",
+    });
+
+    const failure = await captureDownloadFailure(adapter);
+    expect(failure).toMatchObject({
+      code: "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      status: 503,
+    });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.auditAppend).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "file.download_verified" }),
+    );
   });
 
   it.each([

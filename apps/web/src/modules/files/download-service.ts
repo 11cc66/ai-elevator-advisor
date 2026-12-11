@@ -604,21 +604,23 @@ export async function prepareFileDownload(input: {
         providerVersionId: binding.providerVersionId,
         providerGeneration: binding.providerGeneration,
       };
-      assertObjectStorageVersionIdentity({
+      const expectedVersionSnapshot =
+        assertObjectStorageVersionIdentity({
         version: expectedVersion,
         expectedProvider: persistedProvider,
         expectedObjectKey: version.storageKey,
       });
+      const adapterVersion = { ...expectedVersionSnapshot };
       const verifiedContent =
         assertObjectStorageExactReadResult({
           result: await input.objectStorage.readExact({
-            version: expectedVersion,
+            version: adapterVersion,
             expectedSizeBytes: version.sizeBytes,
             expectedChecksumSha256:
               version.checksumSha256.toLowerCase(),
             maxBytes: MAX_DOWNLOAD_BYTES,
           }),
-          expectedVersion,
+          expectedVersion: expectedVersionSnapshot,
           expectedSizeBytes: version.sizeBytes,
           expectedChecksumSha256:
             version.checksumSha256.toLowerCase(),

@@ -545,21 +545,23 @@ export async function processFileRecognitionJob(
           providerVersionId: binding.providerVersionId,
           providerGeneration: binding.providerGeneration,
         };
-        assertObjectStorageVersionIdentity({
+        const expectedVersionSnapshot =
+          assertObjectStorageVersionIdentity({
           version: expectedVersion,
           expectedProvider: persistedProvider,
           expectedObjectKey:
             extraction.fileVersion.storageKey,
         });
+        const adapterVersion = { ...expectedVersionSnapshot };
         const exact = assertObjectStorageExactReadResult({
           result: await runtime.objectStorage.readExact({
-            version: expectedVersion,
+            version: adapterVersion,
             expectedSizeBytes: extraction.fileVersion.sizeBytes,
             expectedChecksumSha256:
               extraction.fileVersion.checksumSha256.toLowerCase(),
             maxBytes: MAX_FILE_BYTES,
           }),
-          expectedVersion,
+          expectedVersion: expectedVersionSnapshot,
           expectedSizeBytes: extraction.fileVersion.sizeBytes,
           expectedChecksumSha256:
             extraction.fileVersion.checksumSha256.toLowerCase(),

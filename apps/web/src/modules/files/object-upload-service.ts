@@ -1220,13 +1220,14 @@ async function readExactVerified(input: {
     actual: input.adapter.provider,
     expected: input.chain.provider,
   });
-  assertObjectStorageVersionIdentity({
+  const expectedVersion = assertObjectStorageVersionIdentity({
     version: input.version,
     expectedProvider: input.chain.provider,
     expectedObjectKey: input.chain.canonicalKey,
   });
+  const adapterVersion = { ...expectedVersion };
   const readback = await input.adapter.readExact({
-    version: input.version,
+    version: adapterVersion,
     expectedSizeBytes: input.chain.expectedSizeBytes,
     expectedChecksumSha256: input.chain.expectedChecksumSha256,
     maxBytes: MAX_FILE_SIZE_BYTES,
@@ -1234,7 +1235,7 @@ async function readExactVerified(input: {
   });
   return assertObjectStorageExactReadResult({
     result: readback,
-    expectedVersion: input.version,
+    expectedVersion,
     expectedSizeBytes: input.chain.expectedSizeBytes,
     expectedChecksumSha256:
       input.chain.expectedChecksumSha256,

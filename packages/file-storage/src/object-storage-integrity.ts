@@ -399,15 +399,15 @@ export function assertObjectStorageExactReadResult(input: {
       "Object Storage Provider omitted the served version identity.",
     );
   }
+  const servedVersion = assertObjectStorageServedVersion({
+    servedVersion: input.result.servedVersion,
+    expectedVersion: input.expectedVersion,
+  });
   const content = assertObjectStorageContentIntegrity({
     content: input.result,
     expectedSizeBytes: input.expectedSizeBytes,
     expectedChecksumSha256: input.expectedChecksumSha256,
     maxBytes: input.maxBytes,
-  });
-  const servedVersion = assertObjectStorageServedVersion({
-    servedVersion: input.result.servedVersion,
-    expectedVersion: input.expectedVersion,
   });
   return {
     bytes: content.bytes,

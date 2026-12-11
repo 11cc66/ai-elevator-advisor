@@ -573,7 +573,48 @@ describe("shared object storage integrity", () => {
     );
   });
 
-  it("reports proven byte corruption before served-version mismatch", () => {
+  it.each([
+    {
+      label: "different digest",
+      returned: Buffer.from(
+        bytes.map((value, index) =>
+          index === 0 ? value ^ 1 : value,
+        ),
+      ),
+    },
+    {
+      label: "different length",
+      returned: bytes.subarray(0, bytes.byteLength - 1),
+    },
+  ])(
+    "prioritizes served-version mismatch over $label",
+    ({ returned }) => {
+      expectCode(
+        () =>
+          assertObjectStorageExactReadResult({
+            result: {
+              bytes: returned,
+              sizeBytes: BigInt(returned.byteLength),
+              checksumSha256: createHash("sha256")
+                .update(returned)
+                .digest("hex"),
+              servedVersion: {
+                ...servedVersion,
+                providerVersionId: "version-B",
+              },
+              requestId: "read-1",
+            },
+            expectedVersion,
+            expectedSizeBytes: BigInt(bytes.byteLength),
+            expectedChecksumSha256: checksumSha256,
+            maxBytes: 1024n,
+          }),
+        "OBJECT_STORAGE_SERVED_VERSION_MISMATCH",
+      );
+    },
+  );
+
+  it("reports byte integrity failure when the served version is A", () => {
     const corrupt = Buffer.from(bytes);
     corrupt[0] = (corrupt[0] ?? 0) ^ 1;
     expectCode(
@@ -585,10 +626,7 @@ describe("shared object storage integrity", () => {
             checksumSha256: createHash("sha256")
               .update(corrupt)
               .digest("hex"),
-            servedVersion: {
-              ...servedVersion,
-              providerVersionId: "version-B",
-            },
+            servedVersion,
             requestId: "read-1",
           },
           expectedVersion,
