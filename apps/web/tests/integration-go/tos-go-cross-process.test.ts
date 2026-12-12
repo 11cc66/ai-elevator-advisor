@@ -329,6 +329,48 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
         ).toEqual(
           new Set(["qualification", "web", "worker"]),
         );
+        process.stdout.write(
+          `${JSON.stringify({
+            event: "TOS_GO_LOOPBACK_EVIDENCE",
+            mode: evidence.mode,
+            status: evidence.status,
+            concurrent: {
+              overlapObserved: session.mock.overlapObserved,
+              successCount:
+                evidence.concurrentConditionalCreate.successCount,
+              conflictStatuses:
+                evidence.concurrentConditionalCreate.conflictStatuses,
+              objectVersionCount:
+                evidence.concurrentConditionalCreate.objectVersionCount,
+              deleteMarkerCount:
+                evidence.concurrentConditionalCreate.deleteMarkerCount,
+              acknowledgedMatchesInventory:
+                evidence.concurrentConditionalCreate
+                  .acknowledgedMatchesInventory,
+            },
+            responseLoss: {
+              status: evidence.responseLossRecovery.status,
+              reason: evidence.responseLossRecovery.reason,
+              ownershipStatus:
+                evidence.responseLossRecovery.ownershipStatus,
+              fieldMatch: evidence.responseLossRecovery.fieldMatch,
+              associationMatched:
+                evidence.responseLossRecovery.associationEvidence
+                  .matched,
+            },
+            sameContentTwoVersions: {
+              status: evidence.sameContentTwoVersions.status,
+              versionIdDigests:
+                evidence.sameContentTwoVersions.versionIdDigests,
+              servedHeaderMatches:
+                evidence.sameContentTwoVersions.servedHeaderMatches,
+            },
+            requests: session.mock.requests,
+            deleteCalls: session.mock.requests.filter(
+              (request) => request.method === "DELETE",
+            ).length,
+          })}\n`,
+        );
       } finally {
         await closeSession(session);
       }
@@ -551,6 +593,15 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
         expect(get.body.equals(exactBody)).toBe(true);
         expect(get.body.byteLength).toBe(maxBytes);
         expect(digest(get.body)).toBe(digest(exactBody));
+        process.stdout.write(
+          `${JSON.stringify({
+            event: "TOS_GO_20M_EVIDENCE",
+            sizeBytes: get.body.byteLength,
+            checksumSha256: digest(get.body),
+            downloadVersionId:
+              versionIdFrom(get.headers),
+          })}\n`,
+        );
 
         const putCount =
           session.mock.requests.filter(
