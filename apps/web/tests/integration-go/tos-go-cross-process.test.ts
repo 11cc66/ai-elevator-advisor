@@ -1,4 +1,8 @@
-import { execFile } from "node:child_process";
+import {
+  execFile,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -73,6 +77,16 @@ type Session = {
   handle: TosGoSandboxClientsHandle;
   options: TosGoSandboxProcessOptions;
   target: TosSandboxClientTarget;
+};
+
+type RawProtocolResponse = {
+  ok?: boolean;
+  requestId?: string;
+  result?: unknown;
+  error?: {
+    code?: string;
+    message?: string;
+  };
 };
 
 function digest(bytes: Buffer): string {
@@ -172,6 +186,216 @@ function protocolErrorCode(error: unknown): string | null {
     return error.code;
   }
   return null;
+}
+
+function rawGoEnvironment(endpoint: string): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = {
+    NODE_ENV: "test",
+    SystemRoot: process.env.SystemRoot,
+    WINDIR: process.env.WINDIR,
+    TEMP: process.env.TEMP,
+    TMP: process.env.TMP,
+  };
+  for (const role of [
+    "qualification",
+    "web",
+    "worker",
+  ] as const) {
+    const upper = role.toUpperCase();
+    environment[`TOS_${upper}_ACCESS_KEY_ID`] =
+      fakeCredentials[role].accessKeyId;
+    environment[`TOS_${upper}_ACCESS_KEY_SECRET`] =
+      fakeCredentials[role].accessKeySecret;
+    environment[`TOS_${upper}_ACCOUNT_ID`] = accountId;
+    environment[`TOS_${upper}_REGION`] = region;
+    environment[`TOS_${upper}_BUCKET`] = bucket;
+    environment[`TOS_${upper}_PREFIX`] = prefix;
+    environment[`TOS_${upper}_ENDPOINT`] = endpoint;
+  }
+  return environment;
+}
+
+async function rawGoRequest(input: {
+  environment: "OFFLINE_REPLICA" | "SANDBOX";
+  endpoint: string;
+  role?: TosSandboxClientTarget["role"];
+  operation?: string;
+  payload?: Record<string, unknown>;
+}): Promise<RawProtocolResponse> {
+  const role = input.role ?? "qualification";
+  const child: ChildProcessWithoutNullStreams = spawn(
+    binaryPath,
+    [],
+    {
+      shell: false,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: rawGoEnvironment(input.endpoint),
+    },
+  );
+  const requestId = randomUUID();
+  const response = await new Promise<RawProtocolResponse>(
+    (resolve, reject) => {
+      let stdout = "";
+      let stderr = "";
+      const timer = setTimeout(() => {
+        reject(new Error("Raw Go protocol request timed out"));
+      }, 5_000);
+      timer.unref();
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+        const newline = stdout.indexOf("\n");
+        if (newline < 0) {
+          return;
+        }
+        clearTimeout(timer);
+        resolve(
+          JSON.parse(
+            stdout.slice(0, newline),
+          ) as RawProtocolResponse,
+        );
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.once("exit", (code, signal) => {
+        if (!stdout.includes("\n")) {
+          clearTimeout(timer);
+          reject(
+            new Error(
+              `Raw Go process exited code=${code} signal=${signal} stderr=${stderr}`,
+            ),
+          );
+        }
+      });
+      child.stdin.write(
+        `${JSON.stringify({
+          protocolVersion: 1,
+          requestId,
+          operation: input.operation ?? "getTarget",
+          role,
+          target: {
+            providerKind: "VOLCENGINE_TOS",
+            role,
+            environment: input.environment,
+            accountId,
+            region,
+            bucket,
+            prefix,
+          },
+          endpoint: input.endpoint,
+          input: input.payload ?? {},
+          timeoutMs: 2_000,
+        })}\n`,
+      );
+    },
+  );
+  child.kill();
+  return response;
+}
+
+async function rawGoBatch(input: {
+  endpoint: string;
+  count: number;
+  operation: string;
+  payload: Record<string, unknown>;
+}): Promise<RawProtocolResponse[]> {
+  const child = spawn(binaryPath, [], {
+    shell: false,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: rawGoEnvironment(input.endpoint),
+  });
+  const responses = await new Promise<RawProtocolResponse[]>(
+    (resolve, reject) => {
+      const collected: RawProtocolResponse[] = [];
+      let stdout = "";
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("Raw Go batch timed out"));
+        }
+      }, 10_000);
+      timer.unref();
+      const complete = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(collected);
+      };
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+        for (;;) {
+          const newline = stdout.indexOf("\n");
+          if (newline < 0) {
+            return;
+          }
+          const line = stdout.slice(0, newline);
+          stdout = stdout.slice(newline + 1);
+          collected.push(
+            JSON.parse(line) as RawProtocolResponse,
+          );
+          if (collected.length === input.count) {
+            complete();
+            return;
+          }
+        }
+      });
+      child.once("error", (error) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
+        }
+      });
+      child.once("exit", (code, signal) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(
+            new Error(
+              `Raw Go batch exited code=${code} signal=${signal}`,
+            ),
+          );
+        }
+      });
+      const lines = Array.from(
+        { length: input.count },
+        () =>
+          JSON.stringify({
+            protocolVersion: 1,
+            requestId: randomUUID(),
+            operation: input.operation,
+            role: "qualification",
+            target: {
+              providerKind: "VOLCENGINE_TOS",
+              role: "qualification",
+              environment: "OFFLINE_REPLICA",
+              accountId,
+              region,
+              bucket,
+              prefix,
+            },
+            endpoint: input.endpoint,
+            input: input.payload,
+            timeoutMs: 5_000,
+          }),
+      );
+      child.stdin.write(`${lines.join("\n")}\n`);
+    },
+  );
+  child.kill();
+  return responses;
 }
 
 async function expectProtocolCode(
@@ -493,6 +717,110 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
   );
 
   it(
+    "accepts only confirmed server-write response loss",
+    async () => {
+      const session = await createSession();
+      try {
+        const client =
+          session.handle.clients.web as TosGoSandboxClient;
+        const rejectedKey = `${prefix}response-loss-rejected/existing.pdf`;
+        session.mock.seedVersion({
+          key: rejectedKey,
+          body: offlinePdf,
+        });
+        await expectProtocolCode(
+          client.putObjectWithResponseLoss({
+            objectKey: rejectedKey,
+            body: offlinePdf,
+            headers: { "If-None-Match": "*" },
+            operationIdentity: randomUUID(),
+          }),
+          "RESPONSE_LOSS_SERVER_REJECTED",
+        );
+
+        await expectProtocolCode(
+          client.putObjectWithResponseLoss({
+            objectKey: `${prefix}response-loss-ignore/not-lost.pdf`,
+            body: offlinePdf,
+            headers: { "If-None-Match": "*" },
+            operationIdentity: randomUUID(),
+          }),
+          "RESPONSE_LOSS_SUCCESS_RESPONSE",
+        );
+
+        await expectProtocolCode(
+          client.putObjectWithResponseLoss({
+            objectKey: `${prefix}response-loss-unconfirmed/unknown.pdf`,
+            body: offlinePdf,
+            headers: { "If-None-Match": "*" },
+            operationIdentity: randomUUID(),
+          }),
+          "RESPONSE_LOSS_COMMIT_UNKNOWN",
+        );
+
+        const confirmedKey =
+          `${prefix}response-loss-confirmed/confirmed.pdf`;
+        const operationIdentity = randomUUID();
+        await expect(
+          client.putObjectWithResponseLoss({
+            objectKey: confirmedKey,
+            body: offlinePdf,
+            headers: { "If-None-Match": "*" },
+            operationIdentity,
+          }),
+        ).resolves.toEqual({ requestDispatched: true });
+        const versions = session.mock.getVersions(confirmedKey);
+        expect(versions).toHaveLength(1);
+        expect(versions[0]).toMatchObject({
+          key: confirmedKey,
+          operationIdentity,
+          responseDropExecuted: true,
+        });
+        const matchingRequests = session.mock.requests.filter(
+          (request) =>
+            request.operationIdentity === operationIdentity,
+        );
+        expect(matchingRequests).toHaveLength(1);
+        expect(matchingRequests[0]).toMatchObject({
+          method: "PUT",
+          responseDropRequested: true,
+        });
+        process.stdout.write(
+          `${JSON.stringify({
+            event: "TOS_GO_RESPONSE_LOSS_EVIDENCE",
+            operationIdentity,
+            objectKey: confirmedKey,
+            requestArrived: matchingRequests.length === 1,
+            versionCreated: versions.length === 1,
+            writeVersionId: versions[0]!.versionId,
+            writeRequestId: versions[0]!.writeRequestId,
+            responseDropExecuted:
+              versions[0]!.responseDropExecuted,
+          })}\n`,
+        );
+
+        const requestCountBeforePreSend =
+          session.mock.requests.length;
+        await expectProtocolCode(
+          client.putObjectWithResponseLoss({
+            objectKey: `${prefix}response-loss-pre-send/too-large.pdf`,
+            body: Buffer.alloc(maxBytes + 1),
+            headers: { "If-None-Match": "*" },
+            operationIdentity: randomUUID(),
+          }),
+          "UPLOAD_TOO_LARGE",
+        );
+        expect(session.mock.requests).toHaveLength(
+          requestCountBeforePreSend,
+        );
+      } finally {
+        await closeSession(session);
+      }
+    },
+    60_000,
+  );
+
+  it(
     "preserves pagination, extra versions, Delete Markers and incomplete inventory",
     async () => {
       const session = await createSession();
@@ -555,6 +883,145 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
           );
         expect(incomplete.statusCode).toBe(200);
         expect(incomplete.isComplete).toBe(false);
+      } finally {
+        await closeSession(session);
+      }
+    },
+    60_000,
+  );
+
+  it(
+    "rejects conflicting version and request ID response headers",
+    async () => {
+      const session = await createSession();
+      try {
+        const provider = {
+          providerKind: "VOLCENGINE_TOS",
+          accountScopeRef: accountId,
+          region,
+          bucketOrContainer: bucket,
+        };
+        const mapRead = (input: {
+          objectKey: string;
+          versionId: string;
+        }) =>
+          (async () => {
+            const response =
+              await session.handle.clients.qualification.getObjectV2(
+                input,
+              );
+            return mapTosGetObjectResponse({
+              response: {
+                ...response,
+                provider,
+                objectKey: input.objectKey,
+              },
+              expectedVersion: {
+                ...provider,
+                objectKey: input.objectKey,
+                providerVersionId: input.versionId,
+                providerGeneration: null,
+              },
+              expectedSizeBytes: BigInt(offlinePdf.byteLength),
+              expectedChecksumSha256: digest(offlinePdf),
+              maxBytes: BigInt(maxBytes),
+            });
+          })();
+
+        for (const mode of [
+          "version-conflict-case",
+          "version-conflict-multi",
+          "request-conflict-case",
+          "request-conflict-multi",
+        ]) {
+          const objectKey = `${prefix}headers/${mode}/read.pdf`;
+          const version = session.mock.seedVersion({
+            key: objectKey,
+            body: offlinePdf,
+          });
+          await expectProtocolCode(
+            mapRead({
+              objectKey,
+              versionId: version.versionId,
+            }),
+            "HEADER_CONFLICT",
+          );
+        }
+
+        const errorKey =
+          `${prefix}headers/error-request-conflict/read.pdf`;
+        const errorVersion = session.mock.seedVersion({
+          key: errorKey,
+          body: offlinePdf,
+        });
+        await expectProtocolCode(
+          session.handle.clients.qualification.getObjectV2({
+            objectKey: errorKey,
+            versionId: errorVersion.versionId,
+          }),
+          "HEADER_CONFLICT",
+        );
+
+        session.mock.induceHeadBucketVersionConflict();
+        await expectProtocolCode(
+          session.handle.process.request({
+            operation: "headBucket",
+            role: "qualification",
+            target: fixedTarget(
+              "OFFLINE_REPLICA",
+              "qualification",
+            ),
+            endpoint: session.options.endpoint,
+            payload: { bucket },
+          }),
+          "HEADER_CONFLICT",
+        );
+        expect(
+          session.mock.headBucketVersionConflictServed,
+        ).toBe(true);
+
+        const putKey =
+          `${prefix}headers/version-conflict-case/upload.pdf`;
+        await expectProtocolCode(
+          session.handle.clients.qualification.putObject({
+            objectKey: putKey,
+            body: offlinePdf,
+            headers: { "If-None-Match": "*" },
+          }),
+          "HEADER_CONFLICT",
+        );
+
+        for (const mode of [
+          "version-missing",
+          "version-empty",
+          "version-null",
+        ]) {
+          const objectKey = `${prefix}headers/${mode}/read.pdf`;
+          const version = session.mock.seedVersion({
+            key: objectKey,
+            body: offlinePdf,
+          });
+          await expectProtocolCode(
+            mapRead({
+              objectKey,
+              versionId: version.versionId,
+            }),
+            "OBJECT_STORAGE_PROTOCOL_ERROR",
+          );
+        }
+
+        const legalKey = `${prefix}headers/legal/read.pdf`;
+        const legalVersion = session.mock.seedVersion({
+          key: legalKey,
+          body: offlinePdf,
+        });
+        const legal = await mapRead({
+          objectKey: legalKey,
+          versionId: legalVersion.versionId,
+        });
+        expect(legal.servedVersion.providerVersionId).toBe(
+          legalVersion.versionId,
+        );
       } finally {
         await closeSession(session);
       }
@@ -755,6 +1222,123 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
   );
 
   it(
+    "rejects SANDBOX independently in Node and Go",
+    async () => {
+      let started: TosGoSandboxClientsHandle | null = null;
+      let nodeCode: string | null = null;
+      try {
+        started = await createTosGoSandboxClients(
+          processOptions("https://example.com", {
+            environment: "SANDBOX",
+            endpoint: "https://example.com",
+          }),
+        );
+      } catch (error) {
+        nodeCode = protocolErrorCode(error);
+      }
+      if (started) {
+        await started.process.close();
+      }
+      expect(nodeCode).toBe("TOS_GO_OFFLINE_ONLY");
+
+      const response = await rawGoRequest({
+        environment: "SANDBOX",
+        endpoint: "https://example.com",
+      });
+      expect(response.ok).toBe(false);
+      expect(response.error?.code).toBe(
+        "OFFLINE_MODE_REQUIRED",
+      );
+    },
+    30_000,
+  );
+
+  it(
+    "rejects invalid association identity before HEAD",
+    async () => {
+      const session = await createSession();
+      try {
+        const objectKey = `${prefix}association/valid.pdf`;
+        const version = session.mock.seedVersion({
+          key: objectKey,
+          body: offlinePdf,
+        });
+        const requestsBefore = session.mock.requests.length;
+        await expectProtocolCode(
+          session.handle.process.request({
+            operation: "readServerOperationAssociation",
+            role: "web",
+            target: fixedTarget("OFFLINE_REPLICA", "web"),
+            endpoint: session.options.endpoint,
+            payload: {
+              operationIdentity: "operation-invalid-key",
+              objectKey: "outside-authorized-prefix.pdf",
+              writeVersionId: version.versionId,
+              exactReadRequestId: "read-invalid-key",
+            },
+          }),
+          "OBJECT_KEY_REJECTED",
+        );
+        expect(session.mock.requests).toHaveLength(
+          requestsBefore,
+        );
+
+        await expectProtocolCode(
+          session.handle.process.request({
+            operation: "readServerOperationAssociation",
+            role: "web",
+            target: fixedTarget("OFFLINE_REPLICA", "web"),
+            endpoint: session.options.endpoint,
+            payload: {
+              operationIdentity: "operation-empty-version",
+              objectKey,
+              writeVersionId: "",
+              exactReadRequestId: "read-empty-version",
+            },
+          }),
+          "VERSION_ID_REJECTED",
+        );
+        expect(session.mock.requests).toHaveLength(
+          requestsBefore,
+        );
+
+        await expectProtocolCode(
+          session.handle.process.request({
+            operation: "headBucket",
+            role: "web",
+            target: fixedTarget("OFFLINE_REPLICA", "web"),
+            endpoint: session.options.endpoint,
+            payload: { bucket: "wrong-bucket" },
+          }),
+          "BUCKET_REJECTED",
+        );
+        await expectProtocolCode(
+          session.handle.process.request({
+            operation: "getObjectV2",
+            role: "worker",
+            target: fixedTarget(
+              "OFFLINE_REPLICA",
+              "worker",
+            ),
+            endpoint: session.options.endpoint,
+            payload: {
+              objectKey,
+              versionId: "",
+            },
+          }),
+          "VERSION_ID_REJECTED",
+        );
+        expect(session.mock.requests).toHaveLength(
+          requestsBefore,
+        );
+      } finally {
+        await closeSession(session);
+      }
+    },
+    30_000,
+  );
+
+  it(
     "binds qualification, web and worker identities to the fixed target",
     async () => {
       const session = await createSession();
@@ -861,6 +1445,29 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
   );
 
   it(
+    "rejects null, array and invalid result protocol shapes",
+    async () => {
+      for (const [mode, expectedCode] of [
+        ["null-json", "GO_PROCESS_PROTOCOL_INVALID"],
+        ["array-json", "GO_PROCESS_PROTOCOL_INVALID"],
+        ["null-result", "GO_PROCESS_PROTOCOL_INVALID"],
+        ["invalid-result", "GO_PROCESS_RESULT_INVALID"],
+      ] as const) {
+        const session = await createSession();
+        try {
+          await expectProtocolCode(
+            protocolFault(session, mode),
+            expectedCode,
+          );
+        } finally {
+          await closeSession(session);
+        }
+      }
+    },
+    60_000,
+  );
+
+  it(
     "cleans pending requests on child exit, partial frames and timeout",
     async () => {
       const exited = await createSession();
@@ -916,5 +1523,183 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
       }
     },
     60_000,
+  );
+
+  it(
+    "close is idempotent after signal termination",
+    async () => {
+      const session = await createSession();
+      const pending = [
+        protocolFault(session, "hold").catch(
+          (error: unknown) => protocolErrorCode(error),
+        ),
+        protocolFault(session, "hold").catch(
+          (error: unknown) => protocolErrorCode(error),
+        ),
+      ];
+      const pid = session.handle.process.pid;
+      expect(typeof pid).toBe("number");
+      process.kill(pid!, "SIGTERM");
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 150);
+      });
+      const closeOnce =
+        session.handle.process.close();
+      const closeTwice =
+        session.handle.process.close();
+      const timeout = new Promise<never>((_, reject) => {
+        const timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                "close did not settle after signal termination",
+              ),
+            ),
+          2_000,
+        );
+        timer.unref();
+      });
+      await expect(
+        Promise.race([
+          Promise.all([closeOnce, closeTwice]),
+          timeout,
+        ]),
+      ).resolves.toBeDefined();
+      await expect(Promise.all(pending)).resolves.toEqual([
+        "GO_PROCESS_EXITED",
+        "GO_PROCESS_EXITED",
+      ]);
+      await session.mock.close();
+    },
+    30_000,
+  );
+
+  it(
+    "defers body encoding until a body slot and bounds the body queue",
+    async () => {
+      const session = await createSession({
+        maxBodyConcurrency: 1,
+        maxBodyQueueLength: 1,
+      });
+      try {
+        const countingBody = Buffer.from(
+          "%PDF-1.7\nDEMO_MOCK queue accounting\n%%EOF",
+        );
+        let encodedBodyCount = 0;
+        Object.defineProperty(countingBody, "toString", {
+          value: (
+            encoding?: BufferEncoding,
+            start?: number,
+            end?: number,
+          ) => {
+            if (encoding === "base64") {
+              encodedBodyCount += 1;
+            }
+            return Buffer.prototype.toString.call(
+              countingBody,
+              encoding,
+              start,
+              end,
+            );
+          },
+        });
+        const client =
+          session.handle.clients.qualification as TosGoSandboxClient;
+        const operations = ["one", "two", "three"].map((name) =>
+          client.putObject({
+            objectKey:
+              `${prefix}slow-body/${name}.pdf`,
+            body: countingBody,
+            headers: { "If-None-Match": "*" },
+          }),
+        );
+        const resultsPromise = Promise.allSettled(operations);
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 30);
+        });
+        expect(encodedBodyCount).toBe(1);
+        expect(
+          session.handle.process.getQueueStats().body.queued,
+        ).toBeLessThanOrEqual(1);
+        const results = await resultsPromise;
+        const codes = results.map((result) =>
+          result.status === "rejected"
+            ? protocolErrorCode(result.reason)
+            : null,
+        );
+        expect(codes).toContain("GO_PROCESS_QUEUE_LIMIT");
+        expect(encodedBodyCount).toBeLessThanOrEqual(2);
+      } finally {
+        await closeSession(session);
+      }
+    },
+    30_000,
+  );
+
+  it(
+    "bounds queued and pending requests at both process boundaries",
+    async () => {
+      const mock = new TosGoMockServer();
+      const endpoint = await mock.start();
+      try {
+        const responses = await rawGoBatch({
+          endpoint,
+          count: 20,
+          operation: "listObjectVersions",
+          payload: { prefix: `${prefix}slow-list/` },
+        });
+        const errorCodes = responses
+          .map((response) => response.error?.code)
+          .filter(
+            (code): code is string => typeof code === "string",
+          );
+        expect(errorCodes).toContain("SERVER_BUSY");
+        expect(
+          responses.filter((response) => response.ok).length,
+        ).toBeGreaterThan(0);
+      } finally {
+        await mock.close();
+      }
+    },
+    30_000,
+  );
+
+  it(
+    "close releases active and queued requests",
+    async () => {
+      const session = await createSession({
+        maxConcurrency: 1,
+        maxBodyConcurrency: 1,
+        maxQueueLength: 1,
+        maxBodyQueueLength: 1,
+      });
+      const active =
+        session.handle.clients.qualification.putObject({
+          objectKey: `${prefix}slow-body/close-active.pdf`,
+          body: Buffer.from(
+            "%PDF-1.7\nDEMO_MOCK close active\n%%EOF",
+          ),
+          headers: { "If-None-Match": "*" },
+        });
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 20);
+      });
+      const queued =
+        session.handle.clients.qualification.listObjectVersions(
+          { prefix: `${prefix}close-queued/` },
+        );
+      const settled = Promise.allSettled([active, queued]);
+      await session.handle.process.close();
+      const results = await settled;
+      expect(
+        results.map((result) =>
+          result.status === "rejected"
+            ? protocolErrorCode(result.reason)
+            : null,
+        ),
+      ).toEqual(["GO_PROCESS_CLOSED", "GO_PROCESS_CLOSED"]);
+      await session.mock.close();
+    },
+    30_000,
   );
 });

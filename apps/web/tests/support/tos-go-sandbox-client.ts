@@ -19,6 +19,8 @@ const DEFAULT_MAX_BODY_BYTES = 20 * 1024 * 1024;
 const DEFAULT_MAX_FRAME_BYTES = 29 * 1024 * 1024;
 const DEFAULT_MAX_CONCURRENCY = 4;
 const DEFAULT_MAX_BODY_CONCURRENCY = 2;
+const DEFAULT_MAX_QUEUE_LENGTH = 16;
+const DEFAULT_MAX_BODY_QUEUE_LENGTH = 4;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_STDERR_BYTES = 64 * 1024;
 
@@ -76,39 +78,125 @@ type WireAssociationResult = {
   exactReadChecksumSha256: string | null;
 };
 
+type WireResponseLossResult = {
+  requestDispatched: boolean;
+  outcome: string;
+  operationIdentity: string;
+  objectKey: string;
+  versionCreated: boolean;
+  writeVersionId: string | null;
+  writeRequestId: string | null;
+  responseDropExecuted: boolean;
+  clientResult: string;
+  statusCode?: number;
+  errorCode?: string;
+};
+
 type PendingRequest = {
   resolve: (response: WireResponse) => void;
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
 };
 
+type SemaphoreWaiter = {
+  reject: (error: Error) => void;
+  resolve: () => void;
+  timer: NodeJS.Timeout;
+};
+
 class Semaphore {
   private available: number;
+  private readonly capacity: number;
+  private readonly maxQueueLength: number;
+  private readonly waiters: SemaphoreWaiter[] = [];
+  private abortReason: Error | null = null;
 
-  constructor(capacity: number) {
+  constructor(capacity: number, maxQueueLength: number) {
     this.available = capacity;
+    this.capacity = capacity;
+    this.maxQueueLength = maxQueueLength;
   }
 
   async acquire(
     deadline: number,
     name: string,
   ): Promise<void> {
-    while (this.available === 0) {
-      if (Date.now() >= deadline) {
-        throw new TosGoProtocolError(
-          "GO_PROCESS_QUEUE_TIMEOUT",
-          `Go qualification ${name} queue timed out`,
-        );
-      }
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 1);
-      });
+    if (this.abortReason) {
+      throw this.abortReason;
     }
-    this.available -= 1;
+    if (this.available > 0) {
+      this.available -= 1;
+      return;
+    }
+    if (this.waiters.length >= this.maxQueueLength) {
+      throw new TosGoProtocolError(
+        "GO_PROCESS_QUEUE_LIMIT",
+        `Go qualification ${name} queue is full`,
+      );
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new TosGoProtocolError(
+        "GO_PROCESS_QUEUE_TIMEOUT",
+        `Go qualification ${name} queue timed out`,
+      );
+    }
+    await new Promise<void>((resolve, reject) => {
+      const waiter: SemaphoreWaiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const index = this.waiters.indexOf(waiter);
+          if (index >= 0) {
+            this.waiters.splice(index, 1);
+          }
+          reject(
+            new TosGoProtocolError(
+              "GO_PROCESS_QUEUE_TIMEOUT",
+              `Go qualification ${name} queue timed out`,
+            ),
+          );
+        }, remaining),
+      };
+      waiter.timer.unref();
+      this.waiters.push(waiter);
+    });
   }
 
   release(): void {
+    if (this.abortReason) {
+      return;
+    }
+    const waiter = this.waiters.shift();
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+      return;
+    }
     this.available += 1;
+  }
+
+  abort(error: Error): void {
+    if (this.abortReason) {
+      return;
+    }
+    this.abortReason = error;
+    for (const waiter of this.waiters.splice(0)) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+  }
+
+  stats(): {
+    active: number;
+    available: number;
+    queued: number;
+  } {
+    return {
+      active: this.capacity - this.available,
+      available: this.available,
+      queued: this.waiters.length,
+    };
   }
 }
 
@@ -147,6 +235,8 @@ export interface TosGoSandboxProcessOptions {
   maxFrameBytes?: number;
   maxConcurrency?: number;
   maxBodyConcurrency?: number;
+  maxQueueLength?: number;
+  maxBodyQueueLength?: number;
   requestTimeoutMs?: number;
   maxStderrBytes?: number;
 }
@@ -168,6 +258,12 @@ function validateEndpoint(
       "Go qualification endpoint is invalid",
     );
   }
+  if (environment !== "OFFLINE_REPLICA") {
+    throw new TosGoProtocolError(
+      "TOS_GO_OFFLINE_ONLY",
+      "The Go qualification bridge supports only OFFLINE_REPLICA",
+    );
+  }
   if (
     parsed.username ||
     parsed.password ||
@@ -180,20 +276,14 @@ function validateEndpoint(
       "Go qualification endpoint must be an origin only",
     );
   }
-  if (environment === "OFFLINE_REPLICA") {
-    if (
-      parsed.protocol !== "http:" ||
-      !["127.0.0.1", "[::1]", "::1"].includes(parsed.hostname)
-    ) {
-      throw new TosGoProtocolError(
-        "OFFLINE_ENDPOINT_NOT_LOOPBACK",
-        "Offline replica endpoint must be loopback HTTP",
-      );
-    }
-  } else if (parsed.protocol !== "https:") {
+  if (
+    parsed.protocol !== "http:" ||
+    !["127.0.0.1", "[::1]", "::1"].includes(parsed.hostname) ||
+    parsed.port === ""
+  ) {
     throw new TosGoProtocolError(
-      "SANDBOX_ENDPOINT_REQUIRES_HTTPS",
-      "Sandbox endpoint must use HTTPS",
+      "OFFLINE_ENDPOINT_NOT_LOOPBACK",
+      "Offline replica endpoint must be loopback HTTP with an explicit port",
     );
   }
   return parsed.origin;
@@ -292,6 +382,266 @@ function allowedEnvironment(
   return env;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function resultError(message: string): TosGoProtocolError {
+  return new TosGoProtocolError(
+    "GO_PROCESS_RESULT_INVALID",
+    message,
+  );
+}
+
+function requireString(
+  record: Record<string, unknown>,
+  key: string,
+  options: { nullable?: boolean; nonEmpty?: boolean } = {},
+): string | null {
+  const value = record[key];
+  if (options.nullable && value === null) {
+    return null;
+  }
+  if (typeof value !== "string") {
+    throw resultError(`Protocol result field ${key} must be a string`);
+  }
+  if (options.nonEmpty && value.length === 0) {
+    throw resultError(
+      `Protocol result field ${key} must not be empty`,
+    );
+  }
+  return value;
+}
+
+function requireBoolean(
+  record: Record<string, unknown>,
+  key: string,
+): boolean {
+  const value = record[key];
+  if (typeof value !== "boolean") {
+    throw resultError(`Protocol result field ${key} must be a boolean`);
+  }
+  return value;
+}
+
+function requireFiniteInteger(
+  record: Record<string, unknown>,
+  key: string,
+  minimum = 0,
+): number {
+  const value = record[key];
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < minimum
+  ) {
+    throw resultError(
+      `Protocol result field ${key} must be an integer >= ${minimum}`,
+    );
+  }
+  return value;
+}
+
+function requireHeaders(
+  record: Record<string, unknown>,
+): Record<string, string> {
+  const value = record.headers;
+  if (!isRecord(value)) {
+    throw resultError("Protocol result headers must be an object");
+  }
+  const headers: Record<string, string> = {};
+  for (const [key, headerValue] of Object.entries(value)) {
+    if (typeof headerValue !== "string") {
+      throw resultError(
+        `Protocol result header ${key} must be a string`,
+      );
+    }
+    headers[key] = headerValue;
+  }
+  return headers;
+}
+
+function validateOperationResult(
+  operation: string,
+  result: unknown,
+): unknown {
+  if (!isRecord(result)) {
+    throw resultError("Protocol result must be a non-null object");
+  }
+  switch (operation) {
+    case "getTarget": {
+      const providerKind = requireString(
+        result,
+        "providerKind",
+        { nonEmpty: true },
+      );
+      const role = requireString(result, "role", {
+        nonEmpty: true,
+      });
+      const environment = requireString(
+        result,
+        "environment",
+        { nonEmpty: true },
+      );
+      if (
+        providerKind !== "VOLCENGINE_TOS" ||
+        !["qualification", "web", "worker"].includes(role!) ||
+        environment !== "OFFLINE_REPLICA"
+      ) {
+        throw resultError("Protocol target identity is invalid");
+      }
+      for (const key of [
+        "accountId",
+        "region",
+        "bucket",
+        "prefix",
+      ]) {
+        requireString(result, key, { nonEmpty: true });
+      }
+      return result;
+    }
+    case "headBucket":
+      requireFiniteInteger(result, "statusCode");
+      return result;
+    case "getBucketVersioning": {
+      const status = requireString(result, "status", {
+        nonEmpty: true,
+      });
+      if (!["Enabled", "Suspended", "Unversioned"].includes(status!)) {
+        throw resultError("Bucket versioning status is invalid");
+      }
+      return result;
+    }
+    case "getBucketAcl":
+      requireBoolean(result, "isPrivate");
+      return result;
+    case "putObject":
+    case "putObjectFault":
+    case "probeDestructivePermissionDenied":
+      requireFiniteInteger(result, "statusCode");
+      requireHeaders(result);
+      if (
+        result.errorCode !== undefined &&
+        typeof result.errorCode !== "string"
+      ) {
+        throw resultError("errorCode must be a string");
+      }
+      return result;
+    case "putObjectWithResponseLoss": {
+      const outcome = requireString(result, "outcome", {
+        nonEmpty: true,
+      });
+      if (outcome !== "RESPONSE_LOST_CONFIRMED") {
+        throw resultError(
+          `Response-loss outcome was ${outcome}`,
+        );
+      }
+      requireBoolean(result, "requestDispatched");
+      requireString(result, "operationIdentity", {
+        nonEmpty: true,
+      });
+      requireString(result, "objectKey", { nonEmpty: true });
+      requireBoolean(result, "versionCreated");
+      requireString(result, "writeVersionId", {
+        nonEmpty: true,
+      });
+      requireString(result, "writeRequestId", {
+        nonEmpty: true,
+      });
+      requireBoolean(result, "responseDropExecuted");
+      requireString(result, "clientResult", {
+        nonEmpty: true,
+      });
+      return result;
+    }
+    case "getObjectV2": {
+      const statusCode = requireFiniteInteger(
+        result,
+        "statusCode",
+      );
+      requireHeaders(result);
+      if (statusCode === 200) {
+        requireString(result, "bodyBase64", {
+          nonEmpty: true,
+        });
+        requireFiniteInteger(result, "sizeBytes");
+        const checksum = requireString(result, "sha256", {
+          nonEmpty: true,
+        });
+        if (!/^[a-f0-9]{64}$/.test(checksum!)) {
+          throw resultError("GET checksum is invalid");
+        }
+      } else if (
+        result.errorCode !== undefined &&
+        typeof result.errorCode !== "string"
+      ) {
+        throw resultError("GET errorCode must be a string");
+      }
+      return result;
+    }
+    case "listObjectVersions": {
+      requireFiniteInteger(result, "statusCode");
+      requireBoolean(result, "isComplete");
+      if (!Array.isArray(result.versions)) {
+        throw resultError("Version list must be an array");
+      }
+      result.versions.forEach((version, index) => {
+        if (!isRecord(version)) {
+          throw resultError(
+            `Version entry ${index} must be an object`,
+          );
+        }
+        requireString(version, "key", { nonEmpty: true });
+        requireString(version, "versionId", {
+          nonEmpty: true,
+        });
+        requireBoolean(version, "isDeleteMarker");
+      });
+      return result;
+    }
+    case "readServerOperationAssociation": {
+      const source = requireString(result, "evidenceSource");
+      if (
+        source !== "" &&
+        ![
+          "SERVER_OBJECT_METADATA",
+          "DURABLE_OPERATION_STORE",
+        ].includes(source!)
+      ) {
+        throw resultError("Association source is invalid");
+      }
+      for (const key of [
+        "operationIdentity",
+        "objectKey",
+        "writeRequestId",
+        "writeVersionId",
+        "exactReadRequestId",
+        "exactReadVersionId",
+        "exactReadSizeBytes",
+        "exactReadChecksumSha256",
+      ]) {
+        requireString(result, key, { nullable: true });
+      }
+      return result;
+    }
+    case "_testProtocolFault":
+      if (result.faultMode !== "duplicate") {
+        throw resultError(
+          "Protocol fault fixture result is invalid",
+        );
+      }
+      return result;
+    default:
+      throw resultError(
+        `No result validator is defined for ${operation}`,
+      );
+  }
+}
+
 export class TosGoSandboxProcess {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<string, PendingRequest>();
@@ -301,11 +651,15 @@ export class TosGoSandboxProcess {
   private readonly maxFrameBytes: number;
   private readonly requestTimeoutMs: number;
   private readonly maxStderrBytes: number;
+  private readonly terminationPromise: Promise<void>;
+  private resolveTermination!: () => void;
   private stdoutBuffer = Buffer.alloc(0);
   private stderrBytes = 0;
   private writeTail: Promise<void> = Promise.resolve();
   private closed = false;
   private failure: Error | null = null;
+  private exitObserved = false;
+  private closePromise: Promise<void> | null = null;
 
   private constructor(
     child: ChildProcessWithoutNullStreams,
@@ -320,12 +674,18 @@ export class TosGoSandboxProcess {
       options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.maxStderrBytes =
       options.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
+    this.terminationPromise = new Promise<void>((resolve) => {
+      this.resolveTermination = resolve;
+    });
     this.concurrency = new Semaphore(
       options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY,
+      options.maxQueueLength ?? DEFAULT_MAX_QUEUE_LENGTH,
     );
     this.bodyConcurrency = new Semaphore(
       options.maxBodyConcurrency ??
         DEFAULT_MAX_BODY_CONCURRENCY,
+      options.maxBodyQueueLength ??
+        DEFAULT_MAX_BODY_QUEUE_LENGTH,
     );
     child.stdout.on("data", (chunk: Buffer) =>
       this.onStdout(chunk),
@@ -350,6 +710,12 @@ export class TosGoSandboxProcess {
           ),
         );
       }
+      this.exitObserved = true;
+      this.resolveTermination();
+    });
+    child.once("close", () => {
+      this.exitObserved = true;
+      this.resolveTermination();
     });
     child.stdin.once("error", (error) =>
       this.fail(
@@ -364,6 +730,12 @@ export class TosGoSandboxProcess {
   static async start(
     options: TosGoSandboxProcessOptions,
   ): Promise<TosGoSandboxProcess> {
+    if (options.environment !== "OFFLINE_REPLICA") {
+      throw new TosGoProtocolError(
+        "TOS_GO_OFFLINE_ONLY",
+        "The Go qualification bridge supports only OFFLINE_REPLICA",
+      );
+    }
     const binaryPath = await validateBinary(
       options.binaryPath,
       options.binarySha256,
@@ -397,6 +769,12 @@ export class TosGoSandboxProcess {
       maximum: 8,
       name: "maxConcurrency",
     });
+    const maxQueueLength = boundedOption({
+      value: options.maxQueueLength,
+      defaultValue: DEFAULT_MAX_QUEUE_LENGTH,
+      maximum: 64,
+      name: "maxQueueLength",
+    });
     const normalizedOptions: TosGoSandboxProcessOptions = {
       ...options,
       maxBodyBytes: boundedOption({
@@ -417,6 +795,13 @@ export class TosGoSandboxProcess {
         defaultValue: DEFAULT_MAX_BODY_CONCURRENCY,
         maximum: maxConcurrency,
         name: "maxBodyConcurrency",
+      }),
+      maxQueueLength,
+      maxBodyQueueLength: boundedOption({
+        value: options.maxBodyQueueLength,
+        defaultValue: DEFAULT_MAX_BODY_QUEUE_LENGTH,
+        maximum: maxQueueLength,
+        name: "maxBodyQueueLength",
       }),
       requestTimeoutMs: boundedOption({
         value: options.requestTimeoutMs,
@@ -441,24 +826,27 @@ export class TosGoSandboxProcess {
   }
 
   async close(): Promise<void> {
+    if (this.closePromise) {
+      return this.closePromise;
+    }
+    const closeError = new TosGoProtocolError(
+      "GO_PROCESS_CLOSED",
+      "Go qualification process closed",
+    );
     if (!this.closed) {
       this.closed = true;
-      this.rejectAll(
-        new TosGoProtocolError(
-          "GO_PROCESS_CLOSED",
-          "Go qualification process closed",
-        ),
-      );
+      this.concurrency.abort(closeError);
+      this.bodyConcurrency.abort(closeError);
+      this.rejectAll(closeError);
       this.child.kill();
     }
-    await new Promise<void>((resolve) => {
-      if (this.child.exitCode !== null) {
-        resolve();
-        return;
-      }
-      this.child.once("exit", () => resolve());
-      this.child.once("close", () => resolve());
-    });
+    this.closePromise =
+      this.exitObserved ||
+      this.child.exitCode !== null ||
+      this.child.signalCode !== null
+        ? Promise.resolve()
+        : this.terminationPromise;
+    await this.closePromise;
   }
 
   private fail(error: Error): void {
@@ -467,8 +855,24 @@ export class TosGoSandboxProcess {
     }
     this.failure = error;
     this.closed = true;
+    this.concurrency.abort(error);
+    this.bodyConcurrency.abort(error);
     this.rejectAll(error);
     this.child.kill();
+  }
+
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
+
+  getQueueStats(): {
+    request: ReturnType<Semaphore["stats"]>;
+    body: ReturnType<Semaphore["stats"]>;
+  } {
+    return {
+      request: this.concurrency.stats(),
+      body: this.bodyConcurrency.stats(),
+    };
   }
 
   private rejectAll(error: Error): void {
@@ -534,9 +938,9 @@ export class TosGoSandboxProcess {
   }
 
   private handleResponse(line: Buffer): void {
-    let response: WireResponse;
+    let responseValue: unknown;
     try {
-      response = JSON.parse(line.toString("utf8")) as WireResponse;
+      responseValue = JSON.parse(line.toString("utf8"));
     } catch {
       this.fail(
         new TosGoProtocolError(
@@ -546,13 +950,26 @@ export class TosGoSandboxProcess {
       );
       return;
     }
+    if (!isRecord(responseValue)) {
+      this.fail(
+        new TosGoProtocolError(
+          "GO_PROCESS_PROTOCOL_INVALID",
+          "Go qualification response must be a non-null object",
+        ),
+      );
+      return;
+    }
+    const response = responseValue as Record<string, unknown>;
     if (
       response.protocolVersion !== PROTOCOL_VERSION ||
       typeof response.requestId !== "string" ||
       typeof response.ok !== "boolean" ||
-      (response.ok && response.result === undefined) ||
+      (response.ok &&
+        (response.result === undefined ||
+          response.result === null)) ||
       (!response.ok &&
-        (typeof response.error?.code !== "string" ||
+        (!isRecord(response.error) ||
+          typeof response.error.code !== "string" ||
           typeof response.error.message !== "string"))
     ) {
       this.fail(
@@ -563,7 +980,8 @@ export class TosGoSandboxProcess {
       );
       return;
     }
-    const pending = this.pending.get(response.requestId);
+    const typedResponse = response as unknown as WireResponse;
+    const pending = this.pending.get(typedResponse.requestId);
     if (!pending) {
       this.fail(
         new TosGoProtocolError(
@@ -574,8 +992,8 @@ export class TosGoSandboxProcess {
       return;
     }
     clearTimeout(pending.timeout);
-    this.pending.delete(response.requestId);
-    pending.resolve(response);
+    this.pending.delete(typedResponse.requestId);
+    pending.resolve(typedResponse);
   }
 
   private async writeRequest(
@@ -625,7 +1043,9 @@ export class TosGoSandboxProcess {
     role: TosSandboxClientRole;
     target: TosSandboxClientTarget;
     endpoint: string;
-    payload: Record<string, unknown>;
+    payload:
+      | Record<string, unknown>
+      | (() => Record<string, unknown>);
     usesBodySlot?: boolean;
   }): Promise<unknown> {
     if (this.closed || this.failure) {
@@ -652,6 +1072,10 @@ export class TosGoSandboxProcess {
         );
         bodyAcquired = true;
       }
+      const payload =
+        typeof input.payload === "function"
+          ? input.payload()
+          : input.payload;
       const responsePromise = new Promise<WireResponse>(
         (resolve, reject) => {
           const timeout = setTimeout(() => {
@@ -680,7 +1104,7 @@ export class TosGoSandboxProcess {
           role: input.role,
           target: input.target,
           endpoint: input.endpoint,
-          input: input.payload,
+          input: payload,
           timeoutMs: this.requestTimeoutMs,
         });
       } catch (error) {
@@ -706,7 +1130,19 @@ export class TosGoSandboxProcess {
           response.error?.message ?? "Go qualification operation failed",
         );
       }
-      return response.result;
+      try {
+        return validateOperationResult(
+          input.operation,
+          response.result,
+        );
+      } catch (error) {
+        const protocolError =
+          error instanceof TosGoProtocolError
+            ? error
+            : resultError("Protocol result validation failed");
+        this.fail(protocolError);
+        throw protocolError;
+      }
     } finally {
       if (bodyAcquired) {
         this.bodyConcurrency.release();
@@ -749,6 +1185,8 @@ export class TosGoSandboxClient implements TosSandboxClient {
 
   private assertObjectKey(objectKey: string): void {
     if (
+      objectKey.length === 0 ||
+      objectKey.length > 1024 ||
       !objectKey.startsWith(this.options.prefix) ||
       objectKey.includes("..")
     ) {
@@ -759,9 +1197,23 @@ export class TosGoSandboxClient implements TosSandboxClient {
     }
   }
 
+  private assertVersionId(versionId: string): void {
+    if (
+      !/^[A-Za-z0-9][A-Za-z0-9._~-]{0,254}$/.test(versionId) ||
+      versionId.toLowerCase() === "null"
+    ) {
+      throw new TosGoProtocolError(
+        "VERSION_ID_REJECTED",
+        "VersionId is invalid",
+      );
+    }
+  }
+
   private async request(
     operation: string,
-    payload: Record<string, unknown>,
+    payload:
+      | Record<string, unknown>
+      | (() => Record<string, unknown>),
     usesBodySlot = false,
   ): Promise<unknown> {
     return this.process.request({
@@ -775,16 +1227,20 @@ export class TosGoSandboxClient implements TosSandboxClient {
   }
 
   async getTarget(): Promise<TosSandboxClientTarget> {
-    return (await this.request("getTarget", {})) as TosSandboxClientTarget;
+    return (await this.request(
+      "getTarget",
+      () => ({}),
+    )) as TosSandboxClientTarget;
   }
 
   async headBucket(input: {
     bucket: string;
   }): Promise<{ statusCode: number }> {
     this.assertBucket(input.bucket);
-    const result = (await this.request("headBucket", {
-      bucket: input.bucket,
-    })) as WirePutResult;
+    const result = (await this.request(
+      "headBucket",
+      () => ({ bucket: input.bucket }),
+    )) as WirePutResult;
     return { statusCode: result.statusCode };
   }
 
@@ -796,7 +1252,7 @@ export class TosGoSandboxClient implements TosSandboxClient {
     this.assertBucket(input.bucket);
     const result = (await this.request(
       "getBucketVersioning",
-      { bucket: input.bucket },
+      () => ({ bucket: input.bucket }),
     )) as {
       status: "Enabled" | "Suspended" | "Unversioned";
     };
@@ -807,9 +1263,10 @@ export class TosGoSandboxClient implements TosSandboxClient {
     bucket: string;
   }): Promise<{ isPrivate: boolean }> {
     this.assertBucket(input.bucket);
-    return (await this.request("getBucketAcl", {
-      bucket: input.bucket,
-    })) as { isPrivate: boolean };
+    return (await this.request(
+      "getBucketAcl",
+      () => ({ bucket: input.bucket }),
+    )) as { isPrivate: boolean };
   }
 
   async putObject(input: {
@@ -861,18 +1318,28 @@ export class TosGoSandboxClient implements TosSandboxClient {
     }
     const result = (await this.request(
       "putObjectWithResponseLoss",
-      {
+      () => ({
         objectKey: input.objectKey,
         bodyBase64: input.body.toString("base64"),
         headers,
         operationIdentity: input.operationIdentity,
-      },
+      }),
       true,
-    )) as { requestDispatched: boolean };
-    if (!result.requestDispatched) {
+    )) as WireResponseLossResult;
+    if (
+      !result.requestDispatched ||
+      result.outcome !== "RESPONSE_LOST_CONFIRMED" ||
+      result.operationIdentity !== input.operationIdentity ||
+      result.objectKey !== input.objectKey ||
+      !result.versionCreated ||
+      !result.writeVersionId ||
+      !result.writeRequestId ||
+      !result.responseDropExecuted ||
+      result.clientResult !== "TRANSPORT_ERROR"
+    ) {
       throw new TosGoProtocolError(
-        "RESPONSE_LOSS_DISPATCH_FAILED",
-        "Synthetic response-loss write was not dispatched",
+        "RESPONSE_LOSS_EVIDENCE_INVALID",
+        "Response-loss evidence is incomplete or inconsistent",
       );
     }
     return { requestDispatched: true };
@@ -891,13 +1358,13 @@ export class TosGoSandboxClient implements TosSandboxClient {
     }
     const result = (await this.request(
       "putObjectFault",
-      {
+      () => ({
         objectKey: input.objectKey,
         bodyBase64: Buffer.from("x").toString("base64"),
         headers: { "If-None-Match": "*" },
         operationIdentity: "",
         testContentMode: input.mode,
-      },
+      }),
       true,
     )) as WirePutResult;
     if (result.statusCode === 0 && result.errorCode) {
@@ -943,12 +1410,12 @@ export class TosGoSandboxClient implements TosSandboxClient {
     }
     const result = (await this.request(
       operation,
-      {
+      () => ({
         objectKey: input.objectKey,
         bodyBase64: input.body.toString("base64"),
         headers,
         operationIdentity: input.operationIdentity ?? "",
-      },
+      }),
       true,
     )) as WirePutResult;
     return {
@@ -967,18 +1434,13 @@ export class TosGoSandboxClient implements TosSandboxClient {
     body: Buffer;
   }> {
     this.assertObjectKey(input.objectKey);
-    if (!input.versionId.trim()) {
-      throw new TosGoProtocolError(
-        "VERSION_ID_REQUIRED",
-        "Exact version read requires a VersionId",
-      );
-    }
+    this.assertVersionId(input.versionId);
     const result = (await this.request(
       "getObjectV2",
-      {
+      () => ({
         objectKey: input.objectKey,
         versionId: input.versionId,
-      },
+      }),
       true,
     )) as WireGetResult;
     if (result.statusCode === 0 && result.errorCode) {
@@ -1032,9 +1494,10 @@ export class TosGoSandboxClient implements TosSandboxClient {
         "Version prefix is outside the authorized target",
       );
     }
-    return (await this.request("listObjectVersions", {
-      prefix: input.prefix,
-    })) as WireListResult;
+    return (await this.request(
+      "listObjectVersions",
+      () => ({ prefix: input.prefix }),
+    )) as WireListResult;
   }
 
   async readServerOperationAssociation(input: {
@@ -1045,14 +1508,27 @@ export class TosGoSandboxClient implements TosSandboxClient {
     exactReadRequestId: string;
   }): Promise<TosServerOperationAssociation> {
     this.assertObjectKey(input.objectKey);
+    this.assertVersionId(input.writeVersionId);
+    if (input.providerVersionId) {
+      this.assertVersionId(input.providerVersionId);
+    }
+    if (
+      !input.operationIdentity.trim() ||
+      !input.exactReadRequestId.trim()
+    ) {
+      throw new TosGoProtocolError(
+        "ASSOCIATION_IDENTITY_REJECTED",
+        "Association identity fields must not be empty",
+      );
+    }
     return (await this.request(
       "readServerOperationAssociation",
-      {
+      () => ({
         operationIdentity: input.operationIdentity,
         objectKey: input.objectKey,
         writeVersionId: input.writeVersionId,
         exactReadRequestId: input.exactReadRequestId,
-      },
+      }),
     )) as TosServerOperationAssociation;
   }
 
@@ -1062,6 +1538,7 @@ export class TosGoSandboxClient implements TosSandboxClient {
     versionId: string;
   }): Promise<TosSandboxResponse> {
     this.assertObjectKey(input.objectKey);
+    this.assertVersionId(input.versionId);
     if (
       input.target.authorizationRefDigest !==
         this.options.authorizationRefDigest ||
@@ -1078,11 +1555,11 @@ export class TosGoSandboxClient implements TosSandboxClient {
     }
     const result = (await this.request(
       "probeDestructivePermissionDenied",
-      {
+      () => ({
         target: input.target,
         objectKey: input.objectKey,
         versionId: input.versionId,
-      },
+      }),
     )) as WirePutResult;
     return {
       statusCode: result.statusCode,

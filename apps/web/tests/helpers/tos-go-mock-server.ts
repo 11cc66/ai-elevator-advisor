@@ -15,6 +15,7 @@ type StoredVersion = {
   isDeleteMarker: boolean;
   operationIdentity: string | null;
   writeRequestId: string;
+  responseDropExecuted: boolean;
   reads: Array<{
     requestId: string;
     versionId: string;
@@ -30,12 +31,16 @@ type RequestRecord = {
   remoteAddress: string | undefined;
   ifNoneMatch: string | undefined;
   contentLength: string | undefined;
+  operationIdentity: string | null;
+  responseDropRequested: boolean;
 };
 
 type BarrierState = {
   arrivals: number;
   release: (() => void) | null;
 };
+
+type RawHeaderPair = [string, string];
 
 const ACCESS_KEYS: Record<Exclude<Role, "unknown">, string> = {
   qualification: "FAKE_QUALIFICATION_ACCESS_KEY",
@@ -56,6 +61,8 @@ export class TosGoMockServer {
   private readonly requestsValue: RequestRecord[] = [];
   private sequence = 0;
   private overlap = false;
+  private headBucketVersionConflict = false;
+  private headBucketConflictServed = false;
 
   async start(): Promise<string> {
     await new Promise<void>((resolve, reject) => {
@@ -90,6 +97,14 @@ export class TosGoMockServer {
     return this.overlap;
   }
 
+  induceHeadBucketVersionConflict(): void {
+    this.headBucketVersionConflict = true;
+  }
+
+  get headBucketVersionConflictServed(): boolean {
+    return this.headBucketConflictServed;
+  }
+
   seedVersion(input: {
     key: string;
     body: Buffer;
@@ -104,11 +119,30 @@ export class TosGoMockServer {
       isDeleteMarker: input.isDeleteMarker ?? false,
       operationIdentity: input.operationIdentity ?? null,
       writeRequestId: `go-mock-write-${this.sequence}`,
+      responseDropExecuted: false,
       reads: [],
     };
     const existing = this.versions.get(input.key) ?? [];
     this.versions.set(input.key, [...existing, version]);
     return version;
+  }
+
+  getVersions(key: string): ReadonlyArray<{
+    key: string;
+    versionId: string;
+    isDeleteMarker: boolean;
+    operationIdentity: string | null;
+    writeRequestId: string;
+    responseDropExecuted: boolean;
+  }> {
+    return (this.versions.get(key) ?? []).map((version) => ({
+      key: version.key,
+      versionId: version.versionId,
+      isDeleteMarker: version.isDeleteMarker,
+      operationIdentity: version.operationIdentity,
+      writeRequestId: version.writeRequestId,
+      responseDropExecuted: version.responseDropExecuted,
+    }));
   }
 
   private roleFor(request: IncomingMessage): Role {
@@ -138,6 +172,19 @@ export class TosGoMockServer {
         typeof request.headers["content-length"] === "string"
           ? request.headers["content-length"]
           : undefined,
+      operationIdentity:
+        typeof request.headers[
+          "x-tos-meta-sandbox-operation-id"
+        ] === "string"
+          ? String(
+              request.headers[
+                "x-tos-meta-sandbox-operation-id"
+              ],
+            )
+          : null,
+      responseDropRequested:
+        request.headers["x-tos-meta-sandbox-drop-response"] ===
+        "true",
     });
   }
 
@@ -176,10 +223,86 @@ export class TosGoMockServer {
     return Buffer.concat(chunks);
   }
 
+  private objectResponseHeaders(input: {
+    key: string;
+    versionId: string;
+    requestId: string;
+    contentType?: string;
+    contentLength?: number;
+  }): RawHeaderPair[] {
+    const headers: RawHeaderPair[] = [];
+    if (input.contentType) {
+      headers.push(["content-type", input.contentType]);
+    }
+    if (input.contentLength !== undefined) {
+      headers.push([
+        "content-length",
+        String(input.contentLength),
+      ]);
+    }
+    if (!input.key.includes("/headers/version-missing/")) {
+      if (input.key.includes("/headers/version-empty/")) {
+        headers.push(["x-tos-version-id", ""]);
+      } else if (
+        input.key.includes("/headers/version-null/")
+      ) {
+        headers.push(["x-tos-version-id", "null"]);
+      } else if (
+        input.key.includes(
+          "/headers/version-conflict-case/",
+        )
+      ) {
+        headers.push(
+          ["x-tos-version-id", input.versionId],
+          ["X-TOS-VERSION-ID", "GO-MOCK-CONFLICT"],
+        );
+      } else if (
+        input.key.includes(
+          "/headers/version-conflict-multi/",
+        )
+      ) {
+        headers.push(
+          ["x-tos-version-id", input.versionId],
+          ["x-tos-version-id", "GO-MOCK-CONFLICT"],
+        );
+      } else if (
+        input.key.includes(
+          "/headers/head-version-conflict/",
+        )
+      ) {
+        headers.push([
+          "x-tos-version-id",
+          `${input.versionId}, GO-MOCK-CONFLICT`,
+        ]);
+      } else {
+        headers.push(["x-tos-version-id", input.versionId]);
+      }
+    }
+    if (
+      input.key.includes("/headers/request-conflict-case/")
+    ) {
+      headers.push(
+        ["x-tos-request-id", input.requestId],
+        ["X-TOS-REQUEST-ID", "GO-MOCK-REQUEST-CONFLICT"],
+      );
+    } else if (
+      input.key.includes("/headers/request-conflict-multi/")
+    ) {
+      headers.push(
+        ["x-tos-request-id", input.requestId],
+        ["x-tos-request-id", "GO-MOCK-REQUEST-CONFLICT"],
+      );
+    } else {
+      headers.push(["x-tos-request-id", input.requestId]);
+    }
+    return headers;
+  }
+
   private error(
     response: ServerResponse,
     status: number,
     code: string,
+    extraHeaders: RawHeaderPair[] = [],
   ): void {
     const requestId = `go-mock-error-${status}-${++this.sequence}`;
     const body = Buffer.from(
@@ -189,11 +312,12 @@ export class TosGoMockServer {
         RequestId: requestId,
       }),
     );
-    response.writeHead(status, {
-      "content-type": "application/json",
-      "content-length": String(body.byteLength),
-      "x-tos-request-id": requestId,
-    });
+    response.writeHead(status, [
+      ["content-type", "application/json"],
+      ["content-length", String(body.byteLength)],
+      ["x-tos-request-id", requestId],
+      ...extraHeaders,
+    ]);
     response.end(body);
   }
 
@@ -217,9 +341,24 @@ export class TosGoMockServer {
     const key = parts.slice(1).join("/");
 
     if (request.method === "HEAD" && key === "") {
-      response.writeHead(200, {
-        "x-tos-request-id": `go-mock-head-bucket-${++this.sequence}`,
-      });
+      const requestId = `go-mock-head-bucket-${++this.sequence}`;
+      this.headBucketConflictServed =
+        this.headBucketVersionConflict;
+      response.writeHead(
+        200,
+        this.headBucketVersionConflict
+          ? [
+              [
+                "x-tos-version-id",
+                "GO-MOCK-BUCKET-A, GO-MOCK-BUCKET-B",
+              ],
+              ["x-tos-request-id", requestId],
+            ]
+          : {
+              "x-tos-request-id": requestId,
+            },
+      );
+      this.headBucketVersionConflict = false;
       response.end();
       return;
     }
@@ -270,7 +409,7 @@ export class TosGoMockServer {
         this.error(response, 403, "AccessDenied");
         return;
       }
-      this.listVersions(parsed, response, bucket);
+      await this.listVersions(parsed, response, bucket);
       return;
     }
     if (request.method === "DELETE") {
@@ -286,6 +425,11 @@ export class TosGoMockServer {
       const body = await this.readBody(request);
       if (key.includes("/concurrent/")) {
         await this.barrier(`${bucket}/${key}`);
+      }
+      if (key.includes("/slow-body/")) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 150).unref();
+        });
       }
       const existing = this.versions.get(key) ?? [];
       if (
@@ -305,50 +449,92 @@ export class TosGoMockServer {
               ],
             )
           : null;
+      const responseDropRequested =
+        request.headers["x-tos-meta-sandbox-drop-response"] ===
+        "true";
+      if (
+        responseDropRequested &&
+        key.includes("/response-loss-unconfirmed/")
+      ) {
+        request.socket.destroy();
+        return;
+      }
       const version = this.seedVersion({
         key,
         body,
         operationIdentity,
       });
-      if (
-        request.headers["x-tos-meta-sandbox-drop-response"] ===
-        "true"
-      ) {
+      version.responseDropExecuted =
+        responseDropRequested &&
+        !key.includes("/response-loss-ignore/");
+      if (version.responseDropExecuted) {
         request.socket.destroy();
         return;
       }
-      response.writeHead(200, {
-        "x-tos-version-id": version.versionId,
-        "x-tos-request-id": version.writeRequestId,
-        "x-tos-hash-crc64ecma": "0",
-        "content-length": "0",
-      });
+      response.writeHead(200, [
+        ...this.objectResponseHeaders({
+          key,
+          versionId: version.versionId,
+          requestId: version.writeRequestId,
+          contentLength: 0,
+        }),
+        ["x-tos-hash-crc64ecma", "0"],
+      ]);
       response.end();
       return;
     }
 
     if (request.method === "HEAD") {
       const versionId = parsed.searchParams.get("versionId");
-      const version = (this.versions.get(key) ?? []).find(
-        (item) => item.versionId === versionId,
-      );
+      const candidates = this.versions.get(key) ?? [];
+      const version = versionId
+        ? candidates.find(
+            (item) => item.versionId === versionId,
+          )
+        : candidates.findLast(
+            (item) => !item.isDeleteMarker,
+          );
       if (!version) {
         this.error(response, 404, "NoSuchKey");
         return;
       }
-      const headers: Record<string, string> = {
-        "content-length": "0",
-        "x-tos-version-id": version.versionId,
-        "x-tos-request-id": `go-mock-head-object-${++this.sequence}`,
-      };
+      if (
+        key.includes("/headers/error-request-conflict/")
+      ) {
+        this.error(response, 409, "SyntheticConflict", [
+          [
+            "X-TOS-REQUEST-ID",
+            "GO-MOCK-REQUEST-CONFLICT",
+          ],
+        ]);
+        return;
+      }
+      const headers = this.objectResponseHeaders({
+        key,
+        versionId: version.versionId,
+        requestId: `go-mock-head-object-${++this.sequence}`,
+        contentLength: 0,
+      });
       if (version.operationIdentity) {
-        headers["x-tos-meta-sandbox-operation-id"] =
-          version.operationIdentity;
-        headers["x-tos-meta-sandbox-object-key"] = key;
-        headers["x-tos-meta-sandbox-write-request-id"] =
-          version.writeRequestId;
-        headers["x-tos-meta-sandbox-write-version-id"] =
-          version.versionId;
+        headers.push(
+          [
+            "x-tos-meta-sandbox-operation-id",
+            version.operationIdentity,
+          ],
+          ["x-tos-meta-sandbox-object-key", key],
+          [
+            "x-tos-meta-sandbox-write-request-id",
+            version.writeRequestId,
+          ],
+          [
+            "x-tos-meta-sandbox-write-version-id",
+            version.versionId,
+          ],
+          [
+            "x-tos-meta-sandbox-response-drop-executed",
+            String(version.responseDropExecuted),
+          ],
+        );
       }
       const exactReadRequestId =
         typeof request.headers[
@@ -365,14 +551,24 @@ export class TosGoMockServer {
           (read) => read.requestId === exactReadRequestId,
         ) ?? version.reads.at(-1);
       if (exactRead) {
-        headers["x-tos-meta-sandbox-exact-read-request-id"] =
-          exactRead.requestId;
-        headers["x-tos-meta-sandbox-exact-read-version-id"] =
-          exactRead.versionId;
-        headers["x-tos-meta-sandbox-exact-read-size-bytes"] =
-          exactRead.sizeBytes;
-        headers["x-tos-meta-sandbox-exact-read-checksum-sha256"] =
-          exactRead.checksumSha256;
+        headers.push(
+          [
+            "x-tos-meta-sandbox-exact-read-request-id",
+            exactRead.requestId,
+          ],
+          [
+            "x-tos-meta-sandbox-exact-read-version-id",
+            exactRead.versionId,
+          ],
+          [
+            "x-tos-meta-sandbox-exact-read-size-bytes",
+            exactRead.sizeBytes,
+          ],
+          [
+            "x-tos-meta-sandbox-exact-read-checksum-sha256",
+            exactRead.checksumSha256,
+          ],
+        );
       }
       response.writeHead(200, headers);
       response.end();
@@ -386,6 +582,17 @@ export class TosGoMockServer {
       );
       if (!version) {
         this.error(response, 404, "NoSuchKey");
+        return;
+      }
+      if (
+        key.includes("/headers/error-request-conflict/")
+      ) {
+        this.error(response, 409, "SyntheticConflict", [
+          [
+            "X-TOS-REQUEST-ID",
+            "GO-MOCK-REQUEST-CONFLICT",
+          ],
+        ]);
         return;
       }
       if (key.endsWith("redirect.pdf")) {
@@ -437,12 +644,16 @@ export class TosGoMockServer {
         sizeBytes: String(version.body.byteLength),
         checksumSha256: digest(version.body),
       });
-      response.writeHead(200, {
-        "content-type": "application/pdf",
-        "content-length": String(version.body.byteLength),
-        "x-tos-version-id": version.versionId,
-        "x-tos-request-id": requestId,
-      });
+      response.writeHead(
+        200,
+        this.objectResponseHeaders({
+          key,
+          versionId: version.versionId,
+          requestId,
+          contentType: "application/pdf",
+          contentLength: version.body.byteLength,
+        }),
+      );
       response.end(version.body);
       return;
     }
@@ -450,12 +661,17 @@ export class TosGoMockServer {
     this.error(response, 405, "MethodNotAllowed");
   }
 
-  private listVersions(
+  private async listVersions(
     parsed: URL,
     response: ServerResponse,
     bucket: string,
-  ): void {
+  ): Promise<void> {
     const prefix = parsed.searchParams.get("prefix") ?? "";
+    if (prefix.includes("/slow-list/")) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 300).unref();
+      });
+    }
     const keyMarker = parsed.searchParams.get("key-marker") ?? "";
     const versionMarker =
       parsed.searchParams.get("version-id-marker") ?? "";

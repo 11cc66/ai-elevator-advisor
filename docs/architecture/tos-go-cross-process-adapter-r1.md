@@ -14,7 +14,8 @@
 
 本实现不接入生产 Web、Worker 或共享存储工厂，不创建常驻 HTTP
 服务，不开放监听端口，不访问 TOS，不加载真实云凭据，也不执行真实删除
-探针。
+探针。R2 进一步将 Node 与 Go 两端都固定为
+`OFFLINE_REPLICA`；`SANDBOX` 或其他模式会在连接前被拒绝。
 
 ## 依赖固定
 
@@ -57,10 +58,15 @@ UUID；响应必须精确匹配一个等待中的请求。未知、重复、畸�
 | NDJSON 帧 | 29 MiB（含 Base64 编码开销） |
 | Node 总并发 | 4 |
 | Node 文件正文并发 | 2 |
+| Node 请求等待队列 | 16 |
+| Node 正文等待队列 | 4 |
 | Go 并发 | 8 |
+| Go 活动及等待请求 | 16 |
+| Go 累计待处理线帧 | 64 MiB |
 | 版本清单分页 | 100 |
 | stderr | 64 KiB |
 | 默认请求超时 | 30 秒 |
+| 非 GET 响应正文 | 1 MiB |
 
 Base64 将 20 MiB 正文扩展至约 26.7 MiB；29 MiB 帧上限保留 JSON、
 标识和协议字段空间，同时拒绝超限输入。GET 返回正文在 Node 侧重新计算
@@ -75,6 +81,11 @@ Base64 将 20 MiB 正文扩展至约 26.7 MiB；29 MiB 帧上限保留 JSON、
   `NODE_ENV=test` 和三组逻辑身份的假 TOS 配置。
 - 不继承用户 Session、Cookie、云凭据或无关环境变量。
 - 父进程退出、协议错误或超时时终止子进程。
+- `close()` 幂等并支持并发调用；通过 `exit`、`close`、`exitCode` 和
+  `signalCode` 共同确认进程终结。
+- JSON 响应必须是普通对象；`null`、数组和非法字段类型均拒绝。
+- 每个操作对 `result` 的必要字段做运行时类型校验，不能以 TypeScript
+  类型断言替代。
 - stderr 只计数，不落日志，避免凭据或请求内容泄露。
 
 协议故障入口只接受 `OFFLINE_REPLICA`，用于测试坏 JSON、重复响应、
@@ -89,7 +100,11 @@ Base64 将 20 MiB 正文扩展至约 26.7 MiB；29 MiB 帧上限保留 JSON、
 
 删除权限探针在离线环境返回明确标记为本地的 `SYNTHETIC_OFFLINE_DENIED`，
 不发起 DELETE 请求，不将本地拒绝冒充云端 IAM 拒绝。真实删除探针在
-Sandbox 环境继续返回 `REAL_DELETE_PROBE_NOT_AUTHORIZED`。
+非离线环境直接拒绝。
+
+`readServerOperationAssociation` 的 HeadObject 调用在任何网络操作前校验
+对象键、版本 ID、操作身份和精确读取 Request ID。HeadObject 响应中的
+版本和 Request ID 头同样经过冲突检查。
 
 ## 传输保护
 
@@ -102,6 +117,7 @@ Sandbox 环境继续返回 `REAL_DELETE_PROBE_NOT_AUTHORIZED`。
 - GET 声明长度和实际读取均限制为 20 MiB；异常响应同样受限。
 - 超限时关闭请求或响应流，不向调用方交付成功结果。
 - TOS SDK 自动重试次数固定为 `0`，CRC 自动计算关闭。
+- 非 GET 成功或异常响应正文限制为 1 MiB；GET 正文仍限制为 20 MiB。
 - 不信任调用方提供任意 endpoint、代理或任意请求头。
 - PutObject 只接受条件写所需的 `If-None-Match: *`。
 
@@ -124,10 +140,34 @@ Sandbox 环境继续返回 `REAL_DELETE_PROBE_NOT_AUTHORIZED`。
 原始字节。版本、大小、SHA-256 和对象键继续交给现有
 `mapTosGetObjectResponse` 契约核对。
 
-响应丢失测试只用于离线回环。它可以证明操作身份复用、唯一版本、精确
-回读和字段关联，但因为证据来自离线模拟，归属状态始终保持
-`UNKNOWN / NOT_VERIFIED`。409/412、相同 SHA-256、客户端回显或单个
-布尔值均不构成真实写入归属证明。
+响应丢失不再根据操作名称返回成功。结果区分为：
+
+- `REQUEST_NOT_SENT`
+- `SERVER_REJECTED`
+- `SUCCESS_RESPONSE`
+- `RESPONSE_LOST_CONFIRMED`
+- `COMMIT_UNKNOWN`
+
+只有最后一次 PutObject 产生传输错误，并且随后 HeadObject 独立观察到
+原操作身份、对象键、服务端写入 Request ID、VersionId、响应丢弃标记及
+同一版本响应头时，Node 才会接受
+`RESPONSE_LOST_CONFIRMED`。正常 200、409/412、相同内容、客户端回显和
+未确认提交均不能冒充响应丢失。
+
+即使离线模拟证据完整，归属状态仍保持 `UNKNOWN / NOT_VERIFIED`。
+
+## 响应头完整性
+
+传输层在调用实际操作前对响应头按大小写不敏感名称聚合。相同名称的
+重复值只允许完全一致；版本号和 Request ID 同时拆分 Node/代理可能合并的
+逗号值。出现冲突时返回 `HEADER_CONFLICT`，不会：
+
+- 将 PutObject 判定为 `ACKNOWLEDGED`；
+- 为 GET 形成实际读取版本证明；
+- 让 HeadObject 关联继续执行；
+- 用 `values[0]` 丢弃冲突证据。
+
+合法单一版本值保持原字符串。
 
 ## 可复跑命令
 
@@ -158,7 +198,7 @@ govulncheck -show verbose ./...
 
 ## 离线验收矩阵
 
-跨进程集成测试覆盖：
+R2 跨进程集成测试覆盖：
 
 | 场景 | 结果 |
 |---|---|
@@ -174,8 +214,17 @@ govulncheck -show verbose ./...
 | 声明超限、无长度实际超限、提前断流 | PASS |
 | 重定向阻断，无第二次请求 | PASS |
 | 错误 endpoint、目标摘要、二进制哈希 | PASS |
+| Node 与 Go 独立拒绝 SANDBOX | PASS |
+| 关联 HeadObject 的非法对象键/空版本在调用前拒绝 | PASS |
+| 正常成功、409/412、未确认提交不能冒充响应丢失 | PASS |
+| 独立 mock 记录响应丢失写入、VersionId 和 Request ID | PASS |
+| PUT、GET、HEAD、错误响应头冲突 | PASS |
 | 畸形 JSON、重复响应 | PASS |
+| `null` 响应、数组响应、`result:null`、非法结果结构 | PASS |
 | 子进程退出、半包、超时及等待请求清理 | PASS |
+| 信号终止后重复/并发 `close()` | PASS |
+| Node 正文编码延后到正文槽位获取之后 | PASS |
+| Node 与 Go 的请求/正文排队上限 | PASS |
 | 删除探针零网络 DELETE | PASS |
 
 全部离线测试只能标记为本地适配验证，不代表真实 TOS API、TLS、签名、
