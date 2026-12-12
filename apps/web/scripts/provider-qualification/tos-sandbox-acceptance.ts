@@ -5,26 +5,22 @@ import {
   mapTosGetObjectResponse,
   type TosQualificationHeaders,
 } from "./tos-response-contract";
+import {
+  computeTosSandboxTargetDigest,
+  type TosSandboxClientRole,
+  type TosSandboxClientTarget,
+} from "./tos-sandbox-target";
+
+export { computeTosSandboxTargetDigest };
+export type {
+  TosSandboxClientRole,
+  TosSandboxClientTarget,
+} from "./tos-sandbox-target";
 
 export interface TosSandboxResponse {
   statusCode: number;
   headers: TosQualificationHeaders;
   errorCode?: string;
-}
-
-export type TosSandboxClientRole =
-  | "qualification"
-  | "web"
-  | "worker";
-
-export interface TosSandboxClientTarget {
-  providerKind: "VOLCENGINE_TOS";
-  role: TosSandboxClientRole;
-  environment: "SANDBOX" | "OFFLINE_REPLICA";
-  accountId: string;
-  region: string;
-  bucket: string;
-  prefix: string;
 }
 
 export interface TosServerOperationAssociation {
@@ -257,23 +253,6 @@ function digest(value: string): string {
     .update(value, "utf8")
     .digest("hex")
     .slice(0, 16);
-}
-
-export function computeTosSandboxTargetDigest(input: {
-  accountId: string;
-  region: string;
-  bucket: string;
-  prefix: string;
-}): string {
-  return digest(
-    JSON.stringify({
-      providerKind: "VOLCENGINE_TOS",
-      accountId: input.accountId,
-      region: input.region,
-      bucket: input.bucket,
-      prefix: input.prefix,
-    }),
-  );
 }
 
 function requestIdFrom(

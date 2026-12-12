@@ -74,6 +74,23 @@ TOS_WORKER_ACCESS_KEY_SECRET
 
 ## 在线预检
 
+在进入本轮写入、并发、响应丢失和 Delete Marker 验收前，先执行独立只读
+预检：
+
+```powershell
+pnpm --filter @elevator/web qualify:tos:readonly-preflight
+```
+
+未来获准在线执行时使用：
+
+```powershell
+pnpm --filter @elevator/web exec tsx scripts/provider-qualification/tos-readonly-preflight-cli.ts --online
+```
+
+默认和未注入授权客户端的在线入口均返回 `NOT_RUN`、`networkCalls=0`，且
+不读取真实凭据。目标绑定、版本控制、私有配置、专用前缀和证据边界见
+`docs/architecture/tos-real-sandbox-readonly-preflight-r1.md`。
+
 `runTosSandboxAcceptance` 在写任何对象前必须确认：
 
 - 授权引用、授权目标摘要、账号、Region、Bucket 和专用前缀均非空。
