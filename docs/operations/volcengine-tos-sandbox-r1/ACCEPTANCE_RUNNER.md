@@ -74,6 +74,23 @@ TOS_WORKER_ACCESS_KEY_SECRET
 
 ## 在线预检
 
+在进入本轮写入、并发、响应丢失和 Delete Marker 验收前，先执行独立只读
+预检：
+
+```powershell
+pnpm --filter @elevator/web qualify:tos:readonly-preflight
+```
+
+未来获准在线执行时使用：
+
+```powershell
+pnpm --filter @elevator/web exec tsx scripts/provider-qualification/tos-readonly-preflight-cli.ts --online
+```
+
+默认和未注入授权客户端的在线入口均返回 `NOT_RUN`、`networkCalls=0`，且
+不读取真实凭据。目标绑定、版本控制、私有配置、专用前缀和证据边界见
+`docs/architecture/tos-real-sandbox-readonly-preflight-r1.md`。
+
 `runTosSandboxAcceptance` 在写任何对象前必须确认：
 
 - 授权引用、授权目标摘要、账号、Region、Bucket 和专用前缀均非空。
@@ -84,8 +101,15 @@ TOS_WORKER_ACCESS_KEY_SECRET
   对应角色、`OFFLINE_REPLICA` 或 `SANDBOX` 环境、同一账号、Region、Bucket
   和本轮前缀。
 - Qualification 客户端 `HeadBucket` 返回 200。
+- `GetBucketInfo.Type=fns` 且 Location 与授权 Region 一致。
 - Bucket Versioning 为 `Enabled`。
-- Bucket ACL 为私有。
+- Bucket ACL 的 Permission 属于官方六种枚举，且无
+  `AllUsers`/`AuthenticatedUsers` 公开组授权。
+- Bucket Policy 缺失只接受 `HTTP 404 + NoSuchBucketPolicy + policy=null`。
+- `Allow` 的 Principal 使用官方字符串数组；公开 Principal 拒绝，缺失、
+  null、对象、单字符串、空数组或未知主体保持 `UNKNOWN`。
+- 阻止公开访问四个配置项具有 `OFFICIAL_READ_API` 只读证据且全部开启。
+- 专用前缀严格符合 `tos-sandbox-r1/<run-id>/`、完整、无历史对象。
 
 目标绑定失败发生在 `HeadBucket`、写入和权限探针前。任一失败时写入与探针调用
 均为 0。
