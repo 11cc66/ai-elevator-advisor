@@ -234,6 +234,26 @@ interface BindingSnapshot {
   followUpNoteCount: number;
 }
 
+function expectBindingPreserved(
+  before: BindingSnapshot,
+  after: BindingSnapshot,
+  followUpNoteCount: number,
+): void {
+  expect(after).toEqual({
+    requirementId: before.requirementId,
+    requirementVersion: before.requirementVersion,
+    requirementCount: before.requirementCount,
+    selectionRunId: before.selectionRunId,
+    selectionRunCount: before.selectionRunCount,
+    handoffId: before.handoffId,
+    handoffCount: before.handoffCount,
+    boundRequirementId: before.boundRequirementId,
+    boundSelectionRunId: before.boundSelectionRunId,
+    selectionRunRequirementId: before.selectionRunRequirementId,
+    followUpNoteCount,
+  });
+}
+
 async function readBindingSnapshot(
   prisma: PrismaClient,
   projectId: string,
@@ -306,7 +326,7 @@ async function readBindingSnapshot(
   };
 }
 
-test("administrator assigns the first sales owner on the page", async ({
+test("assigned sales records first follow-up after administrator assignment", async ({
   browser,
 }) => {
   test.setTimeout(900_000);
@@ -316,6 +336,7 @@ test("administrator assigns the first sales owner on the page", async ({
   const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
   const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
   const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
   const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
   const screenshotRoot = path.resolve(
     process.env.E2E_SCREENSHOT_DIR ??
@@ -328,6 +349,8 @@ test("administrator assigns the first sales owner on the page", async ({
   const customerUsername = `assign_customer_${suffix}`;
   const primarySalesUsername = `assign_sales_a_${suffix}`;
   const otherSalesUsername = `assign_sales_b_${suffix}`;
+  const firstContactStatus = `DEMO_MOCK 首次电话联系 ${suffix}`;
+  const internalNote = `DEMO_MOCK 内部首次联系唯一备注 ${suffix}`;
   const ownerPrisma = new PrismaClient({
     datasources: { db: { url: ownerDatabaseUrl } },
   });
@@ -340,7 +363,7 @@ test("administrator assigns the first sales owner on the page", async ({
   try {
     const customerUserId = await createSyntheticUser(ownerPrisma, {
       name: "DEMO_MOCK 管理员分配销售客户",
-      password: salesPassword,
+      password: customerPassword,
       username: customerUsername,
     });
     await assignGlobalRole(
@@ -380,7 +403,7 @@ test("administrator assigns the first sales owner on the page", async ({
     const primarySalesPage = await primarySalesContext.newPage();
     const otherSalesPage = await otherSalesContext.newPage();
 
-    await signIn(customerContext, customerUsername, salesPassword);
+    await signIn(customerContext, customerUsername, customerPassword);
     const fixture = await createReadyHandoffProject(
       customerContext.request,
       projectName,
@@ -528,6 +551,82 @@ test("administrator assigns the first sales owner on the page", async ({
       path: path.join(screenshotRoot, "04-assigned-sales-handoff.png"),
       fullPage: true,
     });
+    await assignedHandoff
+      .locator('input[name="contactStatus"]')
+      .fill(firstContactStatus);
+    await assignedHandoff
+      .locator('input[name="note"]')
+      .fill(internalNote);
+    const firstFollowUpResponsePromise = primarySalesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/admin/sales/${fixture.handoffId}/notes`,
+        ),
+    );
+    await assignedHandoff
+      .getByRole("button", { name: "记录跟进" })
+      .click();
+    const firstFollowUpResponse = await firstFollowUpResponsePromise;
+    expect(
+      firstFollowUpResponse.status(),
+      await firstFollowUpResponse.text(),
+    ).toBe(201);
+    await expect(
+      primarySalesPage.getByText("跟进已记录，销售状态已更新。"),
+    ).toBeVisible();
+    await primarySalesPage.reload({ waitUntil: "networkidle" });
+    const refreshedAssignedHandoff = primarySalesPage.locator(
+      `#sales-handoff-${fixture.handoffId}`,
+    );
+    await expect(refreshedAssignedHandoff).toBeVisible();
+    await expect(
+      refreshedAssignedHandoff.getByText(internalNote, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      refreshedAssignedHandoff.getByText(firstContactStatus, {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await primarySalesPage.screenshot({
+      path: path.join(screenshotRoot, "05-sales-first-follow-up.png"),
+      fullPage: true,
+    });
+
+    const followUps = await ownerPrisma.salesFollowUpNote.findMany({
+      where: { handoffId: fixture.handoffId },
+      select: {
+        id: true,
+        handoffId: true,
+        authorUserId: true,
+        contactStatus: true,
+        note: true,
+        statusAfter: true,
+      },
+    });
+    expect(followUps).toHaveLength(1);
+    expect(followUps[0]).toMatchObject({
+      handoffId: fixture.handoffId,
+      authorUserId: primarySalesUserId,
+      contactStatus: firstContactStatus,
+      note: internalNote,
+      statusAfter: "IN_FOLLOW_UP",
+    });
+    const handoffAfterFollowUp =
+      await ownerPrisma.salesHandoff.findUniqueOrThrow({
+        where: { id: fixture.handoffId },
+        select: { status: true },
+      });
+    expect(handoffAfterFollowUp.status).toBe("IN_FOLLOW_UP");
+    expectBindingPreserved(
+      before,
+      await readBindingSnapshot(
+        ownerPrisma,
+        fixture.projectId,
+        fixture.handoffId,
+      ),
+      1,
+    );
 
     await signIn(otherSalesContext, otherSalesUsername, salesPassword);
     await otherSalesPage.goto("/admin/sales", {
@@ -540,6 +639,13 @@ test("administrator assigns the first sales owner on the page", async ({
       { waitUntil: "networkidle" },
     );
     await expect(otherSalesPage).toHaveURL(/\/admin\/forbidden$/);
+    const forbiddenList = await otherSalesContext.request.get(
+      "/api/admin/sales",
+    );
+    expect(
+      forbiddenList.status(),
+      await forbiddenList.text(),
+    ).toBe(403);
     const forbiddenWrite = await otherSalesContext.request.post(
       `/api/admin/sales/${fixture.handoffId}/notes`,
       {
@@ -555,8 +661,30 @@ test("administrator assigns the first sales owner on the page", async ({
       forbiddenWrite.status(),
       await forbiddenWrite.text(),
     ).toBe(403);
+    expect(
+      await ownerPrisma.salesFollowUpNote.findMany({
+        where: { handoffId: fixture.handoffId },
+        select: {
+          id: true,
+          handoffId: true,
+          authorUserId: true,
+          contactStatus: true,
+          note: true,
+          statusAfter: true,
+        },
+      }),
+    ).toEqual(followUps);
+    expectBindingPreserved(
+      before,
+      await readBindingSnapshot(
+        ownerPrisma,
+        fixture.projectId,
+        fixture.handoffId,
+      ),
+      1,
+    );
     await otherSalesPage.screenshot({
-      path: path.join(screenshotRoot, "05-other-sales-forbidden.png"),
+      path: path.join(screenshotRoot, "06-other-sales-forbidden.png"),
       fullPage: true,
     });
 
@@ -568,30 +696,54 @@ test("administrator assigns the first sales owner on the page", async ({
     ).toBeVisible();
     await expect(
       customerPage.locator("[data-customer-next-action-label]"),
-    ).toHaveText("等待销售联系");
+    ).toHaveText("销售正在跟进");
+    const customerPageText = await customerPage.locator("body").innerText();
+    expect(customerPageText).not.toContain(internalNote);
+    expect(customerPageText).not.toContain(firstContactStatus);
+    const customerPageHtml = await customerPage.content();
+    expect(customerPageHtml).not.toContain(internalNote);
+    expect(customerPageHtml).not.toContain(firstContactStatus);
+
+    for (const customerApiPath of [
+      `/api/projects/${fixture.projectId}/requirements`,
+      `/api/projects/${fixture.projectId}/selection-runs`,
+    ]) {
+      const response = await customerContext.request.get(customerApiPath);
+      const responseText = await response.text();
+      expect(response.status(), responseText).toBe(200);
+      expect(responseText).not.toContain(internalNote);
+      expect(responseText).not.toContain(firstContactStatus);
+    }
     await customerPage.screenshot({
-      path: path.join(screenshotRoot, "06-customer-assigned-progress.png"),
+      path: path.join(screenshotRoot, "07-customer-follow-up-progress.png"),
       fullPage: true,
     });
+
+    await customerPage
+      .getByRole("link", { name: "← 返回项目列表" })
+      .click();
+    await expect(customerPage).toHaveURL(/\/projects$/);
+    const customerProjectCard = customerPage.locator(
+      `[data-project-id="${fixture.projectId}"]`,
+    );
+    await expect(customerProjectCard).toBeVisible();
+    await customerProjectCard.click();
+    await expect(customerPage).toHaveURL(
+      new RegExp(`/projects/${fixture.projectId}$`),
+    );
+    await expect(
+      customerPage.locator("[data-customer-next-action-label]"),
+    ).toHaveText("销售正在跟进");
+    await expect(customerPage.locator("body")).not.toContainText(
+      internalNote,
+    );
 
     const after = await readBindingSnapshot(
       ownerPrisma,
       fixture.projectId,
       fixture.handoffId,
     );
-    expect(after).toEqual({
-      requirementId: before.requirementId,
-      requirementVersion: before.requirementVersion,
-      requirementCount: before.requirementCount,
-      selectionRunId: before.selectionRunId,
-      selectionRunCount: before.selectionRunCount,
-      handoffId: before.handoffId,
-      handoffCount: before.handoffCount,
-      boundRequirementId: before.boundRequirementId,
-      boundSelectionRunId: before.boundSelectionRunId,
-      selectionRunRequirementId: before.selectionRunRequirementId,
-      followUpNoteCount: 0,
-    });
+    expectBindingPreserved(before, after, 1);
     console.log(`ASSIGNMENT_PROJECT_ID=${fixture.projectId}`);
     console.log(`ASSIGNMENT_HANDOFF_ID=${fixture.handoffId}`);
     console.log(`ASSIGNMENT_REQUIREMENT_ID=${before.requirementId}`);
