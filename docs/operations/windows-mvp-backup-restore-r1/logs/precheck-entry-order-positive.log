@@ -1,0 +1,183 @@
+DUMP_PATH=<LOCAL_EVIDENCE>\backup\source.dump
+DUMP_SIZE=1080124
+DUMP_SHA256=65B32FC67C91110BBDB2DC2F192EEA03D76136F8A64164BBD59D862AEF4BFD48
+SOURCE_STORAGE_FILE_COUNT=2
+SOURCE_STORAGE_MANIFEST_SHA256=687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+BACKUP_STORAGE_FILE_COUNT=2
+BACKUP_STORAGE_MANIFEST_SHA256=687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+BACKUP_STORAGE_MANIFEST_MATCH=true
+The files belonging to this database system will be owned by user "thinkbook".
+This user must also own the server process.
+
+The database cluster will be initialized with locale "C".
+The default text search configuration will be set to "english".
+
+Data page checksums are enabled.
+
+creating directory <LOCAL_PATH> ... ok
+creating subdirectories ... ok
+selecting dynamic shared memory implementation ... windows
+selecting default "max_connections" ... 100
+selecting default "shared_buffers" ... 128MB
+selecting default time zone ... Asia/Shanghai
+creating configuration files ... ok
+running bootstrap script ... ok
+performing post-bootstrap initialization ... ok
+syncing data to disk ... ok
+
+Success. You can now start the database server using:
+
+    ^"C^:^\Program^ Files^\PostgreSQL^\18^\bin^\pg^_ctl^" -D ^"D^:^\thinkbook^\Desktop^\^�^�^�^�^�^�^�^�^\ai^-elevator^-advisor^-backup^-restore^-r1^-20261211^-evidence^\positive^-entry^-gates^-r1^\restore^-pg^-55445^\data^" -l logfile start
+
+waiting for server to start.... done
+server started
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE DATABASE
+ALTER SCHEMA
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+ALTER ROLE
+ALTER ROLE
+REVOKE ROLE
+psql:<LOCAL_PATH> WARNING:  role "elevator_web_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:<LOCAL_PATH> WARNING:  role "elevator_worker_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:<LOCAL_PATH> WARNING:  role "elevator_maintenance_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+GRANT ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+DO
+DO
+TARGET_CLUSTER_ID=7717775677221870068
+TARGET_DATABASE=elevator_windows_mvp_restore_entry_gates_r1_20261211
+TARGET_DATABASE_OID=16392
+TARGET_PUBLIC_TABLE_COUNT_BEFORE_RESTORE=0
+RESTORE_ENTRY_BACKUP_MANIFEST_MATCH=true
+RESTORED_STORAGE_FILE_COUNT=2
+RESTORED_STORAGE_MANIFEST_SHA256=687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+RESTORED_STORAGE_MANIFEST_MATCH=true
+RESTORE_DURATION_SECONDS=3.129
+=== elevator_web_login_v2 ===
+      set_config
+-----------------------
+ elevator_web_login_v2
+(1 row)
+
+       set_config
+-------------------------
+ elevator_web_runtime_v2
+(1 row)
+
+                    database_name                     |     session_role      |      runtime_role       | expected_session_role |  expected_runtime_role
+------------------------------------------------------+-----------------------+-------------------------+-----------------------+-------------------------
+ elevator_windows_mvp_restore_entry_gates_r1_20261211 | elevator_web_login_v2 | elevator_web_runtime_v2 | elevator_web_login_v2 | elevator_web_runtime_v2
+(1 row)
+
+DO
+   web_file_update_columns    |                    web_file_version_update_columns                    | customer_column_update | sales_handoff_select | sales_handoff_insert | sales_handoff_update | sales_handoff_delete | sales_security_usage
+------------------------------+-----------------------------------------------------------------------+------------------------+----------------------+----------------------+----------------------+----------------------+----------------------
+ {currentVersionId,updatedAt} | {integrityStatus,lastIntegrityVerifiedAt,recognitionStatus,updatedAt} | f                      | f                    | f                    | f                    | f                    | f
+(1 row)
+
+ file_extraction_select | file_extraction_update | audit_log_insert | pgboss_usage
+------------------------+------------------------+------------------+--------------
+ t                      | f                      | t                | t
+(1 row)
+
+=== elevator_worker_login_v2 ===
+        set_config
+--------------------------
+ elevator_worker_login_v2
+(1 row)
+
+         set_config
+----------------------------
+ elevator_worker_runtime_v2
+(1 row)
+
+                    database_name                     |       session_role       |        runtime_role        |  expected_session_role   |   expected_runtime_role
+------------------------------------------------------+--------------------------+----------------------------+--------------------------+----------------------------
+ elevator_windows_mvp_restore_entry_gates_r1_20261211 | elevator_worker_login_v2 | elevator_worker_runtime_v2 | elevator_worker_login_v2 | elevator_worker_runtime_v2
+(1 row)
+
+DO
+ web_file_update_columns | web_file_version_update_columns | customer_column_update | sales_handoff_select | sales_handoff_insert | sales_handoff_update | sales_handoff_delete | sales_security_usage
+-------------------------+---------------------------------+------------------------+----------------------+----------------------+----------------------+----------------------+----------------------
+ {}                      | {}                              | f                      | f                    | f                    | f                    | f                    | f
+(1 row)
+
+ file_extraction_select | file_extraction_update | audit_log_insert | pgboss_usage
+------------------------+------------------------+------------------+--------------
+ t                      | t                      | t                | t
+(1 row)
+
+=== elevator_maintenance_login_v2 ===
+          set_config
+-------------------------------
+ elevator_maintenance_login_v2
+(1 row)
+
+           set_config
+---------------------------------
+ elevator_maintenance_runtime_v2
+(1 row)
+
+                    database_name                     |         session_role          |          runtime_role           |     expected_session_role     |      expected_runtime_role
+------------------------------------------------------+-------------------------------+---------------------------------+-------------------------------+---------------------------------
+ elevator_windows_mvp_restore_entry_gates_r1_20261211 | elevator_maintenance_login_v2 | elevator_maintenance_runtime_v2 | elevator_maintenance_login_v2 | elevator_maintenance_runtime_v2
+(1 row)
+
+DO
+ web_file_update_columns | web_file_version_update_columns | customer_column_update | sales_handoff_select | sales_handoff_insert | sales_handoff_update | sales_handoff_delete | sales_security_usage
+-------------------------+---------------------------------+------------------------+----------------------+----------------------+----------------------+----------------------+----------------------
+ {}                      | {}                              | f                      | f                    | f                    | f                    | f                    | f
+(1 row)
+
+ file_extraction_select | file_extraction_update | audit_log_insert | pgboss_usage
+------------------------+------------------------+------------------+--------------
+ t                      | t                      | t                | f
+(1 row)
+
+ set_config
+------------
+ post
+(1 row)
+
+ verification_phase | pgboss_state |                    database_name                     |  session_role  |  runtime_role
+--------------------+--------------+------------------------------------------------------+----------------+----------------
+ post               | POPULATED    | elevator_windows_mvp_restore_entry_gates_r1_20261211 | temp_superuser | temp_superuser
+(1 row)
+
+DO
+ table_count | sequence_count | function_count
+-------------+----------------+----------------
+          13 |              0 |              6
+(1 row)
+
+DATABASE_STORAGE_FILE_COUNT=2
+DATABASE_STORAGE_MANIFEST_MATCH=true
+PRECHECK_POSITIVE_VALIDATION=PASS
+DUMP_SHA256=65B32FC67C91110BBDB2DC2F192EEA03D76136F8A64164BBD59D862AEF4BFD48
+TARGET_CLUSTER_ID=7717775677221870068
+TARGET_DATABASE=elevator_windows_mvp_restore_entry_gates_r1_20261211
+TARGET_DATABASE_OID=16392
+SOURCE_STORAGE_MANIFEST_SHA256=687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+BACKUP_STORAGE_MANIFEST_SHA256=687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+RESTORED_STORAGE_MANIFEST_SHA256=687268F115818B7F6C8604B18FD28DBD23D37EFFD084DE2D4A786D6C65E2BD64
+

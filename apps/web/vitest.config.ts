@@ -9,10 +9,21 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(directory, "src"),
+      "@elevator/file-storage": path.resolve(
+        directory,
+        "../../packages/file-storage/src/index.ts",
+      ),
     },
   },
   test: {
     include: ["tests/**/*.test.ts"],
-    exclude: ["tests/e2e/**", "tests/integration/**"],
+    exclude: [
+      "tests/e2e/**",
+      "tests/e2e-external/**",
+      "tests/integration-go/**",
+      "tests/integration/**",
+      "tests/integration-db/**",
+    ],
+    testTimeout: 20_000,
   },
 });

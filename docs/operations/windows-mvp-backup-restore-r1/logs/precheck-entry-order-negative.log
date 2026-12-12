@@ -1,0 +1,10 @@
+Junction created for <LOCAL_EVIDENCE>\restore-entry-gates-20261211-r1\post-backup-junction\backup-private-storage\objects\nested\linked-child <<===>> <LOCAL_EVIDENCE>\restore-entry-gates-20261211-r1\post-backup-junction\outside-target
+POST_BACKUP_JUNCTION_REJECTION=STORAGE_REPARSE_POINT_REJECTED:<LOCAL_EVIDENCE>\restore-entry-gates-20261211-r1\post-backup-junction\backup-private-storage\objects\nested\linked-child
+POST_BACKUP_PG_RESTORE_ATTEMPTED=False
+POST_BACKUP_FILE_COPY_ATTEMPTED=False
+POST_BACKUP_CHILD_NOT_TRAVERSED=true
+TARGET_STORAGE_EXISTS_REJECTION=RESTORE_STORAGE_ALREADY_EXISTS
+TARGET_STORAGE_PG_RESTORE_ATTEMPTED=False
+TARGET_STORAGE_FILE_COPY_ATTEMPTED=False
+RESTORE_ENTRY_GATE_NEGATIVE_VALIDATION=PASS
+

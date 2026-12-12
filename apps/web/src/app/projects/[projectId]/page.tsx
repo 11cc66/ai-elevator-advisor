@@ -1,34 +1,129 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import {
+  newSalesCommandRequestId,
+  readSalesCommandSigningConfig,
+  type CustomerSalesHandoffProgress,
+  type CustomerSalesHandoffProgressState,
+} from "@/modules/mvp/sales-command-claim";
+import {
+  loadControlledCurrentSalesHandoff,
+  loadCustomerQuotePublicationState,
+  loadCustomerSalesHandoffProgress,
+} from "@/modules/mvp/sales-command-read";
+import { buildCustomerQuotePrintHref } from "@/modules/mvp/customer-quote-print";
+import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
+import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
+import {
+  loadSurveyAppointmentState,
+  type SurveyAppointmentReadState,
+} from "@/modules/mvp/survey-appointment-service";
+import { loadSurveyAttendance } from "@/modules/mvp/survey-attendance-service";
+import { loadSurveyChecklist } from "@/modules/mvp/survey-checklist-service";
+import { getChecklistUploadHref } from "@/modules/files/checklist-upload-navigation";
+import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
+import {
+  loadCustomerSurveyDocumentReview,
+} from "@/modules/mvp/survey-document-review-service";
+import {
+  getCustomerSurveyDocumentReviewPresentation,
+} from "@/modules/mvp/survey-document-review-presentation";
+import {
+  getLatestSurveyAppointment,
+  getSurveyAppointmentStatusPresentation,
+} from "@/modules/mvp/survey-appointment-presentation";
+import {
+  getLatestSalesHandoff,
   getLatestRequirement,
+  hasProjectSalesAssignment,
   listSelectionRuns,
 } from "@/modules/mvp/store";
+import type { WorkbenchSalesHandoffView } from "@/modules/mvp/types";
 import { getProjectDetails } from "@/modules/projects/service";
+import { resolveProjectListReturnHref } from "@/modules/projects/list-filters";
+import {
+  buildProjectWorkbench,
+  getBudgetAssessmentPresentation,
+  getCustomerSalesProgressPresentation,
+  getDataClassificationPresentation,
+  getMissingFieldLabels,
+  getProjectRecordStatusLabel,
+  getRecommendationTypePresentation,
+  getRequirementStatusPresentation,
+  getSalesHandoffSelectionPresentation,
+  getSalesStatusPresentation,
+  getScenarioPresentation,
+  getSelectionStatusPresentation,
+} from "@/modules/workbench/presentation";
+import {
+  isCustomerAppointmentRespondable,
+  resolveCustomerProjectNextAction,
+} from "@/modules/workbench/customer-next-actions";
+import { buildCustomerProjectTimeline } from "@/modules/workbench/customer-project-timeline";
+import { resolveSalesHandoffSelection } from "@/modules/workbench/selection-consistency";
+import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility";
+import { AppError } from "@/server/http/errors";
 
 import { CreateSalesHandoffForm } from "./project-actions";
+import { QuoteResponseForm } from "./quote-response-form";
+import { StatusBadge } from "@/components/status-badge";
+import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
+import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
+import { SurveyAppointmentResponseForm } from "./survey-appointment-response-form";
 
 export const dynamic = "force-dynamic";
 
-const scenarioLabels: Record<string, string> = {
-  OLD_BUILDING_ELEVATOR: "旧楼加装",
-  OLD_BUILDING_ADDITION: "旧楼加装",
-  EXISTING_ELEVATOR_RENOVATION: "现有电梯改造",
-  NEW_BUILDING_INSTALLATION: "新楼安装",
-};
+function mapCustomerProgressState(
+  status: CustomerSalesHandoffProgress["status"],
+  assigned: boolean,
+): CustomerSalesHandoffProgressState {
+  if (!status) {
+    return "NONE";
+  }
+  if (status === "CLOSED") {
+    return "CLOSED";
+  }
+  if (!assigned) {
+    return "WAITING_ASSIGNMENT";
+  }
+  if (status === "PENDING_FOLLOW_UP") {
+    return "WAITING_FOLLOW_UP";
+  }
+  return status;
+}
 
 export default async function CustomerProjectPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams?: Promise<{
+    baseline?: string | string[];
+    comparison?: string | string[];
+    returnTo?: string | string[];
+  }>;
 }) {
   const { projectId } = await params;
-  const { actor } = await requireProjectPageAccess(
+  const query = searchParams ? await searchParams : {};
+  const firstQueryValue = (value: string | string[] | undefined) =>
+    Array.isArray(value) ? value[0] : value;
+  const baselineExtractionId = firstQueryValue(query.baseline);
+  const comparisonExtractionId = firstQueryValue(query.comparison);
+  const projectListHref = resolveProjectListReturnHref(query.returnTo);
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}`,
+    query,
+    ["returnTo", "baseline", "comparison"],
+  );
+  const { actor, session } = await requireProjectPageAccess(
     projectId,
     PERMISSIONS.PROJECT_READ,
+    authNextPath,
   );
   const canUseAdvisor = canAccessProject(
     actor,
@@ -40,43 +135,348 @@ export default async function CustomerProjectPage({
     projectId,
     PERMISSIONS.SALES_HANDOFF_CREATE,
   );
-  const [project, requirement, runs] = await Promise.all([
-    getProjectDetails(projectId),
-    getLatestRequirement(projectId),
-    listSelectionRuns(projectId),
-  ]);
+  const canManageSales = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.SALES_MANAGE,
+  );
+  const canRespondToQuote = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.QUOTE_RESPOND,
+  );
+  const canRespondToAppointment = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.SURVEY_APPOINTMENT_RESPOND,
+  );
+  const canReadFiles = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_READ,
+  );
+  const canUploadFiles = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_UPLOAD,
+  );
+  const commandConfig = readSalesCommandSigningConfig();
+  let project: Awaited<ReturnType<typeof getProjectDetails>>;
+  let requirement: Awaited<ReturnType<typeof getLatestRequirement>>;
+  let runs: Awaited<ReturnType<typeof listSelectionRuns>>;
+  let salesHandoff: WorkbenchSalesHandoffView | null = null;
+  let customerSalesProgress: CustomerSalesHandoffProgress | null = null;
+  let customerQuotePublication:
+    | CustomerQuotePublicationReadState
+    | null = null;
+
+  try {
+    [project, requirement, runs] = await Promise.all([
+      getProjectDetails(projectId),
+      getLatestRequirement(projectId),
+      listSelectionRuns(projectId),
+    ]);
+    if (commandConfig) {
+      customerQuotePublication = await loadCustomerQuotePublicationState({
+        actorUserId: session.user.id,
+        authSessionId: session.session.id,
+        requestId: newSalesCommandRequestId(),
+        projectId,
+        config: commandConfig,
+      });
+    }
+    if (canManageSales) {
+      salesHandoff = await loadVisibleWorkbenchSalesHandoff({
+        allowed: true,
+        load: async (): Promise<WorkbenchSalesHandoffView | null> =>
+          commandConfig
+            ? await loadControlledCurrentSalesHandoff({
+                actorUserId: session.user.id,
+                authSessionId: session.session.id,
+                requestId: newSalesCommandRequestId(),
+                projectId,
+                config: commandConfig,
+              })
+            : await getLatestSalesHandoff(projectId),
+      });
+    } else if (canCreateHandoff) {
+      if (commandConfig) {
+        customerSalesProgress = await loadCustomerSalesHandoffProgress({
+          actorUserId: session.user.id,
+          authSessionId: session.session.id,
+          requestId: newSalesCommandRequestId(),
+          projectId,
+          config: commandConfig,
+        });
+      } else {
+        const latestHandoff = await getLatestSalesHandoff(projectId);
+        const currentContext = resolveSalesHandoffSelection(
+          requirement,
+          runs,
+        );
+        const matchesCurrent =
+          currentContext.isActionable &&
+          latestHandoff?.boundRequirementId ===
+            currentContext.run?.requirementId &&
+          latestHandoff?.boundSelectionRunId === currentContext.run?.id;
+        if (matchesCurrent && latestHandoff) {
+          const assigned =
+            latestHandoff.assignedToId !== null ||
+            (await hasProjectSalesAssignment(projectId));
+          customerSalesProgress = {
+            projectId,
+            handoffId: latestHandoff.id,
+            progressState: mapCustomerProgressState(
+              latestHandoff.status,
+              assigned,
+            ),
+            status: latestHandoff.status,
+            summary:
+              latestHandoff.createdById === session.user.id
+                ? latestHandoff.summary
+                : null,
+            updatedAt: latestHandoff.updatedAt,
+          };
+        }
+      }
+    }
+  } catch (error) {
+    if (error instanceof AppError && error.code === "PROJECT_NOT_FOUND") {
+      notFound();
+    }
+    throw error;
+  }
+  const appointmentHandoffId =
+    customerSalesProgress?.handoffId ?? salesHandoff?.id ?? null;
+  let customerAppointmentState: SurveyAppointmentReadState | null = null;
+  if (commandConfig) {
+    customerAppointmentState = appointmentHandoffId
+      ? await loadSurveyAppointmentState({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          handoffId: appointmentHandoffId,
+          config: commandConfig,
+        })
+      : { state: "AVAILABLE", appointments: [] };
+  }
+  const customerAppointments =
+    customerAppointmentState?.state === "AVAILABLE"
+      ? customerAppointmentState.appointments
+      : [];
+  const latestCustomerAppointment =
+    getLatestSurveyAppointment(customerAppointments);
+  const latestCustomerAppointmentPresentation =
+    latestCustomerAppointment
+      ? getSurveyAppointmentStatusPresentation(
+          latestCustomerAppointment.status,
+        )
+      : null;
+  const canRespondToCurrentAppointment =
+    isCustomerAppointmentRespondable({
+      status: latestCustomerAppointment?.status,
+      canRespond: canRespondToAppointment,
+      handoffProgressState: customerSalesProgress?.progressState,
+    });
+  const customerAttendanceState =
+    commandConfig &&
+    latestCustomerAppointment?.status === "CONFIRMED"
+      ? await loadSurveyAttendance({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          appointmentId: latestCustomerAppointment.id,
+          config: commandConfig,
+        })
+      : null;
+  const customerChecklistState =
+    commandConfig &&
+    customerAttendanceState?.state === "AVAILABLE" &&
+    customerAttendanceState.record &&
+    appointmentHandoffId
+      ? await loadSurveyChecklist({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          handoffId: appointmentHandoffId,
+          attendanceId: customerAttendanceState.record.id,
+          config: commandConfig,
+        })
+      : null;
+  const customerDocumentReviewState =
+    commandConfig &&
+    customerAttendanceState?.state === "AVAILABLE" &&
+    customerAttendanceState.record &&
+    appointmentHandoffId
+      ? await loadCustomerSurveyDocumentReview({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          projectId,
+          handoffId: appointmentHandoffId,
+          attendanceId: customerAttendanceState.record.id,
+          config: commandConfig,
+        })
+      : null;
+  const checklistUploadHref = getChecklistUploadHref({
+    projectId,
+    projectStatus: project.status,
+    canReadFiles,
+    canUploadFiles,
+    checklist: customerChecklistState,
+    projectListReturnTo:
+      projectListHref === "/projects" ? undefined : projectListHref,
+  });
+  const projectTimeline = buildCustomerProjectTimeline({
+    quoteState: customerQuotePublication,
+    appointmentState: customerAppointmentState,
+    attendanceState: customerAttendanceState,
+    checklistState: customerChecklistState,
+  });
+  const scenario = getScenarioPresentation(project.projectType);
+  const projectRecordStatus = getProjectRecordStatusLabel(project.status);
+  const classification = getDataClassificationPresentation(
+    project.dataClassification,
+  );
+  const workbench = buildProjectWorkbench({
+    projectStatus: project.status,
+    requirement,
+    selectionRuns: runs,
+    salesHandoff,
+    customerSalesProgress,
+    salesVisible: canManageSales,
+    canRequestSalesFollowUp: canCreateHandoff,
+  });
+  const salesHandoffSelection = resolveSalesHandoffSelection(
+    requirement,
+    runs,
+    salesHandoff
+      ? {
+          boundRequirementId:
+            salesHandoff.boundRequirementId ?? null,
+          boundSelectionRunId:
+            salesHandoff.boundSelectionRunId ?? null,
+        }
+      : null,
+  );
+  const currentSelectionContext = resolveSalesHandoffSelection(
+    requirement,
+    runs,
+  );
+  const salesHandoffMatchesCurrentSelection =
+    Boolean(currentSelectionContext.run) &&
+    salesHandoff?.boundRequirementId ===
+      currentSelectionContext.run?.requirementId &&
+    salesHandoff?.boundSelectionRunId === currentSelectionContext.run?.id;
+  const actionHref =
+    workbench.nextAction.target === "advisor" && canUseAdvisor
+      ? `/projects/${projectId}/advisor`
+      : workbench.nextAction.target === "sales" && canManageSales
+        ? "/admin/sales"
+        : workbench.nextAction.target === "sales" && canCreateHandoff
+          ? "#sales-handoff"
+          : null;
+  const customerPublishedQuote =
+    customerQuotePublication?.state === "PUBLISHED"
+      ? customerQuotePublication.quote
+      : null;
+  const customerQuoteUnavailable =
+    customerQuotePublication?.state === "UNAVAILABLE";
+  const customerNextAction = !canManageSales
+    ? resolveCustomerProjectNextAction({
+        projectId,
+        projectStatus: project.status,
+        requirement,
+        selectionRuns: runs,
+        currentHandoff: customerSalesProgress,
+        handoffProgressLoaded: canCreateHandoff,
+        quote: customerQuotePublication ?? { state: "UNAVAILABLE" },
+        latestAppointment: latestCustomerAppointment,
+        checklist: customerChecklistState,
+        canUseAdvisor,
+        canCreateHandoff,
+        canRespondToQuote,
+        canRespondToAppointment,
+      })
+    : null;
+  const displayedNextAction = customerNextAction ?? workbench.nextAction;
+  const displayedActionHref = customerNextAction
+    ? customerNextAction.href
+    : actionHref;
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
-      <Link className="text-sm text-cyan-800" href="/projects">← 返回项目列表</Link>
+      <Link className="text-sm text-cyan-800" href={projectListHref}>← 返回项目列表</Link>
       <header className="mt-4 rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-sm text-slate-500">{project.projectCode}</p>
             <h1 className="mt-2 text-3xl font-semibold">{project.name}</h1>
-            <p className="mt-2 text-slate-600">
-              {scenarioLabels[project.projectType] ?? project.projectType} · {project.address}
-            </p>
+            <p className="mt-2 text-slate-600">{project.address}</p>
           </div>
-          <span className="demo-badge">{project.dataClassification}</span>
+          <div className="flex flex-wrap gap-2">
+            <StatusBadge label={scenario.label} tone={scenario.tone} />
+            <StatusBadge label={projectRecordStatus} tone="neutral" />
+            <StatusBadge
+              label={classification.label}
+              tone={classification.tone}
+            />
+          </div>
         </div>
+        <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
+          {scenario.description}
+        </p>
         <div className="mt-5 flex flex-wrap gap-3">
           {canUseAdvisor ? (
             <Link className="admin-button" href={`/projects/${projectId}/advisor`}>AI 需求顾问</Link>
           ) : null}
           <Link className="admin-button-secondary" href={`/projects/${projectId}/files`}>项目资料</Link>
+          <Link
+            className="admin-button-secondary"
+            href={`/reports/customer/${projectId}`}
+          >
+            资料核对报告
+          </Link>
         </div>
       </header>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <section className="space-y-6">
+      <div className="mt-6">
+        <ProjectWorkbenchSummary
+          actionHref={displayedActionHref}
+          mobileTouchTarget={!canManageSales}
+          nextAction={displayedNextAction}
+          workbench={workbench}
+        />
+      </div>
+
+      <CustomerProjectTimeline timeline={projectTimeline} />
+
+      <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-[1.2fr_1fr]">
+        <section className="min-w-0 space-y-6">
           <article className="rounded-2xl border border-slate-200 bg-white p-6">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-xl font-semibold">需求摘要</h2>
               {requirement ? (
-                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs">
-                  v{requirement.version} · {requirement.status}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs">
+                    v{requirement.version}
+                  </span>
+                  <StatusBadge
+                    label={getRequirementStatusPresentation(requirement.status).label}
+                    tone={getRequirementStatusPresentation(requirement.status).tone}
+                  />
+                </div>
               ) : null}
             </div>
             {!requirement ? (
@@ -93,7 +493,8 @@ export default async function CustomerProjectPage({
                 </dl>
                 {requirement.missingFields.length > 0 ? (
                   <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-                    待补充：{requirement.missingFields.join("、")}
+                    待补充：
+                    {getMissingFieldLabels(requirement.missingFields).join("、")}
                   </p>
                 ) : null}
               </>
@@ -102,6 +503,17 @@ export default async function CustomerProjectPage({
 
           <article className="rounded-2xl border border-slate-200 bg-white p-6">
             <h2 className="text-xl font-semibold">初步推荐历史</h2>
+            {!salesHandoffSelection.isActionable &&
+            runs.length > 0 &&
+            requirement ? (
+              <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+                {
+                  getSalesHandoffSelectionPresentation(
+                    salesHandoffSelection.state,
+                  ).description
+                }
+              </p>
+            ) : null}
             {runs.length === 0 ? (
               <p className="mt-4 text-slate-500">尚无选型结果。</p>
             ) : (
@@ -115,7 +527,25 @@ export default async function CustomerProjectPage({
                   return (
                   <section className="rounded-xl bg-slate-50 p-4" key={run.id}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-semibold">{run.status === "COMPLETED" ? "初步匹配完成" : "无有效匹配"}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold">初步匹配结果</p>
+                        <StatusBadge
+                          label={
+                            run.id === salesHandoffSelection.run?.id
+                              ? "当前需求选型"
+                              : "历史选型"
+                          }
+                          tone={
+                            run.id === salesHandoffSelection.run?.id
+                              ? "success"
+                              : "neutral"
+                          }
+                        />
+                        <StatusBadge
+                          label={getSelectionStatusPresentation(run.status).label}
+                          tone={getSelectionStatusPresentation(run.status).tone}
+                        />
+                      </div>
                       <span className="text-xs text-slate-500">{run.createdAt.toLocaleString("zh-CN")}</span>
                     </div>
                     {candidates.length === 0 ? (
@@ -125,7 +555,10 @@ export default async function CustomerProjectPage({
                     ) : (
                       <div className="mt-3 space-y-3">
                         {candidates.length > 1 ? (
-                          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                          <div
+                            className="min-w-0 max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white"
+                            data-recommendation-table-scroll
+                          >
                             <table className="w-full min-w-[720px] text-left text-sm">
                               <thead className="bg-slate-50 text-slate-600">
                                 <tr>
@@ -133,6 +566,7 @@ export default async function CustomerProjectPage({
                                   <th className="px-3 py-2">预算</th>
                                   <th className="px-3 py-2">载重 / 速度</th>
                                   <th className="px-3 py-2">层数 / 行程</th>
+                                  <th className="px-3 py-2">适用场景</th>
                                   <th className="px-3 py-2">数据状态</th>
                                 </tr>
                               </thead>
@@ -143,10 +577,19 @@ export default async function CustomerProjectPage({
                                     key={`compare-${run.id}-${candidate.product.productId}`}
                                   >
                                     <td className="px-3 py-2">
-                                      {candidate.product.modelCode} · {candidate.recommendationType}
+                                      {candidate.product.modelCode} ·{" "}
+                                      {
+                                        getRecommendationTypePresentation(
+                                          candidate.recommendationType,
+                                        ).label
+                                      }
                                     </td>
                                     <td className="px-3 py-2">
-                                      {candidate.budgetAssessment}
+                                      {
+                                        getBudgetAssessmentPresentation(
+                                          candidate.budgetAssessment,
+                                        ).label
+                                      }
                                     </td>
                                     <td className="px-3 py-2">
                                       {candidate.product.specification.capacityKg ?? "待确认"} kg / {candidate.product.specification.speedMps ?? "待确认"} m/s
@@ -154,7 +597,21 @@ export default async function CustomerProjectPage({
                                     <td className="px-3 py-2">
                                       {candidate.product.specification.maxFloors ?? "待确认"} / {candidate.product.specification.maxTravelM ?? "待确认"} m
                                     </td>
-                                    <td className="px-3 py-2">{candidate.dataClassification}</td>
+                                    <td className="px-3 py-2">
+                                      {candidate.product.applicableScenarios
+                                        .map(
+                                          (item) =>
+                                            getScenarioPresentation(item).label,
+                                        )
+                                        .join("、") || "待确认"}
+                                    </td>
+                                    <td className="px-3 py-2">
+                                      {
+                                        getDataClassificationPresentation(
+                                          candidate.dataClassification,
+                                        ).label
+                                      }
+                                    </td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -168,22 +625,60 @@ export default async function CustomerProjectPage({
                                 <p className="font-semibold">{candidate.product.manufacturer} · {candidate.product.brand} {candidate.product.modelCode}</p>
                                 <p className="text-sm text-slate-500">{candidate.product.name}</p>
                               </div>
-                              <span className="demo-badge">{candidate.dataClassification}</span>
+                              <StatusBadge
+                                label={
+                                  getRecommendationTypePresentation(
+                                    candidate.recommendationType,
+                                  ).label
+                                }
+                                tone={
+                                  getRecommendationTypePresentation(
+                                    candidate.recommendationType,
+                                  ).tone
+                                }
+                              />
                             </div>
                             <p className="mt-2 text-sm text-slate-600">
-                              预算判断：{candidate.budgetAssessment} · 参考价格：
+                              预算判断：
+                              {
+                                getBudgetAssessmentPresentation(
+                                  candidate.budgetAssessment,
+                                ).label
+                              }{" "}
+                              · 参考价格：
                               {candidate.product.price?.minimumAmount
                                 ? `¥${candidate.product.price.minimumAmount.toLocaleString("zh-CN")} 起`
                                 : "待询价"}
+                            </p>
+                            <p className="mt-2 text-sm text-slate-600">
+                              数据状态：
+                              {
+                                getDataClassificationPresentation(
+                                  candidate.dataClassification,
+                                ).label
+                              }
                             </p>
                             <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-600">
                               {candidate.matchingReasons.map((reason) => <li key={reason}>{reason}</li>)}
                               {candidate.warnings.map((warning) => <li className="text-amber-800" key={warning}>{warning}</li>)}
                             </ul>
+                            <p className="mt-3 text-xs leading-5 text-slate-500">
+                              数据来源：
+                              {candidate.sourceReferences.join("；") ||
+                                "待补充"}
+                            </p>
                           </div>
                         ))}
                       </div>
                     )}
+                    {run.result.missingInformation.length > 0 ? (
+                      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+                        尚缺信息：
+                        {getMissingFieldLabels(
+                          run.result.missingInformation,
+                        ).join("、")}
+                      </p>
+                    ) : null}
                     <p className="mt-3 text-xs leading-5 text-slate-500">
                       {run.result.riskWarnings.join("；")} 规则版本：{run.rulesVersion}
                     </p>
@@ -195,8 +690,509 @@ export default async function CustomerProjectPage({
           </article>
         </section>
 
-        <aside className="space-y-6">
-          {canCreateHandoff ? <CreateSalesHandoffForm projectId={projectId} /> : null}
+        <aside className="min-w-0 space-y-6">
+          {customerQuoteUnavailable ? (
+            <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold text-amber-950">
+                  报价暂不可用
+                </h2>
+                <StatusBadge label="暂不可用" tone="warning" />
+              </div>
+              <p className="mt-3 text-sm leading-6 text-amber-900">
+                当前项目需求、选型和销售交接进度仍可正常查看。报价发布功能尚未就绪，请稍后刷新页面重试。
+              </p>
+            </section>
+          ) : null}
+          {customerPublishedQuote ? (
+            <section
+              className="scroll-mt-6 rounded-2xl border border-emerald-200 bg-white p-5"
+              id="published-quote"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">已发布报价</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge
+                    label={
+                      customerPublishedQuote.validUntil.getTime() < Date.now()
+                        ? "已过期"
+                        : "当前有效"
+                    }
+                    tone={
+                      customerPublishedQuote.validUntil.getTime() < Date.now()
+                        ? "warning"
+                        : "success"
+                    }
+                  />
+                  <Link
+                    className="rounded-lg border border-cyan-800 px-3 py-2 text-sm font-semibold text-cyan-900 hover:bg-cyan-50"
+                    data-quote-print-link="true"
+                    href={buildCustomerQuotePrintHref(
+                      projectId,
+                      customerPublishedQuote.publicationId,
+                    )}
+                  >
+                    打印报价单
+                  </Link>
+                </div>
+              </div>
+              <p className="mt-2 text-sm text-slate-500">
+                报价版本 v{customerPublishedQuote.version} ·{" "}
+                {customerPublishedQuote.dataClassification}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {`发布时间：${formatBusinessDateTimeLabel(
+                  customerPublishedQuote.publishedAt,
+                )}`}
+              </p>
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                {customerPublishedQuote.scope}
+              </p>
+              <div
+                className="mt-4 min-w-0 max-w-full overflow-x-auto rounded-xl border border-slate-200"
+                data-quote-lines-scroll
+              >
+                <table className="w-full min-w-[34rem] text-left text-sm lg:min-w-0">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th
+                        className="px-3 py-2 font-medium"
+                        data-quote-line-header="category"
+                      >
+                        费用分类
+                      </th>
+                      <th
+                        className="px-3 py-2 font-medium"
+                        data-quote-line-header="description"
+                      >
+                        说明
+                      </th>
+                      <th
+                        className="px-3 py-2 text-right font-medium"
+                        data-quote-line-header="amount"
+                      >
+                        金额
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {customerPublishedQuote.lines.map((line) => (
+                      <tr
+                        className="border-t border-slate-200"
+                        data-quote-line-row={line.category}
+                        key={line.category}
+                      >
+                        <td
+                          className="px-3 py-2"
+                          data-quote-line-cell="category"
+                        >
+                          {
+                            {
+                              EQUIPMENT: "设备费用",
+                              INSTALLATION: "安装费用",
+                              CIVIL_SHAFT: "土建或井道费用",
+                              TAX: "税费",
+                            }[line.category]
+                          }
+                        </td>
+                        <td
+                          className="px-3 py-2"
+                          data-quote-line-cell="description"
+                        >
+                          {line.description}
+                        </td>
+                        <td
+                          className="px-3 py-2 text-right"
+                          data-quote-line-cell="amount"
+                        >
+                          {formatMinorAsYuan(line.amountMinor)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <dl className="mt-4 grid gap-2 rounded-xl bg-emerald-50 p-3 text-sm sm:grid-cols-3">
+                <div>
+                  <dt className="text-xs text-emerald-800">小计</dt>
+                  <dd className="font-semibold">
+                    {formatMinorAsYuan(
+                      customerPublishedQuote.subtotalAmountMinor,
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-emerald-800">税费</dt>
+                  <dd className="font-semibold">
+                    {formatMinorAsYuan(
+                      customerPublishedQuote.taxAmountMinor,
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-emerald-800">总价</dt>
+                  <dd className="font-semibold">
+                    {formatMinorAsYuan(
+                      customerPublishedQuote.totalAmountMinor,
+                    )}
+                  </dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                {`有效期至：${formatBusinessDateTimeLabel(
+                  customerPublishedQuote.validUntil,
+                )}。本页不展示内部备注、审核意见或未发布版本。`}
+              </p>
+              {canRespondToQuote ? (
+                <QuoteResponseForm
+                  currentResponse={customerPublishedQuote.response}
+                  expired={
+                    customerPublishedQuote.validUntil.getTime() <
+                    Date.now()
+                  }
+                  projectId={projectId}
+                  publicationId={
+                    customerPublishedQuote.publicationId
+                  }
+                />
+              ) : null}
+            </section>
+          ) : null}
+          {customerAppointments.length > 0 ? (
+            <section
+              className="scroll-mt-6 rounded-2xl border border-cyan-200 bg-white p-5"
+              id="survey-appointment"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">勘察预约</h2>
+                <StatusBadge
+                  label={
+                    latestCustomerAppointmentPresentation?.label ??
+                    "尚未预约"
+                  }
+                  tone={
+                    latestCustomerAppointmentPresentation?.tone ??
+                    "neutral"
+                  }
+                />
+              </div>
+              {latestCustomerAppointment ? (
+                <div className="mt-3 rounded-xl bg-cyan-50 p-4 text-sm">
+                  <p className="font-medium text-cyan-950">
+                    {`预约安排：${formatBusinessDateTimeLabel(
+                      latestCustomerAppointment.proposedAt,
+                    )}`}
+                  </p>
+                  <p className="mt-1 text-xs text-cyan-900">
+                    {`提出时间：${formatBusinessDateTimeLabel(
+                      latestCustomerAppointment.createdAt,
+                    )}`}
+                  </p>
+                  {latestCustomerAppointment.respondedAt ? (
+                    <p className="mt-1 text-xs text-cyan-900">
+                      {`客户回应：${formatBusinessDateTimeLabel(
+                        latestCustomerAppointment.respondedAt,
+                      )}`}
+                    </p>
+                  ) : null}
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    {latestCustomerAppointmentPresentation?.description}
+                  </p>
+                  {latestCustomerAppointment.note ? (
+                    <p className="mt-2 text-xs text-slate-600">
+                      已提交说明：{latestCustomerAppointment.note}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {latestCustomerAppointment &&
+              canRespondToCurrentAppointment ? (
+                <SurveyAppointmentResponseForm
+                  appointmentId={latestCustomerAppointment.id}
+                  projectId={projectId}
+                />
+              ) : null}
+              {customerAppointments.length > 1 ? (
+                <details className="mt-3 text-xs text-slate-500">
+                  <summary className="cursor-pointer font-medium">
+                    预约历史（{customerAppointments.length}）
+                  </summary>
+                  <ul className="mt-2 space-y-1">
+                    {customerAppointments.map((appointment) => (
+                      <li className="rounded-md bg-cyan-50 px-2 py-1" key={appointment.id}>
+                        <span>
+                          {`预约安排：${formatBusinessDateTimeLabel(
+                            appointment.proposedAt,
+                          )}`}{" "}
+                          ·{" "}
+                          {
+                            getSurveyAppointmentStatusPresentation(
+                              appointment.status,
+                            ).label
+                          }
+                        </span>
+                        <span className="mt-1 block text-slate-500">
+                          {`提出时间：${formatBusinessDateTimeLabel(
+                            appointment.createdAt,
+                          )}`}
+                        </span>
+                        {appointment.respondedAt ? (
+                          <span className="mt-1 block text-slate-500">
+                            {`客户回应：${formatBusinessDateTimeLabel(
+                              appointment.respondedAt,
+                            )}`}
+                          </span>
+                        ) : null}
+                        {appointment.note ? (
+                          <span className="mt-1 block text-slate-500">
+                            已提交说明：{appointment.note}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                预约仅记录安排，不自动生成勘察结论、工程确认或报价依据。
+              </p>
+              {customerAttendanceState?.state === "UNAVAILABLE" ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  到场记录暂不可用，其他项目进度仍可查看。
+                </p>
+              ) : customerAttendanceState?.state === "AVAILABLE" &&
+                customerAttendanceState.record ? (
+                <div
+                  className="mt-4 scroll-mt-6 rounded-xl border border-orange-200 bg-orange-50 p-4"
+                  id="survey-attendance"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-orange-950">现场进展</p>
+                    <StatusBadge label="已到场" tone="success" />
+                  </div>
+                  <p className="mt-2 text-sm text-slate-700">
+                    {`实际到场：${formatBusinessDateTimeLabel(
+                      customerAttendanceState.record.arrivedAt,
+                    )}`}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-700">
+                    待补资料：
+                    {customerAttendanceState.record.pendingMaterials || "无"}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-700">
+                    下一步：{customerAttendanceState.record.nextStep}
+                  </p>
+                  <p className="mt-2 text-xs leading-5 text-slate-500">
+                    现场进展仅代表勘察安排进度，不构成工程结论、专业确认或正式报价。
+                  </p>
+                  {customerChecklistState?.state === "UNAVAILABLE" ? (
+                    <p className="mt-2 text-xs text-slate-500">
+                      待补资料清单暂不可用，到场记录仍可查看。
+                    </p>
+                  ) : customerChecklistState?.state === "AVAILABLE" ? (
+                    <div
+                      className="mt-3 scroll-mt-6 rounded-lg bg-white p-3"
+                      id="survey-checklist"
+                    >
+                      <p className="text-sm font-medium">待补资料</p>
+                      {customerChecklistState.items.length > 0 ? (
+                        <ul className="mt-2 space-y-2">
+                          {customerChecklistState.items.map((item) => (
+                            <li
+                              className="flex flex-wrap items-center justify-between gap-2"
+                              key={item.id}
+                            >
+                              <span className="text-sm">{item.label}</span>
+                              <span className="text-xs text-slate-500">
+                                {item.status === "RECEIVED" &&
+                                item.receivedAt
+                                  ? `已收到：${formatBusinessDateTimeLabel(
+                                      item.receivedAt,
+                                    )}`
+                                  : "待补"}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-500">
+                          当前没有待补资料。
+                        </p>
+                      )}
+                      {checklistUploadHref ? (
+                        <div className="mt-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3">
+                          <Link
+                            className="admin-button inline-flex max-sm:min-h-11 max-sm:items-center"
+                            data-checklist-upload-link
+                            href={checklistUploadHref}
+                          >
+                            上传补充资料
+                          </Link>
+                          <p className="mt-2 text-xs leading-5 text-slate-600">
+                            上传仅提交文件版本，待补项仍由销售负责人登记收到。
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {customerDocumentReviewState?.state === "UNAVAILABLE" ? (
+                    <p className="mt-2 text-xs text-slate-500">
+                      资料完整性审核暂不可用，其他项目进度仍可查看。
+                    </p>
+                  ) : customerDocumentReviewState?.state === "AVAILABLE" ? (
+                    <div className="mt-3 rounded-lg border border-cyan-200 bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-medium">资料完整性审核</p>
+                        <StatusBadge
+                          label={
+                            getCustomerSurveyDocumentReviewPresentation(
+                              customerDocumentReviewState.progress.status,
+                            ).label
+                          }
+                          tone={
+                            getCustomerSurveyDocumentReviewPresentation(
+                              customerDocumentReviewState.progress.status,
+                            ).tone
+                          }
+                        />
+                      </div>
+                      <p className="mt-2 text-xs leading-5 text-slate-600">
+                        {
+                          getCustomerSurveyDocumentReviewPresentation(
+                            customerDocumentReviewState.progress.status,
+                          ).description
+                        }
+                      </p>
+                      {customerDocumentReviewState.progress
+                        .publicRequirement ? (
+                        <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                          补充要求：
+                          {
+                            customerDocumentReviewState.progress
+                              .publicRequirement
+                          }
+                        </p>
+                      ) : null}
+                      {customerDocumentReviewState.progress.submittedAt ? (
+                        <p className="mt-2 text-xs text-slate-500">
+                          送审时间：
+                          {customerDocumentReviewState.progress.submittedAt.toLocaleString(
+                            "zh-CN",
+                          )}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+          {!canManageSales && canCreateHandoff && customerSalesProgress ? (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">销售交接进度</h2>
+                <StatusBadge
+                  label={
+                    getCustomerSalesProgressPresentation(
+                      customerSalesProgress.progressState,
+                    ).label
+                  }
+                  tone={
+                    getCustomerSalesProgressPresentation(
+                      customerSalesProgress.progressState,
+                    ).tone
+                  }
+                />
+              </div>
+              <p className="mt-3 text-sm leading-6 text-slate-700">
+                {
+                  getCustomerSalesProgressPresentation(
+                    customerSalesProgress.progressState,
+                  ).description
+                }
+              </p>
+              {customerSalesProgress.summary ? (
+                <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm leading-6 text-slate-700">
+                  已提交摘要：{customerSalesProgress.summary}
+                </p>
+              ) : null}
+              {customerSalesProgress.updatedAt ? (
+                <p className="mt-3 text-xs text-slate-500">
+                  最近更新：
+                  {customerSalesProgress.updatedAt.toLocaleString("zh-CN")}
+                </p>
+              ) : null}
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                此处不展示销售内部备注或未经发布的销售结论。
+              </p>
+            </section>
+          ) : null}
+          {canManageSales ? (
+            <section
+              className="rounded-2xl border border-slate-200 bg-white p-5"
+              id="sales-progress"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">销售进展</h2>
+                {salesHandoff ? (
+                  <StatusBadge
+                    label={
+                      getSalesStatusPresentation(salesHandoff.status).label
+                    }
+                    tone={getSalesStatusPresentation(salesHandoff.status).tone}
+                  />
+                ) : (
+                  <StatusBadge label="尚未提交" tone="neutral" />
+                )}
+              </div>
+              {salesHandoff ? (
+                <>
+                  <p className="mt-3 text-sm leading-6 text-slate-700">
+                    {salesHandoff.summary ?? "暂无销售交接摘要。"}
+                  </p>
+                  {salesHandoff.budgetConcern ? (
+                    <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                      预算事项：{salesHandoff.budgetConcern}
+                    </p>
+                  ) : null}
+                  <p className="mt-3 text-xs text-slate-500">
+                    最近更新：{salesHandoff.updatedAt.toLocaleString("zh-CN")}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-3 text-sm leading-6 text-slate-600">
+                  尚无销售交接记录。
+                </p>
+              )}
+            </section>
+          ) : null}
+          {canCreateHandoff ? (
+            <div id="sales-handoff">
+              <CreateSalesHandoffForm
+                initialBaselineExtractionId={baselineExtractionId}
+                initialComparisonExtractionId={comparisonExtractionId}
+                disabledReason={
+                  !currentSelectionContext.isActionable
+                    ? getSalesHandoffSelectionPresentation(
+                        currentSelectionContext.state,
+                      ).description
+                    : !canManageSales &&
+                        customerSalesProgress &&
+                        customerSalesProgress.progressState !== "NONE"
+                      ? getCustomerSalesProgressPresentation(
+                          customerSalesProgress.progressState,
+                        ).description
+                    : salesHandoffMatchesCurrentSelection &&
+                        salesHandoff?.status === "CLOSED"
+                      ? "销售交接已关闭，历史记录只读，不能继续修改交接摘要。"
+                    : salesHandoffMatchesCurrentSelection
+                      ? "当前需求与选型已有销售交接，销售团队会按当前进度继续处理。"
+                      : null
+                }
+                projectId={projectId}
+              />
+            </div>
+          ) : null}
           <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-900">
             <h2 className="font-semibold">专业边界</h2>
             <p className="mt-2">

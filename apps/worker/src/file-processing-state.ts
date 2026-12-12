@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { deriveDocumentExtractionFields } from "@elevator/contracts";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 export interface ProcessingClaim {
   extractionId: string;
@@ -19,6 +20,23 @@ export interface CompletionBlock {
   sourceRef: string | null;
   positionData: unknown;
   characterCount: number;
+}
+
+export interface ProcessingSecurityEventEvidence {
+  markFileVersionIntegrityFailed: boolean;
+  eventType:
+    | "CHECKSUM_MISMATCH"
+    | "MIME_MISMATCH"
+    | "VALIDATION_FAILED"
+    | "POLICY_BLOCKED"
+    | "SCAN_UNAVAILABLE_BLOCK"
+    | "STORAGE_OBJECT_MISSING";
+  severity: "INFO" | "WARNING" | "HIGH" | "CRITICAL";
+  expectedChecksum?: string | null;
+  actualChecksum?: string | null;
+  policyCode: string;
+  details?: Prisma.InputJsonObject;
+  jobId?: string;
 }
 
 async function updateLatestRecognitionStatus(
@@ -154,6 +172,33 @@ export async function completeFileExtraction(
       });
     }
 
+    const derivedFields = deriveDocumentExtractionFields(input.blocks);
+    if (derivedFields.length > 0) {
+      await tx.extractionField.createMany({
+        data: derivedFields.map((field) => ({
+          extractionId: input.claim.extractionId,
+          fieldKey: field.fieldKey,
+          fieldLabel: field.fieldLabel,
+          valueType: field.valueType,
+          originalRawValue:
+            field.originalRawValue as Prisma.InputJsonValue,
+          originalNormalizedValue:
+            field.originalNormalizedValue as Prisma.InputJsonValue,
+          unit: field.unit,
+          pageNumber: field.pageNumber,
+          sourceText: field.sourceText,
+          sourceRefs:
+            field.sourceRefs as Prisma.InputJsonValue,
+          confidence: new Prisma.Decimal(field.confidence),
+          fieldClassification: field.fieldClassification,
+          initialStatus: field.initialStatus,
+          customerConfirmable: field.customerConfirmable,
+          requiresProfessionalReview:
+            field.requiresProfessionalReview,
+        })),
+      });
+    }
+
     await updateLatestRecognitionStatus(
       tx,
       input.claim.fileVersionId,
@@ -171,6 +216,7 @@ export async function completeFileExtraction(
           attempt: input.claim.attempt,
           pageCount: input.pageCount,
           outputCharacterCount: input.outputCharacterCount,
+          derivedFieldCount: derivedFields.length,
         },
       },
     });
@@ -251,12 +297,14 @@ export async function failFileExtraction(
       | "file.extraction.retry_exhausted";
     failedAt: Date;
     details?: Prisma.InputJsonObject;
+    securityEvent?: ProcessingSecurityEventEvidence;
   },
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const changed = await tx.fileExtraction.updateMany({
       where: {
         id: input.claim.extractionId,
+        fileVersionId: input.claim.fileVersionId,
         status: "PROCESSING",
         processingToken: input.claim.token,
         leaseExpiresAt: { gt: input.failedAt },
@@ -274,6 +322,38 @@ export async function failFileExtraction(
 
     if (changed.count !== 1) {
       return false;
+    }
+
+    if (input.securityEvent) {
+      if (input.securityEvent.markFileVersionIntegrityFailed) {
+        const version = await tx.fileVersion.updateMany({
+          where: { id: input.claim.fileVersionId },
+          data: { integrityStatus: "FAILED" },
+        });
+        if (version.count !== 1) {
+          throw new Error("FILE_VERSION_INTEGRITY_TARGET_MISSING");
+        }
+      }
+      const event = await tx.fileSecurityEvent.createMany({
+        data: [
+          {
+            fileVersionId: input.claim.fileVersionId,
+            eventType: input.securityEvent.eventType,
+            severity: input.securityEvent.severity,
+            actorUserId: input.actorUserId,
+            jobId: input.securityEvent.jobId,
+            expectedChecksum:
+              input.securityEvent.expectedChecksum ?? undefined,
+            actualChecksum:
+              input.securityEvent.actualChecksum ?? undefined,
+            policyCode: input.securityEvent.policyCode,
+            details: input.securityEvent.details,
+          },
+        ],
+      });
+      if (event.count !== 1) {
+        throw new Error("FILE_SECURITY_EVENT_WRITE_COUNT_MISMATCH");
+      }
     }
 
     await updateLatestRecognitionStatus(
@@ -294,6 +374,14 @@ export async function failFileExtraction(
           attempt: input.claim.attempt,
           retryable: false,
           ...(input.details ?? {}),
+          ...(input.securityEvent
+            ? {
+                policyCode:
+                  input.securityEvent.policyCode,
+                securityEventType:
+                  input.securityEvent.eventType,
+              }
+            : {}),
         },
       },
     });

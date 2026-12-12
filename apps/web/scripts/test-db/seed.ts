@@ -10,9 +10,28 @@ import {
 } from "../../src/modules/access/permissions.js";
 import type { TestEnvironment } from "./env.js";
 
+export type TestDatabaseSeedEnvironment = Pick<
+  TestEnvironment,
+  | "TEST_DATABASE_URL"
+  | "TEST_DATABASE_MARKER"
+  | "TEST_ADMIN_USERNAME"
+  | "TEST_ADMIN_NAME"
+  | "TEST_ADMIN_PASSWORD"
+  | "TEST_CUSTOMER_USERNAME"
+  | "TEST_CUSTOMER_NAME"
+  | "TEST_CUSTOMER_PASSWORD"
+  | "TEST_CUSTOMER_2_USERNAME"
+  | "TEST_CUSTOMER_2_NAME"
+  | "TEST_SALES_USERNAME"
+  | "TEST_SALES_NAME"
+  | "TEST_QUOTE_REVIEWER_USERNAME"
+  | "TEST_QUOTE_REVIEWER_NAME"
+>;
+
 const CUSTOMER_ROLE = "CUSTOMER";
 const CUSTOMER_ACCOUNT_ROLE = "CUSTOMER_ACCOUNT";
 const SALES_ROLE = "SALES";
+const QUOTE_REVIEWER_ROLE = "QUOTE_REVIEWER";
 const TEST_CUSTOMER_ID = "phase3_test_customer";
 const TEST_PROJECT_ID = "phase3_test_project";
 const TEST_BUILDING_ID = "phase3_test_building";
@@ -58,7 +77,10 @@ async function ensureCredentialAccount(
 }
 
 export async function seedTestDatabase(
-  env: TestEnvironment,
+  env: TestDatabaseSeedEnvironment,
+  options: {
+    requireExistingMarker?: boolean;
+  } = {},
 ): Promise<void> {
   const prisma = new PrismaClient({
     datasources: {
@@ -74,16 +96,36 @@ export async function seedTestDatabase(
     env.TEST_CUSTOMER_2_USERNAME.toLowerCase();
 
   try {
-    await prisma.systemMetadata.upsert({
-      where: { key: "test_database_marker" },
-      create: {
-        key: "test_database_marker",
-        value: env.TEST_DATABASE_MARKER,
-      },
-      update: {
-        value: env.TEST_DATABASE_MARKER,
-      },
-    });
+    if (options.requireExistingMarker) {
+      const markerRows = await prisma.$queryRaw<
+        Array<{ value: unknown }>
+      >`
+        SELECT "value"
+        FROM "system_metadata"
+        WHERE "key" = 'test_database_marker'
+        LIMIT 2
+      `;
+
+      if (
+        markerRows.length !== 1 ||
+        markerRows[0]?.value !== env.TEST_DATABASE_MARKER
+      ) {
+        throw new Error(
+          "TEST_DATABASE_MARKER_MISSING_OR_INVALID",
+        );
+      }
+    } else {
+      await prisma.systemMetadata.upsert({
+        where: { key: "test_database_marker" },
+        create: {
+          key: "test_database_marker",
+          value: env.TEST_DATABASE_MARKER,
+        },
+        update: {
+          value: env.TEST_DATABASE_MARKER,
+        },
+      });
+    }
 
     await prisma.$transaction(async (tx) => {
       for (const [code, description] of Object.entries(
@@ -111,6 +153,9 @@ export async function seedTestDatabase(
       });
 
       for (const code of Object.keys(PERMISSION_DESCRIPTIONS)) {
+        if (code === PERMISSIONS.QUOTE_REVIEW) {
+          continue;
+        }
         await tx.rolePermission.upsert({
           where: {
             roleId_permissionCode: {
@@ -125,6 +170,12 @@ export async function seedTestDatabase(
           update: {},
         });
       }
+      await tx.rolePermission.deleteMany({
+        where: {
+          roleId: adminRole.id,
+          permissionCode: PERMISSIONS.QUOTE_REVIEW,
+        },
+      });
 
       const customerAccountRole = await tx.role.upsert({
         where: { code: CUSTOMER_ACCOUNT_ROLE },
@@ -241,6 +292,38 @@ export async function seedTestDatabase(
         });
       }
 
+      const quoteReviewerRole = await tx.role.upsert({
+        where: { code: QUOTE_REVIEWER_ROLE },
+        create: {
+          code: QUOTE_REVIEWER_ROLE,
+          name: "测试报价审核员",
+          description: "仅能审核被授权项目中的内部报价草稿。",
+          isSystem: true,
+        },
+        update: {
+          name: "测试报价审核员",
+          isSystem: true,
+        },
+      });
+      for (const permissionCode of [
+        PERMISSIONS.PROJECT_READ,
+        PERMISSIONS.QUOTE_REVIEW,
+      ]) {
+        await tx.rolePermission.upsert({
+          where: {
+            roleId_permissionCode: {
+              roleId: quoteReviewerRole.id,
+              permissionCode,
+            },
+          },
+          create: {
+            roleId: quoteReviewerRole.id,
+            permissionCode,
+          },
+          update: {},
+        });
+      }
+
       const admin = await tx.user.upsert({
         where: { email: `${adminUsername}@test.invalid` },
         create: {
@@ -314,6 +397,26 @@ export async function seedTestDatabase(
         },
       });
 
+      const reviewerUsername =
+        env.TEST_QUOTE_REVIEWER_USERNAME.toLowerCase();
+      const quoteReviewerUser = await tx.user.upsert({
+        where: { email: `${reviewerUsername}@test.invalid` },
+        create: {
+          id: randomUUID(),
+          name: env.TEST_QUOTE_REVIEWER_NAME,
+          email: `${reviewerUsername}@test.invalid`,
+          emailVerified: true,
+          username: reviewerUsername,
+          displayUsername: env.TEST_QUOTE_REVIEWER_USERNAME,
+        },
+        update: {
+          name: env.TEST_QUOTE_REVIEWER_NAME,
+          username: reviewerUsername,
+          displayUsername: env.TEST_QUOTE_REVIEWER_USERNAME,
+          emailVerified: true,
+        },
+      });
+
       await ensureCredentialAccount(
         tx as PrismaClient,
         admin.id,
@@ -332,6 +435,11 @@ export async function seedTestDatabase(
       await ensureCredentialAccount(
         tx as PrismaClient,
         salesUser.id,
+        env.TEST_CUSTOMER_PASSWORD,
+      );
+      await ensureCredentialAccount(
+        tx as PrismaClient,
+        quoteReviewerUser.id,
         env.TEST_CUSTOMER_PASSWORD,
       );
 
@@ -577,6 +685,25 @@ export async function seedTestDatabase(
           data: {
             userId: salesUser.id,
             roleId: salesRole.id,
+            scope: "PROJECT",
+            projectId: project.id,
+          },
+        });
+      }
+
+      const quoteReviewerAssignment = await tx.userRole.findFirst({
+        where: {
+          userId: quoteReviewerUser.id,
+          roleId: quoteReviewerRole.id,
+          scope: "PROJECT",
+          projectId: project.id,
+        },
+      });
+      if (!quoteReviewerAssignment) {
+        await tx.userRole.create({
+          data: {
+            userId: quoteReviewerUser.id,
+            roleId: quoteReviewerRole.id,
             scope: "PROJECT",
             projectId: project.id,
           },

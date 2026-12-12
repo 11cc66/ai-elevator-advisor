@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://ci_synthetic:ci_synthetic@127.0.0.1:5432/ci_synthetic?schema=public
+      BETTER_AUTH_URL: http://127.0.0.1:3100
+      BETTER_AUTH_SECRET: ci_synthetic_better_auth_secret_32_chars
+      PRIVATE_STORAGE_ROOT: ${{ github.workspace }}/storage/private-test
+      FILE_ACCESS_MODE: enforce
+      PGBOSS_MANAGED_EXTERNALLY: "true"
+      SALES_HANDOFF_COMMAND_MODE: test
+      SALES_HANDOFF_CLAIM_TEST_KEY_ID: ci-synthetic-key
+      SALES_HANDOFF_CLAIM_TEST_SECRET_HEX: "1111111111111111111111111111111111111111111111111111111111111111"
+      LOG_LEVEL: silent
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: tools/tos-go-qualification/go.sum
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify Go qualification module
+        working-directory: tools/tos-go-qualification
+        run: go mod verify
+
+      - name: Vet Go qualification module
+        working-directory: tools/tos-go-qualification
+        run: go vet ./...
+
+      - name: Test Go qualification module
+        working-directory: tools/tos-go-qualification
+        run: go test ./...
+
+      - name: Generate Prisma Client
+        run: pnpm db:generate
+
+      - name: Build workspace packages
+        run: pnpm build:packages
+
+      - name: Run TOS Go cross-process qualification
+        run: pnpm --filter @elevator/web qualify:tos:go
+
+      - name: Verify Web environment-dependent suite
+        run: pnpm --filter @elevator/web exec vitest run tests/object-storage-integrity.test.ts
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Full tests
+        run: pnpm test

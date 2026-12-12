@@ -19,7 +19,7 @@ export default async function ProductsAdminPage() {
           当前仅允许录入和展示 DEMO_MOCK 演示产品。
         </p>
       </header>
-      <SeedDemoButton />
+      {process.env.NODE_ENV === "test" ? <SeedDemoButton /> : null}
       <ProductForm />
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         {products.length === 0 ? (
