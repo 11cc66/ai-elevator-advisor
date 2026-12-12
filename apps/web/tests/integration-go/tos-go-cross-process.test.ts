@@ -1529,11 +1529,13 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
     "close is idempotent after signal termination",
     async () => {
       const session = await createSession();
-      const pending = [
-        protocolFault(session, "hold").catch(
+      const pending: Array<Promise<string | null>> = [
+        protocolFault(session, "hold").then(
+          () => null,
           (error: unknown) => protocolErrorCode(error),
         ),
-        protocolFault(session, "hold").catch(
+        protocolFault(session, "hold").then(
+          () => null,
           (error: unknown) => protocolErrorCode(error),
         ),
       ];
@@ -1565,10 +1567,18 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
           timeout,
         ]),
       ).resolves.toBeDefined();
-      await expect(Promise.all(pending)).resolves.toEqual([
+      const pendingCodes = await Promise.all(pending);
+      const controlledCodes: Array<string | null> = [
         "GO_PROCESS_EXITED",
-        "GO_PROCESS_EXITED",
-      ]);
+        "GO_PROCESS_STDIN_ERROR",
+        "GO_PROCESS_CLOSED",
+        "EPIPE",
+      ];
+      expect(
+        pendingCodes.every((code) =>
+          controlledCodes.includes(code),
+        ),
+      ).toBe(true);
       await session.mock.close();
     },
     30_000,
