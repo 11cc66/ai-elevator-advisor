@@ -1,0 +1,869 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/volcengine/ve-tos-golang-sdk/v2/tos"
+	"github.com/volcengine/ve-tos-golang-sdk/v2/tos/enum"
+)
+
+const (
+	protocolVersion       = 1
+	maxObjectBytes  int64 = 20 * 1024 * 1024
+	maxFrameBytes         = 29 * 1024 * 1024
+	maxConcurrent         = 8
+	maxListPages          = 100
+)
+
+var (
+	errUploadTooLarge   = errors.New("UPLOAD_TOO_LARGE")
+	errDownloadTooLarge = errors.New("DOWNLOAD_TOO_LARGE")
+	errRedirectBlocked  = errors.New("REDIRECT_BLOCKED")
+)
+
+type protocolTarget struct {
+	ProviderKind string `json:"providerKind"`
+	Role         string `json:"role"`
+	Environment  string `json:"environment"`
+	AccountID    string `json:"accountId"`
+	Region       string `json:"region"`
+	Bucket       string `json:"bucket"`
+	Prefix       string `json:"prefix"`
+}
+
+type protocolRequest struct {
+	ProtocolVersion int             `json:"protocolVersion"`
+	RequestID       string          `json:"requestId"`
+	Operation       string          `json:"operation"`
+	Role            string          `json:"role"`
+	Target          protocolTarget  `json:"target"`
+	Endpoint        string          `json:"endpoint"`
+	Input           json.RawMessage `json:"input"`
+	TimeoutMs       int             `json:"timeoutMs"`
+}
+
+type protocolError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type protocolResponse struct {
+	ProtocolVersion int             `json:"protocolVersion"`
+	RequestID       string          `json:"requestId"`
+	OK              bool            `json:"ok"`
+	Result          json.RawMessage `json:"result,omitempty"`
+	Error           *protocolError  `json:"error,omitempty"`
+}
+
+type putResult struct {
+	StatusCode int               `json:"statusCode"`
+	Headers    map[string]string `json:"headers"`
+	ErrorCode  string            `json:"errorCode,omitempty"`
+	VersionID  string            `json:"versionId,omitempty"`
+	RequestID  string            `json:"requestId,omitempty"`
+}
+
+type responseLossResult struct {
+	RequestDispatched bool   `json:"requestDispatched"`
+	OperationIdentity string `json:"operationIdentity"`
+}
+
+type getResult struct {
+	StatusCode int               `json:"statusCode"`
+	Headers    map[string]string `json:"headers"`
+	BodyBase64 string            `json:"bodyBase64"`
+	SizeBytes  int64             `json:"sizeBytes"`
+	SHA256     string            `json:"sha256"`
+	RequestID  string            `json:"requestId"`
+	ErrorCode  string            `json:"errorCode,omitempty"`
+}
+
+type listedVersion struct {
+	Key            string `json:"key"`
+	VersionID      string `json:"versionId"`
+	IsDeleteMarker bool   `json:"isDeleteMarker"`
+}
+
+type listResult struct {
+	StatusCode int             `json:"statusCode"`
+	IsComplete bool            `json:"isComplete"`
+	Versions   []listedVersion `json:"versions"`
+	ErrorCode  string          `json:"errorCode,omitempty"`
+}
+
+type associationResult struct {
+	EvidenceSource          string  `json:"evidenceSource"`
+	OperationIdentity       *string `json:"operationIdentity"`
+	ObjectKey               *string `json:"objectKey"`
+	WriteRequestID          *string `json:"writeRequestId"`
+	WriteVersionID          *string `json:"writeVersionId"`
+	ExactReadRequestID      *string `json:"exactReadRequestId"`
+	ExactReadVersionID      *string `json:"exactReadVersionId"`
+	ExactReadSizeBytes      *string `json:"exactReadSizeBytes"`
+	ExactReadChecksumSha256 *string `json:"exactReadChecksumSha256"`
+}
+
+type roleProfile struct {
+	AccessKeyID     string
+	AccessKeySecret string
+	AccountID       string
+	Region          string
+	Bucket          string
+	Prefix          string
+	Endpoint        string
+}
+
+type patternReader struct {
+	remaining int64
+	offset    int64
+	failAfter int64
+	failErr   error
+}
+
+func (r *patternReader) Read(p []byte) (int, error) {
+	if r.failAfter >= 0 && r.offset >= r.failAfter {
+		return 0, r.failErr
+	}
+	if r.remaining == 0 {
+		return 0, io.EOF
+	}
+	n := int64(len(p))
+	if n > r.remaining {
+		n = r.remaining
+	}
+	if r.failAfter >= 0 && r.offset+n > r.failAfter {
+		n = r.failAfter - r.offset
+	}
+	if n == 0 {
+		return 0, r.failErr
+	}
+	for i := int64(0); i < n; i++ {
+		p[i] = byte((r.offset + i) % 251)
+	}
+	r.offset += n
+	r.remaining -= n
+	if r.failAfter >= 0 && r.offset >= r.failAfter {
+		return int(n), r.failErr
+	}
+	return int(n), nil
+}
+
+type boundaryTransport struct {
+	base          *http.Transport
+	allowedOrigin string
+	maxBytes      int64
+}
+
+func newBoundaryTransport(endpoint string) (*boundaryTransport, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil || parsed.Hostname() == "" {
+		return nil, errors.New("INVALID_ENDPOINT")
+	}
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.Proxy = nil
+	base.DisableCompression = true
+	base.ForceAttemptHTTP2 = false
+	return &boundaryTransport{
+		base:          base,
+		allowedOrigin: parsed.Scheme + "://" + parsed.Host,
+		maxBytes:      maxObjectBytes,
+	}, nil
+}
+
+func (t *boundaryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme+"://"+req.URL.Host != t.allowedOrigin {
+		return nil, errors.New("ENDPOINT_ESCAPE_BLOCKED")
+	}
+	if req.Body != nil {
+		if req.ContentLength > t.maxBytes {
+			_ = req.Body.Close()
+			return nil, errUploadTooLarge
+		}
+		data, err := readAtMost(req.Body, t.maxBytes)
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		req.ContentLength = int64(len(data))
+		req.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(data)), nil
+		}
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		_ = resp.Body.Close()
+		return nil, errRedirectBlocked
+	}
+	if req.Method == http.MethodGet {
+		if resp.ContentLength > t.maxBytes {
+			_ = resp.Body.Close()
+			return nil, errDownloadTooLarge
+		}
+		data, err := readAtMost(resp.Body, t.maxBytes)
+		_ = resp.Body.Close()
+		if err != nil {
+			if errors.Is(err, errUploadTooLarge) {
+				return nil, errDownloadTooLarge
+			}
+			return nil, err
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(data))
+		resp.ContentLength = int64(len(data))
+		resp.Header.Set("Content-Length", strconv.Itoa(len(data)))
+	}
+	return resp, nil
+}
+
+func readAtMost(reader io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return data, err
+	}
+	if int64(len(data)) > limit {
+		return data, errUploadTooLarge
+	}
+	return data, nil
+}
+
+func readBoundedLine(reader *bufio.Reader, limit int) ([]byte, error) {
+	line := make([]byte, 0, 4096)
+	for {
+		part, err := reader.ReadSlice('\n')
+		if len(line)+len(part) > limit {
+			return nil, errors.New("FRAME_TOO_LARGE")
+		}
+		line = append(line, part...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return bytes.TrimSuffix(line, []byte{'\n'}), nil
+	}
+}
+
+func decodeStrict(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("TRAILING_PROTOCOL_DATA")
+	}
+	return nil
+}
+
+func roleProfileFor(role string) (roleProfile, error) {
+	profile := roleProfile{
+		AccessKeyID:     os.Getenv("TOS_" + strings.ToUpper(role) + "_ACCESS_KEY_ID"),
+		AccessKeySecret: os.Getenv("TOS_" + strings.ToUpper(role) + "_ACCESS_KEY_SECRET"),
+		AccountID:       os.Getenv("TOS_" + strings.ToUpper(role) + "_ACCOUNT_ID"),
+		Region:          os.Getenv("TOS_" + strings.ToUpper(role) + "_REGION"),
+		Bucket:          os.Getenv("TOS_" + strings.ToUpper(role) + "_BUCKET"),
+		Prefix:          os.Getenv("TOS_" + strings.ToUpper(role) + "_PREFIX"),
+		Endpoint:        os.Getenv("TOS_" + strings.ToUpper(role) + "_ENDPOINT"),
+	}
+	if profile.AccessKeyID == "" || profile.AccessKeySecret == "" ||
+		profile.AccountID == "" || profile.Region == "" ||
+		profile.Bucket == "" || profile.Prefix == "" ||
+		profile.Endpoint == "" {
+		return roleProfile{}, errors.New("ROLE_IDENTITY_UNAVAILABLE")
+	}
+	return profile, nil
+}
+
+func validateTarget(req protocolRequest, profile roleProfile) error {
+	if req.ProtocolVersion != protocolVersion {
+		return errors.New("PROTOCOL_VERSION_MISMATCH")
+	}
+	if req.RequestID == "" {
+		return errors.New("REQUEST_ID_MISSING")
+	}
+	if req.Role != req.Target.Role {
+		return errors.New("ROLE_TARGET_MISMATCH")
+	}
+	if req.Target.ProviderKind != "VOLCENGINE_TOS" {
+		return errors.New("PROVIDER_MISMATCH")
+	}
+	if req.Target.AccountID != profile.AccountID ||
+		req.Target.Region != profile.Region ||
+		req.Target.Bucket != profile.Bucket ||
+		req.Target.Prefix != profile.Prefix ||
+		req.Endpoint != profile.Endpoint {
+		return errors.New("TARGET_BINDING_MISMATCH")
+	}
+	if req.Target.Environment != "OFFLINE_REPLICA" &&
+		req.Target.Environment != "SANDBOX" {
+		return errors.New("ENVIRONMENT_INVALID")
+	}
+	if !strings.HasPrefix(req.Target.Prefix, "tos-sandbox-r1/") ||
+		strings.Contains(req.Target.Prefix, "..") {
+		return errors.New("PREFIX_NOT_AUTHORIZED")
+	}
+	parsed, err := url.Parse(req.Endpoint)
+	if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return errors.New("ENDPOINT_INVALID")
+	}
+	if req.Target.Environment == "OFFLINE_REPLICA" {
+		ip := net.ParseIP(parsed.Hostname())
+		if parsed.Scheme != "http" || ip == nil || !ip.IsLoopback() {
+			return errors.New("OFFLINE_ENDPOINT_NOT_LOOPBACK")
+		}
+	} else if parsed.Scheme != "https" {
+		return errors.New("SANDBOX_ENDPOINT_REQUIRES_HTTPS")
+	}
+	return nil
+}
+
+func newClient(req protocolRequest, profile roleProfile) (*tos.ClientV2, error) {
+	transport, err := newBoundaryTransport(req.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return tos.NewClientV2(
+		req.Endpoint,
+		tos.WithRegion(profile.Region),
+		tos.WithCredentials(tos.NewStaticCredentials(profile.AccessKeyID, profile.AccessKeySecret)),
+		tos.WithHTTPTransport(transport),
+		tos.WithMaxRetryCount(0),
+		tos.WithEnableCRC(false),
+	)
+}
+
+func headerMap(headers http.Header) map[string]string {
+	result := map[string]string{}
+	for key, values := range headers {
+		if len(values) > 0 {
+			result[key] = values[0]
+		}
+	}
+	return result
+}
+
+func requestInfoResult(err error) (int, map[string]string, string) {
+	if err == nil {
+		return 0, map[string]string{}, ""
+	}
+	var serverErr *tos.TosServerError
+	if errors.As(err, &serverErr) {
+		return serverErr.StatusCode, headerMap(serverErr.Header), serverErr.Code
+	}
+	message := err.Error()
+	if errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.Contains(message, "unexpected EOF") {
+		return 0, map[string]string{}, "EARLY_DISCONNECT"
+	}
+	for _, classified := range []error{
+		errUploadTooLarge,
+		errDownloadTooLarge,
+		errRedirectBlocked,
+	} {
+		if errors.Is(err, classified) ||
+			strings.Contains(message, classified.Error()) {
+			return 0, map[string]string{}, classified.Error()
+		}
+	}
+	return 0, map[string]string{}, message
+}
+
+func containObject(prefix, key string) bool {
+	return strings.HasPrefix(key, prefix) && !strings.Contains(key, "..")
+}
+
+func okResponse(requestID string, result any) protocolResponse {
+	encoded, _ := json.Marshal(result)
+	return protocolResponse{
+		ProtocolVersion: protocolVersion,
+		RequestID:       requestID,
+		OK:              true,
+		Result:          encoded,
+	}
+}
+
+func errResponse(requestID, code string, err error) protocolResponse {
+	message := code
+	if err != nil {
+		message = err.Error()
+	}
+	return protocolResponse{
+		ProtocolVersion: protocolVersion,
+		RequestID:       requestID,
+		OK:              false,
+		Error: &protocolError{
+			Code:    code,
+			Message: message,
+		},
+	}
+}
+
+func executeRequest(req protocolRequest) protocolResponse {
+	profile, err := roleProfileFor(req.Role)
+	if err != nil {
+		return errResponse(req.RequestID, "ROLE_IDENTITY_UNAVAILABLE", err)
+	}
+	if err := validateTarget(req, profile); err != nil {
+		return errResponse(req.RequestID, "TARGET_REJECTED", err)
+	}
+	if req.Operation == "getTarget" {
+		return okResponse(req.RequestID, req.Target)
+	}
+	client, err := newClient(req, profile)
+	if err != nil {
+		return errResponse(req.RequestID, "CLIENT_INIT_FAILED", err)
+	}
+	defer client.Close()
+
+	ctx := context.Background()
+	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
+	if timeout <= 0 || timeout > 60*time.Second {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	switch req.Operation {
+	case "headBucket":
+		input := struct {
+			Bucket string `json:"bucket"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if input.Bucket != req.Target.Bucket {
+			return errResponse(req.RequestID, "BUCKET_REJECTED", errors.New("bucket must match target"))
+		}
+		out, err := client.HeadBucket(ctx, &tos.HeadBucketInput{Bucket: input.Bucket})
+		if err != nil {
+			status, _, code := requestInfoResult(err)
+			return okResponse(req.RequestID, putResult{StatusCode: status, Headers: map[string]string{}, ErrorCode: code})
+		}
+		return okResponse(req.RequestID, putResult{StatusCode: out.StatusCode, Headers: headerMap(out.Header), RequestID: out.RequestID})
+	case "getBucketVersioning":
+		input := struct {
+			Bucket string `json:"bucket"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if input.Bucket != req.Target.Bucket {
+			return errResponse(req.RequestID, "BUCKET_REJECTED", errors.New("bucket must match target"))
+		}
+		out, err := client.GetBucketVersioning(ctx, &tos.GetBucketVersioningInput{Bucket: input.Bucket})
+		if err != nil {
+			status, _, code := requestInfoResult(err)
+			return okResponse(req.RequestID, putResult{StatusCode: status, Headers: map[string]string{}, ErrorCode: code})
+		}
+		return okResponse(req.RequestID, map[string]any{
+			"statusCode": out.StatusCode,
+			"status":     string(out.Status),
+		})
+	case "getBucketAcl":
+		input := struct {
+			Bucket string `json:"bucket"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if input.Bucket != req.Target.Bucket {
+			return errResponse(req.RequestID, "BUCKET_REJECTED", errors.New("bucket must match target"))
+		}
+		out, err := client.GetBucketACL(ctx, &tos.GetBucketACLInput{Bucket: input.Bucket})
+		if err != nil {
+			status, _, code := requestInfoResult(err)
+			return okResponse(req.RequestID, putResult{StatusCode: status, Headers: map[string]string{}, ErrorCode: code})
+		}
+		private := true
+		for _, grant := range out.Grants {
+			if grant.GranteeV2.Type == enum.GranteeGroup ||
+				grant.GranteeV2.Canned == enum.CannedAllUsers ||
+				grant.GranteeV2.Canned == enum.CannedAuthenticatedUsers {
+				private = false
+			}
+		}
+		return okResponse(req.RequestID, map[string]any{
+			"statusCode": out.StatusCode,
+			"isPrivate":  private,
+		})
+	case "putObject", "putObjectWithResponseLoss", "putObjectFault":
+		input := struct {
+			ObjectKey         string            `json:"objectKey"`
+			BodyBase64        string            `json:"bodyBase64"`
+			Headers           map[string]string `json:"headers"`
+			OperationIdentity string            `json:"operationIdentity"`
+			TestContentMode   string            `json:"testContentMode"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if !containObject(req.Target.Prefix, input.ObjectKey) {
+			return errResponse(req.RequestID, "OBJECT_KEY_REJECTED", errors.New("object key outside target prefix"))
+		}
+		if req.Operation == "putObjectWithResponseLoss" &&
+			(req.Target.Environment != "OFFLINE_REPLICA" || input.OperationIdentity == "") {
+			return errResponse(req.RequestID, "RESPONSE_LOSS_FIXTURE_INVALID", nil)
+		}
+		body, err := base64.StdEncoding.DecodeString(input.BodyBase64)
+		if err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if int64(len(body)) > maxObjectBytes {
+			return errResponse(req.RequestID, "UPLOAD_TOO_LARGE", errors.New("upload body exceeds limit"))
+		}
+		contentReader := io.Reader(bytes.NewReader(body))
+		contentLength := int64(len(body))
+		if req.Operation == "putObjectFault" {
+			if req.Target.Environment != "OFFLINE_REPLICA" {
+				return errResponse(req.RequestID, "FAULT_INJECTION_FORBIDDEN", nil)
+			}
+			switch input.TestContentMode {
+			case "declared-over":
+				contentLength = maxObjectBytes + 1
+			case "unknown-over":
+				contentLength = -1
+				contentReader = &patternReader{
+					remaining: maxObjectBytes + 1,
+					failAfter: -1,
+				}
+			case "early-disconnect":
+				contentLength = 10 * 1024 * 1024
+				contentReader = &patternReader{
+					remaining: contentLength,
+					failAfter: 1024 * 1024,
+					failErr:   io.ErrUnexpectedEOF,
+				}
+			default:
+				return errResponse(req.RequestID, "FAULT_MODE_INVALID", nil)
+			}
+		}
+		requestHeaders := map[string]string{}
+		if value, ok := input.Headers["If-None-Match"]; ok {
+			if value != "*" {
+				return errResponse(req.RequestID, "HEADER_REJECTED", errors.New("unsupported If-None-Match value"))
+			}
+			requestHeaders["If-None-Match"] = value
+		}
+		if len(input.Headers) > len(requestHeaders) {
+			return errResponse(req.RequestID, "HEADER_REJECTED", errors.New("header not allowed"))
+		}
+		meta := map[string]string{}
+		if input.OperationIdentity != "" {
+			meta["sandbox-operation-id"] = input.OperationIdentity
+			meta["sandbox-drop-response"] = strconv.FormatBool(req.Operation == "putObjectWithResponseLoss")
+		}
+		put, putErr := client.PutObjectV2(ctx, &tos.PutObjectV2Input{
+			PutObjectBasicInput: tos.PutObjectBasicInput{
+				Bucket:        req.Target.Bucket,
+				Key:           input.ObjectKey,
+				ContentLength: contentLength,
+				ContentType:   "application/pdf",
+				Meta:          meta,
+			},
+			Content: contentReader,
+			GenericInput: tos.GenericInput{
+				RequestHeader: requestHeaders,
+			},
+		})
+		if req.Operation == "putObjectWithResponseLoss" {
+			return okResponse(req.RequestID, responseLossResult{
+				RequestDispatched: true,
+				OperationIdentity: input.OperationIdentity,
+			})
+		}
+		if putErr != nil {
+			status, headers, code := requestInfoResult(putErr)
+			if errors.Is(putErr, errUploadTooLarge) ||
+				strings.Contains(putErr.Error(), errUploadTooLarge.Error()) {
+				code = "UPLOAD_TOO_LARGE"
+			} else if errors.Is(putErr, io.ErrUnexpectedEOF) ||
+				strings.Contains(putErr.Error(), "unexpected EOF") {
+				code = "EARLY_DISCONNECT"
+			}
+			return okResponse(req.RequestID, putResult{StatusCode: status, Headers: headers, ErrorCode: code})
+		}
+		return okResponse(req.RequestID, putResult{
+			StatusCode: put.StatusCode,
+			Headers:    headerMap(put.Header),
+			VersionID:  put.VersionID,
+			RequestID:  put.RequestID,
+		})
+	case "getObjectV2":
+		input := struct {
+			ObjectKey string `json:"objectKey"`
+			VersionID string `json:"versionId"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if !containObject(req.Target.Prefix, input.ObjectKey) ||
+			strings.TrimSpace(input.VersionID) == "" ||
+			strings.EqualFold(input.VersionID, "null") {
+			return errResponse(req.RequestID, "OBJECT_KEY_REJECTED", errors.New("invalid exact-read input"))
+		}
+		out, err := client.GetObjectV2(ctx, &tos.GetObjectV2Input{
+			Bucket:    req.Target.Bucket,
+			Key:       input.ObjectKey,
+			VersionID: input.VersionID,
+		})
+		if err != nil {
+			status, headers, code := requestInfoResult(err)
+			return okResponse(req.RequestID, getResult{StatusCode: status, Headers: headers, ErrorCode: code})
+		}
+		body, readErr := readAtMost(out.Content, maxObjectBytes)
+		_ = out.Content.Close()
+		if readErr != nil {
+			return errResponse(req.RequestID, "DOWNLOAD_LIMIT_OR_READ_FAILED", readErr)
+		}
+		sum := sha256.Sum256(body)
+		return okResponse(req.RequestID, getResult{
+			StatusCode: out.StatusCode,
+			Headers:    headerMap(out.Header),
+			BodyBase64: base64.StdEncoding.EncodeToString(body),
+			SizeBytes:  int64(len(body)),
+			SHA256:     hex.EncodeToString(sum[:]),
+			RequestID:  out.RequestID,
+		})
+	case "listObjectVersions":
+		input := struct {
+			Prefix string `json:"prefix"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if !strings.HasPrefix(input.Prefix, req.Target.Prefix) {
+			return errResponse(req.RequestID, "PREFIX_REJECTED", errors.New("prefix outside target"))
+		}
+		versions := make([]listedVersion, 0)
+		keyMarker := ""
+		versionMarker := ""
+		isComplete := false
+		for page := 0; page < maxListPages; page++ {
+			out, err := client.ListObjectVersionsV2(ctx, &tos.ListObjectVersionsV2Input{
+				Bucket: req.Target.Bucket,
+				ListObjectVersionsInput: tos.ListObjectVersionsInput{
+					Prefix:          input.Prefix,
+					KeyMarker:       keyMarker,
+					VersionIDMarker: versionMarker,
+					MaxKeys:         100,
+				},
+			})
+			if err != nil {
+				status, _, code := requestInfoResult(err)
+				return okResponse(req.RequestID, listResult{
+					StatusCode: status,
+					IsComplete: false,
+					Versions:   versions,
+					ErrorCode:  code,
+				})
+			}
+			for _, version := range out.Versions {
+				versions = append(versions, listedVersion{Key: version.Key, VersionID: version.VersionID, IsDeleteMarker: false})
+			}
+			for _, marker := range out.DeleteMarkers {
+				versions = append(versions, listedVersion{Key: marker.Key, VersionID: marker.VersionID, IsDeleteMarker: true})
+			}
+			if !out.IsTruncated {
+				isComplete = true
+				break
+			}
+			if out.NextKeyMarker == "" || out.NextVersionIDMarker == "" {
+				break
+			}
+			keyMarker = out.NextKeyMarker
+			versionMarker = out.NextVersionIDMarker
+		}
+		return okResponse(req.RequestID, listResult{StatusCode: 200, IsComplete: isComplete, Versions: versions})
+	case "readServerOperationAssociation":
+		input := struct {
+			OperationIdentity  string `json:"operationIdentity"`
+			ObjectKey          string `json:"objectKey"`
+			WriteVersionID     string `json:"writeVersionId"`
+			ExactReadRequestID string `json:"exactReadRequestId"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if req.Target.Environment != "OFFLINE_REPLICA" {
+			return okResponse(req.RequestID, associationResult{})
+		}
+		out, err := client.HeadObjectV2(ctx, &tos.HeadObjectV2Input{
+			Bucket:    req.Target.Bucket,
+			Key:       input.ObjectKey,
+			VersionID: input.WriteVersionID,
+			GenericInput: tos.GenericInput{
+				RequestHeader: map[string]string{
+					"x-sandbox-exact-read-request-id": input.ExactReadRequestID,
+				},
+			},
+		})
+		if err != nil || out.Meta == nil {
+			return okResponse(req.RequestID, associationResult{})
+		}
+		get := func(key string) *string {
+			value, ok := out.Meta.Get(key)
+			if !ok {
+				return nil
+			}
+			return &value
+		}
+		return okResponse(req.RequestID, associationResult{
+			EvidenceSource:          "SERVER_OBJECT_METADATA",
+			OperationIdentity:       get("sandbox-operation-id"),
+			ObjectKey:               get("sandbox-object-key"),
+			WriteRequestID:          get("sandbox-write-request-id"),
+			WriteVersionID:          get("sandbox-write-version-id"),
+			ExactReadRequestID:      get("sandbox-exact-read-request-id"),
+			ExactReadVersionID:      get("sandbox-exact-read-version-id"),
+			ExactReadSizeBytes:      get("sandbox-exact-read-size-bytes"),
+			ExactReadChecksumSha256: get("sandbox-exact-read-checksum-sha256"),
+		})
+	case "probeDestructivePermissionDenied":
+		input := struct {
+			Target    map[string]any `json:"target"`
+			ObjectKey string         `json:"objectKey"`
+			VersionID string         `json:"versionId"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if req.Target.Environment != "OFFLINE_REPLICA" {
+			return errResponse(req.RequestID, "REAL_DELETE_PROBE_NOT_AUTHORIZED", nil)
+		}
+		if input.ObjectKey == "" || input.VersionID == "" {
+			return errResponse(req.RequestID, "PROBE_INPUT_INVALID", nil)
+		}
+		return okResponse(req.RequestID, putResult{
+			StatusCode: 403,
+			Headers:    map[string]string{},
+			ErrorCode:  "SYNTHETIC_OFFLINE_DENIED",
+		})
+	default:
+		return errResponse(req.RequestID, "OPERATION_UNKNOWN", nil)
+	}
+}
+
+func main() {
+	reader := bufio.NewReaderSize(os.Stdin, 64*1024)
+	writer := bufio.NewWriterSize(os.Stdout, 64*1024)
+	var writeMu sync.Mutex
+	var waitGroup sync.WaitGroup
+	semaphore := make(chan struct{}, maxConcurrent)
+	active := map[string]struct{}{}
+	var activeMu sync.Mutex
+
+	write := func(response protocolResponse) {
+		encoded, err := json.Marshal(response)
+		if err != nil {
+			return
+		}
+		encoded = append(encoded, '\n')
+		writeMu.Lock()
+		_, _ = writer.Write(encoded)
+		_ = writer.Flush()
+		writeMu.Unlock()
+	}
+	writeRaw := func(encoded []byte) {
+		writeMu.Lock()
+		_, _ = writer.Write(encoded)
+		_ = writer.Flush()
+		writeMu.Unlock()
+	}
+
+	for {
+		line, err := readBoundedLine(reader, maxFrameBytes)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			write(errResponse("", "PROTOCOL_FRAME_INVALID", err))
+			break
+		}
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var req protocolRequest
+		if err := decodeStrict(line, &req); err != nil {
+			write(errResponse("", "PROTOCOL_JSON_INVALID", err))
+			break
+		}
+		if req.Operation == "_testProtocolFault" {
+			if req.Target.Environment != "OFFLINE_REPLICA" {
+				write(errResponse(req.RequestID, "PROTOCOL_FAULT_FORBIDDEN", nil))
+				continue
+			}
+			input := struct {
+				Mode string `json:"mode"`
+			}{}
+			if err := decodeStrict(req.Input, &input); err != nil {
+				write(errResponse(req.RequestID, "INPUT_INVALID", err))
+				continue
+			}
+			switch input.Mode {
+			case "invalid-json":
+				writeRaw([]byte("{invalid-json\n"))
+			case "duplicate":
+				write(okResponse(req.RequestID, map[string]any{"faultMode": input.Mode}))
+				write(okResponse(req.RequestID, map[string]any{"faultMode": input.Mode}))
+			case "exit":
+				go func() {
+					time.Sleep(25 * time.Millisecond)
+					os.Exit(42)
+				}()
+			case "partial-exit":
+				writeRaw([]byte(`{"protocolVersion":1`))
+				os.Exit(43)
+			case "timeout":
+				go func() {
+					time.Sleep(2 * time.Second)
+					os.Exit(44)
+				}()
+			default:
+				write(errResponse(req.RequestID, "PROTOCOL_FAULT_MODE_INVALID", nil))
+			}
+			continue
+		}
+		activeMu.Lock()
+		if _, exists := active[req.RequestID]; exists {
+			activeMu.Unlock()
+			write(errResponse(req.RequestID, "DUPLICATE_REQUEST_ID", nil))
+			continue
+		}
+		active[req.RequestID] = struct{}{}
+		activeMu.Unlock()
+		waitGroup.Add(1)
+		go func(request protocolRequest) {
+			defer waitGroup.Done()
+			semaphore <- struct{}{}
+			defer func() { <-semaphore }()
+			defer func() {
+				activeMu.Lock()
+				delete(active, request.RequestID)
+				activeMu.Unlock()
+			}()
+			write(executeRequest(request))
+		}(req)
+	}
+	waitGroup.Wait()
+}

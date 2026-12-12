@@ -1,0 +1,194 @@
+# TOS 官方 Go SDK 本地跨进程适配 R1
+
+日期：2026-12-12
+
+## 范围与状态
+
+- 基线：`5a39e1375195bb229c6e2adb0865087d69494976`
+- 分支：`codex/tos-go-cross-process-adapter-r1-20261212`
+- 实现类型：离线资格验证工具与测试适配
+- 本地 Go SDK 回环验证：`OFFLINE PASS`
+- 真实 TOS 沙箱：`NOT RUN`
+- 真实 Provider 资格：`NOT VERIFIED`
+- 生产对象存储门禁：继续返回 `OBJECT_STORAGE_REQUIRED`
+
+本实现不接入生产 Web、Worker 或共享存储工厂，不创建常驻 HTTP
+服务，不开放监听端口，不访问 TOS，不加载真实云凭据，也不执行真实删除
+探针。
+
+## 依赖固定
+
+- Go SDK：`github.com/volcengine/ve-tos-golang-sdk/v2`
+- 版本：`v2.9.12`
+- 官方 tag commit：
+  `2b5edf3e6804d9f4a8491298cadc21fa4890f4b9`
+- Module sum：
+  `h1:I34ibwkGNBvisC7eRIK/hJcup42wQUvBx/W8R/73k74=`
+- Go 工具模块：
+  `tools/tos-go-qualification/go.mod`
+- Go 锁定文件：
+  `tools/tos-go-qualification/go.sum`
+
+## 进程与协议
+
+Node/TypeScript 通过固定 Go 可执行文件的 stdin/stdout 发送 NDJSON。
+协议版本为 `1`。
+
+请求包含：
+
+- `protocolVersion`
+- `requestId`
+- `operation`
+- `role`
+- `target`
+- `endpoint`
+- `input`
+- `timeoutMs`
+
+响应必须携带同一 `protocolVersion` 和 `requestId`。每个请求独立分配
+UUID；响应必须精确匹配一个等待中的请求。未知、重复、畸形、半包后退出
+和超时响应均使子进程 Fail Closed，并清理所有等待请求。
+
+固定上限：
+
+| 项目 | 上限 |
+|---|---:|
+| 单次文件正文 | 20 MiB |
+| NDJSON 帧 | 29 MiB（含 Base64 编码开销） |
+| Node 总并发 | 4 |
+| Node 文件正文并发 | 2 |
+| Go 并发 | 8 |
+| 版本清单分页 | 100 |
+| stderr | 64 KiB |
+| 默认请求超时 | 30 秒 |
+
+Base64 将 20 MiB 正文扩展至约 26.7 MiB；29 MiB 帧上限保留 JSON、
+标识和协议字段空间，同时拒绝超限输入。GET 返回正文在 Node 侧重新计算
+长度和 SHA-256，不使用进程声明值替代。
+
+## 子进程安全
+
+- 可执行路径必须是绝对路径、普通非链接文件。
+- 启动前核对 SHA-256。
+- 使用 `spawn(binaryPath, [], { shell: false })`，不拼接命令。
+- 环境变量采用明确允许列表，只传入 Windows 运行目录、临时目录、
+  `NODE_ENV=test` 和三组逻辑身份的假 TOS 配置。
+- 不继承用户 Session、Cookie、云凭据或无关环境变量。
+- 父进程退出、协议错误或超时时终止子进程。
+- stderr 只计数，不落日志，避免凭据或请求内容泄露。
+
+协议故障入口只接受 `OFFLINE_REPLICA`，用于测试坏 JSON、重复响应、
+异常退出、半包退出和超时；它不能访问网络或改变资格结果。
+
+## 目标与身份绑定
+
+`qualification`、`web`、`worker` 是三个独立逻辑身份。每个身份必须绑定
+相同且已核验的账号、地域、Bucket、授权前缀和离线 endpoint。Node 在
+调用前重新计算目标摘要；Go 进程再使用该角色专属环境变量核对请求。
+任一层不匹配均在外部 Adapter 调用前拒绝。
+
+删除权限探针在离线环境返回明确标记为本地的 `SYNTHETIC_OFFLINE_DENIED`，
+不发起 DELETE 请求，不将本地拒绝冒充云端 IAM 拒绝。真实删除探针在
+Sandbox 环境继续返回 `REAL_DELETE_PROBE_NOT_AUTHORIZED`。
+
+## 传输保护
+
+`boundaryTransport` 保留以下约束：
+
+- `Proxy = nil`，不读取环境代理。
+- 每次 RoundTrip 只允许固定 endpoint origin。
+- 3xx 响应在传输层直接返回 `REDIRECT_BLOCKED`，不跟随重定向。
+- 上传声明长度和实际读取均限制为 20 MiB。
+- GET 声明长度和实际读取均限制为 20 MiB；异常响应同样受限。
+- 超限时关闭请求或响应流，不向调用方交付成功结果。
+- TOS SDK 自动重试次数固定为 `0`，CRC 自动计算关闭。
+- 不信任调用方提供任意 endpoint、代理或任意请求头。
+- PutObject 只接受条件写所需的 `If-None-Match: *`。
+
+## `TosSandboxClient` 适配
+
+离线适配器实现现有 PR #61 接口：
+
+- `getTarget`
+- `headBucket`
+- `getBucketVersioning`
+- `getBucketAcl`
+- `putObject`
+- `putObjectWithResponseLoss`
+- `getObjectV2`
+- `listObjectVersions`
+- `readServerOperationAssociation`
+- `probeDestructivePermissionDenied`
+
+读取结果保留同一次 GET 的 `x-tos-version-id`、`x-tos-request-id` 和
+原始字节。版本、大小、SHA-256 和对象键继续交给现有
+`mapTosGetObjectResponse` 契约核对。
+
+响应丢失测试只用于离线回环。它可以证明操作身份复用、唯一版本、精确
+回读和字段关联，但因为证据来自离线模拟，归属状态始终保持
+`UNKNOWN / NOT_VERIFIED`。409/412、相同 SHA-256、客户端回显或单个
+布尔值均不构成真实写入归属证明。
+
+## 可复跑命令
+
+本机设置固定 Go 工具链后执行：
+
+```powershell
+$env:TOS_GO_EXECUTABLE = "<absolute-path-to-go.exe>"
+pnpm --filter @elevator/web qualify:tos:go
+```
+
+测试会在临时目录构建 Go 二进制，计算 SHA-256，启动真实 TOS Go SDK
+客户端和 Node 子进程，使用 `127.0.0.1` 随机端口回环 mock，结束后删除
+临时构建目录。编译产物不会进入仓库。
+
+跨进程与 20 MiB 用例使用独立的
+`apps/web/vitest.tos-go.config.ts`，CI 在普通单测前单独执行，避免文件
+传输与既有扫描器单测互相争用时序；普通单测的断言和超时配置不变。
+
+Go 模块验证：
+
+```powershell
+cd tools/tos-go-qualification
+go mod verify
+go vet ./...
+go test ./...
+govulncheck -show verbose ./...
+```
+
+## 离线验收矩阵
+
+跨进程集成测试覆盖：
+
+| 场景 | 结果 |
+|---|---|
+| 现有 PR #61 完整验收流程 | PASS |
+| 两路条件写服务端重叠，单一成功版本 | PASS |
+| 412 冲突不证明归属 | PASS |
+| 响应丢失、操作身份复用、唯一版本与精确回读 | PASS；离线归属 NOT_VERIFIED |
+| 同内容不同 VersionId 分别读取 | PASS |
+| 错误 VersionId 返回 404 | PASS |
+| 分页、额外版本、Delete Marker、不完整清单 | PASS |
+| `qualification` / `web` / `worker` 权限模拟 | PASS |
+| 20 MiB 正常上传和下载 | PASS |
+| 声明超限、无长度实际超限、提前断流 | PASS |
+| 重定向阻断，无第二次请求 | PASS |
+| 错误 endpoint、目标摘要、二进制哈希 | PASS |
+| 畸形 JSON、重复响应 | PASS |
+| 子进程退出、半包、超时及等待请求清理 | PASS |
+| 删除探针零网络 DELETE | PASS |
+
+全部离线测试只能标记为本地适配验证，不代表真实 TOS API、TLS、签名、
+IAM、版本控制或并发语义已经通过。
+
+## 剩余真实沙箱准入条件
+
+进入真实沙箱前仍需：
+
+1. 提供明确授权的独立账号、地域、私有桶、已开启版本控制和专用前缀。
+2. 将本机安全来源中的三组最小权限身份注入隔离进程。
+3. 验证真实 condition Put 的 409/412、成功 VersionId 和完整清单。
+4. 验证指定版本 GET 的同次响应版本头、Request ID、长度和 SHA-256。
+5. 获得独立可追溯的服务端操作关联证据，关闭响应丢失归属。
+6. 由授权人员单独批准删除权限探针和一次性合成对象。
+
