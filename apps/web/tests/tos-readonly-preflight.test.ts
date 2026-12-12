@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   runTosReadonlyPreflight,
   type TosReadonlyAclGrant,
+  type TosReadonlyAclPermission,
   type TosReadonlyPreflightConfig,
   type TosReadonlyPublicAccessBlockResult,
   type TosReadonlySandboxClient,
@@ -85,6 +86,7 @@ class FakeReadonlyClient implements TosReadonlySandboxClient {
     },
   ];
   policyStatusCode = 404;
+  policyErrorCode: string | null = "NoSuchBucketPolicy";
   policy: unknown | null = null;
   publicAccessBlock: TosReadonlyPublicAccessBlockResult = {
     status: "AVAILABLE",
@@ -163,10 +165,7 @@ class FakeReadonlyClient implements TosReadonlySandboxClient {
     return {
       statusCode: this.policyStatusCode,
       policy: this.policy,
-      errorCode:
-        this.policyStatusCode === 404
-          ? "NoSuchBucketPolicy"
-          : undefined,
+      errorCode: this.policyErrorCode ?? undefined,
     };
   }
 
@@ -282,6 +281,7 @@ describe("TOS read-only sandbox preflight", () => {
         httpStatus: 200,
         isPrivate: true,
         publicGrantCount: 0,
+        unknownGrantCount: 0,
       },
       bucketPolicy: {
         status: "PASS",
@@ -330,6 +330,79 @@ describe("TOS read-only sandbox preflight", () => {
       productionAdmission: "OBJECT_STORAGE_REQUIRED",
     });
   });
+
+  it("accepts only exact 404 NoSuchBucketPolicy as absent policy", async () => {
+    const clients = fakeClients();
+    clients.qualification.policyStatusCode = 404;
+    clients.qualification.policyErrorCode =
+      "NoSuchBucketPolicy";
+    clients.qualification.policy = null;
+
+    const result = await runTosReadonlyPreflight({
+      config: configFor(),
+      clients,
+    });
+
+    expect(result.status).toBe("PASS");
+    expect(result.readonlyChecks.bucketPolicy).toMatchObject({
+      status: "PASS",
+      httpStatus: 404,
+      policyPresent: false,
+      statementCount: 0,
+      publicAccess: "NONE",
+    });
+  });
+
+  it.each([
+    {
+      label: "NoSuchBucket",
+      errorCode: "NoSuchBucket",
+      policy: null,
+    },
+    {
+      label: "bare 404",
+      errorCode: null,
+      policy: null,
+    },
+    {
+      label: "other reason code",
+      errorCode: "InvalidArgument",
+      policy: null,
+    },
+    {
+      label: "conflicting policy payload",
+      errorCode: "NoSuchBucketPolicy",
+      policy: { Statement: [] },
+    },
+  ])(
+    "keeps a 404 policy response UNKNOWN for $label",
+    async ({ errorCode, policy }) => {
+      const clients = fakeClients();
+      clients.qualification.policyStatusCode = 404;
+      clients.qualification.policyErrorCode = errorCode;
+      clients.qualification.policy = policy;
+
+      const result = await runTosReadonlyPreflight({
+        config: configFor(),
+        clients,
+      });
+
+      expect(result.status).toBe("FAIL");
+      expect(result.readonlyChecks.bucketPolicy).toMatchObject({
+        status: "FAIL",
+        httpStatus: 404,
+        policyPresent: null,
+        statementCount: null,
+        publicAccess: "UNKNOWN",
+      });
+      expect(result.readonlyChecks.reasons).toContain(
+        "BUCKET_POLICY_MISSING_EVIDENCE_UNKNOWN",
+      );
+      expect(result.readonlyChecks.publicAccess.observed).toBe(
+        "UNKNOWN",
+      );
+    },
+  );
 
   it("rejects missing configuration before target reads or cloud calls", async () => {
     const clients = fakeClients();
@@ -704,6 +777,161 @@ describe("TOS read-only sandbox preflight", () => {
       expect(result.status).toBe("FAIL");
       expect(result.readonlyChecks.reasons).toContain(reason);
       expect(result.readonlyChecks.mutationCalls).toBe(0);
+    },
+  );
+
+  it("accepts an official fixed-principal private bucket policy", async () => {
+    const clients = fakeClients();
+    clients.qualification.policyStatusCode = 200;
+    clients.qualification.policy = JSON.stringify({
+      Version: "1.0",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: ["210004000001/testuser"],
+          Action: ["tos:GetObject"],
+          Resource: [
+            "trn:tos:::private-versioned-sandbox/*",
+          ],
+        },
+      ],
+    });
+
+    const result = await runTosReadonlyPreflight({
+      config: configFor(),
+      clients,
+    });
+
+    expect(result.status).toBe("PASS");
+    expect(result.readonlyChecks.bucketPolicy).toMatchObject({
+      status: "PASS",
+      publicAccess: "NONE",
+      policyPresent: true,
+      statementCount: 1,
+    });
+    expect(result.readonlyChecks.publicAccess.observed).toBe(
+      "PRIVATE",
+    );
+  });
+
+  it.each([
+    { label: "missing", principal: Symbol("missing") },
+    { label: "null", principal: null },
+    { label: "empty array", principal: [] },
+    { label: "single unverified string", principal: "*" },
+    { label: "malformed fixed subject", principal: ["user@example"] },
+    { label: "object principal", principal: { AWS: ["*"] } },
+  ])(
+    "keeps an Allow policy principal UNKNOWN for $label",
+    async ({ principal }) => {
+      const clients = fakeClients();
+      const statement: Record<string, unknown> = {
+        Effect: "Allow",
+        Action: ["tos:GetObject"],
+        Resource: [
+          "trn:tos:::private-versioned-sandbox/*",
+        ],
+      };
+      if (typeof principal !== "symbol") {
+        statement.Principal = principal;
+      }
+      clients.qualification.policyStatusCode = 200;
+      clients.qualification.policy = {
+        Version: "1.0",
+        Statement: [statement],
+      };
+
+      const result = await runTosReadonlyPreflight({
+        config: configFor(),
+        clients,
+      });
+
+      expect(result.status).toBe("FAIL");
+      expect(result.readonlyChecks.bucketPolicy).toMatchObject({
+        status: "FAIL",
+        publicAccess: "UNKNOWN",
+      });
+      expect(result.readonlyChecks.reasons).toContain(
+        "BUCKET_POLICY_PUBLIC_ACCESS_UNKNOWN",
+      );
+      expect(result.readonlyChecks.publicAccess.observed).toBe(
+        "UNKNOWN",
+      );
+    },
+  );
+
+  it.each([
+    "READ",
+    "READ_NON_LIST",
+    "WRITE",
+    "READ_ACP",
+    "WRITE_ACP",
+    "FULL_CONTROL",
+  ] satisfies TosReadonlyAclPermission[])(
+    "accepts official ACL permission %s",
+    async (permission) => {
+      const clients = fakeClients();
+      clients.qualification.aclGrants = [
+        {
+          granteeType: "CanonicalUser",
+          canned: null,
+          permission,
+        },
+      ];
+
+      const result = await runTosReadonlyPreflight({
+        config: configFor(),
+        clients,
+      });
+
+      expect(result.status).toBe("PASS");
+      expect(result.readonlyChecks.bucketAcl).toMatchObject({
+        status: "PASS",
+        isPrivate: true,
+        publicGrantCount: 0,
+        unknownGrantCount: 0,
+      });
+    },
+  );
+
+  it.each([
+    { label: "missing", permission: Symbol("missing") },
+    { label: "null", permission: null },
+    { label: "lowercase", permission: "read" },
+    { label: "unrecognized", permission: "OWNER" },
+  ])(
+    "keeps an ACL permission UNKNOWN when $label",
+    async ({ permission }) => {
+      const clients = fakeClients();
+      const grant: Record<string, unknown> = {
+        granteeType: "CanonicalUser",
+        canned: null,
+      };
+      if (typeof permission !== "symbol") {
+        grant.permission = permission;
+      }
+      clients.qualification.aclGrants = [
+        grant as unknown as TosReadonlyAclGrant,
+      ];
+
+      const result = await runTosReadonlyPreflight({
+        config: configFor(),
+        clients,
+      });
+
+      expect(result.status).toBe("FAIL");
+      expect(result.readonlyChecks.bucketAcl).toMatchObject({
+        status: "FAIL",
+        isPrivate: null,
+        publicGrantCount: 0,
+        unknownGrantCount: 1,
+      });
+      expect(result.readonlyChecks.reasons).toContain(
+        "BUCKET_ACL_PUBLIC_ACCESS_UNKNOWN",
+      );
+      expect(result.readonlyChecks.publicAccess.observed).toBe(
+        "UNKNOWN",
+      );
     },
   );
 

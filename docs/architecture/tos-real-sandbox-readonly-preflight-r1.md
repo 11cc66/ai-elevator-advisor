@@ -1,4 +1,4 @@
-# 火山引擎 TOS 真实沙箱准入与只读预检 R2
+# 火山引擎 TOS 真实沙箱准入与只读预检 R3
 
 日期：2026-12-12
 
@@ -7,6 +7,7 @@
 ```text
 BASE:                               f9e6dfad6ae1841434f77534fef1c113beb9b3b2
 R1 HEAD:                            4e82b80c089618d7aaf1749b78745a86fff4e82a
+R2 HEAD:                            c65b4625659d999c5659d7c80354b6c2c5e6b529
 STARTUP SCANNER TEXT DIFFERENCES:   55
 NEWLINE-ONLY DIFFERENCES:           55
 CONTENT DIFFERENCES:                0
@@ -102,6 +103,9 @@ Raw-identical:          0
 | Bucket 类型 | `GetBucketInfo.Type` 明确返回 `fns`（扁平桶）或 `hns`（分层桶） | 官方文档 |
 | Bucket ACL | `GetBucketACL` 返回 `Grants`；`AllUsers`、`AuthenticatedUsers` 属于公开组授权 | 官方文档 |
 | Bucket Policy | `GetBucketPolicy` 返回桶策略；`Allow + Principal=*` 且无边界条件属于公开访问 | 官方文档 |
+| Policy Principal | `Allow` 必填；官方格式为字符串数组，元素为 `*` 或账号 ID（可带 `/IAMUserName`） | 官方文档 |
+| Policy 缺失 | 只有 `HTTP 404 + NoSuchBucketPolicy + policy=null` 可表示无桶策略 | 官方文档 |
+| ACL Permission | 只允许 `READ`、`READ_NON_LIST`、`WRITE`、`READ_ACP`、`WRITE_ACP`、`FULL_CONTROL` | 官方文档 |
 | 版本控制 | 创建时或创建后开启；开启后不可关闭，只能暂停 | 官方文档 |
 | 版本控制费用 | 开启动作本身不额外计费；历史版本占用存储，历史版本下载/恢复产生请求、流量等费用 | 官方文档 |
 | 版本 ID | 开启状态生成唯一版本 ID；暂停后的新上传版本 ID 可为 `null` | 官方文档 |
@@ -118,6 +122,7 @@ Raw-identical:          0
 - [GetBucketInfo](https://docs.volcengine.com/docs/zh/torch-object-storage/get-bucket-info.md)
 - [GetBucketACL](https://docs.volcengine.com/docs/zh/torch-object-storage/get-bucket-acl.md)
 - [GetBucketPolicy](https://docs.volcengine.com/docs/zh/torch-object-storage/get-bucket-policy.md)
+- [桶策略模板及参数说明](https://docs.volcengine.com/docs/zh/torch-object-storage/bucket-policy-templates-and-parameters.md)
 - [阻止公开访问](https://docs.volcengine.com/docs/zh/torch-object-storage/prevent-public-access.md)
 
 ### 2.3 最小权限目标
@@ -270,12 +275,17 @@ Bucket/前缀不匹配时，`HeadBucket`、版本控制、ACL、版本清单及�
 1. `HeadBucket` 返回 HTTP 200。
 2. `GetBucketInfo.Type` 明确为 `fns`，Location 与本轮 Region 一致。
 3. Bucket Versioning 明确为 `Enabled`。
-4. ACL 至少包含一条有效授权，且 `AllUsers`/`AuthenticatedUsers` 公开组授权
-   数量为 0。
-5. 桶策略不存在，或不存在 `Allow + Principal=*` 公开授权；带未验证条件的
-   通配 Principal 保持 `UNKNOWN`。
-6. 阻止公开访问的四个配置项均有 `OFFICIAL_READ_API` 只读证据且全部开启。
-7. 专用前缀的 `ListObjectVersions` 完整、仅含授权前缀，且当前为空。
+4. ACL 至少包含一条有效授权；每条 Permission 必须属于官方六种枚举，且
+   `AllUsers`/`AuthenticatedUsers` 公开组授权数量为 0。缺失、null、畸形或
+   无法识别的权限一律保持 `UNKNOWN`。
+5. 桶策略不存在时，只接受 `HTTP 404 + NoSuchBucketPolicy + policy=null`。
+   `NoSuchBucket`、裸 404、其他原因码或矛盾 payload 保持 `UNKNOWN`。
+6. `Allow` 的 Principal 必须为官方字符串数组，元素只能为 `*` 或合法账号
+   ID/IAM 用户；缺失、null、空数组、对象、单字符串或无法识别的主体保持
+   `UNKNOWN`。可证明的公开 Principal 仍直接拒绝；带条件的通配 Principal
+   也保持 `UNKNOWN`。
+7. 阻止公开访问的四个配置项均有 `OFFICIAL_READ_API` 只读证据且全部开启。
+8. 专用前缀的 `ListObjectVersions` 完整、仅含授权前缀，且当前为空。
 
 分层桶、Bucket 类型/Region 不明、ACL 或桶策略权限拒绝、证据缺失、ACL 或
 策略公开、阻止公开访问状态未知、清单分页不完整、返回跨前缀对象、已有对象
@@ -462,11 +472,14 @@ Worker 存储工厂，未修改 Schema、Migration、数据库、正式 ACL 或�
 | `pnpm db:generate` | `PASS` |
 | `pnpm build:packages` | `PASS` |
 | `pnpm typecheck` | `PASS`，8 个工作区 |
-| 三项 TOS 离线测试 | `PASS`，3 文件 / 77 测试 |
-| Web 全量单测（仓库 CI 合成环境） | `PASS`，84 文件 / 915 测试 |
+| 三项 TOS 离线测试 | `PASS`，3 文件 / 99 测试 |
+| Web 全量单测（仓库 CI 合成环境） | `PASS`，84 文件 / 937 测试 |
 | 目标快照定向回归 | `PASS`，1 项 |
 | 专用前缀边界矩阵 | `PASS`，5 项 |
 | Bucket 类型/ACL/Policy/公开状态矩阵 | `PASS`，9 项 |
+| Policy 404 缺失证据矩阵 | `PASS`，5 项 |
+| Policy Principal 格式矩阵 | `PASS`，8 项 |
+| ACL Permission 枚举矩阵 | `PASS`，10 项 |
 | `pnpm security:startup` | `PASS`，`unknowns=[]`，新增脚本无 finding |
 | 默认只读预检 CLI | `NOT_RUN`，`networkCalls=0`，退出码 0 |
 | `--online` 未注入客户端 | `NOT_RUN`，`networkCalls=0`，退出码 2 |

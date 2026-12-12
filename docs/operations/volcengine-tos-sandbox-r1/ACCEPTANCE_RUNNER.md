@@ -103,8 +103,11 @@ pnpm --filter @elevator/web exec tsx scripts/provider-qualification/tos-readonly
 - Qualification 客户端 `HeadBucket` 返回 200。
 - `GetBucketInfo.Type=fns` 且 Location 与授权 Region 一致。
 - Bucket Versioning 为 `Enabled`。
-- Bucket ACL 无 `AllUsers`/`AuthenticatedUsers` 公开组授权。
-- Bucket Policy 不存在，或不存在可证明的公开 `Allow + Principal=*`。
+- Bucket ACL 的 Permission 属于官方六种枚举，且无
+  `AllUsers`/`AuthenticatedUsers` 公开组授权。
+- Bucket Policy 缺失只接受 `HTTP 404 + NoSuchBucketPolicy + policy=null`。
+- `Allow` 的 Principal 使用官方字符串数组；公开 Principal 拒绝，缺失、
+  null、对象、单字符串、空数组或未知主体保持 `UNKNOWN`。
 - 阻止公开访问四个配置项具有 `OFFICIAL_READ_API` 只读证据且全部开启。
 - 专用前缀严格符合 `tos-sandbox-r1/<run-id>/`、完整、无历史对象。
 

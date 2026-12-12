@@ -31,10 +31,18 @@ export interface TosReadonlyBucketInfoResult {
   errorCode?: string;
 }
 
+export type TosReadonlyAclPermission =
+  | "READ"
+  | "READ_NON_LIST"
+  | "WRITE"
+  | "READ_ACP"
+  | "WRITE_ACP"
+  | "FULL_CONTROL";
+
 export interface TosReadonlyAclGrant {
   granteeType: "CanonicalUser" | "Group" | "Unknown";
   canned: "AllUsers" | "AuthenticatedUsers" | null;
-  permission: string;
+  permission: TosReadonlyAclPermission;
 }
 
 export interface TosReadonlyBucketAclResult {
@@ -163,6 +171,7 @@ export interface TosReadonlyPreflightEvidence {
       httpStatus: number | null;
       isPrivate: boolean | null;
       publicGrantCount: number | null;
+      unknownGrantCount: number | null;
     };
     bucketPolicy: {
       status: CheckStatus;
@@ -517,19 +526,39 @@ function nonNegativeInteger(value: unknown): number | null {
     : null;
 }
 
-function includesWildcardPrincipal(value: unknown): boolean {
-  if (value === "*") {
-    return true;
+const FIXED_POLICY_PRINCIPAL =
+  /^[0-9]{6,32}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
+const ACL_PERMISSIONS = new Set<TosReadonlyAclPermission>([
+  "READ",
+  "READ_NON_LIST",
+  "WRITE",
+  "READ_ACP",
+  "WRITE_ACP",
+  "FULL_CONTROL",
+]);
+
+function analyzeAllowPrincipal(
+  value: unknown,
+): "PUBLIC" | "FIXED" | "UNKNOWN" {
+  if (!Array.isArray(value) || value.length === 0) {
+    return "UNKNOWN";
   }
-  if (Array.isArray(value)) {
-    return value.some(includesWildcardPrincipal);
+  let hasPublic = false;
+  let hasUnknown = false;
+  for (const principal of value) {
+    if (principal === "*") {
+      hasPublic = true;
+    } else if (
+      typeof principal !== "string" ||
+      !FIXED_POLICY_PRINCIPAL.test(principal)
+    ) {
+      hasUnknown = true;
+    }
   }
-  if (isRecord(value)) {
-    return Object.values(value).some(
-      includesWildcardPrincipal,
-    );
+  if (hasPublic) {
+    return "PUBLIC";
   }
-  return false;
+  return hasUnknown ? "UNKNOWN" : "FIXED";
 }
 
 function analyzeBucketPolicy(policy: unknown): {
@@ -582,7 +611,14 @@ function analyzeBucketPolicy(policy: unknown): {
       unknown = true;
       continue;
     }
-    if (!includesWildcardPrincipal(statement.Principal)) {
+    const principal = analyzeAllowPrincipal(
+      statement.Principal,
+    );
+    if (principal === "FIXED") {
+      continue;
+    }
+    if (principal === "UNKNOWN") {
+      unknown = true;
       continue;
     }
     if (
@@ -644,6 +680,7 @@ async function runReadonlyChecks(input: {
       httpStatus: null,
       isPrivate: null,
       publicGrantCount: null,
+      unknownGrantCount: null,
     },
     bucketPolicy: {
       status: "NOT_RUN",
@@ -806,56 +843,59 @@ async function runReadonlyChecks(input: {
       if (!Array.isArray(raw.grants)) {
         throw protocolError("ACL grants are missing");
       }
-      const grants: TosReadonlyAclGrant[] = [];
+      let validGrantCount = 0;
+      let publicGrantCount = 0;
+      let unknownGrantCount = 0;
       for (const item of raw.grants) {
-        if (
-          !isRecord(item) ||
-          (item.granteeType !== "CanonicalUser" &&
-            item.granteeType !== "Group" &&
-            item.granteeType !== "Unknown") ||
-          (item.canned !== null &&
-            item.canned !== "AllUsers" &&
-            item.canned !== "AuthenticatedUsers") ||
-          typeof item.permission !== "string" ||
-          item.permission.length === 0 ||
-          (item.granteeType === "CanonicalUser" &&
-            item.canned !== null) ||
-          (item.granteeType === "Group" &&
-            item.canned !== "AllUsers" &&
-            item.canned !== "AuthenticatedUsers")
-        ) {
-          throw protocolError("ACL grant is invalid");
+        if (!isRecord(item)) {
+          unknownGrantCount += 1;
+          continue;
         }
-        grants.push({
-          granteeType: item.granteeType,
-          canned: item.canned,
-          permission: item.permission,
-        });
+        const validPermission =
+          typeof item.permission === "string" &&
+          ACL_PERMISSIONS.has(
+            item.permission as TosReadonlyAclPermission,
+          );
+        const canonicalGrant =
+          item.granteeType === "CanonicalUser" &&
+          item.canned === null;
+        const publicGroupGrant =
+          item.granteeType === "Group" &&
+          (item.canned === "AllUsers" ||
+            item.canned === "AuthenticatedUsers");
+        if (
+          !validPermission ||
+          (!canonicalGrant && !publicGroupGrant)
+        ) {
+          unknownGrantCount += 1;
+          continue;
+        }
+        validGrantCount += 1;
+        if (publicGroupGrant) {
+          publicGrantCount += 1;
+        }
       }
-      const publicGrants = grants.filter(
-        (grant) =>
-          grant.granteeType === "Group" &&
-          (grant.canned === "AllUsers" ||
-            grant.canned === "AuthenticatedUsers"),
-      );
-      const unknownGrants = grants.filter(
-        (grant) => grant.granteeType === "Unknown",
-      );
       evidence.bucketAcl.publicGrantCount =
-        publicGrants.length;
-      evidence.bucketAcl.isPrivate =
-        publicGrants.length === 0 &&
-        unknownGrants.length === 0;
-      if (grants.length === 0) {
+        publicGrantCount;
+      evidence.bucketAcl.unknownGrantCount =
+        unknownGrantCount;
+      if (raw.grants.length === 0) {
+        evidence.bucketAcl.isPrivate = null;
         evidence.bucketAcl.status = "FAIL";
         reasons.push("BUCKET_ACL_EVIDENCE_MISSING");
-      } else if (publicGrants.length > 0) {
+      } else if (publicGrantCount > 0) {
+        evidence.bucketAcl.isPrivate = false;
         evidence.bucketAcl.status = "FAIL";
         reasons.push("BUCKET_ACL_PUBLIC_ACCESS");
-      } else if (unknownGrants.length > 0) {
+      } else if (
+        unknownGrantCount > 0 ||
+        validGrantCount === 0
+      ) {
+        evidence.bucketAcl.isPrivate = null;
         evidence.bucketAcl.status = "FAIL";
         reasons.push("BUCKET_ACL_PUBLIC_ACCESS_UNKNOWN");
       } else {
+        evidence.bucketAcl.isPrivate = true;
         evidence.bucketAcl.status = "PASS";
       }
     }
@@ -879,10 +919,23 @@ async function runReadonlyChecks(input: {
     }
     evidence.bucketPolicy.httpStatus = statusCode;
     if (statusCode === 404) {
-      evidence.bucketPolicy.policyPresent = false;
-      evidence.bucketPolicy.statementCount = 0;
-      evidence.bucketPolicy.publicAccess = "NONE";
-      evidence.bucketPolicy.status = "PASS";
+      if (
+        raw.errorCode === "NoSuchBucketPolicy" &&
+        raw.policy === null
+      ) {
+        evidence.bucketPolicy.policyPresent = false;
+        evidence.bucketPolicy.statementCount = 0;
+        evidence.bucketPolicy.publicAccess = "NONE";
+        evidence.bucketPolicy.status = "PASS";
+      } else {
+        evidence.bucketPolicy.policyPresent = null;
+        evidence.bucketPolicy.statementCount = null;
+        evidence.bucketPolicy.publicAccess = "UNKNOWN";
+        evidence.bucketPolicy.status = "FAIL";
+        reasons.push(
+          "BUCKET_POLICY_MISSING_EVIDENCE_UNKNOWN",
+        );
+      }
     } else if (statusCode === 200) {
       const analysis = analyzeBucketPolicy(raw.policy);
       evidence.bucketPolicy.policyPresent = true;
@@ -1162,6 +1215,7 @@ export async function runTosReadonlyPreflight(input: {
         httpStatus: null,
         isPrivate: null,
         publicGrantCount: null,
+        unknownGrantCount: null,
       },
       bucketPolicy: {
         status: "NOT_RUN",
