@@ -237,6 +237,9 @@ beforeAll(async () => {
   binarySha256 = computeTosGoSandboxBinarySha256(
     await readFile(binaryPath),
   );
+  process.env.HTTP_PROXY = "http://127.0.0.1:9";
+  process.env.HTTPS_PROXY = "http://127.0.0.1:9";
+  process.env.ALL_PROXY = "http://127.0.0.1:9";
 }, 120_000);
 
 afterAll(async () => {
@@ -334,6 +337,7 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
             event: "TOS_GO_LOOPBACK_EVIDENCE",
             mode: evidence.mode,
             status: evidence.status,
+            environmentProxyInjected: true,
             concurrent: {
               overlapObserved: session.mock.overlapObserved,
               successCount:
