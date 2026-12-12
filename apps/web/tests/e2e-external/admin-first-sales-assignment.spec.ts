@@ -349,8 +349,19 @@ test("assigned sales records first follow-up after administrator assignment", as
   const customerUsername = `assign_customer_${suffix}`;
   const primarySalesUsername = `assign_sales_a_${suffix}`;
   const otherSalesUsername = `assign_sales_b_${suffix}`;
+  const reviewerUsername = `assign_reviewer_${suffix}`;
   const firstContactStatus = `DEMO_MOCK 首次电话联系 ${suffix}`;
   const internalNote = `DEMO_MOCK 内部首次联系唯一备注 ${suffix}`;
+  const quoteScope = `DEMO_MOCK 首份报价公开范围 ${suffix}`;
+  const quoteEquipmentDescription = `DEMO_MOCK 首份报价设备 ${suffix}`;
+  const quoteInstallationDescription = `DEMO_MOCK 首份报价安装 ${suffix}`;
+  const quoteCivilDescription = `DEMO_MOCK 首份报价井道 ${suffix}`;
+  const quoteTaxDescription = `DEMO_MOCK 首份报价税费 ${suffix}`;
+  const quoteValidUntilDate = new Date(
+    Date.now() + 7 * 24 * 60 * 60 * 1000,
+  )
+    .toISOString()
+    .slice(0, 10);
   const ownerPrisma = new PrismaClient({
     datasources: { db: { url: ownerDatabaseUrl } },
   });
@@ -359,6 +370,7 @@ test("assigned sales records first follow-up after administrator assignment", as
   let adminContext: BrowserContext | null = null;
   let primarySalesContext: BrowserContext | null = null;
   let otherSalesContext: BrowserContext | null = null;
+  let reviewerContext: BrowserContext | null = null;
 
   try {
     const customerUserId = await createSyntheticUser(ownerPrisma, {
@@ -381,6 +393,11 @@ test("assigned sales records first follow-up after administrator assignment", as
       password: salesPassword,
       username: otherSalesUsername,
     });
+    const reviewerUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 首份报价审核员",
+      password: salesPassword,
+      username: reviewerUsername,
+    });
 
     customerContext = await browser.newContext({
       baseURL,
@@ -398,10 +415,15 @@ test("assigned sales records first follow-up after administrator assignment", as
       baseURL,
       viewport: { width: 1440, height: 1000 },
     });
+    reviewerContext = await browser.newContext({
+      baseURL,
+      viewport: { width: 1440, height: 1000 },
+    });
     const customerPage = await customerContext.newPage();
     const adminPage = await adminContext.newPage();
     const primarySalesPage = await primarySalesContext.newPage();
     const otherSalesPage = await otherSalesContext.newPage();
+    const reviewerPage = await reviewerContext.newPage();
 
     await signIn(customerContext, customerUsername, customerPassword);
     const fixture = await createReadyHandoffProject(
@@ -744,12 +766,447 @@ test("assigned sales records first follow-up after administrator assignment", as
       fixture.handoffId,
     );
     expectBindingPreserved(before, after, 1);
+
+    await primarySalesPage.goto(
+      `/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      primarySalesPage.getByRole("heading", { name: "报价草稿" }),
+    ).toBeVisible();
+    await primarySalesPage
+      .locator('textarea[name="scope"]')
+      .fill(quoteScope);
+    await primarySalesPage
+      .locator('input[name="EQUIPMENTDescription"]')
+      .fill(quoteEquipmentDescription);
+    await primarySalesPage
+      .locator('input[name="EQUIPMENTAmount"]')
+      .fill("420000.00");
+    await primarySalesPage
+      .locator('input[name="INSTALLATIONDescription"]')
+      .fill(quoteInstallationDescription);
+    await primarySalesPage
+      .locator('input[name="INSTALLATIONAmount"]')
+      .fill("60000.00");
+    await primarySalesPage
+      .locator('input[name="CIVIL_SHAFTDescription"]')
+      .fill(quoteCivilDescription);
+    await primarySalesPage
+      .locator('input[name="CIVIL_SHAFTAmount"]')
+      .fill("30000.00");
+    await primarySalesPage
+      .locator('input[name="TAXDescription"]')
+      .fill(quoteTaxDescription);
+    await primarySalesPage.locator('input[name="TAXAmount"]').fill("10000.00");
+    const saveQuoteResponsePromise = primarySalesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/admin/sales/${fixture.handoffId}/quote`,
+        ),
+    );
+    await primarySalesPage
+      .getByRole("button", { name: "保存为新版本" })
+      .click();
+    const saveQuoteResponse = await saveQuoteResponsePromise;
+    expect(
+      saveQuoteResponse.status(),
+      await saveQuoteResponse.text(),
+    ).toBe(201);
+    const savedQuote = (await saveQuoteResponse.json()) as {
+      versionId: string;
+    };
+    await expect(
+      primarySalesPage.getByText(/服务端已核算并保存报价草稿/),
+    ).toBeVisible();
+    await primarySalesPage.reload({ waitUntil: "networkidle" });
+    await expect(
+      primarySalesPage.getByRole("button", { name: "提交内部审核" }),
+    ).toBeEnabled();
+    await primarySalesPage.screenshot({
+      path: path.join(screenshotRoot, "08-sales-quote-draft.png"),
+      fullPage: true,
+    });
+
+    await customerPage.goto(`/projects/${fixture.projectId}`, {
+      waitUntil: "networkidle",
+    });
+    await expect(customerPage.locator("#published-quote")).toHaveCount(0);
+    await expect(customerPage.getByText(quoteScope)).toHaveCount(0);
+    await customerPage.screenshot({
+      path: path.join(screenshotRoot, "09-customer-draft-hidden.png"),
+      fullPage: true,
+    });
+
+    const submitQuoteResponsePromise = primarySalesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/admin/sales/${fixture.handoffId}/quote/submit`,
+        ),
+    );
+    await primarySalesPage
+      .getByRole("button", { name: "提交内部审核" })
+      .click();
+    const submitQuoteResponse = await submitQuoteResponsePromise;
+    expect(
+      submitQuoteResponse.status(),
+      await submitQuoteResponse.text(),
+    ).toBe(200);
+    await expect(
+      primarySalesPage.getByText(
+        /^报价草稿 v\d+ 已提交内部审核。客户不可见。$/,
+      ),
+    ).toBeVisible();
+
+    const quoteReviewerRole = await ownerPrisma.role.findUniqueOrThrow({
+      where: { code: "QUOTE_REVIEWER" },
+      select: { id: true },
+    });
+    await ownerPrisma.userRole.create({
+      data: {
+        userId: reviewerUserId,
+        roleId: quoteReviewerRole.id,
+        scope: "PROJECT",
+        projectId: fixture.projectId,
+      },
+    });
+
+    await signIn(reviewerContext, reviewerUsername, salesPassword);
+    await reviewerPage.goto("/admin/quote-reviews", {
+      waitUntil: "networkidle",
+    });
+    const reviewCard = reviewerPage
+      .locator("article")
+      .filter({ hasText: projectName });
+    await expect(reviewCard).toBeVisible();
+    const reviewLink = reviewCard.getByRole("link", {
+      name: "查看并发起审核",
+    });
+    await reviewLink.click();
+    const reviewResponsePromise = reviewerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().includes("/api/admin/quote-reviews/"),
+    );
+    await reviewerPage
+      .getByRole("button", { name: "审核通过" })
+      .click();
+    const reviewResponse = await reviewResponsePromise;
+    expect(
+      reviewResponse.status(),
+      await reviewResponse.text(),
+    ).toBe(200);
+    await expect(
+      reviewerPage.getByText("报价版本已通过内部审核。"),
+    ).toBeVisible();
+
+    await primarySalesPage.goto(
+      `/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      primarySalesPage.getByText(
+        "当前版本已通过内部审核并锁定，不能再生成替代草稿。客户仍不可见。",
+      ),
+    ).toBeVisible();
+    await primarySalesPage
+      .locator('input[name="validUntil"]')
+      .fill(quoteValidUntilDate);
+    const publishQuoteResponsePromise = primarySalesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/admin/sales/${fixture.handoffId}/quote/publish`,
+        ),
+    );
+    await primarySalesPage
+      .getByRole("button", { name: "确认发布给客户" })
+      .click();
+    const publishQuoteResponse = await publishQuoteResponsePromise;
+    expect(
+      publishQuoteResponse.status(),
+      await publishQuoteResponse.text(),
+    ).toBe(200);
+    const publishedQuote = (await publishQuoteResponse.json()) as {
+      publicationId: string;
+    };
+    await expect(
+      primarySalesPage.getByText(
+        "报价已发布，客户现在可在自己的项目页查看。",
+      ),
+    ).toBeVisible();
+    await primarySalesPage.screenshot({
+      path: path.join(screenshotRoot, "10-sales-quote-published.png"),
+      fullPage: true,
+    });
+
+    const quoteDrafts = await ownerPrisma.quotationDraft.findMany({
+      where: {
+        projectId: fixture.projectId,
+        handoffId: fixture.handoffId,
+      },
+      select: {
+        id: true,
+        requirementId: true,
+        selectionRunId: true,
+        selectionRunRequirementId: true,
+        createdById: true,
+        versions: {
+          select: {
+            id: true,
+            version: true,
+            status: true,
+            scope: true,
+            subtotalAmountMinor: true,
+            taxAmountMinor: true,
+            totalAmountMinor: true,
+            createdById: true,
+            lines: {
+              orderBy: { sortOrder: "asc" },
+              select: {
+                category: true,
+                description: true,
+                amountMinor: true,
+              },
+            },
+            review: {
+              select: {
+                reviewerUserId: true,
+                decision: true,
+              },
+            },
+            publication: {
+              select: {
+                id: true,
+                projectId: true,
+                handoffId: true,
+                requirementId: true,
+                selectionRunId: true,
+                selectionRunRequirementId: true,
+                publishedById: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(quoteDrafts).toHaveLength(1);
+    const quoteDraft = quoteDrafts[0];
+    expect(quoteDraft?.createdById).toBe(primarySalesUserId);
+    expect(quoteDraft?.requirementId).toBe(before.requirementId);
+    expect(quoteDraft?.selectionRunId).toBe(before.selectionRunId);
+    expect(quoteDraft?.selectionRunRequirementId).toBe(
+      before.requirementId,
+    );
+    expect(quoteDraft?.versions).toHaveLength(1);
+    const quoteVersion = quoteDraft?.versions[0];
+    expect(quoteVersion?.id).toBe(savedQuote.versionId);
+    expect(quoteVersion?.version).toBe(1);
+    expect(quoteVersion?.status).toBe("INTERNAL_REVIEW_APPROVED");
+    expect(quoteVersion?.scope).toBe(quoteScope);
+    expect(quoteVersion?.subtotalAmountMinor).toBe(51_000_000);
+    expect(quoteVersion?.taxAmountMinor).toBe(1_000_000);
+    expect(quoteVersion?.totalAmountMinor).toBe(52_000_000);
+    expect(quoteVersion?.review).toEqual({
+      reviewerUserId,
+      decision: "APPROVED",
+    });
+    expect(quoteVersion?.publication).toEqual({
+      id: publishedQuote.publicationId,
+      projectId: fixture.projectId,
+      handoffId: fixture.handoffId,
+      requirementId: before.requirementId,
+      selectionRunId: before.selectionRunId,
+      selectionRunRequirementId: before.requirementId,
+      publishedById: primarySalesUserId,
+    });
+    expectBindingPreserved(before, await readBindingSnapshot(
+      ownerPrisma,
+      fixture.projectId,
+      fixture.handoffId,
+    ), 1);
+
+    await customerPage.reload({ waitUntil: "networkidle" });
+    const customerPublishedQuote = customerPage.locator("#published-quote");
+    await expect(customerPublishedQuote).toBeVisible();
+    await expect(
+      customerPublishedQuote.getByText("报价版本 v1 · DEMO_MOCK"),
+    ).toBeVisible();
+    await expect(customerPublishedQuote.getByText(quoteScope)).toBeVisible();
+    await expect(
+      customerPublishedQuote.getByText(/520,000\.00/),
+    ).toBeVisible();
+    await expect(customerPublishedQuote).not.toContainText(internalNote);
+    await expect(customerPage.locator("body")).not.toContainText(
+      firstContactStatus,
+    );
+    await customerPage.screenshot({
+      path: path.join(screenshotRoot, "11-customer-published-quote.png"),
+      fullPage: true,
+    });
+
+    const quotePrintLink = customerPublishedQuote.getByRole("link", {
+      name: "打印报价单",
+    });
+    await expect(quotePrintLink).toHaveAttribute(
+      "href",
+      `/projects/${fixture.projectId}/quotes/${publishedQuote.publicationId}/print`,
+    );
+    await quotePrintLink.click();
+    await expect(customerPage).toHaveURL(
+      new RegExp(
+        `/projects/${fixture.projectId}/quotes/${publishedQuote.publicationId}/print$`,
+      ),
+    );
+    await expect(customerPage.getByText(quoteScope)).toBeVisible();
+    await expect(customerPage.getByText(/520,000\.00/)).toBeVisible();
+    await expect(customerPage.locator("body")).not.toContainText(
+      internalNote,
+    );
+    await expect(customerPage.locator("body")).not.toContainText(
+      firstContactStatus,
+    );
+    await customerPage.screenshot({
+      path: path.join(screenshotRoot, "12-customer-quote-print.png"),
+      fullPage: true,
+    });
+
+    await customerPage.goto(`/projects/${fixture.projectId}`, {
+      waitUntil: "networkidle",
+    });
+    await customerPage
+      .getByRole("link", { name: "← 返回项目列表" })
+      .click();
+    const quoteProjectCard = customerPage.locator(
+      `[data-project-id="${fixture.projectId}"]`,
+    );
+    await expect(quoteProjectCard).toBeVisible();
+    await quoteProjectCard.click();
+    await expect(customerPage.locator("#published-quote")).toBeVisible();
+
+    const quoteStateBeforeDenied = {
+      draftCount: await ownerPrisma.quotationDraft.count({
+        where: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+        },
+      }),
+      versionCount: await ownerPrisma.quotationDraftVersion.count({
+        where: { draftId: quoteDraft?.id ?? "" },
+      }),
+      publicationCount: await ownerPrisma.quotationDraftPublication.count({
+        where: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+        },
+      }),
+      publicationId: (
+        await ownerPrisma.quotationDraftPublication.findFirstOrThrow({
+          where: {
+            projectId: fixture.projectId,
+            handoffId: fixture.handoffId,
+          },
+          select: { id: true },
+        })
+      ).id,
+    };
+    const forbiddenQuoteRead = await otherSalesContext.request.get(
+      `/api/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}`,
+    );
+    expect(
+      forbiddenQuoteRead.status(),
+      await forbiddenQuoteRead.text(),
+    ).toBe(403);
+    const forbiddenQuoteWrite = await otherSalesContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/quote`,
+      {
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          scope: "DEMO_MOCK 未授权销售不得创建报价。",
+          lines: [
+            {
+              category: "EQUIPMENT",
+              description: "DEMO_MOCK 未授权设备",
+              amountYuan: "1.00",
+            },
+            {
+              category: "INSTALLATION",
+              description: "DEMO_MOCK 未授权安装",
+              amountYuan: "1.00",
+            },
+            {
+              category: "CIVIL_SHAFT",
+              description: "DEMO_MOCK 未授权井道",
+              amountYuan: "1.00",
+            },
+            {
+              category: "TAX",
+              description: "DEMO_MOCK 未授权税费",
+              amountYuan: "1.00",
+            },
+          ],
+        },
+      },
+    );
+    expect(
+      forbiddenQuoteWrite.status(),
+      await forbiddenQuoteWrite.text(),
+    ).toBe(403);
+    const quoteStateAfterDenied = {
+      draftCount: await ownerPrisma.quotationDraft.count({
+        where: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+        },
+      }),
+      versionCount: await ownerPrisma.quotationDraftVersion.count({
+        where: { draftId: quoteDraft?.id ?? "" },
+      }),
+      publicationCount: await ownerPrisma.quotationDraftPublication.count({
+        where: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+        },
+      }),
+      publicationId: (
+        await ownerPrisma.quotationDraftPublication.findFirstOrThrow({
+          where: {
+            projectId: fixture.projectId,
+            handoffId: fixture.handoffId,
+          },
+          select: { id: true },
+        })
+      ).id,
+    };
+    expect(quoteStateAfterDenied).toEqual(quoteStateBeforeDenied);
+    await otherSalesPage.goto(
+      `/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(otherSalesPage).toHaveURL(/\/admin\/forbidden$/);
+    await otherSalesPage.screenshot({
+      path: path.join(screenshotRoot, "13-other-sales-quote-forbidden.png"),
+      fullPage: true,
+    });
+    expectBindingPreserved(before, await readBindingSnapshot(
+      ownerPrisma,
+      fixture.projectId,
+      fixture.handoffId,
+    ), 1);
+
     console.log(`ASSIGNMENT_PROJECT_ID=${fixture.projectId}`);
     console.log(`ASSIGNMENT_HANDOFF_ID=${fixture.handoffId}`);
     console.log(`ASSIGNMENT_REQUIREMENT_ID=${before.requirementId}`);
     console.log(`ASSIGNMENT_SELECTION_RUN_ID=${before.selectionRunId}`);
     console.log(`ASSIGNMENT_SALES_USER_ID=${primarySalesUserId}`);
     console.log(`ASSIGNMENT_OTHER_SALES_USER_ID=${otherSalesUserId}`);
+    console.log(`ASSIGNMENT_REVIEWER_USER_ID=${reviewerUserId}`);
+    console.log(`QUOTE_DRAFT_ID=${quoteDraft?.id}`);
+    console.log(`QUOTE_VERSION_ID=${savedQuote.versionId}`);
+    console.log(`QUOTE_PUBLICATION_ID=${publishedQuote.publicationId}`);
   } finally {
     await ownerPrisma.$disconnect();
     await Promise.all(
@@ -758,6 +1215,7 @@ test("assigned sales records first follow-up after administrator assignment", as
         adminContext,
         primarySalesContext,
         otherSalesContext,
+        reviewerContext,
       ].map((context) => context?.close() ?? Promise.resolve()),
     );
   }
