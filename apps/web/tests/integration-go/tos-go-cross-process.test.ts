@@ -789,6 +789,8 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
           `${JSON.stringify({
             event: "TOS_GO_RESPONSE_LOSS_EVIDENCE",
             operationIdentity,
+            attemptIdentity:
+              versions[0]!.attemptIdentity,
             objectKey: confirmedKey,
             requestArrived: matchingRequests.length === 1,
             versionCreated: versions.length === 1,
@@ -798,6 +800,50 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
               versions[0]!.responseDropExecuted,
           })}\n`,
         );
+
+        const staleKey =
+          `${prefix}response-loss-stale/history.pdf`;
+        const staleOperationIdentity = randomUUID();
+        const historicalAttempt = randomUUID();
+        const currentAttempt = randomUUID();
+        await expect(
+          client.putObjectWithResponseLoss({
+            objectKey: staleKey,
+            body: offlinePdf,
+            headers: { "If-None-Match": "*" },
+            operationIdentity: staleOperationIdentity,
+            attemptIdentity: historicalAttempt,
+          }),
+        ).resolves.toEqual({ requestDispatched: true });
+        const historicalVersions =
+          session.mock.getVersions(staleKey);
+        expect(historicalVersions).toHaveLength(1);
+        expect(historicalVersions[0]).toMatchObject({
+          operationIdentity: staleOperationIdentity,
+          attemptIdentity: historicalAttempt,
+          responseDropExecuted: true,
+        });
+
+        await expectProtocolCode(
+          client.putObjectWithResponseLoss({
+            objectKey: staleKey,
+            body: offlinePdf,
+            headers: { "If-None-Match": "*" },
+            operationIdentity: staleOperationIdentity,
+            attemptIdentity: currentAttempt,
+          }),
+          "RESPONSE_LOSS_COMMIT_UNKNOWN",
+        );
+        expect(session.mock.getVersions(staleKey)).toEqual(
+          historicalVersions,
+        );
+        expect(
+          session.mock.requests.some(
+            (request) =>
+              request.attemptIdentity === currentAttempt &&
+              request.responseDropRequested,
+          ),
+        ).toBe(true);
 
         const requestCountBeforePreSend =
           session.mock.requests.length;
@@ -1430,9 +1476,6 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
 
       const duplicate = await createSession();
       try {
-        await expect(
-          protocolFault(duplicate, "duplicate"),
-        ).resolves.toMatchObject({ faultMode: "duplicate" });
         await expectProtocolCode(
           protocolFault(duplicate, "duplicate"),
           "GO_PROCESS_DUPLICATE_OR_UNKNOWN_RESPONSE",
@@ -1465,6 +1508,41 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
       }
     },
     60_000,
+  );
+
+  it(
+    "rejects a whole stdout batch before resolving any invalid result",
+    async () => {
+      const session = await createSession();
+      try {
+        const settled = await Promise.allSettled([
+          protocolFault(session, "pair-hold"),
+          protocolFault(session, "pair-hold"),
+        ]);
+        expect(
+          settled.map((result) =>
+            result.status === "rejected"
+              ? protocolErrorCode(result.reason)
+              : null,
+          ),
+        ).toEqual([
+          "GO_PROCESS_RESULT_INVALID",
+          "GO_PROCESS_RESULT_INVALID",
+        ]);
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+        expect(
+          session.handle.process.getQueueStats(),
+        ).toMatchObject({
+          request: { active: 0, queued: 0 },
+          body: { active: 0, queued: 0 },
+        });
+      } finally {
+        await closeSession(session);
+      }
+    },
+    30_000,
   );
 
   it(

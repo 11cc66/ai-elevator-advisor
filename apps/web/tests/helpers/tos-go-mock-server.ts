@@ -14,6 +14,7 @@ type StoredVersion = {
   body: Buffer;
   isDeleteMarker: boolean;
   operationIdentity: string | null;
+  attemptIdentity: string | null;
   writeRequestId: string;
   responseDropExecuted: boolean;
   reads: Array<{
@@ -32,6 +33,7 @@ type RequestRecord = {
   ifNoneMatch: string | undefined;
   contentLength: string | undefined;
   operationIdentity: string | null;
+  attemptIdentity: string | null;
   responseDropRequested: boolean;
 };
 
@@ -109,6 +111,7 @@ export class TosGoMockServer {
     key: string;
     body: Buffer;
     operationIdentity?: string | null;
+    attemptIdentity?: string | null;
     isDeleteMarker?: boolean;
   }): StoredVersion {
     this.sequence += 1;
@@ -118,6 +121,7 @@ export class TosGoMockServer {
       body: Buffer.from(input.body),
       isDeleteMarker: input.isDeleteMarker ?? false,
       operationIdentity: input.operationIdentity ?? null,
+      attemptIdentity: input.attemptIdentity ?? null,
       writeRequestId: `go-mock-write-${this.sequence}`,
       responseDropExecuted: false,
       reads: [],
@@ -132,6 +136,7 @@ export class TosGoMockServer {
     versionId: string;
     isDeleteMarker: boolean;
     operationIdentity: string | null;
+    attemptIdentity: string | null;
     writeRequestId: string;
     responseDropExecuted: boolean;
   }> {
@@ -140,6 +145,7 @@ export class TosGoMockServer {
       versionId: version.versionId,
       isDeleteMarker: version.isDeleteMarker,
       operationIdentity: version.operationIdentity,
+      attemptIdentity: version.attemptIdentity,
       writeRequestId: version.writeRequestId,
       responseDropExecuted: version.responseDropExecuted,
     }));
@@ -180,6 +186,13 @@ export class TosGoMockServer {
               request.headers[
                 "x-tos-meta-sandbox-operation-id"
               ],
+            )
+          : null,
+      attemptIdentity:
+        typeof request.headers["x-tos-meta-sandbox-attempt-id"] ===
+        "string"
+          ? String(
+              request.headers["x-tos-meta-sandbox-attempt-id"],
             )
           : null,
       responseDropRequested:
@@ -431,14 +444,6 @@ export class TosGoMockServer {
           setTimeout(resolve, 150).unref();
         });
       }
-      const existing = this.versions.get(key) ?? [];
-      if (
-        request.headers["if-none-match"] === "*" &&
-        existing.some((version) => !version.isDeleteMarker)
-      ) {
-        this.error(response, 412, "PreconditionFailed");
-        return;
-      }
       const operationIdentity =
         typeof request.headers[
           "x-tos-meta-sandbox-operation-id"
@@ -449,9 +454,39 @@ export class TosGoMockServer {
               ],
             )
           : null;
+      const attemptIdentity =
+        typeof request.headers["x-tos-meta-sandbox-attempt-id"] ===
+        "string"
+          ? String(
+              request.headers["x-tos-meta-sandbox-attempt-id"],
+            )
+          : null;
       const responseDropRequested =
         request.headers["x-tos-meta-sandbox-drop-response"] ===
         "true";
+      const existing = this.versions.get(key) ?? [];
+      if (
+        responseDropRequested &&
+        key.includes("/response-loss-stale/") &&
+        operationIdentity !== null &&
+        attemptIdentity !== null &&
+        existing.some(
+          (version) =>
+            !version.isDeleteMarker &&
+            version.operationIdentity === operationIdentity &&
+            version.attemptIdentity !== attemptIdentity,
+        )
+      ) {
+        request.socket.destroy();
+        return;
+      }
+      if (
+        request.headers["if-none-match"] === "*" &&
+        existing.some((version) => !version.isDeleteMarker)
+      ) {
+        this.error(response, 412, "PreconditionFailed");
+        return;
+      }
       if (
         responseDropRequested &&
         key.includes("/response-loss-unconfirmed/")
@@ -463,6 +498,7 @@ export class TosGoMockServer {
         key,
         body,
         operationIdentity,
+        attemptIdentity,
       });
       version.responseDropExecuted =
         responseDropRequested &&
@@ -520,6 +556,10 @@ export class TosGoMockServer {
           [
             "x-tos-meta-sandbox-operation-id",
             version.operationIdentity,
+          ],
+          [
+            "x-tos-meta-sandbox-attempt-id",
+            version.attemptIdentity ?? "",
           ],
           ["x-tos-meta-sandbox-object-key", key],
           [

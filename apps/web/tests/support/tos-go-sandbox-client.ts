@@ -82,6 +82,7 @@ type WireResponseLossResult = {
   requestDispatched: boolean;
   outcome: string;
   operationIdentity: string;
+  attemptIdentity: string;
   objectKey: string;
   versionCreated: boolean;
   writeVersionId: string | null;
@@ -96,6 +97,7 @@ type PendingRequest = {
   resolve: (response: WireResponse) => void;
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
+  operation: string;
 };
 
 type SemaphoreWaiter = {
@@ -164,16 +166,16 @@ class Semaphore {
   }
 
   release(): void {
-    if (this.abortReason) {
-      return;
-    }
     const waiter = this.waiters.shift();
     if (waiter) {
       clearTimeout(waiter.timer);
       waiter.resolve();
       return;
     }
-    this.available += 1;
+    this.available = Math.min(
+      this.capacity,
+      this.available + 1,
+    );
   }
 
   abort(error: Error): void {
@@ -544,6 +546,9 @@ function validateOperationResult(
       requireString(result, "operationIdentity", {
         nonEmpty: true,
       });
+      requireString(result, "attemptIdentity", {
+        nonEmpty: true,
+      });
       requireString(result, "objectKey", { nonEmpty: true });
       requireBoolean(result, "versionCreated");
       requireString(result, "writeVersionId", {
@@ -912,10 +917,11 @@ export class TosGoSandboxProcess {
       );
       return;
     }
+    const frames: Buffer[] = [];
     for (;;) {
       const newline = this.stdoutBuffer.indexOf(0x0a);
       if (newline < 0) {
-        return;
+        break;
       }
       const line = this.stdoutBuffer.subarray(0, newline);
       this.stdoutBuffer = this.stdoutBuffer.subarray(
@@ -933,31 +939,28 @@ export class TosGoSandboxProcess {
         );
         return;
       }
-      this.handleResponse(line);
+      frames.push(Buffer.from(line));
+    }
+    if (frames.length > 0) {
+      this.dispatchResponseFrames(frames);
     }
   }
 
-  private handleResponse(line: Buffer): void {
+  private parseResponseFrame(line: Buffer): WireResponse {
     let responseValue: unknown;
     try {
       responseValue = JSON.parse(line.toString("utf8"));
     } catch {
-      this.fail(
-        new TosGoProtocolError(
-          "GO_PROCESS_JSON_INVALID",
-          "Go qualification response is not valid JSON",
-        ),
+      throw new TosGoProtocolError(
+        "GO_PROCESS_JSON_INVALID",
+        "Go qualification response is not valid JSON",
       );
-      return;
     }
     if (!isRecord(responseValue)) {
-      this.fail(
-        new TosGoProtocolError(
-          "GO_PROCESS_PROTOCOL_INVALID",
-          "Go qualification response must be a non-null object",
-        ),
+      throw new TosGoProtocolError(
+        "GO_PROCESS_PROTOCOL_INVALID",
+        "Go qualification response must be a non-null object",
       );
-      return;
     }
     const response = responseValue as Record<string, unknown>;
     if (
@@ -972,28 +975,67 @@ export class TosGoSandboxProcess {
           typeof response.error.code !== "string" ||
           typeof response.error.message !== "string"))
     ) {
+      throw new TosGoProtocolError(
+        "GO_PROCESS_PROTOCOL_INVALID",
+        "Go qualification response failed protocol validation",
+      );
+    }
+    return response as unknown as WireResponse;
+  }
+
+  private dispatchResponseFrames(frames: Buffer[]): void {
+    const validated: Array<{
+      pending: PendingRequest;
+      response: WireResponse;
+      requestId: string;
+    }> = [];
+    const seenRequestIds = new Set<string>();
+    try {
+      for (const line of frames) {
+        const response = this.parseResponseFrame(line);
+        const pending = this.pending.get(response.requestId);
+        if (!pending) {
+          throw new TosGoProtocolError(
+            "GO_PROCESS_DUPLICATE_OR_UNKNOWN_RESPONSE",
+            "Go qualification returned a duplicate or unknown requestId",
+          );
+        }
+        if (seenRequestIds.has(response.requestId)) {
+          throw new TosGoProtocolError(
+            "GO_PROCESS_DUPLICATE_OR_UNKNOWN_RESPONSE",
+            "Go qualification returned a duplicate requestId in one batch",
+          );
+        }
+        seenRequestIds.add(response.requestId);
+        if (response.ok) {
+          validateOperationResult(
+            pending.operation,
+            response.result,
+          );
+        }
+        validated.push({
+          pending,
+          response,
+          requestId: response.requestId,
+        });
+      }
+    } catch (error) {
+      const protocolError =
+        error instanceof TosGoProtocolError
+          ? error
+          : resultError("Protocol response batch validation failed");
       this.fail(
-        new TosGoProtocolError(
-          "GO_PROCESS_PROTOCOL_INVALID",
-          "Go qualification response failed protocol validation",
-        ),
+        protocolError,
       );
       return;
     }
-    const typedResponse = response as unknown as WireResponse;
-    const pending = this.pending.get(typedResponse.requestId);
-    if (!pending) {
-      this.fail(
-        new TosGoProtocolError(
-          "GO_PROCESS_DUPLICATE_OR_UNKNOWN_RESPONSE",
-          "Go qualification returned a duplicate or unknown requestId",
-        ),
-      );
-      return;
+    for (const item of validated) {
+      clearTimeout(item.pending.timeout);
+      this.pending.delete(item.requestId);
     }
-    clearTimeout(pending.timeout);
-    this.pending.delete(typedResponse.requestId);
-    pending.resolve(typedResponse);
+    for (const item of validated) {
+      item.pending.resolve(item.response);
+    }
   }
 
   private async writeRequest(
@@ -1092,6 +1134,7 @@ export class TosGoSandboxProcess {
             resolve,
             reject,
             timeout,
+            operation: input.operation,
           });
         },
       );
@@ -1130,19 +1173,7 @@ export class TosGoSandboxProcess {
           response.error?.message ?? "Go qualification operation failed",
         );
       }
-      try {
-        return validateOperationResult(
-          input.operation,
-          response.result,
-        );
-      } catch (error) {
-        const protocolError =
-          error instanceof TosGoProtocolError
-            ? error
-            : resultError("Protocol result validation failed");
-        this.fail(protocolError);
-        throw protocolError;
-      }
+      return response.result;
     } finally {
       if (bodyAcquired) {
         this.bodyConcurrency.release();
@@ -1283,6 +1314,7 @@ export class TosGoSandboxClient implements TosSandboxClient {
     body: Buffer;
     headers: Record<string, string | undefined>;
     operationIdentity: string;
+    attemptIdentity?: string;
   }): Promise<{ requestDispatched: true }> {
     this.assertObjectKey(input.objectKey);
     if (!input.operationIdentity.trim()) {
@@ -1297,6 +1329,8 @@ export class TosGoSandboxClient implements TosSandboxClient {
         "Response-loss fixture is restricted to the offline replica",
       );
     }
+    const attemptIdentity =
+      input.attemptIdentity?.trim() || randomUUID();
     if (input.body.byteLength > this.maxBodyBytes) {
       throw new TosGoProtocolError(
         "UPLOAD_TOO_LARGE",
@@ -1323,6 +1357,7 @@ export class TosGoSandboxClient implements TosSandboxClient {
         bodyBase64: input.body.toString("base64"),
         headers,
         operationIdentity: input.operationIdentity,
+        attemptIdentity,
       }),
       true,
     )) as WireResponseLossResult;
@@ -1330,6 +1365,7 @@ export class TosGoSandboxClient implements TosSandboxClient {
       !result.requestDispatched ||
       result.outcome !== "RESPONSE_LOST_CONFIRMED" ||
       result.operationIdentity !== input.operationIdentity ||
+      result.attemptIdentity !== attemptIdentity ||
       result.objectKey !== input.objectKey ||
       !result.versionCreated ||
       !result.writeVersionId ||

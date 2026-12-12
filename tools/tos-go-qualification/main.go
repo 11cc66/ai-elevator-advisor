@@ -88,6 +88,7 @@ type responseLossResult struct {
 	RequestDispatched    bool    `json:"requestDispatched"`
 	Outcome              string  `json:"outcome"`
 	OperationIdentity    string  `json:"operationIdentity"`
+	AttemptIdentity      string  `json:"attemptIdentity"`
 	ObjectKey            string  `json:"objectKey"`
 	VersionCreated       bool    `json:"versionCreated"`
 	WriteVersionID       *string `json:"writeVersionId"`
@@ -663,6 +664,7 @@ func executeRequest(req protocolRequest) protocolResponse {
 			BodyBase64        string            `json:"bodyBase64"`
 			Headers           map[string]string `json:"headers"`
 			OperationIdentity string            `json:"operationIdentity"`
+			AttemptIdentity   string            `json:"attemptIdentity"`
 			TestContentMode   string            `json:"testContentMode"`
 		}{}
 		if err := decodeStrict(req.Input, &input); err != nil {
@@ -672,7 +674,9 @@ func executeRequest(req protocolRequest) protocolResponse {
 			return errResponse(req.RequestID, "OBJECT_KEY_REJECTED", errors.New("object key outside target prefix"))
 		}
 		if req.Operation == "putObjectWithResponseLoss" &&
-			(req.Target.Environment != "OFFLINE_REPLICA" || input.OperationIdentity == "") {
+			(req.Target.Environment != "OFFLINE_REPLICA" ||
+				input.OperationIdentity == "" ||
+				input.AttemptIdentity == "") {
 			return errResponse(req.RequestID, "RESPONSE_LOSS_FIXTURE_INVALID", nil)
 		}
 		body, err := base64.StdEncoding.DecodeString(input.BodyBase64)
@@ -723,6 +727,9 @@ func executeRequest(req protocolRequest) protocolResponse {
 			meta["sandbox-operation-id"] = input.OperationIdentity
 			meta["sandbox-drop-response"] = strconv.FormatBool(req.Operation == "putObjectWithResponseLoss")
 		}
+		if input.AttemptIdentity != "" {
+			meta["sandbox-attempt-id"] = input.AttemptIdentity
+		}
 		put, putErr := client.PutObjectV2(ctx, &tos.PutObjectV2Input{
 			PutObjectBasicInput: tos.PutObjectBasicInput{
 				Bucket:        req.Target.Bucket,
@@ -739,6 +746,7 @@ func executeRequest(req protocolRequest) protocolResponse {
 		if req.Operation == "putObjectWithResponseLoss" {
 			result := responseLossResult{
 				OperationIdentity: input.OperationIdentity,
+				AttemptIdentity:   input.AttemptIdentity,
 				ObjectKey:         input.ObjectKey,
 				ClientResult:      "TRANSPORT_ERROR",
 			}
@@ -815,6 +823,7 @@ func executeRequest(req protocolRequest) protocolResponse {
 				return stringPointer(value)
 			}
 			operationIdentity := metaValue("sandbox-operation-id")
+			attemptIdentity := metaValue("sandbox-attempt-id")
 			objectKey := metaValue("sandbox-object-key")
 			writeRequestID := metaValue("sandbox-write-request-id")
 			writeVersionID := metaValue("sandbox-write-version-id")
@@ -822,6 +831,8 @@ func executeRequest(req protocolRequest) protocolResponse {
 			dropExecuted := dropExecutedValue != nil && *dropExecutedValue == "true"
 			if operationIdentity != nil &&
 				*operationIdentity == input.OperationIdentity &&
+				attemptIdentity != nil &&
+				*attemptIdentity == input.AttemptIdentity &&
 				objectKey != nil &&
 				*objectKey == input.ObjectKey &&
 				writeRequestID != nil &&
@@ -1083,6 +1094,8 @@ func main() {
 	active := map[string]struct{}{}
 	var pendingWireBytes int64
 	var activeMu sync.Mutex
+	var protocolPairMu sync.Mutex
+	var protocolPairRequest *protocolRequest
 
 	write := func(response protocolResponse) {
 		encoded, err := json.Marshal(response)
@@ -1129,6 +1142,31 @@ func main() {
 			}{}
 			if err := decodeStrict(req.Input, &input); err != nil {
 				write(errResponse(req.RequestID, "INPUT_INVALID", err))
+				continue
+			}
+			if input.Mode == "pair-hold" {
+				protocolPairMu.Lock()
+				if protocolPairRequest == nil {
+					requestCopy := req
+					protocolPairRequest = &requestCopy
+					protocolPairMu.Unlock()
+					continue
+				}
+				firstRequest := *protocolPairRequest
+				protocolPairRequest = nil
+				protocolPairMu.Unlock()
+				firstResponse, _ := json.Marshal(
+					okResponse(firstRequest.RequestID, struct{}{}),
+				)
+				secondResponse, _ := json.Marshal(
+					okResponse(req.RequestID, map[string]any{
+						"faultMode": "duplicate",
+					}),
+				)
+				combined := append(firstResponse, '\n')
+				combined = append(combined, secondResponse...)
+				combined = append(combined, '\n')
+				writeRaw(combined)
 				continue
 			}
 			switch input.Mode {

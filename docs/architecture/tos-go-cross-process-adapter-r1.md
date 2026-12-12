@@ -86,6 +86,9 @@ Base64 将 20 MiB 正文扩展至约 26.7 MiB；29 MiB 帧上限保留 JSON、
 - JSON 响应必须是普通对象；`null`、数组和非法字段类型均拒绝。
 - 每个操作对 `result` 的必要字段做运行时类型校验，不能以 TypeScript
   类型断言替代。
+- stdout 数据块先完成全部帧的结构/操作结果校验，再兑现任何请求
+  Promise。同一数据块出现非法结果或重复 requestId 时，整批待处理请求
+  一并受控拒绝。
 - stderr 只计数，不落日志，避免凭据或请求内容泄露。
 
 协议故障入口只接受 `OFFLINE_REPLICA`，用于测试坏 JSON、重复响应、
@@ -149,10 +152,11 @@ Base64 将 20 MiB 正文扩展至约 26.7 MiB；29 MiB 帧上限保留 JSON、
 - `COMMIT_UNKNOWN`
 
 只有最后一次 PutObject 产生传输错误，并且随后 HeadObject 独立观察到
-原操作身份、对象键、服务端写入 Request ID、VersionId、响应丢弃标记及
-同一版本响应头时，Node 才会接受
+本逻辑操作身份、本次 PUT 独立 attemptIdentity、对象键、服务端写入
+Request ID、VersionId、响应丢弃标记及同一版本响应头时，Node 才会接受
 `RESPONSE_LOST_CONFIRMED`。正常 200、409/412、相同内容、客户端回显和
-未确认提交均不能冒充响应丢失。
+未确认提交均不能冒充响应丢失。同键、同 operationIdentity 的历史丢弃
+记录不能确认后续未写入或发生其他传输错误的尝试。
 
 即使离线模拟证据完整，归属状态仍保持 `UNKNOWN / NOT_VERIFIED`。
 
@@ -221,6 +225,8 @@ R2 跨进程集成测试覆盖：
 | PUT、GET、HEAD、错误响应头冲突 | PASS |
 | 畸形 JSON、重复响应 | PASS |
 | `null` 响应、数组响应、`result:null`、非法结果结构 | PASS |
+| 同一 stdout 批次非法结果与合法结果同时存在时整批拒绝 | PASS |
+| 响应丢失绑定本次 PUT attemptIdentity，历史证据保持 UNKNOWN | PASS |
 | 子进程退出、半包、超时及等待请求清理 | PASS |
 | 信号终止后重复/并发 `close()` | PASS |
 | Node 正文编码延后到正文槽位获取之后 | PASS |
