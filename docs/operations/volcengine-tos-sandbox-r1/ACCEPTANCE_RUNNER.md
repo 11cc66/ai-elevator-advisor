@@ -101,8 +101,12 @@ pnpm --filter @elevator/web exec tsx scripts/provider-qualification/tos-readonly
   对应角色、`OFFLINE_REPLICA` 或 `SANDBOX` 环境、同一账号、Region、Bucket
   和本轮前缀。
 - Qualification 客户端 `HeadBucket` 返回 200。
+- `GetBucketInfo.Type=fns` 且 Location 与授权 Region 一致。
 - Bucket Versioning 为 `Enabled`。
-- Bucket ACL 为私有。
+- Bucket ACL 无 `AllUsers`/`AuthenticatedUsers` 公开组授权。
+- Bucket Policy 不存在，或不存在可证明的公开 `Allow + Principal=*`。
+- 阻止公开访问四个配置项具有 `OFFICIAL_READ_API` 只读证据且全部开启。
+- 专用前缀严格符合 `tos-sandbox-r1/<run-id>/`、完整、无历史对象。
 
 目标绑定失败发生在 `HeadBucket`、写入和权限探针前。任一失败时写入与探针调用
 均为 0。

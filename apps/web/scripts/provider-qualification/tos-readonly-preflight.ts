@@ -22,22 +22,76 @@ export interface TosReadonlyPrefixVersion {
   isDeleteMarker: boolean;
 }
 
+export type TosReadonlyBucketType = "fns" | "hns";
+
+export interface TosReadonlyBucketInfoResult {
+  statusCode: number;
+  type: TosReadonlyBucketType | null;
+  location: string | null;
+  errorCode?: string;
+}
+
+export interface TosReadonlyAclGrant {
+  granteeType: "CanonicalUser" | "Group" | "Unknown";
+  canned: "AllUsers" | "AuthenticatedUsers" | null;
+  permission: string;
+}
+
+export interface TosReadonlyBucketAclResult {
+  statusCode: number;
+  grants?: TosReadonlyAclGrant[];
+  errorCode?: string;
+}
+
+export interface TosReadonlyBucketPolicyResult {
+  statusCode: number;
+  policy: unknown | null;
+  errorCode?: string;
+}
+
+export type TosReadonlyPublicAccessBlockResult =
+  | {
+      status: "AVAILABLE";
+      httpStatus: number;
+      source: "OFFICIAL_READ_API";
+      settings: {
+        blockPublicAcls: boolean;
+        ignorePublicAcls: boolean;
+        blockPublicPolicy: boolean;
+        restrictPublicBuckets: boolean;
+      };
+    }
+  | {
+      status: "DENIED" | "UNKNOWN";
+      httpStatus: number | null;
+      errorCode?: string;
+    };
+
 /*
- * This deliberately exposes only read operations. The existing reviewed
- * TosSandboxClient is structurally compatible, while this preflight cannot
- * invoke write, discovery-by-key, association, or destructive methods.
+ * This deliberately exposes only read operations. The qualification adapter
+ * may wrap the existing reviewed client, but this interface cannot invoke
+ * write, discovery-by-key, association, or destructive methods.
  */
 export interface TosReadonlySandboxClient {
   getTarget(): Promise<TosSandboxClientTarget>;
   headBucket(input: { bucket: string }): Promise<{
     statusCode: number;
   }>;
+  getBucketInfo(input: {
+    bucket: string;
+  }): Promise<TosReadonlyBucketInfoResult>;
   getBucketVersioning(input: { bucket: string }): Promise<{
     status: "Enabled" | "Suspended" | "Unversioned";
   }>;
-  getBucketAcl(input: { bucket: string }): Promise<{
-    isPrivate: boolean;
-  }>;
+  getBucketAcl(input: {
+    bucket: string;
+  }): Promise<TosReadonlyBucketAclResult>;
+  getBucketPolicy(input: {
+    bucket: string;
+  }): Promise<TosReadonlyBucketPolicyResult>;
+  getPublicAccessBlock(input: {
+    bucket: string;
+  }): Promise<TosReadonlyPublicAccessBlockResult>;
   listObjectVersions(input: { prefix: string }): Promise<{
     statusCode: number;
     isComplete: boolean;
@@ -89,6 +143,13 @@ export interface TosReadonlyPreflightEvidence {
       status: CheckStatus;
       httpStatus: number | null;
     };
+    bucketType: {
+      status: CheckStatus;
+      httpStatus: number | null;
+      observed: TosReadonlyBucketType | null;
+      ordinary: boolean | null;
+      regionMatches: boolean | null;
+    };
     versioning: {
       status: CheckStatus;
       observed:
@@ -99,7 +160,35 @@ export interface TosReadonlyPreflightEvidence {
     };
     bucketAcl: {
       status: CheckStatus;
+      httpStatus: number | null;
       isPrivate: boolean | null;
+      publicGrantCount: number | null;
+    };
+    bucketPolicy: {
+      status: CheckStatus;
+      httpStatus: number | null;
+      policyPresent: boolean | null;
+      statementCount: number | null;
+      publicAccess:
+        | "NONE"
+        | "PRESENT"
+        | "UNKNOWN"
+        | null;
+    };
+    publicAccessBlock: {
+      status: CheckStatus;
+      source: "OFFICIAL_READ_API" | null;
+      allBlocked: boolean | null;
+      settings: {
+        blockPublicAcls: boolean | null;
+        ignorePublicAcls: boolean | null;
+        blockPublicPolicy: boolean | null;
+        restrictPublicBuckets: boolean | null;
+      };
+    };
+    publicAccess: {
+      status: CheckStatus;
+      observed: "PRIVATE" | "PUBLIC" | "UNKNOWN" | null;
     };
     dedicatedPrefix: {
       status: CheckStatus;
@@ -156,16 +245,38 @@ function targetDigest(input: {
   return computeTosSandboxTargetDigest(input);
 }
 
+interface TosReadonlyPreflightSnapshot {
+  config: Readonly<TosReadonlyPreflightConfig>;
+  clients: Readonly<TosReadonlySandboxClients>;
+}
+
+function snapshotInput(input: {
+  config: TosReadonlyPreflightConfig;
+  clients: TosReadonlySandboxClients;
+}): TosReadonlyPreflightSnapshot {
+  return Object.freeze({
+    config: Object.freeze({
+      authorizationRef: input.config.authorizationRef,
+      authorizationTargetDigest:
+        input.config.authorizationTargetDigest,
+      accountId: input.config.accountId,
+      region: input.config.region,
+      bucket: input.config.bucket,
+      prefix: input.config.prefix,
+      mode: input.config.mode,
+    }),
+    clients: Object.freeze({
+      qualification: input.clients.qualification,
+      web: input.clients.web,
+      worker: input.clients.worker,
+    }),
+  });
+}
+
 function validatePrefix(prefix: string): string[] {
   const reasons: string[] = [];
   if (!prefix.startsWith("tos-sandbox-r1/")) {
     reasons.push("PREFIX_NOT_AUTHORIZED");
-  }
-  if (!prefix.endsWith("/")) {
-    reasons.push("PREFIX_NOT_DIRECTORY_LIKE");
-  }
-  if (prefix.length > 256) {
-    reasons.push("PREFIX_TOO_LONG");
   }
   if (
     prefix.includes("..") ||
@@ -173,6 +284,19 @@ function validatePrefix(prefix: string): string[] {
     /[\\\u0000-\u001f\u007f]/.test(prefix)
   ) {
     reasons.push("PREFIX_UNSAFE");
+  }
+  if (
+    prefix === "tos-sandbox-r1/" ||
+    prefix === "tos-sandbox-r1//"
+  ) {
+    reasons.push("PREFIX_RUN_ID_MISSING");
+  } else if (
+    prefix.startsWith("tos-sandbox-r1/") &&
+    !/^tos-sandbox-r1\/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?\/$/.test(
+      prefix,
+    )
+  ) {
+    reasons.push("PREFIX_SHAPE_INVALID");
   }
   return reasons;
 }
@@ -393,6 +517,101 @@ function nonNegativeInteger(value: unknown): number | null {
     : null;
 }
 
+function includesWildcardPrincipal(value: unknown): boolean {
+  if (value === "*") {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.some(includesWildcardPrincipal);
+  }
+  if (isRecord(value)) {
+    return Object.values(value).some(
+      includesWildcardPrincipal,
+    );
+  }
+  return false;
+}
+
+function analyzeBucketPolicy(policy: unknown): {
+  publicAccess: "NONE" | "PRESENT" | "UNKNOWN";
+  statementCount: number | null;
+  publicStatementCount: number;
+} {
+  let parsed = policy;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return {
+        publicAccess: "UNKNOWN",
+        statementCount: null,
+        publicStatementCount: 0,
+      };
+    }
+  }
+  if (!isRecord(parsed)) {
+    return {
+      publicAccess: "UNKNOWN",
+      statementCount: null,
+      publicStatementCount: 0,
+    };
+  }
+  const statements = parsed.Statement;
+  if (!Array.isArray(statements)) {
+    return {
+      publicAccess: "UNKNOWN",
+      statementCount: null,
+      publicStatementCount: 0,
+    };
+  }
+  let publicStatementCount = 0;
+  let unknown = false;
+  for (const statement of statements) {
+    if (!isRecord(statement)) {
+      unknown = true;
+      continue;
+    }
+    if (statement.Effect === "Deny") {
+      continue;
+    }
+    if (statement.Effect !== "Allow") {
+      unknown = true;
+      continue;
+    }
+    if (!("Principal" in statement)) {
+      unknown = true;
+      continue;
+    }
+    if (!includesWildcardPrincipal(statement.Principal)) {
+      continue;
+    }
+    if (
+      statement.Condition === undefined ||
+      (isRecord(statement.Condition) &&
+        Object.keys(statement.Condition).length === 0)
+    ) {
+      publicStatementCount += 1;
+    } else {
+      /*
+       * A wildcard principal with a condition might be bounded by VPC, IP, or
+       * access point. The preflight does not claim that arbitrary conditions
+       * prove that boundary; missing a reviewed evaluator remains UNKNOWN.
+       */
+      unknown = true;
+    }
+  }
+  return {
+    publicAccess:
+      publicStatementCount > 0
+        ? "PRESENT"
+        : unknown
+          ? "UNKNOWN"
+          : "NONE",
+    statementCount: statements.length,
+    publicStatementCount,
+  };
+}
+
 async function runReadonlyChecks(input: {
   client: TosReadonlySandboxClient;
   config: TosReadonlyPreflightConfig;
@@ -409,13 +628,44 @@ async function runReadonlyChecks(input: {
       status: "NOT_RUN",
       httpStatus: null,
     },
+    bucketType: {
+      status: "NOT_RUN",
+      httpStatus: null,
+      observed: null,
+      ordinary: null,
+      regionMatches: null,
+    },
     versioning: {
       status: "NOT_RUN",
       observed: null,
     },
     bucketAcl: {
       status: "NOT_RUN",
+      httpStatus: null,
       isPrivate: null,
+      publicGrantCount: null,
+    },
+    bucketPolicy: {
+      status: "NOT_RUN",
+      httpStatus: null,
+      policyPresent: null,
+      statementCount: null,
+      publicAccess: null,
+    },
+    publicAccessBlock: {
+      status: "NOT_RUN",
+      source: null,
+      allBlocked: null,
+      settings: {
+        blockPublicAcls: null,
+        ignorePublicAcls: null,
+        blockPublicPolicy: null,
+        restrictPublicBuckets: null,
+      },
+    },
+    publicAccess: {
+      status: "NOT_RUN",
+      observed: null,
     },
     dedicatedPrefix: {
       status: "NOT_RUN",
@@ -449,6 +699,58 @@ async function runReadonlyChecks(input: {
   } catch {
     reasons.push("HEAD_BUCKET_PROTOCOL_ERROR");
     evidence.headBucket.status = "FAIL";
+  }
+
+  cloudOperationsAttempted.push("getBucketInfo");
+  evidence.cloudOperationCount += 1;
+  try {
+    const raw = await input.client.getBucketInfo({
+      bucket: input.config.bucket,
+    });
+    if (!isRecord(raw)) {
+      throw protocolError("bucket info result is invalid");
+    }
+    const statusCode = nonNegativeInteger(raw.statusCode);
+    if (statusCode === null) {
+      throw protocolError("bucket info status is invalid");
+    }
+    evidence.bucketType.httpStatus = statusCode;
+    if (statusCode !== 200) {
+      evidence.bucketType.status = "FAIL";
+      reasons.push(
+        statusCode === 403
+          ? "BUCKET_INFO_ACCESS_DENIED"
+          : "BUCKET_INFO_UNAVAILABLE",
+      );
+    } else {
+      if (raw.type !== "fns" && raw.type !== "hns") {
+        throw protocolError("bucket type is invalid");
+      }
+      if (
+        typeof raw.location !== "string" ||
+        raw.location.length === 0
+      ) {
+        throw protocolError("bucket location is invalid");
+      }
+      evidence.bucketType.observed = raw.type;
+      evidence.bucketType.ordinary = raw.type === "fns";
+      evidence.bucketType.regionMatches =
+        raw.location === input.config.region;
+      if (raw.type !== "fns") {
+        reasons.push("BUCKET_TYPE_NOT_FLAT");
+      }
+      if (raw.location !== input.config.region) {
+        reasons.push("BUCKET_INFO_REGION_MISMATCH");
+      }
+      evidence.bucketType.status =
+        raw.type === "fns" &&
+        raw.location === input.config.region
+          ? "PASS"
+          : "FAIL";
+    }
+  } catch {
+    evidence.bucketType.status = "FAIL";
+    reasons.push("BUCKET_TYPE_UNKNOWN");
   }
 
   cloudOperationsAttempted.push("getBucketVersioning");
@@ -485,21 +787,199 @@ async function runReadonlyChecks(input: {
     const raw = await input.client.getBucketAcl({
       bucket: input.config.bucket,
     });
-    if (
-      !isRecord(raw) ||
-      typeof raw.isPrivate !== "boolean"
-    ) {
+    if (!isRecord(raw)) {
       throw protocolError("ACL result is invalid");
     }
-    evidence.bucketAcl.isPrivate = raw.isPrivate;
-    evidence.bucketAcl.status =
-      raw.isPrivate ? "PASS" : "FAIL";
-    if (!raw.isPrivate) {
-      reasons.push("BUCKET_NOT_PRIVATE");
+    const statusCode = nonNegativeInteger(raw.statusCode);
+    if (statusCode === null) {
+      throw protocolError("ACL status is invalid");
+    }
+    evidence.bucketAcl.httpStatus = statusCode;
+    if (statusCode !== 200) {
+      evidence.bucketAcl.status = "FAIL";
+      reasons.push(
+        statusCode === 403
+          ? "BUCKET_ACL_ACCESS_DENIED"
+          : "BUCKET_ACL_UNAVAILABLE",
+      );
+    } else {
+      if (!Array.isArray(raw.grants)) {
+        throw protocolError("ACL grants are missing");
+      }
+      const grants: TosReadonlyAclGrant[] = [];
+      for (const item of raw.grants) {
+        if (
+          !isRecord(item) ||
+          (item.granteeType !== "CanonicalUser" &&
+            item.granteeType !== "Group" &&
+            item.granteeType !== "Unknown") ||
+          (item.canned !== null &&
+            item.canned !== "AllUsers" &&
+            item.canned !== "AuthenticatedUsers") ||
+          typeof item.permission !== "string" ||
+          item.permission.length === 0 ||
+          (item.granteeType === "CanonicalUser" &&
+            item.canned !== null) ||
+          (item.granteeType === "Group" &&
+            item.canned !== "AllUsers" &&
+            item.canned !== "AuthenticatedUsers")
+        ) {
+          throw protocolError("ACL grant is invalid");
+        }
+        grants.push({
+          granteeType: item.granteeType,
+          canned: item.canned,
+          permission: item.permission,
+        });
+      }
+      const publicGrants = grants.filter(
+        (grant) =>
+          grant.granteeType === "Group" &&
+          (grant.canned === "AllUsers" ||
+            grant.canned === "AuthenticatedUsers"),
+      );
+      const unknownGrants = grants.filter(
+        (grant) => grant.granteeType === "Unknown",
+      );
+      evidence.bucketAcl.publicGrantCount =
+        publicGrants.length;
+      evidence.bucketAcl.isPrivate =
+        publicGrants.length === 0 &&
+        unknownGrants.length === 0;
+      if (grants.length === 0) {
+        evidence.bucketAcl.status = "FAIL";
+        reasons.push("BUCKET_ACL_EVIDENCE_MISSING");
+      } else if (publicGrants.length > 0) {
+        evidence.bucketAcl.status = "FAIL";
+        reasons.push("BUCKET_ACL_PUBLIC_ACCESS");
+      } else if (unknownGrants.length > 0) {
+        evidence.bucketAcl.status = "FAIL";
+        reasons.push("BUCKET_ACL_PUBLIC_ACCESS_UNKNOWN");
+      } else {
+        evidence.bucketAcl.status = "PASS";
+      }
     }
   } catch {
     reasons.push("BUCKET_ACL_PROTOCOL_ERROR");
     evidence.bucketAcl.status = "FAIL";
+  }
+
+  cloudOperationsAttempted.push("getBucketPolicy");
+  evidence.cloudOperationCount += 1;
+  try {
+    const raw = await input.client.getBucketPolicy({
+      bucket: input.config.bucket,
+    });
+    if (!isRecord(raw)) {
+      throw protocolError("bucket policy result is invalid");
+    }
+    const statusCode = nonNegativeInteger(raw.statusCode);
+    if (statusCode === null) {
+      throw protocolError("bucket policy status is invalid");
+    }
+    evidence.bucketPolicy.httpStatus = statusCode;
+    if (statusCode === 404) {
+      evidence.bucketPolicy.policyPresent = false;
+      evidence.bucketPolicy.statementCount = 0;
+      evidence.bucketPolicy.publicAccess = "NONE";
+      evidence.bucketPolicy.status = "PASS";
+    } else if (statusCode === 200) {
+      const analysis = analyzeBucketPolicy(raw.policy);
+      evidence.bucketPolicy.policyPresent = true;
+      evidence.bucketPolicy.statementCount =
+        analysis.statementCount;
+      evidence.bucketPolicy.publicAccess =
+        analysis.publicAccess;
+      if (analysis.publicAccess === "PRESENT") {
+        evidence.bucketPolicy.status = "FAIL";
+        reasons.push("BUCKET_POLICY_PUBLIC_ACCESS");
+      } else if (analysis.publicAccess === "UNKNOWN") {
+        evidence.bucketPolicy.status = "FAIL";
+        reasons.push("BUCKET_POLICY_PUBLIC_ACCESS_UNKNOWN");
+      } else {
+        evidence.bucketPolicy.status = "PASS";
+      }
+    } else {
+      evidence.bucketPolicy.status = "FAIL";
+      evidence.bucketPolicy.publicAccess = "UNKNOWN";
+      reasons.push(
+        statusCode === 403
+          ? "BUCKET_POLICY_ACCESS_DENIED"
+          : "BUCKET_POLICY_UNAVAILABLE",
+      );
+    }
+  } catch {
+    evidence.bucketPolicy.status = "FAIL";
+    reasons.push("BUCKET_POLICY_PROTOCOL_ERROR");
+  }
+
+  cloudOperationsAttempted.push("getPublicAccessBlock");
+  evidence.cloudOperationCount += 1;
+  try {
+    const raw = await input.client.getPublicAccessBlock({
+      bucket: input.config.bucket,
+    });
+    if (!isRecord(raw)) {
+      throw protocolError(
+        "public access block result is invalid",
+      );
+    }
+    if (raw.status !== "AVAILABLE") {
+      evidence.publicAccessBlock.status = "FAIL";
+      reasons.push(
+        raw.status === "DENIED"
+          ? "PUBLIC_ACCESS_BLOCK_ACCESS_DENIED"
+          : "PUBLIC_ACCESS_STATE_UNKNOWN",
+      );
+    } else {
+      if (
+        raw.source !== "OFFICIAL_READ_API" ||
+        raw.httpStatus !== 200 ||
+        !isRecord(raw.settings)
+      ) {
+        throw protocolError(
+          "public access block evidence is invalid",
+        );
+      }
+      const settingNames = [
+        "blockPublicAcls",
+        "ignorePublicAcls",
+        "blockPublicPolicy",
+        "restrictPublicBuckets",
+      ] as const;
+      const settings = {
+        blockPublicAcls: false,
+        ignorePublicAcls: false,
+        blockPublicPolicy: false,
+        restrictPublicBuckets: false,
+      };
+      for (const settingName of settingNames) {
+        const value = raw.settings[settingName];
+        if (typeof value !== "boolean") {
+          throw protocolError(
+            `public access setting ${settingName} is invalid`,
+          );
+        }
+        settings[settingName] = value;
+      }
+      evidence.publicAccessBlock.source =
+        "OFFICIAL_READ_API";
+      evidence.publicAccessBlock.settings = settings;
+      evidence.publicAccessBlock.allBlocked =
+        settingNames.every((name) => settings[name]);
+      evidence.publicAccessBlock.status =
+        evidence.publicAccessBlock.allBlocked
+          ? "PASS"
+          : "FAIL";
+      if (!evidence.publicAccessBlock.allBlocked) {
+        reasons.push(
+          "PUBLIC_ACCESS_PROTECTION_INCOMPLETE",
+        );
+      }
+    }
+  } catch {
+    evidence.publicAccessBlock.status = "FAIL";
+    reasons.push("PUBLIC_ACCESS_STATE_UNKNOWN");
   }
 
   cloudOperationsAttempted.push("listObjectVersions");
@@ -574,6 +1054,29 @@ async function runReadonlyChecks(input: {
     evidence.dedicatedPrefix.status = "FAIL";
   }
 
+  if (
+    (evidence.bucketAcl.publicGrantCount ?? 0) > 0 ||
+    evidence.bucketPolicy.publicAccess === "PRESENT"
+  ) {
+    evidence.publicAccess = {
+      status: "FAIL",
+      observed: "PUBLIC",
+    };
+  } else if (
+    evidence.bucketAcl.status === "PASS" &&
+    evidence.bucketPolicy.status === "PASS"
+  ) {
+    evidence.publicAccess = {
+      status: "PASS",
+      observed: "PRIVATE",
+    };
+  } else {
+    evidence.publicAccess = {
+      status: "FAIL",
+      observed: "UNKNOWN",
+    };
+  }
+
   evidence.status =
     reasons.length === 0 ? "PASS" : "FAIL";
   return evidence;
@@ -583,42 +1086,44 @@ export async function runTosReadonlyPreflight(input: {
   config: TosReadonlyPreflightConfig;
   clients: TosReadonlySandboxClients;
 }): Promise<TosReadonlyPreflightEvidence> {
+  const snapshot = snapshotInput(input);
+  const config = snapshot.config;
   const configReasons =
-    validateTosReadonlyPreflightConfig(input.config);
+    validateTosReadonlyPreflightConfig(config);
   const authorizationTargetMismatch =
     configReasons.length === 0 &&
-    input.config.authorizationTargetDigest !==
-      targetDigest(input.config);
+    config.authorizationTargetDigest !==
+      targetDigest(config);
   if (authorizationTargetMismatch) {
     configReasons.push("AUTHORIZATION_TARGET_MISMATCH");
   }
 
   const base: TosReadonlyPreflightEvidence = {
     provider: "VOLCENGINE_TOS",
-    mode: input.config.mode,
+    mode: config.mode,
     status: "NOT_RUN",
-    authorizationRefDigest: input.config.authorizationRef
+    authorizationRefDigest: config.authorizationRef
       ? digest(
           "authorization-ref",
-          input.config.authorizationRef,
+          config.authorizationRef,
         )
       : null,
     targetDigest:
-      input.config.accountId &&
-      input.config.region &&
-      input.config.bucket &&
-      input.config.prefix
-        ? targetDigest(input.config)
+      config.accountId &&
+      config.region &&
+      config.bucket &&
+      config.prefix
+        ? targetDigest(config)
         : null,
-    accountDigest: input.config.accountId
-      ? digest("account", input.config.accountId)
+    accountDigest: config.accountId
+      ? digest("account", config.accountId)
       : null,
-    region: input.config.region || null,
-    bucketDigest: input.config.bucket
-      ? digest("bucket", input.config.bucket)
+    region: config.region || null,
+    bucketDigest: config.bucket
+      ? digest("bucket", config.bucket)
       : null,
-    prefixDigest: input.config.prefix
-      ? digest("prefix", input.config.prefix)
+    prefixDigest: config.prefix
+      ? digest("prefix", config.prefix)
       : null,
     configValidation: {
       status:
@@ -641,13 +1146,44 @@ export async function runTosReadonlyPreflight(input: {
         status: "NOT_RUN",
         httpStatus: null,
       },
+      bucketType: {
+        status: "NOT_RUN",
+        httpStatus: null,
+        observed: null,
+        ordinary: null,
+        regionMatches: null,
+      },
       versioning: {
         status: "NOT_RUN",
         observed: null,
       },
       bucketAcl: {
         status: "NOT_RUN",
+        httpStatus: null,
         isPrivate: null,
+        publicGrantCount: null,
+      },
+      bucketPolicy: {
+        status: "NOT_RUN",
+        httpStatus: null,
+        policyPresent: null,
+        statementCount: null,
+        publicAccess: null,
+      },
+      publicAccessBlock: {
+        status: "NOT_RUN",
+        source: null,
+        allBlocked: null,
+        settings: {
+          blockPublicAcls: null,
+          ignorePublicAcls: null,
+          blockPublicPolicy: null,
+          restrictPublicBuckets: null,
+        },
+      },
+      publicAccess: {
+        status: "NOT_RUN",
+        observed: null,
       },
       dedicatedPrefix: {
         status: "NOT_RUN",
@@ -675,8 +1211,8 @@ export async function runTosReadonlyPreflight(input: {
   }
 
   base.targetBindings = await bindClients({
-    clients: input.clients,
-    config: input.config,
+    clients: snapshot.clients,
+    config,
   });
   if (base.targetBindings.status !== "PASS") {
     base.status = "FAIL";
@@ -684,8 +1220,8 @@ export async function runTosReadonlyPreflight(input: {
   }
 
   base.readonlyChecks = await runReadonlyChecks({
-    client: input.clients.qualification,
-    config: input.config,
+    client: snapshot.clients.qualification,
+    config,
   });
   base.status =
     base.readonlyChecks.status === "PASS"

@@ -3,11 +3,13 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   runTosReadonlyPreflight,
+  type TosReadonlyAclGrant,
   type TosReadonlyPreflightConfig,
+  type TosReadonlyPublicAccessBlockResult,
   type TosReadonlySandboxClient,
   type TosReadonlySandboxClients,
 } from "../scripts/provider-qualification/tos-readonly-preflight";
@@ -45,20 +47,20 @@ function targetFor(
 function configFor(
   overrides: Partial<TosReadonlyPreflightConfig> = {},
 ): TosReadonlyPreflightConfig {
-  return {
+  const values = {
     authorizationRef: "sandbox-readonly-approval-2026-12-12",
-    authorizationTargetDigest: computeTosSandboxTargetDigest({
-      accountId,
-      region,
-      bucket,
-      prefix,
-    }),
     accountId,
     region,
     bucket,
     prefix,
-    mode: "OFFLINE",
+    mode: "OFFLINE" as const,
     ...overrides,
+  };
+  return {
+    ...values,
+    authorizationTargetDigest:
+      overrides.authorizationTargetDigest ??
+      computeTosSandboxTargetDigest(values),
   };
 }
 
@@ -66,11 +68,35 @@ class FakeReadonlyClient implements TosReadonlySandboxClient {
   target: TosSandboxClientTarget;
   targetReadCount = 0;
   cloudCalls: string[] = [];
+  cloudInputs: Array<Record<string, unknown>> = [];
   mutationCalls = 0;
   headStatusCode = 200;
+  bucketInfoStatusCode = 200;
+  bucketType: "fns" | "hns" | null = "fns";
+  bucketLocation: string | null = region;
   versioning: "Enabled" | "Suspended" | "Unversioned" =
     "Enabled";
-  isPrivate = true;
+  aclStatusCode = 200;
+  aclGrants: TosReadonlyAclGrant[] = [
+    {
+      granteeType: "CanonicalUser",
+      canned: null,
+      permission: "FULL_CONTROL",
+    },
+  ];
+  policyStatusCode = 404;
+  policy: unknown | null = null;
+  publicAccessBlock: TosReadonlyPublicAccessBlockResult = {
+    status: "AVAILABLE",
+    httpStatus: 200,
+    source: "OFFICIAL_READ_API",
+    settings: {
+      blockPublicAcls: true,
+      ignorePublicAcls: true,
+      blockPublicPolicy: true,
+      restrictPublicBuckets: true,
+    },
+  };
   inventoryStatusCode = 200;
   inventoryComplete = true;
   inventory = [] as Array<{
@@ -78,6 +104,8 @@ class FakeReadonlyClient implements TosReadonlySandboxClient {
     versionId: string;
     isDeleteMarker: boolean;
   }>;
+  targetGate: Promise<void> | null = null;
+  onTargetStarted: (() => void) | null = null;
 
   constructor(readonly role: TosSandboxClientRole) {
     this.target = targetFor(role);
@@ -85,27 +113,74 @@ class FakeReadonlyClient implements TosReadonlySandboxClient {
 
   async getTarget(): Promise<TosSandboxClientTarget> {
     this.targetReadCount += 1;
+    this.onTargetStarted?.();
+    if (this.targetGate) {
+      await this.targetGate;
+    }
     return { ...this.target };
   }
 
-  async headBucket(): Promise<{ statusCode: number }> {
+  async headBucket(input: {
+    bucket: string;
+  }): Promise<{ statusCode: number }> {
     this.cloudCalls.push("headBucket");
+    this.cloudInputs.push({ ...input });
     return { statusCode: this.headStatusCode };
   }
 
-  async getBucketVersioning(): Promise<{
+  async getBucketInfo(input: { bucket: string }) {
+    this.cloudCalls.push("getBucketInfo");
+    this.cloudInputs.push({ ...input });
+    return {
+      statusCode: this.bucketInfoStatusCode,
+      type: this.bucketType,
+      location: this.bucketLocation,
+    };
+  }
+
+  async getBucketVersioning(input: {
+    bucket: string;
+  }): Promise<{
     status: "Enabled" | "Suspended" | "Unversioned";
   }> {
     this.cloudCalls.push("getBucketVersioning");
+    this.cloudInputs.push({ ...input });
     return { status: this.versioning };
   }
 
-  async getBucketAcl(): Promise<{ isPrivate: boolean }> {
+  async getBucketAcl(input: { bucket: string }) {
     this.cloudCalls.push("getBucketAcl");
-    return { isPrivate: this.isPrivate };
+    this.cloudInputs.push({ ...input });
+    return {
+      statusCode: this.aclStatusCode,
+      grants: this.aclGrants.map((grant) => ({ ...grant })),
+    };
   }
 
-  async listObjectVersions(): Promise<{
+  async getBucketPolicy(input: { bucket: string }) {
+    this.cloudCalls.push("getBucketPolicy");
+    this.cloudInputs.push({ ...input });
+    return {
+      statusCode: this.policyStatusCode,
+      policy: this.policy,
+      errorCode:
+        this.policyStatusCode === 404
+          ? "NoSuchBucketPolicy"
+          : undefined,
+    };
+  }
+
+  async getPublicAccessBlock(input: {
+    bucket: string;
+  }): Promise<TosReadonlyPublicAccessBlockResult> {
+    this.cloudCalls.push("getPublicAccessBlock");
+    this.cloudInputs.push({ ...input });
+    return this.publicAccessBlock;
+  }
+
+  async listObjectVersions(input: {
+    prefix: string;
+  }): Promise<{
     statusCode: number;
     isComplete: boolean;
     versions: Array<{
@@ -116,6 +191,7 @@ class FakeReadonlyClient implements TosReadonlySandboxClient {
     errorCode?: string;
   }> {
     this.cloudCalls.push("listObjectVersions");
+    this.cloudInputs.push({ ...input });
     return {
       statusCode: this.inventoryStatusCode,
       isComplete: this.inventoryComplete,
@@ -184,11 +260,18 @@ describe("TOS read-only sandbox preflight", () => {
     ]);
     expect(result.readonlyChecks).toMatchObject({
       status: "PASS",
-      cloudOperationCount: 4,
+      cloudOperationCount: 7,
       mutationCalls: 0,
       headBucket: {
         status: "PASS",
         httpStatus: 200,
+      },
+      bucketType: {
+        status: "PASS",
+        httpStatus: 200,
+        observed: "fns",
+        ordinary: true,
+        regionMatches: true,
       },
       versioning: {
         status: "PASS",
@@ -196,7 +279,25 @@ describe("TOS read-only sandbox preflight", () => {
       },
       bucketAcl: {
         status: "PASS",
+        httpStatus: 200,
         isPrivate: true,
+        publicGrantCount: 0,
+      },
+      bucketPolicy: {
+        status: "PASS",
+        httpStatus: 404,
+        policyPresent: false,
+        statementCount: 0,
+        publicAccess: "NONE",
+      },
+      publicAccessBlock: {
+        status: "PASS",
+        source: "OFFICIAL_READ_API",
+        allBlocked: true,
+      },
+      publicAccess: {
+        status: "PASS",
+        observed: "PRIVATE",
       },
       dedicatedPrefix: {
         status: "PASS",
@@ -210,11 +311,14 @@ describe("TOS read-only sandbox preflight", () => {
       result.readonlyChecks.cloudOperationsAttempted,
     ).toEqual([
       "headBucket",
+      "getBucketInfo",
       "getBucketVersioning",
       "getBucketAcl",
+      "getBucketPolicy",
+      "getPublicAccessBlock",
       "listObjectVersions",
     ]);
-    expect(totalCloudCalls(clients)).toBe(4);
+    expect(totalCloudCalls(clients)).toBe(7);
     expect(
       clients.qualification.mutationCalls +
         clients.web.mutationCalls +
@@ -282,6 +386,56 @@ describe("TOS read-only sandbox preflight", () => {
 
   it.each([
     {
+      label: "shared root",
+      prefix: "tos-sandbox-r1/",
+      reason: "PREFIX_RUN_ID_MISSING",
+    },
+    {
+      label: "empty run id",
+      prefix: "tos-sandbox-r1//",
+      reason: "PREFIX_RUN_ID_MISSING",
+    },
+    {
+      label: "nested path",
+      prefix: "tos-sandbox-r1/run/extra/",
+      reason: "PREFIX_SHAPE_INVALID",
+    },
+    {
+      label: "parent traversal",
+      prefix: "tos-sandbox-r1/../run/",
+      reason: "PREFIX_UNSAFE",
+    },
+    {
+      label: "backslash",
+      prefix: "tos-sandbox-r1/run\\id/",
+      reason: "PREFIX_UNSAFE",
+    },
+  ])(
+    "rejects $label before any client call",
+    async ({ prefix: rejectedPrefix, reason }) => {
+      const clients = fakeClients();
+      const result = await runTosReadonlyPreflight({
+        config: configFor({
+          prefix: rejectedPrefix,
+        }),
+        clients,
+      });
+
+      expect(result.status).toBe("FAIL");
+      expect(result.configValidation.reasons).toContain(
+        reason,
+      );
+      expect(
+        clients.qualification.targetReadCount +
+          clients.web.targetReadCount +
+          clients.worker.targetReadCount,
+      ).toBe(0);
+      expect(totalCloudCalls(clients)).toBe(0);
+    },
+  );
+
+  it.each([
+    {
       role: "web" as const,
       field: "bucket" as const,
       reason: "WEB_TARGET_BUCKET_MISMATCH",
@@ -341,6 +495,71 @@ describe("TOS read-only sandbox preflight", () => {
     expect(totalCloudCalls(clients)).toBe(0);
   });
 
+  it("freezes config and client binding before the first async call", async () => {
+    const clients = fakeClients();
+    const replacementClients = fakeClients();
+    const originalQualification = clients.qualification;
+    const config = configFor();
+    const originalTargetDigest =
+      config.authorizationTargetDigest;
+    let releaseTarget!: () => void;
+    let markTargetStarted!: () => void;
+    const targetStarted = new Promise<void>((resolve) => {
+      markTargetStarted = resolve;
+    });
+    clients.qualification.targetGate = new Promise<void>(
+      (resolve) => {
+        releaseTarget = resolve;
+      },
+    );
+    clients.qualification.onTargetStarted = markTargetStarted;
+
+    const run = runTosReadonlyPreflight({
+      config,
+      clients,
+    });
+    await targetStarted;
+
+    config.accountId = "mutated-account";
+    config.region = "cn-shanghai";
+    config.bucket = "mutated-bucket";
+    config.prefix = "tos-sandbox-r1/mutated-run/";
+    config.authorizationTargetDigest =
+      "0000000000000000";
+    clients.qualification = replacementClients.qualification;
+    clients.web = replacementClients.web;
+    clients.worker = replacementClients.worker;
+    releaseTarget();
+
+    const result = await run;
+
+    expect(result.status).toBe("PASS");
+    expect(result.targetDigest).toBe(originalTargetDigest);
+    expect(result.authorizationRefDigest).toBeTruthy();
+    expect(
+      result.targetBindings.clients.every(
+        (binding) =>
+          binding.matches &&
+          binding.targetDigest === originalTargetDigest,
+      ),
+    ).toBe(true);
+    expect(originalQualification.cloudInputs).toEqual([
+      { bucket },
+      { bucket },
+      { bucket },
+      { bucket },
+      { bucket },
+      { bucket },
+      { prefix },
+    ]);
+    expect(totalCloudCalls(replacementClients)).toBe(0);
+    expect(
+      replacementClients.qualification.targetReadCount +
+        replacementClients.web.targetReadCount +
+        replacementClients.worker.targetReadCount,
+    ).toBe(0);
+  });
+
   it.each([
     {
       configure: (client: FakeReadonlyClient) => {
@@ -350,9 +569,90 @@ describe("TOS read-only sandbox preflight", () => {
     },
     {
       configure: (client: FakeReadonlyClient) => {
-        client.isPrivate = false;
+        client.aclGrants = [
+          {
+            granteeType: "Group",
+            canned: "AllUsers",
+            permission: "READ",
+          },
+        ];
       },
-      reason: "BUCKET_NOT_PRIVATE",
+      reason: "BUCKET_ACL_PUBLIC_ACCESS",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.aclStatusCode = 403;
+      },
+      reason: "BUCKET_ACL_ACCESS_DENIED",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.aclGrants = [];
+      },
+      reason: "BUCKET_ACL_EVIDENCE_MISSING",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.bucketType = "hns";
+      },
+      reason: "BUCKET_TYPE_NOT_FLAT",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.bucketLocation = "cn-shanghai";
+      },
+      reason: "BUCKET_INFO_REGION_MISMATCH",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.policyStatusCode = 403;
+      },
+      reason: "BUCKET_POLICY_ACCESS_DENIED",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.policyStatusCode = 200;
+        client.policy = {
+          Statement: [
+            {
+              Effect: "Allow",
+              Principal: ["*"],
+              Action: ["tos:GetObject"],
+              Condition: {
+                StringEquals: {
+                  "tos:SourceIp": "203.0.113.10/32",
+                },
+              },
+            },
+          ],
+        };
+      },
+      reason: "BUCKET_POLICY_PUBLIC_ACCESS_UNKNOWN",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.publicAccessBlock = {
+          status: "UNKNOWN",
+          httpStatus: null,
+        };
+      },
+      reason: "PUBLIC_ACCESS_STATE_UNKNOWN",
+    },
+    {
+      configure: (client: FakeReadonlyClient) => {
+        client.publicAccessBlock = {
+          status: "AVAILABLE",
+          httpStatus: 200,
+          source: "OFFICIAL_READ_API",
+          settings: {
+            blockPublicAcls: true,
+            ignorePublicAcls: true,
+            blockPublicPolicy: false,
+            restrictPublicBuckets: true,
+          },
+        };
+      },
+      reason: "PUBLIC_ACCESS_PROTECTION_INCOMPLETE",
     },
     {
       configure: (client: FakeReadonlyClient) => {
@@ -407,6 +707,52 @@ describe("TOS read-only sandbox preflight", () => {
     },
   );
 
+  it("rejects private ACL combined with a public bucket policy", async () => {
+    const clients = fakeClients();
+    clients.qualification.policyStatusCode = 200;
+    clients.qualification.policy = JSON.stringify({
+      Version: "1.0",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: ["*"],
+          Action: ["tos:GetObject"],
+          Resource: [
+            "trn:tos:::private-versioned-sandbox",
+            "trn:tos:::private-versioned-sandbox/*",
+          ],
+        },
+      ],
+    });
+
+    const result = await runTosReadonlyPreflight({
+      config: configFor(),
+      clients,
+    });
+
+    expect(result.readonlyChecks.bucketAcl.status).toBe(
+      "PASS",
+    );
+    expect(result.readonlyChecks.bucketAcl.publicGrantCount).toBe(
+      0,
+    );
+    expect(result.readonlyChecks.bucketPolicy).toMatchObject({
+      status: "FAIL",
+      httpStatus: 200,
+      policyPresent: true,
+      statementCount: 1,
+      publicAccess: "PRESENT",
+    });
+    expect(result.readonlyChecks.publicAccess).toEqual({
+      status: "FAIL",
+      observed: "PUBLIC",
+    });
+    expect(result.readonlyChecks.reasons).toContain(
+      "BUCKET_POLICY_PUBLIC_ACCESS",
+    );
+    expect(result.status).toBe("FAIL");
+  });
+
   it("redacts target identifiers and fake credentials", async () => {
     const fakeCredential = "fake-access-key-never-print";
     const clients = fakeClients();
@@ -447,12 +793,60 @@ describe("TOS read-only sandbox preflight", () => {
         response.end();
         return;
       }
+      if (request.url?.startsWith("/bucket-info")) {
+        response.end(
+          JSON.stringify({
+            statusCode: 200,
+            type: "fns",
+            location: region,
+          }),
+        );
+        return;
+      }
       if (request.url?.startsWith("/versioning")) {
         response.end(JSON.stringify({ status: "Enabled" }));
         return;
       }
       if (request.url?.startsWith("/acl")) {
-        response.end(JSON.stringify({ isPrivate: true }));
+        response.end(
+          JSON.stringify({
+            statusCode: 200,
+            grants: [
+              {
+                granteeType: "CanonicalUser",
+                canned: null,
+                permission: "FULL_CONTROL",
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (request.url?.startsWith("/policy")) {
+        response.statusCode = 404;
+        response.end(
+          JSON.stringify({
+            statusCode: 404,
+            policy: null,
+            errorCode: "NoSuchBucketPolicy",
+          }),
+        );
+        return;
+      }
+      if (request.url?.startsWith("/public-access-block")) {
+        response.end(
+          JSON.stringify({
+            status: "AVAILABLE",
+            httpStatus: 200,
+            source: "OFFICIAL_READ_API",
+            settings: {
+              blockPublicAcls: true,
+              ignorePublicAcls: true,
+              blockPublicPolicy: true,
+              restrictPublicBuckets: true,
+            },
+          }),
+        );
         return;
       }
       if (request.url?.startsWith("/versions")) {
@@ -513,6 +907,19 @@ describe("TOS read-only sandbox preflight", () => {
         return { statusCode: response.status };
       }
 
+      async getBucketInfo(): Promise<{
+        statusCode: number;
+        type: "fns" | "hns" | null;
+        location: string | null;
+      }> {
+        const response = await this.request("/bucket-info");
+        return (await response.json()) as {
+          statusCode: number;
+          type: "fns" | "hns" | null;
+          location: string | null;
+        };
+      }
+
       async getBucketVersioning(): Promise<{
         status: "Enabled" | "Suspended" | "Unversioned";
       }> {
@@ -522,11 +929,34 @@ describe("TOS read-only sandbox preflight", () => {
         };
       }
 
-      async getBucketAcl(): Promise<{ isPrivate: boolean }> {
+      async getBucketAcl(): Promise<{
+        statusCode: number;
+        grants: TosReadonlyAclGrant[];
+      }> {
         const response = await this.request("/acl");
         return (await response.json()) as {
-          isPrivate: boolean;
+          statusCode: number;
+          grants: TosReadonlyAclGrant[];
         };
+      }
+
+      async getBucketPolicy(): Promise<{
+        statusCode: number;
+        policy: unknown | null;
+        errorCode?: string;
+      }> {
+        const response = await this.request("/policy");
+        return (await response.json()) as {
+          statusCode: number;
+          policy: unknown | null;
+          errorCode?: string;
+        };
+      }
+
+      async getPublicAccessBlock(): Promise<TosReadonlyPublicAccessBlockResult> {
+        const response =
+          await this.request("/public-access-block");
+        return (await response.json()) as TosReadonlyPublicAccessBlockResult;
       }
 
       async listObjectVersions(input: {
@@ -566,8 +996,8 @@ describe("TOS read-only sandbox preflight", () => {
       });
 
       expect(result.status).toBe("PASS");
-      expect(result.readonlyChecks.cloudOperationCount).toBe(4);
-      expect(requests).toHaveLength(4);
+      expect(result.readonlyChecks.cloudOperationCount).toBe(7);
+      expect(requests).toHaveLength(7);
       expect(
         requests.every(
           (request) =>
