@@ -13,6 +13,7 @@ NEWLINE-ONLY DIFFERENCES:           55
 CONTENT DIFFERENCES:                0
 OFFLINE READ-ONLY PREFLIGHT:        PASS
 TARGET CONFIG/CLIENT SNAPSHOT:      FROZEN BEFORE FIRST AWAIT
+PUBLIC ACCESS BLOCK READBACK:       NO DISCLOSED OFFICIAL API/SDK
 REAL TOS SANDBOX:                   NOT RUN
 REAL PROVIDER QUALIFICATION:        NOT VERIFIED
 PRODUCTION OBJECT STORAGE:          OBJECT_STORAGE_REQUIRED
@@ -172,9 +173,47 @@ worker:
 
 ## 3. 工单证据
 
-仓库现有
+最新私人工单结论已记录：
+
+```text
+当前官方文档未公开对应的只读 API 或 SDK 方法
+账号级阻止公开访问最终状态:        NO PUBLIC READBACK METHOD
+桶级阻止公开访问最终状态:          NO PUBLIC READBACK METHOD
+```
+
+公开依据：
+[阻止公开访问](https://docs.volcengine.com/docs/zh/torch-object-storage/prevent-public-access.md)。
+
+核对受控本机工单材料时，当前可见原文为咨询正文，不包含可公开引用的供应商
+字段表。工单原文、工单编号、账号 ID、控制台截图、凭据和其他可识别信息均不
+写入公开仓库。
+
+项目为四项状态暂用以下内部字段名：
+
+```text
+blockPublicAcls
+ignorePublicAcls
+blockPublicPolicy
+restrictPublicBuckets
+```
+
+这些名称仅用于项目代码、测试和文档内部对齐，不是已确认的火山引擎 TOS
+响应字段名。供应商官方字段名仍为 `PENDING OFFICIAL CONFIRMATION`。
+
+工单附件只引用官方文档。最新结论按 `PRIVATE_SUPPORT_RESPONSE` 记录，不能
+升级为 `OFFICIAL_READ_API` 证据。
+
+因此，`getPublicAccessBlock` 继续保持 independent fail-closed 契约：
+
+- 只有实际返回明确 `OFFICIAL_READ_API` 来源和四项可读结果时才可能通过。
+- Bucket ACL、Bucket Policy、控制台截图、工单文字或人工口头确认均不能替代
+  四项配置及其最终生效状态的官方只读证据。
+- 证据缺失、权限拒绝、来源不符或最终状态无法确定时，整体只读预检保持
+  `FAIL`，真实沙箱保持 `NOT RUN`。
+
+历史技术问题草案
 `docs/architecture/wp-2a-volcengine-tos-official-support-inquiry-draft-r1.md`
-是技术问题草案，状态为：
+仍保持其自身的历史状态：
 
 ```text
 DRAFT ONLY
@@ -182,10 +221,19 @@ NOT SUBMITTED
 NO PROVIDER RESPONSE
 ```
 
-未发现可核验的正式工单答复、工单编号或 Provider 引用文档。因此本轮工单
-证据统一为 `NOT VERIFIED`。后续若用户自行取得正式答复，应保存工单原文或
-PDF、官方引用链接与更新时间；不得保存 AccessKey、SecretKey、STS Token、
-签名 URL 或真实客户资料。
+上述历史状态不覆盖本文件 §3 新增的最新私人工单结论。工单原文和附件元数据
+只在受控本机证据位置保留；公开仓库不保存原文、账号 ID、截图或凭据。
+
+现有离线回归已经覆盖“ACL 和桶策略均通过，但四项开关证据缺失”的组合：
+
+- `apps/web/tests/tos-readonly-preflight.test.ts` 的默认夹具为私有 ACL 和
+  `HTTP 404 + NoSuchBucketPolicy + policy=null`。
+- `PUBLIC_ACCESS_STATE_UNKNOWN` 矩阵项只把 `publicAccessBlock` 改为
+  `UNKNOWN`。
+- 参数化测试断言整体 `status=FAIL`、包含
+  `PUBLIC_ACCESS_STATE_UNKNOWN`，且 `mutationCalls=0`。
+
+因此本批不重复新增同类测试，仅复跑现有定向用例确认门禁未变化。
 
 ## 4. 独立只读预检入口
 
