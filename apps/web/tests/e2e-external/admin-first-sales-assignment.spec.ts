@@ -902,6 +902,36 @@ test("assigned sales records first follow-up after administrator assignment", as
       reviewerPage.getByText("报价版本已通过内部审核。"),
     ).toBeVisible();
 
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(customerPage.locator("#published-quote")).toHaveCount(0);
+    await expect(
+      customerPage.getByRole("heading", {
+        name: "已发布报价",
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      customerPage.locator("[data-quote-print-link]"),
+    ).toHaveCount(0);
+    await expect(customerPage.getByText(quoteScope, { exact: true })).toHaveCount(
+      0,
+    );
+    for (const amount of ["510,000.00", "10,000.00", "520,000.00"]) {
+      await expect(customerPage.getByText(new RegExp(amount))).toHaveCount(0);
+    }
+    const approvedUnpublishedCustomerHtml = await customerPage.content();
+    expect(approvedUnpublishedCustomerHtml).not.toContain(quoteScope);
+    expect(approvedUnpublishedCustomerHtml).not.toContain("510,000.00");
+    expect(approvedUnpublishedCustomerHtml).not.toContain("10,000.00");
+    expect(approvedUnpublishedCustomerHtml).not.toContain("520,000.00");
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "09b-customer-approved-unpublished-hidden.png",
+      ),
+      fullPage: true,
+    });
+
     await primarySalesPage.goto(
       `/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}`,
       { waitUntil: "networkidle" },
@@ -1060,8 +1090,31 @@ test("assigned sales records first follow-up after administrator assignment", as
         `/projects/${fixture.projectId}/quotes/${publishedQuote.publicationId}/print$`,
       ),
     );
+    await expect(
+      customerPage.getByText("报价版本 v1 · 币种 CNY", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      customerPage.locator("[data-quote-print-publication-id]"),
+    ).toHaveText(publishedQuote.publicationId);
     await expect(customerPage.getByText(quoteScope)).toBeVisible();
-    await expect(customerPage.getByText(/520,000\.00/)).toBeVisible();
+    await expect(
+      customerPage
+        .getByText("小计", { exact: true })
+        .locator("..")
+        .getByText(/510,000\.00/),
+    ).toBeVisible();
+    await expect(
+      customerPage
+        .getByText("税额", { exact: true })
+        .locator("..")
+        .getByText(/10,000\.00/),
+    ).toBeVisible();
+    await expect(
+      customerPage
+        .getByText("总计", { exact: true })
+        .locator("..")
+        .getByText(/520,000\.00/),
+    ).toBeVisible();
     await expect(customerPage.locator("body")).not.toContainText(
       internalNote,
     );
