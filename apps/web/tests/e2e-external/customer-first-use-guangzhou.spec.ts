@@ -10,7 +10,7 @@ import {
   type Page,
 } from "@playwright/test";
 
-import { seedDemoCatalog } from "../../src/modules/mvp/store";
+import { verifyTriRoleTarget } from "../../scripts/test-db/verify-tri-role-target";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -75,6 +75,110 @@ async function createEmptyCustomer(
   return userId;
 }
 
+async function verifyIsolatedTarget(ownerDatabaseUrl: string): Promise<void> {
+  const workerDatabaseUrl =
+    process.env.TRI_ROLE_WORKER_DATABASE_URL?.trim() || null;
+  const result = await verifyTriRoleTarget({
+    ownerDatabaseUrl,
+    webDatabaseUrl: requiredEnv("TRI_ROLE_WEB_DATABASE_URL"),
+    workerDatabaseUrl,
+    expectedDatabaseName: requiredEnv(
+      "TRI_ROLE_EXPECTED_DATABASE_NAME",
+    ),
+    expectedMarker: requiredEnv("TRI_ROLE_ISOLATION_MARKER"),
+    forbiddenDatabaseNames: requiredEnv(
+      "TRI_ROLE_FORBIDDEN_DATABASES",
+    )
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+    expectedWebRole: requiredEnv("TRI_ROLE_EXPECTED_WEB_ROLE"),
+    expectedWorkerRole:
+      process.env.TRI_ROLE_EXPECTED_WORKER_ROLE?.trim() || null,
+  });
+
+  expect(result.owner.databaseRole).not.toBe(result.web.databaseRole);
+  expect(result.web.databaseRole).toBe(
+    requiredEnv("TRI_ROLE_EXPECTED_WEB_ROLE"),
+  );
+  expect(result.owner.marker).toBe(
+    requiredEnv("TRI_ROLE_ISOLATION_MARKER"),
+  );
+  expect(result.web.marker).toBe(
+    requiredEnv("TRI_ROLE_ISOLATION_MARKER"),
+  );
+}
+
+interface ExactHandoffBinding {
+  handoffId: string;
+  requirementId: string;
+  selectionRunId: string;
+}
+
+async function expectExactHandoffBinding(
+  prisma: PrismaClient,
+  input: {
+    projectId: string;
+    customerUserId: string;
+    expected?: ExactHandoffBinding;
+  },
+): Promise<ExactHandoffBinding> {
+  const requirements = await prisma.buildingRequirement.findMany({
+    where: { projectId: input.projectId },
+    orderBy: [{ version: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      version: true,
+      status: true,
+    },
+  });
+  const requirement = requirements[0];
+  expect(requirement).toBeDefined();
+  expect(requirement?.status).toBe("CUSTOMER_CONFIRMED");
+
+  const selectionRuns = await prisma.selectionRun.findMany({
+    where: { projectId: input.projectId },
+    select: {
+      id: true,
+      requirementId: true,
+      status: true,
+    },
+  });
+  expect(selectionRuns).toHaveLength(1);
+  const selectionRun = selectionRuns[0];
+  expect(selectionRun?.status).toBe("COMPLETED");
+  expect(selectionRun?.requirementId).toBe(requirement?.id);
+
+  const handoffs = await prisma.salesHandoff.findMany({
+    where: { projectId: input.projectId },
+    select: {
+      id: true,
+      createdById: true,
+      projectId: true,
+      boundRequirementId: true,
+      boundSelectionRunId: true,
+      selectionRunRequirementId: true,
+    },
+  });
+  expect(handoffs).toHaveLength(1);
+  const handoff = handoffs[0];
+  expect(handoff?.createdById).toBe(input.customerUserId);
+  expect(handoff?.projectId).toBe(input.projectId);
+  expect(handoff?.boundRequirementId).toBe(requirement?.id);
+  expect(handoff?.boundSelectionRunId).toBe(selectionRun?.id);
+  expect(handoff?.selectionRunRequirementId).toBe(requirement?.id);
+
+  const binding = {
+    handoffId: handoff?.id ?? "",
+    requirementId: requirement?.id ?? "",
+    selectionRunId: selectionRun?.id ?? "",
+  };
+  if (input.expected) {
+    expect(binding).toEqual(input.expected);
+  }
+  return binding;
+}
+
 test("new Guangzhou customer can complete first use on mobile", async ({
   page,
   browser,
@@ -84,7 +188,7 @@ test("new Guangzhou customer can complete first use on mobile", async ({
   page.setDefaultNavigationTimeout(40_000);
 
   const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
-  const customerPassword = requiredEnv("TEST_CUSTOMER_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
   const suffix = Date.now().toString(36).toLowerCase();
   const customerUsername = `demo_gz_first_${suffix}`;
   const otherCustomerUsername = `demo_gz_other_${suffix}`;
@@ -95,6 +199,8 @@ test("new Guangzhou customer can complete first use on mobile", async ({
     process.env.E2E_SCREENSHOT_DIR ??
       "test-results/customer-first-use-guangzhou",
   );
+
+  await verifyIsolatedTarget(ownerDatabaseUrl);
   fs.mkdirSync(screenshotRoot, { recursive: true });
 
   const prisma = new PrismaClient({
@@ -131,29 +237,7 @@ test("new Guangzhou customer can complete first use on mobile", async ({
       }),
     ).toBe(0);
 
-    if ((await prisma.productModel.count()) === 0) {
-      const admin = await prisma.user.findFirstOrThrow({
-        where: {
-          roleAssignments: {
-            some: {
-              scope: "GLOBAL",
-              role: {
-                permissions: {
-                  some: {
-                    permissionCode: "catalog.manage",
-                  },
-                },
-              },
-            },
-          },
-        },
-        select: { id: true },
-      });
-      await seedDemoCatalog({
-        actorUserId: admin.id,
-        requestId: `first-use-catalog-${suffix}`,
-      });
-    }
+    expect(await prisma.productModel.count()).toBeGreaterThan(0);
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/login", { waitUntil: "networkidle" });
@@ -386,47 +470,11 @@ test("new Guangzhou customer can complete first use on mobile", async ({
       page.getByText("销售交接已提交，本条记录不共享差异核对事项。"),
     ).toBeVisible();
 
-    const requirement =
-      await prisma.buildingRequirement.findFirstOrThrow({
-        where: { projectId },
-        orderBy: { version: "desc" },
-        select: {
-          id: true,
-          version: true,
-          status: true,
-        },
-      });
-    const selectionRun =
-      await prisma.selectionRun.findFirstOrThrow({
-        where: { projectId },
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          requirementId: true,
-          status: true,
-        },
-      });
-    const handoff = await prisma.salesHandoff.findUniqueOrThrow({
-      where: { id: handoffId },
-      select: {
-        createdById: true,
-        projectId: true,
-        boundRequirementId: true,
-        boundSelectionRunId: true,
-        selectionRunRequirementId: true,
-      },
+    const exactBinding = await expectExactHandoffBinding(prisma, {
+      projectId,
+      customerUserId,
     });
-    expect(requirement.status).toBe("CUSTOMER_CONFIRMED");
-    expect(selectionRun.status).toBe("COMPLETED");
-    expect(selectionRun.requirementId).toBe(requirement.id);
-    expect(
-      await prisma.selectionRun.count({ where: { projectId } }),
-    ).toBe(1);
-    expect(handoff.createdById).toBe(customerUserId);
-    expect(handoff.projectId).toBe(projectId);
-    expect(handoff.boundRequirementId).toBe(requirement.id);
-    expect(handoff.boundSelectionRunId).toBe(selectionRun.id);
-    expect(handoff.selectionRunRequirementId).toBe(requirement.id);
+    expect(exactBinding.handoffId).toBe(handoffId);
 
     await page.reload({ waitUntil: "networkidle" });
     await expect(
@@ -443,11 +491,21 @@ test("new Guangzhou customer can complete first use on mobile", async ({
     await expect(
       page.getByText("已提交当前销售交接"),
     ).toBeVisible();
+    await expectExactHandoffBinding(prisma, {
+      projectId,
+      customerUserId,
+      expected: exactBinding,
+    });
 
     await page
       .getByRole("link", { name: "← 返回项目列表" })
       .click();
     await expect(page).toHaveURL(/\/projects$/);
+    await expectExactHandoffBinding(prisma, {
+      projectId,
+      customerUserId,
+      expected: exactBinding,
+    });
     const projectCard = page.locator(
       `[data-project-id="${projectId}"]`,
     );
@@ -462,6 +520,11 @@ test("new Guangzhou customer can complete first use on mobile", async ({
         '[data-customer-next-action="customer-waiting"]',
       ),
     ).toBeVisible();
+    await expectExactHandoffBinding(prisma, {
+      projectId,
+      customerUserId,
+      expected: exactBinding,
+    });
     await page.screenshot({
       path: path.join(
         screenshotRoot,
@@ -518,8 +581,10 @@ test("new Guangzhou customer can complete first use on mobile", async ({
     console.log(`FIRST_USE_CUSTOMER_USERNAME=${customerUsername}`);
     console.log(`FIRST_USE_PROJECT_ID=${projectId}`);
     console.log(`FIRST_USE_HANDOFF_ID=${handoffId}`);
-    console.log(`FIRST_USE_REQUIREMENT_ID=${requirement.id}`);
-    console.log(`FIRST_USE_SELECTION_RUN_ID=${selectionRun.id}`);
+    console.log(`FIRST_USE_REQUIREMENT_ID=${exactBinding.requirementId}`);
+    console.log(
+      `FIRST_USE_SELECTION_RUN_ID=${exactBinding.selectionRunId}`,
+    );
   } finally {
     await prisma.$disconnect();
   }
