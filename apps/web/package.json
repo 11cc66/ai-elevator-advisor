@@ -26,7 +26,8 @@
     "test:e2e": "playwright test",
     "test:e2e:external": "playwright test --config playwright.external.config.ts",
     "test:r3:integration": "vitest run --config vitest.r3-integration.config.ts",
-    "qualify:tos:sandbox": "vitest run tests/tos-sandbox-acceptance.test.ts"
+    "qualify:tos:sandbox": "vitest run tests/tos-sandbox-acceptance.test.ts",
+    "qualify:tos:go": "vitest run --config vitest.tos-go.config.ts"
   },
   "dependencies": {
     "@elevator/build-integrity": "workspace:*",

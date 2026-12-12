@@ -20,6 +20,7 @@ export default defineConfig({
     exclude: [
       "tests/e2e/**",
       "tests/e2e-external/**",
+      "tests/integration-go/**",
       "tests/integration/**",
       "tests/integration-db/**",
     ],

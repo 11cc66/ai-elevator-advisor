@@ -38,14 +38,35 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: tools/tos-go-qualification/go.sum
+
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Verify Go qualification module
+        working-directory: tools/tos-go-qualification
+        run: go mod verify
+
+      - name: Vet Go qualification module
+        working-directory: tools/tos-go-qualification
+        run: go vet ./...
+
+      - name: Test Go qualification module
+        working-directory: tools/tos-go-qualification
+        run: go test ./...
 
       - name: Generate Prisma Client
         run: pnpm db:generate
 
       - name: Build workspace packages
         run: pnpm build:packages
+
+      - name: Run TOS Go cross-process qualification
+        run: pnpm --filter @elevator/web qualify:tos:go
 
       - name: Verify Web environment-dependent suite
         run: pnpm --filter @elevator/web exec vitest run tests/object-storage-integrity.test.ts
