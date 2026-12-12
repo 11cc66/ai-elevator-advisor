@@ -357,6 +357,8 @@ test("assigned sales records first follow-up after administrator assignment", as
   const quoteInstallationDescription = `DEMO_MOCK 首份报价安装 ${suffix}`;
   const quoteCivilDescription = `DEMO_MOCK 首份报价井道 ${suffix}`;
   const quoteTaxDescription = `DEMO_MOCK 首份报价税费 ${suffix}`;
+  const quoteResponseContactStatus = `DEMO_MOCK 首份报价客户已电话确认 ${suffix}`;
+  const quoteResponseInternalNote = `DEMO_MOCK 首份报价内部处理备注 ${suffix}`;
   const quoteValidUntilDate = new Date(
     Date.now() + 7 * 24 * 60 * 60 * 1000,
   )
@@ -1139,6 +1141,357 @@ test("assigned sales records first follow-up after administrator assignment", as
     await quoteProjectCard.click();
     await expect(customerPage.locator("#published-quote")).toBeVisible();
 
+    await customerPage.getByLabel("有意向").check();
+    const quoteResponsePromise = customerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/projects/${fixture.projectId}/quote-responses`),
+    );
+    await customerPage
+      .getByRole("button", { name: "提交当前回应" })
+      .click();
+    const quoteResponseApiResponse = await quoteResponsePromise;
+    expect(
+      quoteResponseApiResponse.status(),
+      await quoteResponseApiResponse.text(),
+    ).toBe(201);
+    const quoteResponseId = (
+      (await quoteResponseApiResponse.json()) as {
+        responseId: string;
+      }
+    ).responseId;
+    await expect(customerPage.getByText("已记录：有意向")).toBeVisible();
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "12a-customer-first-quote-response-recorded.png",
+      ),
+      fullPage: true,
+    });
+
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(customerPage.getByText("已记录：有意向")).toBeVisible();
+    await customerPage
+      .getByRole("link", { name: "← 返回项目列表" })
+      .click();
+    const responseProjectCard = customerPage.locator(
+      `[data-project-id="${fixture.projectId}"]`,
+    );
+    await expect(responseProjectCard).toBeVisible();
+    await responseProjectCard.click();
+    await expect(customerPage.locator("#published-quote")).toBeVisible();
+    await expect(customerPage.getByText("已记录：有意向")).toBeVisible();
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "12b-customer-first-quote-response-persisted.png",
+      ),
+      fullPage: true,
+    });
+
+    const quoteResponseRows =
+      await ownerPrisma.quotationDraftPublicationResponse.findMany({
+        where: {
+          publicationId: publishedQuote.publicationId,
+          customerUserId,
+        },
+        select: {
+          id: true,
+          publicationId: true,
+          projectId: true,
+          requirementId: true,
+          selectionRunId: true,
+          customerUserId: true,
+          responseType: true,
+        },
+      });
+    expect(quoteResponseRows).toHaveLength(1);
+    expect(quoteResponseRows[0]).toMatchObject({
+      id: quoteResponseId,
+      publicationId: publishedQuote.publicationId,
+      projectId: fixture.projectId,
+      requirementId: before.requirementId,
+      selectionRunId: before.selectionRunId,
+      customerUserId,
+      responseType: "INTERESTED",
+    });
+
+    await primarySalesPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    const quoteResponseTodo = primarySalesPage.locator(
+      `[data-sales-workbench-todo="QUOTE_RESPONSE"]` +
+        `[data-sales-workbench-todo-handoff="${fixture.handoffId}"]`,
+    );
+    await expect(quoteResponseTodo).toBeVisible();
+    await expect(quoteResponseTodo).toContainText(projectName);
+    await expect(quoteResponseTodo).toContainText("客户表示有意向");
+    const quoteResponseTodoLink = quoteResponseTodo.getByRole("link", {
+      name: "处理报价回应",
+    });
+    await expect(quoteResponseTodoLink).toHaveAttribute(
+      "href",
+      new RegExp(
+        `/admin/sales/${fixture.handoffId}/quote\\?projectId=${fixture.projectId}` +
+          `&quoteResponseId=${quoteResponseId}#customer-quote-response$`,
+      ),
+    );
+    await quoteResponseTodo.screenshot({
+      path: path.join(screenshotRoot, "12c-sales-quote-response-todo.png"),
+    });
+    await quoteResponseTodoLink.click();
+    await expect(primarySalesPage).toHaveURL(
+      new RegExp(
+        `/admin/sales/${fixture.handoffId}/quote\\?projectId=${fixture.projectId}` +
+          `&quoteResponseId=${quoteResponseId}#customer-quote-response$`,
+      ),
+    );
+    const quoteResponseSection = primarySalesPage.locator(
+      "#customer-quote-response",
+    );
+    await expect(quoteResponseSection).toBeVisible();
+    await expect(quoteResponseSection).toContainText(
+      "客户原回应：有意向",
+    );
+
+    await quoteResponseSection
+      .locator('input[name="contactStatus"]')
+      .fill(quoteResponseContactStatus);
+    await quoteResponseSection
+      .locator('input[name="note"]')
+      .fill(quoteResponseInternalNote);
+    const quoteResponseHandlingPromise =
+      primarySalesPage.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response
+            .url()
+            .endsWith(`/api/admin/sales/${fixture.handoffId}/notes`),
+      );
+    await quoteResponseSection
+      .getByRole("button", { name: "登记联系结果" })
+      .click();
+    const quoteResponseHandlingResponse =
+      await quoteResponseHandlingPromise;
+    expect(
+      quoteResponseHandlingResponse.status(),
+      await quoteResponseHandlingResponse.text(),
+    ).toBe(201);
+    const quoteResponseHandling =
+      (await quoteResponseHandlingResponse.json()) as {
+        noteId: string;
+        quoteResponseId: string | null;
+        quotePublicationId: string | null;
+        handledAt: string | null;
+      };
+    expect(quoteResponseHandling).toMatchObject({
+      quoteResponseId,
+      quotePublicationId: publishedQuote.publicationId,
+    });
+    expect(quoteResponseHandling.handledAt).not.toBeNull();
+    await expect(quoteResponseSection).toContainText("已处理");
+    await expect(quoteResponseSection).toContainText(
+      "客户原回应：有意向",
+    );
+    await expect(quoteResponseSection).toContainText(
+      "该客户回应已经处理，原跟进记录和回应内容保持只读。",
+    );
+    await quoteResponseSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "12d-sales-first-quote-response-handled.png",
+      ),
+    });
+
+    await primarySalesPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      primarySalesPage.locator(
+        `[data-sales-workbench-todo-handoff="${fixture.handoffId}"]`,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      primarySalesPage.locator(`#sales-handoff-${fixture.handoffId}`),
+    ).toContainText(quoteResponseInternalNote);
+
+    const quoteHandlingNotes =
+      await ownerPrisma.salesFollowUpNote.findMany({
+        where: { quoteResponseId },
+        select: {
+          id: true,
+          handoffId: true,
+          authorUserId: true,
+          contactStatus: true,
+          note: true,
+          statusAfter: true,
+          quoteResponseId: true,
+          quotePublicationId: true,
+        },
+      });
+    expect(quoteHandlingNotes).toHaveLength(1);
+    const quoteHandlingNote = quoteHandlingNotes[0];
+    expect(quoteHandlingNote).toMatchObject({
+      id: quoteResponseHandling.noteId,
+      handoffId: fixture.handoffId,
+      authorUserId: primarySalesUserId,
+      contactStatus: quoteResponseContactStatus,
+      note: quoteResponseInternalNote,
+      statusAfter: "IN_FOLLOW_UP",
+      quoteResponseId,
+      quotePublicationId: publishedQuote.publicationId,
+    });
+    expect(
+      await ownerPrisma.quotationDraftPublicationResponse.count({
+        where: {
+          publicationId: publishedQuote.publicationId,
+          customerUserId,
+        },
+      }),
+    ).toBe(1);
+
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(customerPage.getByText("已处理：有意向")).toBeVisible();
+    const handledCustomerText =
+      await customerPage.locator("body").innerText();
+    const handledCustomerHtml = await customerPage.content();
+    expect(handledCustomerText).not.toContain(quoteResponseInternalNote);
+    expect(handledCustomerText).not.toContain(
+      quoteResponseContactStatus,
+    );
+    expect(handledCustomerHtml).not.toContain(quoteResponseInternalNote);
+    expect(handledCustomerHtml).not.toContain(
+      quoteResponseContactStatus,
+    );
+    for (const customerApiPath of [
+      `/api/projects/${fixture.projectId}/requirements`,
+      `/api/projects/${fixture.projectId}/selection-runs`,
+    ]) {
+      const response = await customerContext.request.get(customerApiPath);
+      const responseText = await response.text();
+      expect(response.status(), responseText).toBe(200);
+      expect(responseText).not.toContain(quoteResponseInternalNote);
+      expect(responseText).not.toContain(quoteResponseContactStatus);
+    }
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "12e-customer-first-quote-response-handled.png",
+      ),
+      fullPage: true,
+    });
+
+    await customerPage.goto(
+      `/projects/${fixture.projectId}/quotes/${publishedQuote.publicationId}/print`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(customerPage.locator("body")).not.toContainText(
+      quoteResponseInternalNote,
+    );
+    await expect(customerPage.locator("body")).not.toContainText(
+      quoteResponseContactStatus,
+    );
+    await customerPage.goto(`/projects/${fixture.projectId}`, {
+      waitUntil: "networkidle",
+    });
+
+    const quoteResponseHandlingBeforeDenied = {
+      responses:
+        await ownerPrisma.quotationDraftPublicationResponse.findMany({
+          where: {
+            publicationId: publishedQuote.publicationId,
+            customerUserId,
+          },
+          select: {
+            id: true,
+            publicationId: true,
+            projectId: true,
+            requirementId: true,
+            selectionRunId: true,
+            responseType: true,
+          },
+        }),
+      notes: await ownerPrisma.salesFollowUpNote.findMany({
+        where: { quoteResponseId },
+        select: {
+          id: true,
+          handoffId: true,
+          authorUserId: true,
+          contactStatus: true,
+          note: true,
+          statusAfter: true,
+          quoteResponseId: true,
+          quotePublicationId: true,
+        },
+      }),
+    };
+    await otherSalesPage.goto(
+      `/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}` +
+        `&quoteResponseId=${quoteResponseId}#customer-quote-response`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(otherSalesPage).toHaveURL(/\/admin\/forbidden$/);
+    const forbiddenQuoteResponseHandling =
+      await otherSalesContext.request.post(
+        `/api/admin/sales/${fixture.handoffId}/notes`,
+        {
+          data: {
+            projectId: fixture.projectId,
+            status: "IN_FOLLOW_UP",
+            contactStatus: "DEMO_MOCK 未授权回应处理",
+            note: "DEMO_MOCK 未授权销售不得处理客户报价回应。",
+            quoteResponseId,
+            quotePublicationId: publishedQuote.publicationId,
+          },
+        },
+      );
+    expect(
+      forbiddenQuoteResponseHandling.status(),
+      await forbiddenQuoteResponseHandling.text(),
+    ).toBe(403);
+    const quoteResponseHandlingAfterDenied = {
+      responses:
+        await ownerPrisma.quotationDraftPublicationResponse.findMany({
+          where: {
+            publicationId: publishedQuote.publicationId,
+            customerUserId,
+          },
+          select: {
+            id: true,
+            publicationId: true,
+            projectId: true,
+            requirementId: true,
+            selectionRunId: true,
+            responseType: true,
+          },
+        }),
+      notes: await ownerPrisma.salesFollowUpNote.findMany({
+        where: { quoteResponseId },
+        select: {
+          id: true,
+          handoffId: true,
+          authorUserId: true,
+          contactStatus: true,
+          note: true,
+          statusAfter: true,
+          quoteResponseId: true,
+          quotePublicationId: true,
+        },
+      }),
+    };
+    expect(quoteResponseHandlingAfterDenied).toEqual(
+      quoteResponseHandlingBeforeDenied,
+    );
+    await otherSalesPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "13b-other-sales-response-forbidden.png",
+      ),
+      fullPage: true,
+    });
+
     const quoteStateBeforeDenied = {
       draftCount: await ownerPrisma.quotationDraft.count({
         where: {
@@ -1248,7 +1601,7 @@ test("assigned sales records first follow-up after administrator assignment", as
       ownerPrisma,
       fixture.projectId,
       fixture.handoffId,
-    ), 1);
+    ), 2);
 
     console.log(`ASSIGNMENT_PROJECT_ID=${fixture.projectId}`);
     console.log(`ASSIGNMENT_HANDOFF_ID=${fixture.handoffId}`);
@@ -1260,6 +1613,8 @@ test("assigned sales records first follow-up after administrator assignment", as
     console.log(`QUOTE_DRAFT_ID=${quoteDraft?.id}`);
     console.log(`QUOTE_VERSION_ID=${savedQuote.versionId}`);
     console.log(`QUOTE_PUBLICATION_ID=${publishedQuote.publicationId}`);
+    console.log(`QUOTE_RESPONSE_ID=${quoteResponseId}`);
+    console.log(`QUOTE_RESPONSE_HANDLING_NOTE_ID=${quoteHandlingNote?.id}`);
   } finally {
     await ownerPrisma.$disconnect();
     await Promise.all(
