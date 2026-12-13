@@ -7,6 +7,7 @@ import type {
   RequirementRecord,
   SelectionRunRecord,
 } from "../mvp/types";
+import { deriveMissingRequirementFields } from "../advisor/missing-fields";
 
 export type BuildingHeightBasisSource =
   | "CUSTOMER_STATED"
@@ -70,6 +71,7 @@ export interface SelectionBasisPresentation {
 }
 
 interface TrustedBasis {
+  kind: "TRUSTED";
   requirementId: string;
   requirementVersion: number;
   requirementStatus: "CUSTOMER_CONFIRMED";
@@ -77,9 +79,15 @@ interface TrustedBasis {
   snapshotBasis: BuildingHeightBasis | null;
 }
 
+interface SnapshotIdentity {
+  kind: "IDENTITY_ONLY";
+  requirementId: string;
+  requirementVersion: number;
+}
+
 type SnapshotResolution =
   | TrustedBasis
-  | "IDENTITY_ONLY"
+  | SnapshotIdentity
   | "INVALID"
   | null;
 
@@ -94,8 +102,6 @@ type SelectionBasisRun = Pick<
 >;
 
 const ruleInputFields = new Set([
-  "buildingUse",
-  "buildingType",
   "floorCount",
   "floorHeight",
   "buildingHeight",
@@ -193,11 +199,16 @@ function fromRequirement(
   const fields = parseValidatedFields(requirement.fields);
   if (
     !fields ||
-    fields.installationScenario !== requirement.installationScenario
+    fields.installationScenario !== requirement.installationScenario ||
+    deriveMissingRequirementFields(
+      requirement.installationScenario,
+      fields,
+    ).length > 0
   ) {
     return null;
   }
   return {
+    kind: "TRUSTED",
     requirementId: requirement.id,
     requirementVersion: requirement.version,
     requirementStatus: "CUSTOMER_CONFIRMED",
@@ -268,16 +279,30 @@ function fromSnapshot(
     return "INVALID";
   }
   if (snapshot.requirementStatus === undefined) {
-    return "IDENTITY_ONLY";
+    return {
+      kind: "IDENTITY_ONLY",
+      requirementId: run.requirementId,
+      requirementVersion: snapshot.requirementVersion,
+    };
   }
   if (snapshot.requirementStatus !== "CUSTOMER_CONFIRMED") {
     return "INVALID";
   }
   if (snapshot.confirmedFields === undefined) {
-    return "IDENTITY_ONLY";
+    return {
+      kind: "IDENTITY_ONLY",
+      requirementId: run.requirementId,
+      requirementVersion: snapshot.requirementVersion,
+    };
   }
   const fields = parseValidatedFields(snapshot.confirmedFields);
-  if (!fields) {
+  if (
+    !fields ||
+    deriveMissingRequirementFields(
+      fields.installationScenario,
+      fields,
+    ).length > 0
+  ) {
     return "INVALID";
   }
   const snapshotBasis = readSnapshotBasis(
@@ -287,6 +312,7 @@ function fromSnapshot(
     return "INVALID";
   }
   return {
+    kind: "TRUSTED",
     requirementId: run.requirementId,
     requirementVersion: snapshot.requirementVersion,
     requirementStatus: "CUSTOMER_CONFIRMED",
@@ -309,10 +335,16 @@ function resolveTrustedBasis(
     return null;
   }
   if (!bound) {
-    return snapshot === "IDENTITY_ONLY" ? null : snapshot;
+    return snapshot?.kind === "TRUSTED" ? snapshot : null;
   }
-  if (!snapshot || snapshot === "IDENTITY_ONLY") {
+  if (!snapshot) {
     return bound;
+  }
+  if (snapshot.kind === "IDENTITY_ONLY") {
+    return snapshot.requirementId === bound.requirementId &&
+      snapshot.requirementVersion === bound.requirementVersion
+      ? bound
+      : null;
   }
   if (
     snapshot.requirementId !== bound.requirementId ||
@@ -360,8 +392,16 @@ function buildConfirmedInputs(
     }
   };
 
-  add("buildingUse", "建筑用途", fields.buildingUse);
-  add("buildingType", "建筑类型", fields.buildingType);
+  add("buildingUse", "建筑用途", fields.buildingUse, {
+    usedByRules: false,
+    verificationNote:
+      "建筑用途当前仅记录，不参与确定性候选筛选。",
+  });
+  add("buildingType", "建筑类型", fields.buildingType, {
+    usedByRules: false,
+    verificationNote:
+      "建筑类型当前仅记录，不参与确定性候选筛选。",
+  });
   add(
     "floorCount",
     "楼层",
@@ -375,6 +415,13 @@ function buildConfirmedInputs(
     fields.floorHeight === undefined
       ? undefined
       : `${fields.floorHeight} m`,
+    {
+      usedByRules: fields.buildingHeight === undefined,
+      verificationNote:
+        fields.buildingHeight === undefined
+          ? undefined
+          : "客户明确总高优先用于规则，层高仅记录。",
+    },
   );
   add(
     "buildingHeight",
@@ -400,6 +447,8 @@ function buildConfirmedInputs(
       label: "参考预算",
       value: `${minimum} 至 ${maximum}`,
       usedByRules: true,
+      verificationNote:
+        "当前规则仅使用预算上限进行候选对照，预算下限仅记录。",
     });
   }
   add(

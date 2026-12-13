@@ -7,6 +7,7 @@ import {
   test,
   type Browser,
   type Page,
+  type Response,
 } from "@playwright/test";
 
 import { verifyTriRoleTarget } from "../../scripts/test-db/verify-tri-role-target";
@@ -130,6 +131,8 @@ async function requestAs(
   status: number;
   body: unknown;
   html: string;
+  rscStatus: number;
+  rsc: string;
 }> {
   const context = await browser.newContext({
     baseURL: requiredEnv("E2E_EXTERNAL_BASE_URL"),
@@ -141,13 +144,60 @@ async function requestAs(
       `/api/projects/${input.projectId}/selection-runs`,
     );
     const body = await response.json().catch(() => null);
+    if (response.status() !== 200) {
+      return {
+        status: response.status(),
+        body,
+        html: "",
+        rscStatus: 0,
+        rsc: "",
+      };
+    }
     const htmlResponse = await page.request.get(
       `/projects/${input.projectId}`,
     );
+    const rscCapture: { response: Response | null } = {
+      response: null,
+    };
+    page.on("response", (response) => {
+      const isTarget = response
+        .url()
+        .includes(`/projects/${input.projectId}`);
+      const isRsc =
+        response.headers()["content-type"]?.includes(
+          "text/x-component",
+        ) === true ||
+        response.request().headers().rsc === "1" ||
+        response.request().headers()["next-router-state-tree"] !==
+          undefined;
+      if (isTarget && isRsc && rscCapture.response === null) {
+        rscCapture.response = response;
+      }
+    });
+    await page.goto("/projects", {
+      waitUntil: "domcontentloaded",
+    });
+    const projectCard = page.locator(
+      `[data-project-id="${input.projectId}"]`,
+    );
+    await expect(projectCard).toBeVisible();
+    await projectCard.click();
+    await page.waitForURL(
+      new RegExp(`/projects/${input.projectId}(?:\\?|$)`),
+    );
+    await expect
+      .poll(() => rscCapture.response !== null)
+      .toBe(true);
+    const rscResponse = rscCapture.response;
+    if (rscResponse === null) {
+      throw new Error("RSC_NAVIGATION_RESPONSE_NOT_CAPTURED");
+    }
     return {
       status: response.status(),
       body,
       html: await htmlResponse.text(),
+      rscStatus: rscResponse.status(),
+      rsc: await rscResponse.text(),
     };
   } finally {
     await context.close();
@@ -398,7 +448,7 @@ test("selection public API and RSC surface use a minimal authorized DTO", async 
         `${identity.label}: ${JSON.stringify(result.body)}`,
       ).toBe(200);
       console.log(
-        `R2_API_MATRIX_ACCESS=${identity.label}:200`,
+        `R3_API_MATRIX_ACCESS=${identity.label}:200`,
       );
       const body = result.body as {
         runs: Array<Record<string, unknown>>;
@@ -435,6 +485,11 @@ test("selection public API and RSC surface use a minimal authorized DTO", async 
       expect(result.html).not.toContain("inputSnapshot");
       expect(result.html).not.toContain("fieldSources");
       expect(result.html).not.toContain("fieldProvenance");
+      expect(result.rscStatus).toBe(200);
+      expect(result.rsc).not.toContain(marker);
+      expect(result.rsc).not.toContain("inputSnapshot");
+      expect(result.rsc).not.toContain("fieldSources");
+      expect(result.rsc).not.toContain("fieldProvenance");
     }
 
     for (const identity of [
@@ -457,7 +512,7 @@ test("selection public API and RSC surface use a minimal authorized DTO", async 
         `${identity.label}: ${JSON.stringify(result.body)}`,
       ).toBe(403);
       console.log(
-        `R2_API_MATRIX_ACCESS=${identity.label}:403`,
+        `R3_API_MATRIX_ACCESS=${identity.label}:403`,
       );
     }
 
@@ -492,10 +547,10 @@ test("selection public API and RSC surface use a minimal authorized DTO", async 
       "fieldProvenance",
     );
 
-    console.log(`R2_API_MATRIX_PROJECT_ID=${projectId}`);
-    console.log(`R2_API_MATRIX_OWNER_USER_ID=${ownerUserId}`);
-    console.log(`R2_API_MATRIX_REQUIREMENT_ID=${requirementId}`);
-    console.log(`R2_API_MATRIX_SELECTION_RUN_ID=${selectionRunId}`);
+    console.log(`R3_API_MATRIX_PROJECT_ID=${projectId}`);
+    console.log(`R3_API_MATRIX_OWNER_USER_ID=${ownerUserId}`);
+    console.log(`R3_API_MATRIX_REQUIREMENT_ID=${requirementId}`);
+    console.log(`R3_API_MATRIX_SELECTION_RUN_ID=${selectionRunId}`);
   } finally {
     await prisma.$disconnect();
   }

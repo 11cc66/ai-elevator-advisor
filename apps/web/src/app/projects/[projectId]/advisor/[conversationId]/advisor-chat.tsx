@@ -134,7 +134,10 @@ export function AdvisorChat({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: text.trim() }),
+          body: JSON.stringify({
+            content: text.trim(),
+            expectedRequirementVersion: requirement?.version,
+          }),
         },
       );
       const body = (await response.json().catch(() => null)) as

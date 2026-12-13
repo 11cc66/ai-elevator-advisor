@@ -489,6 +489,7 @@ export const advisorCreateSchema = z.object({
 
 export const advisorMessageRequestSchema = z.object({
   content: z.string().trim().min(1).max(4_000),
+  expectedRequirementVersion: z.number().int().positive().optional(),
 });
 
 export const requirementUpdateSchema = requirementDraftSchema

@@ -96,6 +96,7 @@ interface SelectionResponse {
 }
 
 test("missing-input follow-up and selection basis stay bound to confirmed requirement versions", async ({
+  browser,
   page,
 }) => {
   test.setTimeout(600_000);
@@ -174,6 +175,11 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       conversationResponse.status(),
       await conversationResponse.text(),
     ).toBe(201);
+    const conversationId = (
+      (await conversationResponse.json()) as {
+        conversation: { id: string };
+      }
+    ).conversation.id;
     await expect(page).toHaveURL(
       new RegExp(`/projects/${projectId}/advisor/[^/]+$`),
     );
@@ -385,6 +391,16 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       minimumSpeedMps: 1.5,
       estimatedBuildingHeightM: 24,
     });
+    const stalePatch = await page.request.patch(
+      `/api/projects/${projectId}/requirements`,
+      {
+        data: {
+          expectedVersion: firstConfirmed.version - 1,
+          buildingUse: "办公",
+        },
+      },
+    );
+    expect(stalePatch.status(), await stalePatch.text()).toBe(409);
     await expect(page).toHaveURL(
       new RegExp(`/projects/${projectId}$`),
     );
@@ -469,15 +485,127 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       new RegExp(`/projects/${projectId}/advisor/[^/]+$`),
     );
 
-    await page
-      .locator('input[name="buildingHeight"]')
-      .fill("26");
+    await page.locator('input[name="floorCount"]').fill("9");
     await expect(
       page.getByRole("button", { name: "生成初步方案" }),
     ).toBeDisabled();
     await expect(
       page.getByText(/有未保存的表单修改/),
     ).toBeVisible();
+
+    const messageCountBefore = await prisma.advisorMessage.count({
+      where: { conversationId },
+    });
+    const otherContext = await browser.newContext({
+      baseURL: new URL(page.url()).origin,
+      viewport: { width: 390, height: 844 },
+      storageState: await page.context().storageState(),
+    });
+    try {
+      const otherPage = await otherContext.newPage();
+      await otherPage.goto(`/projects/${projectId}`, {
+        waitUntil: "networkidle",
+      });
+      const otherPatch = await otherPage.evaluate(
+        async (input) => {
+          const response = await fetch(input.url, {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(input.body),
+          });
+          return {
+            status: response.status,
+            text: await response.text(),
+          };
+        },
+        {
+          url: `/api/projects/${projectId}/requirements`,
+          body: {
+            expectedVersion: firstConfirmed.version,
+            floorHeight: 3,
+            clearFields: ["buildingHeight"],
+          },
+        },
+      );
+      expect(
+        otherPatch.status,
+        otherPatch.text,
+      ).toBe(200);
+      const otherRequirement = (
+        (JSON.parse(otherPatch.text) as RequirementResponse)
+      ).requirement;
+      expect(otherRequirement.status).toBe("DRAFT");
+      expect(otherRequirement.fields.buildingHeight).toBeUndefined();
+      expect(otherRequirement.fields.floorHeight).toBe(3);
+    } finally {
+      await otherContext.close();
+    }
+
+    await page
+      .getByPlaceholder(/住宅旧楼加装/)
+      .fill("共9层。");
+    const staleChatResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await page
+      .getByRole("button", { name: "发送", exact: true })
+      .click();
+    const staleChatResponse = await staleChatResponsePromise;
+    expect(
+      staleChatResponse.status(),
+      await staleChatResponse.text(),
+    ).toBe(409);
+    await expect(
+      page.getByText(/需求已在其他页面更新/),
+    ).toBeVisible();
+    await expect(
+      page.locator('input[name="floorCount"]'),
+    ).toHaveValue("9");
+    await expect(
+      page.getByPlaceholder(/住宅旧楼加装/),
+    ).toHaveValue("共9层。");
+    expect(
+      await prisma.advisorMessage.count({
+        where: { conversationId },
+      }),
+    ).toBe(messageCountBefore);
+
+    const retryResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await page
+      .getByRole("button", { name: "发送", exact: true })
+      .click();
+    const retryResponse = await retryResponsePromise;
+    expect(
+      retryResponse.status(),
+      await retryResponse.text(),
+    ).toBe(409);
+    expect(
+      await prisma.advisorMessage.count({
+        where: { conversationId },
+      }),
+    ).toBe(messageCountBefore);
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-03-chat-version-conflict.png",
+      ),
+      fullPage: true,
+    });
+
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(
+      page.locator('input[name="buildingHeight"]'),
+    ).toHaveValue("");
+    await expect(
+      page.locator('input[name="floorHeight"]'),
+    ).toHaveValue("3");
 
     const revisedResponsePromise = page.waitForResponse(
       (response) =>
@@ -486,8 +614,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
           `/api/projects/${projectId}/requirements`,
         ),
     );
-    await page.locator('input[name="buildingHeight"]').fill("");
-    await page.locator('input[name="floorHeight"]').fill("3");
+    await page.locator('input[name="floorCount"]').fill("8");
     await page
       .getByRole("button", { name: "保存修改" })
       .click();
@@ -695,7 +822,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     await page.screenshot({
       path: path.join(
         screenshotRoot,
-        "390-03-version-bound-selection-history.png",
+        "390-04-version-bound-selection-history.png",
       ),
       fullPage: true,
     });

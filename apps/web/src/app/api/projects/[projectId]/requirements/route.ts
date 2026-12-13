@@ -56,9 +56,18 @@ export async function PATCH(
     const input = await parseJsonBody(request, requirementUpdateSchema);
     const {
       clearFields = [],
-      expectedVersion,
+      expectedVersion: requestedExpectedVersion,
       ...fieldUpdates
     } = input;
+    const expectedVersion =
+      requestedExpectedVersion ?? current.version;
+    if (expectedVersion !== current.version) {
+      throw new AppError(
+        "REQUIREMENT_VERSION_CONFLICT",
+        "需求已在其他页面更新，请刷新后重新保存本次修改。",
+        409,
+      );
+    }
     const sourceAdjusted = applyManualRequirementFieldSources({
       current: current.fields,
       fieldUpdates,

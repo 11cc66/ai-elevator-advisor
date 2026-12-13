@@ -36,6 +36,7 @@ export async function POST(
       userId: actor.userId,
       installationScenario: existing.installationScenario,
       content: input.content,
+      expectedRequirementVersion: input.expectedRequirementVersion,
     });
     return NextResponse.json(result, {
       status: 201,

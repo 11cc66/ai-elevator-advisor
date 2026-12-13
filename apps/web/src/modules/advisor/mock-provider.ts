@@ -43,13 +43,22 @@ const positivePattern =
 
 function splitClauses(message: string): string[] {
   return message
-    .split(/[，,。；;！!？?\n]+/)
+    .split(/[，,。；;！!？?\n]+|但|并且|而且|同时|另外/)
     .map((clause) => clause.trim())
     .filter(Boolean);
 }
 
 function unique<T>(values: readonly T[]): T[] {
   return [...new Set(values)];
+}
+
+function isBareShortAnswer(message: string): boolean {
+  const normalized = message
+    .replace(/[。.!！?？\s]/g, "")
+    .trim();
+  return /^(?:可以|不可以|允许|不允许|不可行|可行|是|不是|没有|有|暂无|不确定|待确认|不清楚|不知道|支持|不支持|不行|行)$/.test(
+    normalized,
+  );
 }
 
 function observeExternal(
@@ -63,7 +72,8 @@ function observeExternal(
   if (
     externalClauses.length === 0 &&
     current.missingFields?.length === 1 &&
-    current.missingFields[0] === "externalInstallationAllowed"
+    current.missingFields[0] === "externalInstallationAllowed" &&
+    isBareShortAnswer(wholeMessage)
   ) {
     externalClauses = [wholeMessage];
   }
@@ -184,7 +194,8 @@ function observeDrawing(
   if (
     drawingClauses.length === 0 &&
     current.missingFields?.length === 1 &&
-    current.missingFields[0] === "drawingStatus"
+    current.missingFields[0] === "drawingStatus" &&
+    isBareShortAnswer(wholeMessage)
   ) {
     drawingClauses = [wholeMessage];
   }

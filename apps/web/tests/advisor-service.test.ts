@@ -1,10 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const mocks = vi.hoisted(() => ({
   appendMessage: vi.fn(),
   conversationBelongsToProject: vi.fn(),
   createConversation: vi.fn(),
   createRequirementVersion: vi.fn(),
+  finishAdvisorRequirementTurn: vi.fn(),
   getLatestRequirement: vi.fn(),
   listConversations: vi.fn(),
   listMessages: vi.fn(),
@@ -12,7 +20,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../src/modules/mvp/store", () => mocks);
 
-import { startAdvisorConversation } from "../src/modules/advisor/service";
+import {
+  sendAdvisorMessage,
+  startAdvisorConversation,
+} from "../src/modules/advisor/service";
+import { MockAIProvider } from "../src/modules/advisor/mock-provider";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("startAdvisorConversation", () => {
   beforeEach(() => {
@@ -79,4 +95,104 @@ describe("startAdvisorConversation", () => {
       }
     },
   );
+});
+
+describe("sendAdvisorMessage version barrier", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.conversationBelongsToProject.mockResolvedValue(true);
+    mocks.finishAdvisorRequirementTurn.mockRejectedValue(
+      Object.assign(new Error("REQUIREMENT_VERSION_CONFLICT"), {
+        code: "REQUIREMENT_VERSION_CONFLICT",
+      }),
+    );
+  });
+
+  it("rejects an interleaved stale turn without persisting duplicate messages", async () => {
+    let releaseBarrier: (() => void) | undefined;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    let markEntered: (() => void) | undefined;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const current = {
+      id: "requirement-v4",
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      status: "CUSTOMER_CONFIRMED" as const,
+      version: 4,
+      fields: {
+        installationScenario: "OLD_BUILDING_ADDITION" as const,
+        buildingUse: "住宅",
+        floorCount: 8,
+        floorHeight: 3,
+        buildingHeight: 24,
+        budgetMax: 500_000,
+        externalInstallationAllowed: false,
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      missingFields: [],
+      professionalReviewRequired: true,
+      updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+    };
+    mocks.getLatestRequirement.mockResolvedValue(current);
+    vi.spyOn(MockAIProvider.prototype, "reply").mockImplementation(
+      async () => {
+        markEntered?.();
+        await barrier;
+        return {
+          answerText: "已记录。",
+          requirementPatch: {
+            installationScenario: "OLD_BUILDING_ADDITION",
+            floorCount: 9,
+          },
+          requirementClears: [],
+          clarificationFields: [],
+          missingFields: [],
+          nextQuestions: [],
+          provider: "MOCK",
+          requiresProfessionalReview: true,
+        };
+      },
+    );
+
+    const pending = sendAdvisorMessage({
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      userId: "customer-1",
+      installationScenario: "OLD_BUILDING_ADDITION",
+      content: "共9层。",
+    });
+    await entered;
+
+    mocks.getLatestRequirement.mockResolvedValue({
+      ...current,
+      id: "requirement-v5",
+      version: 5,
+      fields: {
+        ...current.fields,
+        buildingHeight: undefined,
+      },
+    });
+    releaseBarrier?.();
+
+    await expect(pending).rejects.toMatchObject({
+      code: "REQUIREMENT_VERSION_CONFLICT",
+    });
+    expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRequirementId: "requirement-v4",
+        expectedRequirementVersion: 4,
+        userMessage: expect.objectContaining({
+          content: "共9层。",
+        }),
+      }),
+    );
+    expect(mocks.appendMessage).not.toHaveBeenCalled();
+    expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledTimes(1);
+  });
 });

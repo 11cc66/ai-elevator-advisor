@@ -376,6 +376,161 @@ export async function createRequirementVersion(input: {
   });
 }
 
+export async function finishAdvisorRequirementTurn(input: {
+  projectId: string;
+  conversationId: string;
+  expectedRequirementId: string;
+  expectedRequirementVersion: number;
+  installationScenario: InstallationScenario;
+  fields: RequirementDraft;
+  missingFields: string[];
+  createdById: string;
+  source: "MOCK_AI";
+  occurredAt: Date;
+  userMessage: {
+    id: string;
+    content: string;
+  };
+  assistantMessage: {
+    id: string;
+    content: string;
+    structuredPayload: unknown;
+  };
+}): Promise<{
+  assistantMessage: AdvisorMessageRecord;
+  requirement: RequirementRecord;
+}> {
+  const requirementId = randomUUID();
+  const revisionId = randomUUID();
+  return prisma.$transaction(async (tx) => {
+    const projects = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "project"
+      WHERE "id" = ${input.projectId}
+      FOR UPDATE
+    `;
+    if (!projects[0]) {
+      throw new AppError("PROJECT_NOT_FOUND", "项目不存在。", 404);
+    }
+    const conversations = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "advisor_conversation"
+      WHERE "id" = ${input.conversationId}
+        AND "projectId" = ${input.projectId}
+      FOR UPDATE
+    `;
+    if (!conversations[0]) {
+      throw new AppError(
+        "CONVERSATION_NOT_FOUND",
+        "顾问会话不存在或不属于当前项目。",
+        404,
+      );
+    }
+    const latest = await tx.$queryRaw<
+      Array<{ id: string; version: number }>
+    >`
+      SELECT "id", "version"
+      FROM "building_requirement"
+      WHERE "projectId" = ${input.projectId}
+      ORDER BY "version" DESC, "id" DESC
+      LIMIT 1
+    `;
+    if (
+      latest[0]?.id !== input.expectedRequirementId ||
+      latest[0]?.version !== input.expectedRequirementVersion
+    ) {
+      throw new AppError(
+        "REQUIREMENT_VERSION_CONFLICT",
+        "需求已在其他页面更新，请刷新后重新发送本次补答；页面中的未保存内容不会被清除。",
+        409,
+      );
+    }
+    const version = input.expectedRequirementVersion + 1;
+    await tx.$executeRaw`
+      INSERT INTO "building_requirement"
+        ("id", "projectId", "conversationId", "installationScenario",
+         "status", "version", "fields", "missingFields",
+         "professionalReviewRequired", "createdById", "updatedById",
+         "createdAt", "updatedAt")
+      VALUES
+        (${requirementId}, ${input.projectId}, ${input.conversationId},
+         ${input.installationScenario}::"InstallationScenario",
+         'DRAFT'::"RequirementStatus", ${version},
+         ${asJson(input.fields)}::jsonb,
+         ${asJson(input.missingFields)}::jsonb,
+         TRUE, ${input.createdById}, ${input.createdById},
+         ${input.occurredAt}, ${input.occurredAt})
+    `;
+    await tx.$executeRaw`
+      INSERT INTO "requirement_revision"
+        ("id", "requirementId", "version", "source", "snapshot",
+         "missingFields", "status", "createdById", "createdAt")
+      VALUES
+        (${revisionId}, ${requirementId}, ${version},
+         ${input.source}::"RequirementRevisionSource",
+         ${asJson(input.fields)}::jsonb,
+         ${asJson(input.missingFields)}::jsonb,
+         'DRAFT'::"RequirementStatus",
+         ${input.createdById}, ${input.occurredAt})
+    `;
+    const sequences = await tx.$queryRaw<Array<{ value: number }>>`
+      SELECT COALESCE(MAX("sequence"), 0) + 1 AS value
+      FROM "advisor_message"
+      WHERE "conversationId" = ${input.conversationId}
+    `;
+    const userSequence = sequences[0]?.value ?? 1;
+    const assistantSequence = userSequence + 1;
+    await tx.$executeRaw`
+      INSERT INTO "advisor_message"
+        ("id", "conversationId", "sequence", "role", "content", "provider",
+         "structuredPayload", "createdAt")
+      VALUES
+        (${input.userMessage.id}, ${input.conversationId}, ${userSequence},
+         'USER'::"AdvisorMessageRole", ${input.userMessage.content},
+         'MOCK'::"AdvisorProviderKind", NULL, ${input.occurredAt})
+    `;
+    await tx.$executeRaw`
+      INSERT INTO "advisor_message"
+        ("id", "conversationId", "sequence", "role", "content", "provider",
+         "structuredPayload", "createdAt")
+      VALUES
+        (${input.assistantMessage.id}, ${input.conversationId},
+         ${assistantSequence}, 'ASSISTANT'::"AdvisorMessageRole",
+         ${input.assistantMessage.content},
+         'MOCK'::"AdvisorProviderKind",
+         ${asJson(input.assistantMessage.structuredPayload)}::jsonb,
+         ${input.occurredAt})
+    `;
+    await tx.$executeRaw`
+      UPDATE "advisor_conversation"
+      SET "updatedAt" = ${input.occurredAt}
+      WHERE "id" = ${input.conversationId}
+    `;
+    const requirementRows = await tx.$queryRaw<RequirementRow[]>`
+      SELECT
+        "id", "projectId", "conversationId", "installationScenario",
+        "status", "version", "fields", "missingFields",
+        "professionalReviewRequired", "updatedAt"
+      FROM "building_requirement"
+      WHERE "id" = ${requirementId}
+    `;
+    const assistantRows = await tx.$queryRaw<MessageRow[]>`
+      SELECT "id", "role", "content", "provider", "structuredPayload", "createdAt"
+      FROM "advisor_message"
+      WHERE "id" = ${input.assistantMessage.id}
+    `;
+    if (!requirementRows[0] || !assistantRows[0]) {
+      throw new AppError(
+        "ADVISOR_TURN_CREATE_FAILED",
+        "顾问需求更新失败。",
+        500,
+      );
+    }
+    return {
+      requirement: requirementRows[0],
+      assistantMessage: assistantRows[0],
+    };
+  });
+}
+
 export async function confirmRequirement(input: {
   projectId: string;
   expectedVersion: number;
