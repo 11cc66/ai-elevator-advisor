@@ -962,16 +962,75 @@ export async function listSelectionRuns(
     status: "COMPLETED" | "NO_VALID_MATCH";
     rulesVersion: string;
     result: SelectionResult;
+    inputSnapshot: unknown;
+    boundRequirementId: string | null;
+    boundRequirementConversationId: string | null;
+    boundRequirementScenario: InstallationScenario | null;
+    boundRequirementStatus: "DRAFT" | "CUSTOMER_CONFIRMED" | null;
+    boundRequirementVersion: number | null;
+    boundRequirementFields: RequirementDraft | null;
+    boundRequirementMissingFields: string[] | null;
+    boundRequirementProfessionalReviewRequired: boolean | null;
+    boundRequirementUpdatedAt: Date | null;
     createdAt: Date;
   }>>`
     SELECT
-      "id", "projectId", "requirementId", "status",
-      "rulesVersion", "outputSnapshot" AS "result", "createdAt"
-    FROM "selection_run"
-    WHERE "projectId" = ${projectId}
-    ORDER BY "createdAt" DESC
+      run."id", run."projectId", run."requirementId", run."status",
+      run."rulesVersion", run."outputSnapshot" AS "result",
+      run."inputSnapshot", run."createdAt",
+      requirement."id" AS "boundRequirementId",
+      requirement."conversationId" AS "boundRequirementConversationId",
+      requirement."installationScenario" AS "boundRequirementScenario",
+      requirement."status" AS "boundRequirementStatus",
+      requirement."version" AS "boundRequirementVersion",
+      requirement."fields" AS "boundRequirementFields",
+      requirement."missingFields" AS "boundRequirementMissingFields",
+      requirement."professionalReviewRequired"
+        AS "boundRequirementProfessionalReviewRequired",
+      requirement."updatedAt" AS "boundRequirementUpdatedAt"
+    FROM "selection_run" run
+    LEFT JOIN "building_requirement" requirement
+      ON requirement."id" = run."requirementId"
+      AND requirement."projectId" = run."projectId"
+    WHERE run."projectId" = ${projectId}
+    ORDER BY run."createdAt" DESC
   `;
-  return rows;
+  return rows.map((row) => ({
+    id: row.id,
+    projectId: row.projectId,
+    requirementId: row.requirementId,
+    status: row.status,
+    rulesVersion: row.rulesVersion,
+    result: row.result,
+    inputSnapshot: row.inputSnapshot,
+    requirement:
+      row.boundRequirementId &&
+      row.boundRequirementScenario &&
+      row.boundRequirementStatus &&
+      row.boundRequirementVersion !== null &&
+      row.boundRequirementFields &&
+      row.boundRequirementMissingFields &&
+      row.boundRequirementProfessionalReviewRequired !== null &&
+      row.boundRequirementUpdatedAt
+        ? {
+            id: row.boundRequirementId,
+            projectId: row.projectId,
+            conversationId:
+              row.boundRequirementConversationId,
+            installationScenario:
+              row.boundRequirementScenario,
+            status: row.boundRequirementStatus,
+            version: row.boundRequirementVersion,
+            fields: row.boundRequirementFields,
+            missingFields:
+              row.boundRequirementMissingFields,
+            professionalReviewRequired:
+              row.boundRequirementProfessionalReviewRequired,
+            updatedAt: row.boundRequirementUpdatedAt,
+          }
+        : null,
+    createdAt: row.createdAt,
+  }));
 }
 
 export async function listRecentSelectionRuns(

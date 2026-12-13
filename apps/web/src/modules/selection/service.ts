@@ -31,6 +31,12 @@ export async function runPreliminarySelection(input: {
   }
 
   const products = await listCatalogProducts();
+  const confirmedFields = {
+    ...requirement.fields,
+    installationScenario: requirement.installationScenario,
+    missingFields: [],
+    professionalReviewRequired: true,
+  };
   const result = evaluateSelection(
     {
       installationScenario: requirement.installationScenario,
@@ -53,6 +59,27 @@ export async function runPreliminarySelection(input: {
     inputSnapshot: {
       requirementId: requirement.id,
       requirementVersion: requirement.version,
+      requirementStatus: requirement.status,
+      confirmedFields,
+      buildingHeightBasis:
+        requirement.fields.buildingHeight !== undefined
+          ? {
+              source: "CUSTOMER_STATED",
+              valueM: requirement.fields.buildingHeight,
+            }
+          : requirement.fields.floorCount &&
+              requirement.fields.floorHeight
+            ? {
+                source:
+                  "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT",
+                valueM:
+                  requirement.fields.floorCount *
+                  requirement.fields.floorHeight,
+              }
+            : {
+                source: "UNAVAILABLE",
+                valueM: null,
+              },
       products: products.map((product) => ({
         productId: product.productId,
         specificationVersion: product.specificationVersion,

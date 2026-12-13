@@ -54,6 +54,8 @@ export interface SelectionRunRecord {
   status: "COMPLETED" | "NO_VALID_MATCH";
   rulesVersion: string;
   result: SelectionResult;
+  inputSnapshot?: unknown;
+  requirement?: RequirementRecord | null;
   createdAt: Date;
 }
 

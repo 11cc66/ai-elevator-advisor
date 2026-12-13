@@ -42,4 +42,58 @@ describe("MockAIProvider", () => {
     expect(first.missingFields).toContain("floorCount");
     expect(first.answerText).toContain("Mock AI");
   });
+
+  it("recognises an explicit external-installation refusal", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {},
+      userMessage: "外装不允许。",
+    });
+
+    expect(reply.requirementPatch.externalInstallationAllowed).toBe(false);
+    expect(reply.missingFields).not.toContain(
+      "externalInstallationAllowed",
+    );
+  });
+
+  it("updates follow-up questions while preserving prior answers", async () => {
+    const provider = new MockAIProvider();
+    const first = await provider.reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {},
+      userMessage: "住宅，建筑总高24米。",
+    });
+
+    expect(first.requirementPatch).toMatchObject({
+      buildingUse: "住宅",
+      buildingHeight: 24,
+    });
+    expect(first.missingFields).not.toContain(
+      "buildingHeightOrFloorHeight",
+    );
+    expect(first.missingFields[0]).toBe("floorCount");
+
+    const currentRequirement = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      ...first.requirementPatch,
+    };
+    const second = await provider.reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement,
+      userMessage: "共8层，预算40-50万，外装不允许。",
+    });
+    const merged = {
+      ...currentRequirement,
+      ...second.requirementPatch,
+    };
+
+    expect(merged).toMatchObject({
+      buildingUse: "住宅",
+      buildingHeight: 24,
+      floorCount: 8,
+      budgetMax: 500_000,
+      externalInstallationAllowed: false,
+    });
+    expect(second.missingFields).toEqual([]);
+  });
 });

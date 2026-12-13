@@ -80,10 +80,10 @@ function extractPatch(input: MockAdvisorInput): Partial<RequirementDraft> {
   }
 
   if (/外装/.test(message)) {
-    if (/(?:可以|允许|可行)/.test(message)) {
-      patch.externalInstallationAllowed = true;
-    } else if (/(?:不可以|不允许|不可行)/.test(message)) {
+    if (/(?:不可以|不允许|不可行|不支持|不能)/.test(message)) {
       patch.externalInstallationAllowed = false;
+    } else if (/(?:可以|允许|可行|支持)/.test(message)) {
+      patch.externalInstallationAllowed = true;
     }
   }
 
@@ -112,6 +112,15 @@ const questions: Partial<Record<RequirementMissingFieldKey, string>> = {
   existingElevatorDescription: "现有电梯的载重、速度和已使用年限大概是什么情况？",
   drawingStatus: "是否有可用于初步分析的建筑或电梯图纸？",
 };
+
+export function getMissingFieldQuestions(
+  missingFields: readonly RequirementMissingFieldKey[],
+  limit = 3,
+): string[] {
+  return missingFields
+    .slice(0, limit)
+    .map((field) => questions[field] ?? field);
+}
 
 export class MockAIProvider {
   readonly kind = "MOCK" as const;
@@ -143,7 +152,7 @@ export class MockAIProvider {
       answerText: `${acknowledgements}${question}${limitation}`,
       requirementPatch: patch,
       missingFields: missing,
-      nextQuestions: missing.slice(0, 3).map((field) => questions[field] ?? field),
+      nextQuestions: getMissingFieldQuestions(missing),
       provider: "MOCK",
       requiresProfessionalReview: true,
     };

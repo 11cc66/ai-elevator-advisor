@@ -74,6 +74,7 @@ import { QuoteResponseForm } from "./quote-response-form";
 import { StatusBadge } from "@/components/status-badge";
 import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
+import { SelectionBasisSummary } from "@/components/selection-basis-summary";
 import { SurveyAppointmentResponseForm } from "./survey-appointment-response-form";
 
 export const dynamic = "force-dynamic";
@@ -487,6 +488,7 @@ export default async function CustomerProjectPage({
                   <div><dt className="text-slate-500">建筑用途</dt><dd>{requirement.fields.buildingUse ?? "待确认"}</dd></div>
                   <div><dt className="text-slate-500">楼层</dt><dd>{requirement.fields.floorCount ?? "待确认"}</dd></div>
                   <div><dt className="text-slate-500">层高</dt><dd>{requirement.fields.floorHeight ? `${requirement.fields.floorHeight} m` : "待确认"}</dd></div>
+                  <div><dt className="text-slate-500">建筑总高</dt><dd>{requirement.fields.buildingHeight ? `${requirement.fields.buildingHeight} m` : "待确认"}</dd></div>
                   <div><dt className="text-slate-500">预算上限</dt><dd>{requirement.fields.budgetMax ? `¥${requirement.fields.budgetMax.toLocaleString("zh-CN")}` : "待确认"}</dd></div>
                   <div><dt className="text-slate-500">外装条件</dt><dd>{requirement.fields.externalInstallationAllowed === undefined ? "待确认" : requirement.fields.externalInstallationAllowed ? "可以考虑" : "不允许"}</dd></div>
                   <div><dt className="text-slate-500">专业审核</dt><dd>{requirement.professionalReviewRequired ? "需要" : "不需要"}</dd></div>
@@ -525,7 +527,16 @@ export default async function CustomerProjectPage({
                     ...run.result.improvementCandidates,
                   ];
                   return (
-                  <section className="rounded-xl bg-slate-50 p-4" key={run.id}>
+                  <section
+                    className="rounded-xl bg-slate-50 p-4"
+                    data-selection-current={
+                      run.id === salesHandoffSelection.run?.id
+                        ? "true"
+                        : "false"
+                    }
+                    data-selection-run-id={run.id}
+                    key={run.id}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-semibold">初步匹配结果</p>
@@ -548,6 +559,7 @@ export default async function CustomerProjectPage({
                       </div>
                       <span className="text-xs text-slate-500">{run.createdAt.toLocaleString("zh-CN")}</span>
                     </div>
+                    <SelectionBasisSummary run={run} />
                     {candidates.length === 0 ? (
                       <p className="mt-3 text-sm text-slate-600">
                         当前没有满足全部硬约束或预算条件的 DEMO 产品。

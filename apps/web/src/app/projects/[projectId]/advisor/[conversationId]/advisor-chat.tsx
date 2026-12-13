@@ -323,6 +323,7 @@ export function AdvisorChat({
           ) : null}
           <form
             className="mt-4 space-y-3"
+            key={requirement?.id ?? "requirement-initial"}
             onSubmit={(event) => {
               event.preventDefault();
               void saveRequirement(new FormData(event.currentTarget)).catch((saveError: unknown) => {

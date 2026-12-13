@@ -16,7 +16,11 @@ import {
   listMessages,
 } from "../mvp/store";
 import { applyAdvisorRequirementFieldSources } from "@/modules/files/document-requirement-fields";
-import { MockAIProvider } from "./mock-provider";
+import { deriveMissingRequirementFields } from "./missing-fields";
+import {
+  getMissingFieldQuestions,
+  MockAIProvider,
+} from "./mock-provider";
 
 const provider = new MockAIProvider();
 
@@ -31,15 +35,13 @@ export async function startAdvisorConversation(input: {
     userId: input.userId,
   });
   if (!current) {
+    const missingFields = deriveMissingRequirementFields(
+      input.installationScenario,
+      {},
+    );
     const initialFields = requirementDraftSchema.parse({
       installationScenario: input.installationScenario,
-      missingFields: [
-        "buildingUse",
-        "floorCount",
-        "buildingHeightOrFloorHeight",
-        "budgetMax",
-        "externalInstallationAllowed",
-      ],
+      missingFields,
       professionalReviewRequired: true,
       fieldSources: {},
     });
@@ -52,15 +54,29 @@ export async function startAdvisorConversation(input: {
       createdById: input.userId,
       source: "MOCK_AI",
     });
+    const initialQuestions = getMissingFieldQuestions(
+      missingFields,
+      missingFields.length,
+    );
+    await appendMessage({
+      conversationId: conversation.id,
+      role: "ASSISTANT",
+      provider: "MOCK",
+      content:
+        "您好，我是 Mock AI 电梯顾问。当前还需要确认：\n" +
+        initialQuestions.map((question) => `· ${question}`).join("\n") +
+        "\n以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
+    });
+  } else {
+    await appendMessage({
+      conversationId: conversation.id,
+      role: "ASSISTANT",
+      provider: "MOCK",
+      content:
+        "顾问会话已建立。现有需求仍会保留，您可以继续补充或更正。\n" +
+        "以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
+    });
   }
-  await appendMessage({
-    conversationId: conversation.id,
-    role: "ASSISTANT",
-    provider: "MOCK",
-    content:
-      "您好，我是 Mock AI 电梯顾问。请描述建筑用途、楼层、层高、预算和外装条件。\n" +
-      "以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
-  });
   return conversation;
 }
 
