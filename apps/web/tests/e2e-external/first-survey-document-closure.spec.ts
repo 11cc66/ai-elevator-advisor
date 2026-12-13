@@ -148,6 +148,7 @@ async function uploadSyntheticPdfAndWait(input: {
   fileId: string;
   extractionId: string;
   sha256: string;
+  sizeBytes: number;
 }> {
   const pdf = createSyntheticPdf(input.label);
   const sha256 = createHash("sha256").update(pdf).digest("hex");
@@ -197,6 +198,7 @@ async function uploadSyntheticPdfAndWait(input: {
     fileId: receipt.fileVersion.fileId,
     extractionId: receipt.extractionId,
     sha256,
+    sizeBytes: pdf.byteLength,
   };
 }
 
@@ -1226,10 +1228,38 @@ test("first project survey and document closure stay bound", async ({
     await salesPage.close();
     await reviewerPage.close();
 
-    await customerPage.goto(`/projects/${fixture.projectId}`, {
-      waitUntil: "networkidle",
-    });
     await customerPage.reload({ waitUntil: "networkidle" });
+    await customerPage
+      .getByRole("link", { name: "← 返回项目列表" })
+      .click();
+    await expect(customerPage).toHaveURL(/\/projects$/);
+    const finalProjectCard = customerPage.locator(
+      `[data-project-id="${fixture.projectId}"]`,
+    );
+    await expect(finalProjectCard).toBeVisible();
+    await finalProjectCard.click();
+    await expect(customerPage).toHaveURL(
+      new RegExp(`/projects/${fixture.projectId}$`),
+    );
+    const finalAppointmentSection = customerPage.locator(
+      "#survey-appointment",
+    );
+    await expect(finalAppointmentSection).toContainText("已确认");
+    await finalAppointmentSection
+      .getByText("预约历史（2）")
+      .click();
+    await expect(finalAppointmentSection).toContainText(
+      formatBeijingDateTimeLabel(initialAppointmentAt),
+    );
+    await expect(finalAppointmentSection).toContainText(
+      formatBeijingDateTimeLabel(revisedAppointmentAt),
+    );
+    await expect(finalAppointmentSection).toContainText(rescheduleReason);
+    const finalAttendance = customerPage.locator("#survey-attendance");
+    await expect(finalAttendance).toContainText("已到场");
+    await expect(finalAttendance).toContainText(
+      `实际到场：${formatBeijingDateTimeLabel(attendanceAt)}`,
+    );
     const finalReviewPanel = getDocumentReviewPanel(customerPage);
     await expect(finalReviewPanel).toContainText("资料齐全");
     await expect(finalReviewPanel).not.toContainText(
@@ -1361,18 +1391,26 @@ test("first project survey and document closure stay bound", async ({
     });
 
     for (const upload of [firstUpload, secondUpload]) {
-      expect(
+      const storedVersion =
         await ownerPrisma.fileVersion.findUniqueOrThrow({
           where: { id: upload.fileVersionId },
           select: {
+            id: true,
+            fileId: true,
+            sizeBytes: true,
+            checksumSha256: true,
             file: { select: { projectId: true } },
             recognitionStatus: true,
             extractions: {
               select: { id: true, status: true },
             },
           },
-        }),
-      ).toMatchObject({
+        });
+      expect(storedVersion.id).toBe(upload.fileVersionId);
+      expect(storedVersion.fileId).toBe(upload.fileId);
+      expect(storedVersion.sizeBytes).toBe(BigInt(upload.sizeBytes));
+      expect(storedVersion.checksumSha256).toBe(upload.sha256);
+      expect(storedVersion).toMatchObject({
         file: { projectId: fixture.projectId },
         recognitionStatus: "COMPLETED",
         extractions: [
@@ -1381,6 +1419,12 @@ test("first project survey and document closure stay bound", async ({
       });
       expect(upload.sha256).toMatch(/^[a-f0-9]{64}$/);
     }
+    expect(firstUpload.fileVersionId).not.toBe(
+      secondUpload.fileVersionId,
+    );
+    expect(firstUpload.extractionId).not.toBe(
+      secondUpload.extractionId,
+    );
 
     const documentSubmissions =
       await ownerPrisma.surveyDocumentSubmission.findMany({
@@ -1436,6 +1480,68 @@ test("first project survey and document closure stay bound", async ({
         reviewerUserId,
       },
     });
+
+    const firstSnapshot =
+      documentSubmissions[0]?.checklistSnapshot as Array<{
+        itemId: string;
+        label: string;
+        status: string;
+      }>;
+    const secondSnapshot =
+      documentSubmissions[1]?.checklistSnapshot as Array<{
+        itemId: string;
+        label: string;
+        status: string;
+      }>;
+    expect(firstSnapshot).toHaveLength(1);
+    expect(firstSnapshot[0]).toMatchObject({
+      itemId: initialChecklistItemId,
+      label: initialChecklistLabel,
+      status: "RECEIVED",
+    });
+    expect(secondSnapshot).toHaveLength(2);
+    expect(secondSnapshot.map((item) => item.itemId)).toEqual([
+      initialChecklistItemId,
+      followUpChecklistItemId,
+    ]);
+    expect(secondSnapshot.map((item) => item.label)).toEqual([
+      initialChecklistLabel,
+      followUpChecklistLabel,
+    ]);
+    expect(
+      secondSnapshot.every((item) => item.status === "RECEIVED"),
+    ).toBe(true);
+
+    const historicalFirstSubmission =
+      await ownerPrisma.surveyDocumentSubmission.findUniqueOrThrow({
+        where: { id: firstSubmission.submissionId },
+        select: {
+          status: true,
+          checklistSnapshot: true,
+          review: {
+            select: {
+              decision: true,
+              publicRequirement: true,
+            },
+          },
+        },
+      });
+    expect(historicalFirstSubmission).toEqual({
+      status: "RETURNED",
+      checklistSnapshot: firstSnapshot,
+      review: {
+        decision: "RETURNED",
+        publicRequirement: publicSupplementRequirement,
+      },
+    });
+    expect(
+      await ownerPrisma.surveyDocumentSubmission.count({
+        where: {
+          attendanceId,
+          status: "PENDING_REVIEW",
+        },
+      }),
+    ).toBe(0);
 
     expectBindingPreserved(
       before,
