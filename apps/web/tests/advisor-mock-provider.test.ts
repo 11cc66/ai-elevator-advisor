@@ -584,6 +584,106 @@ describe("MockAIProvider", () => {
         professionalReviewRequired: true,
       },
     },
+    {
+      message: "外装可不可以做",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "外装可不可以做？",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "图纸可否提供",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "图纸可否提供？",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "预算可不可以控制在50万",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["budgetMax"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "预算可不可以控制在50万？",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["budgetMax"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "预算是否能控制在50万还不确定",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["budgetMax"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "预算是否能控制在50万还不确定？",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["budgetMax"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "外装是否允许还不确定",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "图纸有没有还不确定",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
   ];
   it.each(questionCases)(
     "keeps existing $field when the message is a question: $message",
@@ -775,6 +875,47 @@ describe("MockAIProvider", () => {
       "externalInstallationAllowed",
     );
   });
+
+  it.each<
+    {
+      message: string;
+      field: "budgetMax" | "drawingStatus";
+      currentRequirement: MockAdvisorInput["currentRequirement"];
+    }
+  >([
+    {
+      message: "预算不确定了",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "图纸不确定了",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+    },
+  ])(
+    "clears a field only for an explicit withdrawal: $message",
+    async ({ message, field, currentRequirement }) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement,
+        userMessage: message,
+      });
+
+      expect(reply.requirementPatch[field]).toBeUndefined();
+      expect(reply.requirementClears).toContain(field);
+    },
+  );
 
   it("records independent facts while clarifying an unpunctuated question", async () => {
     const reply = await new MockAIProvider().reply({

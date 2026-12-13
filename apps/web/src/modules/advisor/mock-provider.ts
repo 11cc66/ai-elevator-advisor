@@ -34,23 +34,30 @@ interface Observation<T> {
   conflict?: boolean;
 }
 
+type ClauseIntent =
+  | "STATEMENT"
+  | "WITHDRAWAL"
+  | "QUESTION"
+  | "UNCERTAIN";
+
 interface ParsedClause {
   text: string;
-  isQuestion: boolean;
+  intent: ClauseIntent;
   isConditional: boolean;
 }
 
-const uncertainPattern =
-  /(?:不确定|待确认|是否|有没有|能否|可否|能不能|可不可以|允不允许|不清楚|不知道|未确认|还说不好|暂未确定)/;
 const negativePattern =
   /(?:不允许|不可以|不可行|不支持|不能|无法|禁止|没有|暂无)/;
 const positivePattern =
   /(?:允许|可以|可行|支持|能够|已有|有)/;
 const questionPattern =
   /[?？]|(?:吗|呢|么)\s*$/;
-const interrogativePattern = /(?:能不能|有没有|是否|能否)/;
+const interrogativePattern =
+  /(?:能不能|有没有|是否|能否|可不可以|可否)/;
 const explicitUncertaintyPattern =
   /(?:不确定|待确认|不清楚|不知道|未确认|还说不好|暂未确定)/;
+const explicitWithdrawalPattern =
+  /(?:不确定了|改回待确认|改为待确认|撤回(?:该|此)?(?:答案|信息)?|清除(?:该|此)?(?:答案|信息))/;
 const budgetSubjectPattern =
   /(?:预算|费用|价格|成本|金额)/;
 const conditionalPattern =
@@ -59,6 +66,34 @@ const choiceQuestionPattern = /(?:还是|或者|或是|抑或)/;
 const clauseDelimiterPattern =
   /([，,。；;！!\n?？]|但|并且|而且|同时|另外)/;
 const sentenceBoundaryPattern = /^[。；;！!\n?？]$/;
+
+function classifyClauseIntent(
+  text: string,
+  endsWithQuestion: boolean,
+): ClauseIntent {
+  const hasQuestionForm =
+    endsWithQuestion ||
+    questionPattern.test(text) ||
+    interrogativePattern.test(text);
+  const hasExplicitUncertainty =
+    explicitUncertaintyPattern.test(text);
+  const hasExplicitWithdrawal =
+    explicitWithdrawalPattern.test(text);
+  const hasCandidateValue =
+    /\d+(?:\.\d+)?\s*(?:万|万元|元)/.test(text);
+  if (hasQuestionForm) {
+    return hasExplicitUncertainty && hasCandidateValue
+      ? "UNCERTAIN"
+      : "QUESTION";
+  }
+  if (hasExplicitWithdrawal) {
+    return "WITHDRAWAL";
+  }
+  if (hasExplicitUncertainty) {
+    return "UNCERTAIN";
+  }
+  return "STATEMENT";
+}
 
 function splitClauses(message: string): ParsedClause[] {
   const parts = message.split(clauseDelimiterPattern);
@@ -74,14 +109,13 @@ function splitClauses(message: string): ParsedClause[] {
       return;
     }
     const clauseIsConditional = conditionalPattern.test(text);
-    const clauseIsQuestion =
-      endsWithQuestion ||
-      questionPattern.test(text) ||
-      (interrogativePattern.test(text) &&
-        !explicitUncertaintyPattern.test(text));
+    const intent = classifyClauseIntent(
+      text,
+      endsWithQuestion,
+    );
     clauses.push({
       text,
-      isQuestion: clauseIsQuestion,
+      intent,
       isConditional:
         sentenceIsConditional || clauseIsConditional,
     });
@@ -89,13 +123,13 @@ function splitClauses(message: string): ParsedClause[] {
       sentenceIsConditional || clauseIsConditional;
     const previousIndex = clauses.length - 2;
     if (
-      clauseIsQuestion &&
+      (intent === "QUESTION" || intent === "UNCERTAIN") &&
       choiceQuestionPattern.test(text) &&
       previousIndex >= sentenceStartIndex
     ) {
       const previousClause = clauses[previousIndex];
       if (previousClause) {
-        previousClause.isQuestion = true;
+        previousClause.intent = "QUESTION";
       }
     }
   };
@@ -146,38 +180,43 @@ function observeExternal(
     .filter(
       (clause) =>
         !clause.isConditional &&
-        /外装/.test(clause.text),
+        /外装/.test(clause.text) &&
+        (clause.intent === "STATEMENT" ||
+          clause.intent === "WITHDRAWAL"),
     )
     .filter(
       (clause) =>
-      !(
-        budgetSubjectPattern.test(clause.text) &&
-        !externalPermissionStatement.test(clause.text)
-      ),
-    )
-    .map((clause) => clause.text);
+        !(
+          budgetSubjectPattern.test(clause.text) &&
+          !externalPermissionStatement.test(clause.text)
+        ),
+    );
   if (
     externalClauses.length === 0 &&
     current.missingFields?.length === 1 &&
     current.missingFields[0] === "externalInstallationAllowed" &&
     isBareShortAnswer(wholeMessage)
   ) {
-    externalClauses = [wholeMessage];
+    externalClauses = [
+      {
+        text: wholeMessage,
+        intent: classifyClauseIntent(wholeMessage, false),
+        isConditional: false,
+      },
+    ];
   }
   if (externalClauses.length === 0) {
     return {};
   }
 
   const values: boolean[] = [];
-  let uncertain = false;
   for (const clause of externalClauses) {
-    if (uncertainPattern.test(clause)) {
-      uncertain = true;
+    if (clause.intent === "WITHDRAWAL") {
       continue;
     }
-    const negative = negativePattern.test(clause);
+    const negative = negativePattern.test(clause.text);
     const positive = positivePattern.test(
-      clause.replace(negativePattern, ""),
+      clause.text.replace(negativePattern, ""),
     );
     if (negative && positive) {
       return { conflict: true, clear: true };
@@ -191,8 +230,14 @@ function observeExternal(
   if (new Set(values).size > 1) {
     return { conflict: true, clear: true };
   }
-  if (uncertain) {
-    return { clear: true };
+  if (
+    externalClauses.some(
+      (clause) => clause.intent === "WITHDRAWAL",
+    )
+  ) {
+    return values.length > 0
+      ? { conflict: true, clear: true }
+      : { clear: true };
   }
   return values.length > 0 ? { value: values[0] } : {};
 }
@@ -207,9 +252,10 @@ function observeBudget(
     .filter(
       (clause) =>
         !clause.isConditional &&
-        /预算/.test(clause.text),
-    )
-    .map((clause) => clause.text);
+        /预算/.test(clause.text) &&
+        (clause.intent === "STATEMENT" ||
+          clause.intent === "WITHDRAWAL"),
+    );
   if (budgetClauses.length === 0) {
     return {};
   }
@@ -219,7 +265,10 @@ function observeBudget(
   let minimumConflict = false;
   let maximumConflict = false;
   for (const clause of budgetClauses) {
-    const range = clause.match(
+    if (clause.intent === "WITHDRAWAL") {
+      continue;
+    }
+    const range = clause.text.match(
       /(\d+(?:\.\d+)?)\s*[-至到]\s*(\d+(?:\.\d+)?)\s*万/,
     );
     if (range?.[1] && range[2]) {
@@ -234,7 +283,7 @@ function observeBudget(
       continue;
     }
 
-    const amount = clause.match(
+    const amount = clause.text.match(
       /(?:预算[^0-9]{0,8})?(\d+(?:\.\d+)?)\s*万/,
     );
     const parsed = amount?.[1]
@@ -244,7 +293,7 @@ function observeBudget(
       continue;
     }
     const amountInYuan = Math.round(parsed * 10_000);
-    if (/(?:至少|不低于|起|下限)/.test(clause)) {
+    if (/(?:至少|不低于|起|下限)/.test(clause.text)) {
       minimumValues.push(amountInYuan);
     } else {
       maximumValues.push(amountInYuan);
@@ -253,6 +302,21 @@ function observeBudget(
 
   minimumConflict = new Set(minimumValues).size > 1;
   maximumConflict = new Set(maximumValues).size > 1;
+  const hasWithdrawal = budgetClauses.some(
+    (clause) => clause.intent === "WITHDRAWAL",
+  );
+  if (hasWithdrawal) {
+    return {
+      budgetMin:
+        minimumValues.length > 0
+          ? { conflict: true, clear: true }
+          : { clear: true },
+      budgetMax:
+        maximumValues.length > 0
+          ? { conflict: true, clear: true }
+          : { clear: true },
+    };
+  }
   return {
     budgetMin:
       minimumConflict
@@ -285,37 +349,47 @@ function observeDrawing(
     current.missingFields[0] === "drawingStatus" &&
     isBareShortAnswer(wholeMessage);
   let drawingClauses = clauses
-    .filter((clause) => /图纸/.test(clause.text))
-    .map((clause) => clause.text);
+    .filter(
+      (clause) =>
+        /图纸/.test(clause.text) &&
+        (clause.intent === "STATEMENT" ||
+          clause.intent === "WITHDRAWAL"),
+    );
   if (
     drawingClauses.length === 0 &&
     usesUniqueDrawingContext
   ) {
-    drawingClauses = [wholeMessage];
+    drawingClauses = [
+      {
+        text: wholeMessage,
+        intent: classifyClauseIntent(wholeMessage, false),
+        isConditional: false,
+      },
+    ];
   }
   if (drawingClauses.length === 0) {
     return {};
   }
 
   const statuses: DrawingStatus[] = [];
-  let uncertain = false;
   for (const clause of drawingClauses) {
-    if (uncertainPattern.test(clause)) {
-      uncertain = true;
+    if (clause.intent === "WITHDRAWAL") {
       continue;
     }
-    if (/(?:解析暂不可用|解析不可用)/.test(clause)) {
+    if (/(?:解析暂不可用|解析不可用)/.test(clause.text)) {
       statuses.push("ANALYSIS_UNAVAILABLE");
     } else if (
-      /(?:没有图纸|暂无图纸|无图纸|图纸没有)/.test(clause) ||
+      /(?:没有图纸|暂无图纸|无图纸|图纸没有)/.test(
+        clause.text,
+      ) ||
       (usesUniqueDrawingContext &&
-        /^(?:没有|暂无|无|无图纸)$/.test(clause.trim()))
+        /^(?:没有|暂无|无|无图纸)$/.test(clause.text.trim()))
     ) {
       statuses.push("NONE");
     } else if (
-      /(?:有图纸|已有图纸)/.test(clause) ||
+      /(?:有图纸|已有图纸)/.test(clause.text) ||
       (usesUniqueDrawingContext &&
-        /^(?:有|已有)$/.test(clause.trim()))
+        /^(?:有|已有)$/.test(clause.text.trim()))
     ) {
       statuses.push("AVAILABLE_NOT_ANALYZED");
     }
@@ -323,8 +397,14 @@ function observeDrawing(
   if (new Set(statuses).size > 1) {
     return { conflict: true, clear: true };
   }
-  if (uncertain) {
-    return { clear: true };
+  if (
+    drawingClauses.some(
+      (clause) => clause.intent === "WITHDRAWAL",
+    )
+  ) {
+    return statuses.length > 0
+      ? { conflict: true, clear: true }
+      : { clear: true };
   }
   return statuses.length > 0 ? { value: statuses[0] } : {};
 }
@@ -369,10 +449,17 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   const message = input.userMessage;
   const clauses = splitClauses(message);
   const statementClauses = clauses.filter(
-    (clause) => !clause.isQuestion,
+    (clause) => clause.intent === "STATEMENT",
   );
-  const questionClauses = clauses.filter(
-    (clause) => clause.isQuestion,
+  const actionableClauses = clauses.filter(
+    (clause) =>
+      clause.intent === "STATEMENT" ||
+      clause.intent === "WITHDRAWAL",
+  );
+  const clarificationClauses = clauses.filter(
+    (clause) =>
+      clause.intent === "QUESTION" ||
+      clause.intent === "UNCERTAIN",
   );
   const declarativeMessage = statementClauses
     .map((clause) => clause.text)
@@ -382,13 +469,25 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   };
   const clears: RequirementMissingFieldKey[] = [];
   const clarifications: RequirementMissingFieldKey[] = [];
-  if (questionClauses.some((clause) => /外装/.test(clause.text))) {
+  if (
+    clarificationClauses.some((clause) =>
+      /外装/.test(clause.text),
+    )
+  ) {
     clarifications.push("externalInstallationAllowed");
   }
-  if (questionClauses.some((clause) => /预算/.test(clause.text))) {
+  if (
+    clarificationClauses.some((clause) =>
+      /预算/.test(clause.text),
+    )
+  ) {
     clarifications.push("budgetMax");
   }
-  if (questionClauses.some((clause) => /图纸/.test(clause.text))) {
+  if (
+    clarificationClauses.some((clause) =>
+      /图纸/.test(clause.text),
+    )
+  ) {
     clarifications.push("drawingStatus");
   }
   const usage = statementClauses
@@ -431,7 +530,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
     clears,
     clarifications,
   );
-  const budget = observeBudget(statementClauses);
+  const budget = observeBudget(actionableClauses);
   if (budget.budgetMin) {
     applyObservation(
       "budgetMin",
@@ -453,7 +552,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   applyObservation(
     "externalInstallationAllowed",
     observeExternal(
-      statementClauses,
+      actionableClauses,
       input.currentRequirement,
       message,
     ),
@@ -464,7 +563,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   applyObservation(
     "drawingStatus",
     observeDrawing(
-      statementClauses,
+      actionableClauses,
       input.currentRequirement,
       message,
     ),
@@ -486,7 +585,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
     patch,
     clears: unique(clears),
     clarifications: unique(clarifications),
-    ambiguousQuestion: questionClauses.length > 0,
+    ambiguousQuestion: clarificationClauses.length > 0,
   };
 }
 

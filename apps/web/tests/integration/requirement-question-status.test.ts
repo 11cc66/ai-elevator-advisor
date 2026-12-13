@@ -17,7 +17,7 @@ async function createCompleteQuestionFixture(label: string) {
   });
   const project = await prisma.project.create({
     data: {
-      projectCode: `DEMO-R8-${label}-${suffix}`,
+      projectCode: `DEMO-R8-${suffix}`,
       customerId: TEST_FIXTURE_IDS.customer,
       name: `DEMO_MOCK R8 ${label} ${suffix}`,
       address: "中国广东省广州市 DEMO_MOCK R8 合成地址",
@@ -196,6 +196,30 @@ describe.sequential("advisor question requirement status", () => {
       message: "有没有图纸",
       field: "drawingStatus",
       expected: "AVAILABLE_NOT_ANALYZED",
+    },
+    {
+      label: "EXTERNAL_CAN",
+      message: "外装可不可以做",
+      field: "externalInstallationAllowed",
+      expected: false,
+    },
+    {
+      label: "DRAWING_CAN",
+      message: "图纸可否提供",
+      field: "drawingStatus",
+      expected: "AVAILABLE_NOT_ANALYZED",
+    },
+    {
+      label: "BUDGET_CAN",
+      message: "预算可不可以控制在50万",
+      field: "budgetMax",
+      expected: 600_000,
+    },
+    {
+      label: "BUDGET_CANDIDATE_UNCERTAIN",
+      message: "预算是否能控制在50万还不确定",
+      field: "budgetMax",
+      expected: 600_000,
     },
   ] as const)(
     "keeps the original $field value for unpunctuated question $message",
