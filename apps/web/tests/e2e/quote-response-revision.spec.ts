@@ -12,25 +12,6 @@ import {
 } from "@playwright/test";
 
 const BUSINESS_TIME_ZONE = "Asia/Shanghai";
-const OLD_APPOINTMENT_AT = new Date("2026-12-13T02:30:00.000Z");
-const FIRST_NEW_APPOINTMENT_AT = new Date(
-  "2026-12-15T03:45:00.000Z",
-);
-const REVISED_APPOINTMENT_AT = new Date(
-  "2026-12-16T06:15:00.000Z",
-);
-const OLD_ATTENDANCE_AT = new Date(
-  "2026-12-09T19:00:00.000Z",
-);
-const NEW_ATTENDANCE_AT = new Date(
-  "2026-12-09T20:30:00.000Z",
-);
-const OLD_APPOINTMENT_BEIJING_LABEL =
-  "北京时间 2026/12/13 10:30:00";
-const FIRST_NEW_APPOINTMENT_BEIJING_LABEL =
-  "北京时间 2026/12/15 11:45:00";
-const REVISED_APPOINTMENT_BEIJING_LABEL =
-  "北京时间 2026/12/16 14:15:00";
 const OLD_CHECKLIST_LABEL = "DEMO_MOCK 旧版井道尺寸图";
 const NEW_CHECKLIST_LABEL = "DEMO_MOCK 补充井道尺寸图";
 const FOLLOW_UP_CHECKLIST_LABEL = "DEMO_MOCK 电源容量资料";
@@ -280,6 +261,30 @@ test("revised quote response, reschedule, attendance, checklist and document rev
   test.setTimeout(600_000);
   page.setDefaultTimeout(30_000);
   page.setDefaultNavigationTimeout(30_000);
+
+  const testStartedAt = new Date();
+  testStartedAt.setSeconds(0, 0);
+  const OLD_APPOINTMENT_AT = new Date(
+    testStartedAt.getTime() + 3 * 24 * 60 * 60 * 1000,
+  );
+  const FIRST_NEW_APPOINTMENT_AT = new Date(
+    testStartedAt.getTime() + 4 * 24 * 60 * 60 * 1000,
+  );
+  const REVISED_APPOINTMENT_AT = new Date(
+    testStartedAt.getTime() + 5 * 24 * 60 * 60 * 1000,
+  );
+  const OLD_ATTENDANCE_AT = new Date(
+    testStartedAt.getTime() - 2 * 24 * 60 * 60 * 1000,
+  );
+  const NEW_ATTENDANCE_AT = new Date(
+    testStartedAt.getTime() - 24 * 60 * 60 * 1000,
+  );
+  const OLD_APPOINTMENT_BEIJING_LABEL =
+    formatBeijingDateTimeLabel(OLD_APPOINTMENT_AT);
+  const FIRST_NEW_APPOINTMENT_BEIJING_LABEL =
+    formatBeijingDateTimeLabel(FIRST_NEW_APPOINTMENT_AT);
+  const REVISED_APPOINTMENT_BEIJING_LABEL =
+    formatBeijingDateTimeLabel(REVISED_APPOINTMENT_AT);
 
   const customerUsername = requiredEnv("E2E_CUSTOMER_USERNAME");
   const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
@@ -1348,7 +1353,9 @@ test("revised quote response, reschedule, attendance, checklist and document rev
     );
     await expect(attendanceSection).toContainText("已到场");
     await expect(attendanceSection).toContainText(
-      "实际到场：2026/12/10 04:30:00",
+      `实际到场：${formatBeijingDateTimeLabel(
+        NEW_ATTENDANCE_AT,
+      ).replace("北京时间 ", "")}`,
     );
     await expect(attendanceSection).toContainText(
       NEW_CHECKLIST_LABEL,
@@ -1636,7 +1643,7 @@ test("revised quote response, reschedule, attendance, checklist and document rev
       "销售登记到场记录",
     );
     await expect(attendanceTimelineEvent).toContainText(
-      "北京时间 2026/12/10 04:30:00",
+      formatBeijingDateTimeLabel(NEW_ATTENDANCE_AT),
     );
     const receivedTimelineEvent = projectTimeline.locator(
       '[data-event-kind="CHECKLIST_RECEIVED"]',
