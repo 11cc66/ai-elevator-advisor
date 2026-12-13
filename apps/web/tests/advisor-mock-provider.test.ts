@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { MockAIProvider } from "../src/modules/advisor/mock-provider";
+import {
+  MockAIProvider,
+  type MockAdvisorInput,
+} from "../src/modules/advisor/mock-provider";
 
 describe("MockAIProvider", () => {
   it("extracts old-building requirements without inventing load or speed", async () => {
@@ -353,6 +356,7 @@ describe("MockAIProvider", () => {
       expect(
         reply.requirementPatch.externalInstallationAllowed,
       ).toBeUndefined();
+      expect(reply.answerText).toContain("无法可靠判断");
     },
   );
 
@@ -422,6 +426,91 @@ describe("MockAIProvider", () => {
     expect(drawingQuestion.requirementPatch.drawingStatus).toBeUndefined();
   });
 
+  const questionCases: Array<{
+    message: string;
+    field:
+      | "externalInstallationAllowed"
+      | "budgetMax"
+      | "drawingStatus";
+    currentRequirement: MockAdvisorInput["currentRequirement"];
+  }> = [
+    {
+      message: "外装可以吗",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "预算能控制在50万吗",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["budgetMax"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "有图纸吗",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "NONE",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "外装可以，还是只能内装？",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "外装可以呢",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "有图纸么",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "NONE",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
+  ];
+  it.each(questionCases)(
+    "keeps existing $field when the message is a question: $message",
+    async ({ message, field, currentRequirement }) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement,
+        userMessage: message,
+      });
+
+      expect(reply.requirementPatch[field]).toBeUndefined();
+      expect(reply.requirementClears).not.toContain(field);
+      expect(reply.clarificationFields).toContain(field);
+      expect(reply.answerText).toContain("无法可靠判断");
+    },
+  );
+
   it.each([
     "如果外装允许，预算50万。",
     "外装可以的话，预算50万。",
@@ -444,4 +533,26 @@ describe("MockAIProvider", () => {
       ).toBeUndefined();
     },
   );
+
+  it("does not treat a conditional budget as a conflicting saved budget", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+      userMessage: "如果预算50万，外装可以。预算上限是55万。",
+    });
+
+    expect(reply.requirementPatch.budgetMax).toBe(550_000);
+    expect(reply.requirementClears).not.toContain("budgetMax");
+    expect(
+      reply.requirementPatch.externalInstallationAllowed,
+    ).toBeUndefined();
+    expect(reply.requirementClears).not.toContain(
+      "externalInstallationAllowed",
+    );
+  });
 });

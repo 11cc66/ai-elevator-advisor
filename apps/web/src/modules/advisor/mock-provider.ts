@@ -61,22 +61,41 @@ function splitClauses(message: string): ParsedClause[] {
   const clauses: ParsedClause[] = [];
   let buffer = "";
   let sentenceIsConditional = false;
+  let sentenceIsQuestion = false;
+  let sentenceStartIndex = 0;
 
-  const flush = (isQuestion: boolean): void => {
+  const flush = (endsWithQuestion: boolean): void => {
     const text = buffer.trim();
     buffer = "";
     if (!text) {
       return;
     }
     const clauseIsConditional = conditionalPattern.test(text);
+    const clauseIsQuestion =
+      endsWithQuestion || questionPattern.test(text);
     clauses.push({
       text,
-      isQuestion,
+      isQuestion: sentenceIsQuestion || clauseIsQuestion,
       isConditional:
         sentenceIsConditional || clauseIsConditional,
     });
     sentenceIsConditional =
       sentenceIsConditional || clauseIsConditional;
+    sentenceIsQuestion = sentenceIsQuestion || clauseIsQuestion;
+    if (endsWithQuestion) {
+      for (
+        let index = sentenceStartIndex;
+        index < clauses.length;
+        index += 1
+      ) {
+        const clause = clauses[index];
+        if (clause) {
+          clause.isQuestion = true;
+        }
+      }
+      sentenceStartIndex = clauses.length;
+      sentenceIsQuestion = false;
+    }
   };
 
   for (const part of parts) {
@@ -88,6 +107,10 @@ function splitClauses(message: string): ParsedClause[] {
       flush(isQuestion);
       if (sentenceBoundaryPattern.test(part)) {
         sentenceIsConditional = false;
+        if (!isQuestion) {
+          sentenceStartIndex = clauses.length;
+          sentenceIsQuestion = false;
+        }
       }
       continue;
     }
@@ -182,7 +205,11 @@ function observeBudget(
   budgetMax?: Observation<number>;
 } {
   const budgetClauses = clauses
-    .filter((clause) => /预算/.test(clause.text))
+    .filter(
+      (clause) =>
+        !clause.isConditional &&
+        /预算/.test(clause.text),
+    )
     .map((clause) => clause.text);
   if (budgetClauses.length === 0) {
     return {};
@@ -338,11 +365,15 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   patch: Partial<RequirementDraft>;
   clears: RequirementMissingFieldKey[];
   clarifications: RequirementMissingFieldKey[];
+  ambiguousQuestion: boolean;
 } {
   const message = input.userMessage;
   const clauses = splitClauses(message);
   const statementClauses = clauses.filter(
     (clause) => !clause.isQuestion,
+  );
+  const questionClauses = clauses.filter(
+    (clause) => clause.isQuestion,
   );
   const declarativeMessage = statementClauses
     .map((clause) => clause.text)
@@ -352,6 +383,15 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   };
   const clears: RequirementMissingFieldKey[] = [];
   const clarifications: RequirementMissingFieldKey[] = [];
+  if (questionClauses.some((clause) => /外装/.test(clause.text))) {
+    clarifications.push("externalInstallationAllowed");
+  }
+  if (questionClauses.some((clause) => /预算/.test(clause.text))) {
+    clarifications.push("budgetMax");
+  }
+  if (questionClauses.some((clause) => /图纸/.test(clause.text))) {
+    clarifications.push("drawingStatus");
+  }
   const usage = statementClauses
     .map((clause) =>
       clause.text.match(/(住宅|办公|商业|酒店|医院|学校)/)?.[1],
@@ -447,6 +487,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
     patch,
     clears: unique(clears),
     clarifications: unique(clarifications),
+    ambiguousQuestion: questionClauses.length > 0,
   };
 }
 
@@ -519,10 +560,12 @@ export class MockAIProvider {
       "这是 Mock AI 的确定性演示回复，不代表真实模型判断。";
     const clarification =
       extracted.clarifications.length > 0
-        ? `以下字段存在冲突或需要重新确认：${extracted.clarifications
+        ? `以下字段存在冲突、问题或无法可靠判断陈述意图：${extracted.clarifications
             .map((field) => fieldLabels[field] ?? field)
-            .join("、")}。请明确选择一个值。`
-        : "";
+            .join("、")}。请使用明确陈述或在表单中补充。`
+        : extracted.ambiguousQuestion
+          ? "无法可靠判断陈述意图，请使用明确陈述或在表单中补充。"
+          : "";
     const question = missing[0]
       ? `${clarification}为了继续，请补充：${questions[missing[0]] ?? missing[0]}`
       : `${clarification}需求信息已基本齐全，请核对结构化需求并确认。`;

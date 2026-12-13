@@ -563,15 +563,21 @@ function buildHeightBasis(
   ) {
     return null;
   }
+  const rawDerivedProduct =
+    basis.fields.floorCount !== undefined &&
+    basis.fields.floorHeight !== undefined
+      ? basis.fields.floorCount * basis.fields.floorHeight
+      : null;
   const legacyDerivedSnapshot =
     basis.snapshotBasis?.source ===
       "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT" &&
     derived.source ===
       "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT" &&
     basis.snapshotBasis.valueM !== null &&
+    rawDerivedProduct !== null &&
     measurementsEqual(
       basis.snapshotBasis.valueM,
-      legacyDerivedMeasurement(derived.valueM),
+      legacyDerivedMeasurement(rawDerivedProduct),
     ) &&
     !measurementsEqual(
       basis.snapshotBasis.valueM,
