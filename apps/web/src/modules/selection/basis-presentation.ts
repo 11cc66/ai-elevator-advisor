@@ -132,6 +132,10 @@ function normalizeCalculatedMeasurement(value: number): number {
   return Number(value.toPrecision(15));
 }
 
+function legacyDerivedMeasurement(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
 function businessFieldsEqual(
   left: RequirementDraft,
   right: RequirementDraft,
@@ -311,7 +315,36 @@ function fromSnapshot(
   ) {
     return "INVALID";
   }
-  if (snapshot.requirementStatus === undefined) {
+  const hasStatus = Object.prototype.hasOwnProperty.call(
+    snapshot,
+    "requirementStatus",
+  );
+  const hasConfirmedFields = Object.prototype.hasOwnProperty.call(
+    snapshot,
+    "confirmedFields",
+  );
+  const hasBuildingHeightBasis = Object.prototype.hasOwnProperty.call(
+    snapshot,
+    "buildingHeightBasis",
+  );
+  if (
+    !hasStatus &&
+    !hasConfirmedFields &&
+    !hasBuildingHeightBasis
+  ) {
+    const identityOnlyKeys = new Set([
+      "projectId",
+      "requirementId",
+      "requirementVersion",
+      "products",
+    ]);
+    if (
+      Object.keys(snapshot).some(
+        (key) => !identityOnlyKeys.has(key),
+      )
+    ) {
+      return "INVALID";
+    }
     return {
       kind: "IDENTITY_ONLY",
       requirementId: run.requirementId,
@@ -321,12 +354,8 @@ function fromSnapshot(
   if (snapshot.requirementStatus !== "CUSTOMER_CONFIRMED") {
     return "INVALID";
   }
-  if (snapshot.confirmedFields === undefined) {
-    return {
-      kind: "IDENTITY_ONLY",
-      requirementId: run.requirementId,
-      requirementVersion: snapshot.requirementVersion,
-    };
+  if (!hasConfirmedFields) {
+    return "INVALID";
   }
   const fields = parseValidatedFields(snapshot.confirmedFields);
   if (
@@ -534,6 +563,20 @@ function buildHeightBasis(
   ) {
     return null;
   }
+  const legacyDerivedSnapshot =
+    basis.snapshotBasis?.source ===
+      "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT" &&
+    derived.source ===
+      "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT" &&
+    basis.snapshotBasis.valueM !== null &&
+    measurementsEqual(
+      basis.snapshotBasis.valueM,
+      legacyDerivedMeasurement(derived.valueM),
+    ) &&
+    !measurementsEqual(
+      basis.snapshotBasis.valueM,
+      derived.valueM,
+    );
   if (
     basis.snapshotBasis &&
     (basis.snapshotBasis.source !== derived.source ||
@@ -546,7 +589,8 @@ function buildHeightBasis(
         !measurementsEqual(
           basis.snapshotBasis.valueM,
           derived.valueM,
-        )))
+        ))) &&
+      !legacyDerivedSnapshot
   ) {
     return null;
   }
@@ -566,11 +610,19 @@ function buildHeightBasis(
       description: `客户确认建筑总高 ${derived.valueM} m。`,
     };
   }
+  const displayedDerivedHeight =
+    legacyDerivedSnapshot &&
+    typeof basis.snapshotBasis?.valueM === "number"
+      ? basis.snapshotBasis.valueM
+      : derived.valueM;
   return {
     kind: "DERIVED",
-    valueM: derived.valueM as number,
+    valueM: displayedDerivedHeight,
     label: "按楼层和层高推算",
-    description: `${basis.fields.floorCount} 层 × ${basis.fields.floorHeight} m/层 = ${derived.valueM} m`,
+    description:
+      `${basis.fields.floorCount} 层 × ` +
+      `${basis.fields.floorHeight} m/层 = ` +
+      `${displayedDerivedHeight} m`,
   };
 }
 

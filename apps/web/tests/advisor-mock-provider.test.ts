@@ -375,4 +375,73 @@ describe("MockAIProvider", () => {
       expect(reply.requirementPatch.drawingStatus).toBe(status);
     },
   );
+
+  it("does not write an external answer from the question before a budget statement", async () => {
+    const externalQuestion = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        missingFields: ["externalInstallationAllowed", "budgetMax"],
+        professionalReviewRequired: true,
+      },
+      userMessage: "外装可以？预算50万。",
+    });
+    expect(externalQuestion.requirementPatch.budgetMax).toBe(500_000);
+    expect(
+      externalQuestion.requirementPatch.externalInstallationAllowed,
+    ).toBeUndefined();
+  });
+
+  it("does not write a budget from the question before an external statement", async () => {
+    const budgetQuestion = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        missingFields: ["externalInstallationAllowed", "budgetMax"],
+        professionalReviewRequired: true,
+      },
+      userMessage: "预算可以控制在50万？外装不允许。",
+    });
+    expect(
+      budgetQuestion.requirementPatch.externalInstallationAllowed,
+    ).toBe(false);
+    expect(budgetQuestion.requirementPatch.budgetMax).toBeUndefined();
+  });
+
+  it("does not write drawing status from the question before a building-use statement", async () => {
+    const drawingQuestion = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        missingFields: ["drawingStatus", "buildingUse"],
+        professionalReviewRequired: true,
+      },
+      userMessage: "有图纸？办公楼。",
+    });
+    expect(drawingQuestion.requirementPatch.buildingUse).toBe("办公");
+    expect(drawingQuestion.requirementPatch.drawingStatus).toBeUndefined();
+  });
+
+  it.each([
+    "如果外装允许，预算50万。",
+    "外装可以的话，预算50万。",
+    "如果预算50万，外装可以。",
+  ])(
+    "does not turn a conditional external assumption into permission: %s",
+    async (message) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          missingFields: ["externalInstallationAllowed", "budgetMax"],
+          professionalReviewRequired: true,
+        },
+        userMessage: message,
+      });
+
+      expect(
+        reply.requirementPatch.externalInstallationAllowed,
+      ).toBeUndefined();
+    },
+  );
 });

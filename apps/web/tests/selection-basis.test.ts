@@ -18,6 +18,10 @@ const result = {
   },
 };
 
+function r3LegacyRoundedMeasurement(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
 describe("buildSelectionBasisPresentation", () => {
   it("distinguishes a customer-stated total height from a derived estimate", () => {
     const stated = buildSelectionBasisPresentation({
@@ -775,5 +779,253 @@ describe("buildSelectionBasisPresentation", () => {
     expect(basis.availability).toBe("AVAILABLE");
     expect(basis.rulesVersion).toBe("1.0.0");
     expect(basis.heightBasis.valueM).toBe(24.12345);
+  });
+
+  it("accepts the four-decimal derived snapshot produced by the R3 write path", () => {
+    const floorHeight = 3.12345;
+    const exactHeight = 7 * floorHeight;
+    const legacyHeight =
+      r3LegacyRoundedMeasurement(exactHeight);
+    const fields = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      buildingUse: "住宅",
+      floorCount: 7,
+      floorHeight,
+      budgetMax: 500_000,
+      externalInstallationAllowed: false,
+      missingFields: [],
+      professionalReviewRequired: true,
+    };
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-r3",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: exactHeight,
+        },
+      },
+      inputSnapshot: {
+        projectId: "project-1",
+        requirementId: "requirement-r3",
+        requirementVersion: 3,
+        requirementStatus: "CUSTOMER_CONFIRMED",
+        confirmedFields: fields,
+        buildingHeightBasis: {
+          source: "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT",
+          valueM: legacyHeight,
+        },
+      },
+      requirement: {
+        id: "requirement-r3",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 3,
+        fields,
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(legacyHeight).toBe(21.8642);
+    expect(basis.availability).toBe("AVAILABLE");
+    expect(basis.heightBasis).toMatchObject({
+      kind: "DERIVED",
+      valueM: 21.8642,
+    });
+    expect(basis.rulesVersion).toBe("1.0.0");
+    expect(
+      basis.derivedTargets.estimatedBuildingHeightM,
+    ).toBe(exactHeight);
+  });
+
+  it("does not apply R3 derived rounding compatibility to customer-stated heights", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-r3-stated",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: 21.86415,
+        },
+      },
+      inputSnapshot: {
+        projectId: "project-1",
+        requirementId: "requirement-r3-stated",
+        requirementVersion: 4,
+        requirementStatus: "CUSTOMER_CONFIRMED",
+        confirmedFields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 7,
+          buildingHeight: 21.86415,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        buildingHeightBasis: {
+          source: "CUSTOMER_STATED",
+          valueM: 21.8642,
+        },
+      },
+      requirement: {
+        id: "requirement-r3-stated",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 4,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 7,
+          buildingHeight: 21.86415,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("UNAVAILABLE");
+  });
+
+  it("rejects partial legacy snapshot fields that contradict the bound requirement", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v4",
+      rulesVersion: "1.0.0",
+      result,
+      inputSnapshot: {
+        requirementId: "requirement-v4",
+        requirementVersion: 4,
+        confirmedFields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          buildingHeight: 30,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+      },
+      requirement: {
+        id: "requirement-v4",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 4,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          buildingHeight: 24,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("UNAVAILABLE");
+  });
+
+  it("rejects a partial legacy snapshot basis when confirmation status is missing", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v4",
+      rulesVersion: "1.0.0",
+      result,
+      inputSnapshot: {
+        requirementId: "requirement-v4",
+        requirementVersion: 4,
+        buildingHeightBasis: {
+          source: "CUSTOMER_STATED",
+          valueM: 30,
+        },
+      },
+      requirement: {
+        id: "requirement-v4",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 4,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          buildingHeight: 24,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("UNAVAILABLE");
+  });
+
+  it("rejects a confirmed partial snapshot without complete fields", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v4",
+      rulesVersion: "1.0.0",
+      result,
+      inputSnapshot: {
+        requirementId: "requirement-v4",
+        requirementVersion: 4,
+        requirementStatus: "CUSTOMER_CONFIRMED",
+        buildingHeightBasis: {
+          source: "CUSTOMER_STATED",
+          valueM: 24,
+        },
+      },
+      requirement: {
+        id: "requirement-v4",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 4,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          buildingHeight: 24,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("UNAVAILABLE");
   });
 });

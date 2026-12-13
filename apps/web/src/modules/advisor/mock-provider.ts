@@ -34,6 +34,12 @@ interface Observation<T> {
   conflict?: boolean;
 }
 
+interface ParsedClause {
+  text: string;
+  isQuestion: boolean;
+  isConditional: boolean;
+}
+
 const uncertainPattern =
   /(?:不确定|待确认|是否|有没有|能否|可否|能不能|可不可以|允不允许|不清楚|不知道|未确认|还说不好|暂未确定)/;
 const negativePattern =
@@ -44,12 +50,51 @@ const questionPattern =
   /[?？]|(?:吗|呢|么)\s*$/;
 const budgetSubjectPattern =
   /(?:预算|费用|价格|成本|金额)/;
+const conditionalPattern =
+  /(?:如果|若|假如|假设|要是|万一|一旦|倘若|若是|前提是|条件是|的话)/;
+const clauseDelimiterPattern =
+  /([，,。；;！!\n?？]|但|并且|而且|同时|另外)/;
+const sentenceBoundaryPattern = /^[。；;！!\n?？]$/;
 
-function splitClauses(message: string): string[] {
-  return message
-    .split(/[，,。；;！!？?\n]+|但|并且|而且|同时|另外/)
-    .map((clause) => clause.trim())
-    .filter(Boolean);
+function splitClauses(message: string): ParsedClause[] {
+  const parts = message.split(clauseDelimiterPattern);
+  const clauses: ParsedClause[] = [];
+  let buffer = "";
+  let sentenceIsConditional = false;
+
+  const flush = (isQuestion: boolean): void => {
+    const text = buffer.trim();
+    buffer = "";
+    if (!text) {
+      return;
+    }
+    const clauseIsConditional = conditionalPattern.test(text);
+    clauses.push({
+      text,
+      isQuestion,
+      isConditional:
+        sentenceIsConditional || clauseIsConditional,
+    });
+    sentenceIsConditional =
+      sentenceIsConditional || clauseIsConditional;
+  };
+
+  for (const part of parts) {
+    if (!part) {
+      continue;
+    }
+    if (clauseDelimiterPattern.test(part)) {
+      const isQuestion = part === "?" || part === "？";
+      flush(isQuestion);
+      if (sentenceBoundaryPattern.test(part)) {
+        sentenceIsConditional = false;
+      }
+      continue;
+    }
+    buffer += part;
+  }
+  flush(false);
+  return clauses;
 }
 
 function unique<T>(values: readonly T[]): T[] {
@@ -68,40 +113,27 @@ function isBareShortAnswer(message: string): boolean {
   );
 }
 
-function isQuestionClause(
-  clause: string,
-  wholeMessage: string,
-): boolean {
-  if (questionPattern.test(clause)) {
-    return true;
-  }
-  const normalizedClause = clause
-    .replace(/[。.!！?？\s]/g, "")
-    .trim();
-  const normalizedMessage = wholeMessage
-    .replace(/[。.!！?？\s]/g, "")
-    .trim();
-  return (
-    /[?？]/.test(wholeMessage) &&
-    normalizedClause === normalizedMessage
-  );
-}
-
 function observeExternal(
-  clauses: readonly string[],
+  clauses: readonly ParsedClause[],
   current: Partial<RequirementDraft>,
   wholeMessage: string,
 ): Observation<boolean> {
   const externalPermissionStatement =
     /(?:外装(?:是否|能不能|可不可以)?\s*(?:允许|可以|可行|支持|不允许|不可以|不可行|不支持|不能|无法|禁止)|(?:不允许|禁止|不能|无法|不支持)(?:设置|采用)?外装)/;
-  let externalClauses = clauses.filter(
-    (clause) =>
-      /外装/.test(clause) &&
+  let externalClauses = clauses
+    .filter(
+      (clause) =>
+        !clause.isConditional &&
+        /外装/.test(clause.text),
+    )
+    .filter(
+      (clause) =>
       !(
-        budgetSubjectPattern.test(clause) &&
-        !externalPermissionStatement.test(clause)
+        budgetSubjectPattern.test(clause.text) &&
+        !externalPermissionStatement.test(clause.text)
       ),
-  );
+    )
+    .map((clause) => clause.text);
   if (
     externalClauses.length === 0 &&
     current.missingFields?.length === 1 &&
@@ -144,14 +176,14 @@ function observeExternal(
 }
 
 function observeBudget(
-  clauses: readonly string[],
+  clauses: readonly ParsedClause[],
 ): {
   budgetMin?: Observation<number>;
   budgetMax?: Observation<number>;
 } {
-  const budgetClauses = clauses.filter((clause) =>
-    /预算/.test(clause),
-  );
+  const budgetClauses = clauses
+    .filter((clause) => /预算/.test(clause.text))
+    .map((clause) => clause.text);
   if (budgetClauses.length === 0) {
     return {};
   }
@@ -217,18 +249,18 @@ type DrawingStatus =
   | "ANALYSIS_UNAVAILABLE";
 
 function observeDrawing(
-  clauses: readonly string[],
+  clauses: readonly ParsedClause[],
   current: Partial<RequirementDraft>,
   wholeMessage: string,
 ): Observation<DrawingStatus> {
   const usesUniqueDrawingContext =
-    !clauses.some((clause) => /图纸/.test(clause)) &&
+    !clauses.some((clause) => /图纸/.test(clause.text)) &&
     current.missingFields?.length === 1 &&
     current.missingFields[0] === "drawingStatus" &&
     isBareShortAnswer(wholeMessage);
-  let drawingClauses = clauses.filter((clause) =>
-    /图纸/.test(clause),
-  );
+  let drawingClauses = clauses
+    .filter((clause) => /图纸/.test(clause.text))
+    .map((clause) => clause.text);
   if (
     drawingClauses.length === 0 &&
     usesUniqueDrawingContext
@@ -310,9 +342,11 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   const message = input.userMessage;
   const clauses = splitClauses(message);
   const statementClauses = clauses.filter(
-    (clause) => !isQuestionClause(clause, message),
+    (clause) => !clause.isQuestion,
   );
-  const declarativeMessage = statementClauses.join("；");
+  const declarativeMessage = statementClauses
+    .map((clause) => clause.text)
+    .join("；");
   const patch: Partial<RequirementDraft> = {
     installationScenario: input.installationScenario,
   };
@@ -320,7 +354,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   const clarifications: RequirementMissingFieldKey[] = [];
   const usage = statementClauses
     .map((clause) =>
-      clause.match(/(住宅|办公|商业|酒店|医院|学校)/)?.[1],
+      clause.text.match(/(住宅|办公|商业|酒店|医院|学校)/)?.[1],
     )
     .filter((value): value is string => value !== undefined);
   const distinctUsage = unique(usage);
