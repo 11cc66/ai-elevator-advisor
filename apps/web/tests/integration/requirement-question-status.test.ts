@@ -7,6 +7,73 @@ import { sendAdvisorMessage } from "../../src/modules/advisor/service";
 import { confirmRequirement } from "../../src/modules/mvp/store";
 import { prisma } from "../../src/server/prisma";
 
+async function createCompleteQuestionFixture(label: string) {
+  const suffix = randomUUID().slice(0, 12).toUpperCase();
+  const customerUser = await prisma.user.findUniqueOrThrow({
+    where: {
+      username: process.env.TEST_CUSTOMER_USERNAME?.toLowerCase(),
+    },
+    select: { id: true },
+  });
+  const project = await prisma.project.create({
+    data: {
+      projectCode: `DEMO-R8-${label}-${suffix}`,
+      customerId: TEST_FIXTURE_IDS.customer,
+      name: `DEMO_MOCK R8 ${label} ${suffix}`,
+      address: "中国广东省广州市 DEMO_MOCK R8 合成地址",
+      projectType: "OLD_BUILDING_ADDITION",
+      createdById: customerUser.id,
+    },
+  });
+  const conversation = await prisma.advisorConversation.create({
+    data: {
+      projectId: project.id,
+      createdById: customerUser.id,
+    },
+  });
+  const fields = {
+    installationScenario: "OLD_BUILDING_ADDITION" as const,
+    buildingUse: "住宅",
+    floorCount: 8,
+    floorHeight: 3,
+    budgetMax: 600_000,
+    externalInstallationAllowed: false,
+    drawingStatus: "AVAILABLE_NOT_ANALYZED" as const,
+    missingFields: [],
+    professionalReviewRequired: true,
+  };
+  const initialRequirement = await prisma.buildingRequirement.create({
+    data: {
+      projectId: project.id,
+      conversationId: conversation.id,
+      installationScenario: "OLD_BUILDING_ADDITION",
+      status: "CUSTOMER_CONFIRMED",
+      version: 1,
+      fields,
+      missingFields: [],
+      professionalReviewRequired: true,
+      createdById: customerUser.id,
+      updatedById: customerUser.id,
+    },
+  });
+  await prisma.requirementRevision.create({
+    data: {
+      requirementId: initialRequirement.id,
+      version: 1,
+      source: "MOCK_AI",
+      snapshot: fields,
+      missingFields: [],
+      status: "CUSTOMER_CONFIRMED",
+      createdById: customerUser.id,
+    },
+  });
+  return {
+    projectId: project.id,
+    conversationId: conversation.id,
+    userId: customerUser.id,
+  };
+}
+
 describe.sequential("advisor question requirement status", () => {
   it("persists a clarifying question without making a complete requirement incomplete", async () => {
     const suffix = randomUUID().slice(0, 12).toUpperCase();
@@ -110,4 +177,67 @@ describe.sequential("advisor question requirement status", () => {
       },
     });
   });
+
+  it.each([
+    {
+      label: "EXTERNAL",
+      message: "外装能不能做",
+      field: "externalInstallationAllowed",
+      expected: false,
+    },
+    {
+      label: "BUDGET",
+      message: "预算能不能控制在50万",
+      field: "budgetMax",
+      expected: 600_000,
+    },
+    {
+      label: "DRAWING",
+      message: "有没有图纸",
+      field: "drawingStatus",
+      expected: "AVAILABLE_NOT_ANALYZED",
+    },
+  ] as const)(
+    "keeps the original $field value for unpunctuated question $message",
+    async ({ label, message, field, expected }) => {
+      const fixture = await createCompleteQuestionFixture(label);
+      const reply = await sendAdvisorMessage({
+        projectId: fixture.projectId,
+        conversationId: fixture.conversationId,
+        userId: fixture.userId,
+        content: message,
+      });
+
+      expect(reply.requirement).toMatchObject({
+        version: 2,
+        status: "DRAFT",
+        missingFields: [],
+      });
+      expect(reply.requirement.fields[field]).toBe(expected);
+      const persistedDraft =
+        await prisma.buildingRequirement.findUniqueOrThrow({
+          where: { id: reply.requirement.id },
+          select: {
+            fields: true,
+            missingFields: true,
+          },
+        });
+      expect(persistedDraft.fields).toMatchObject({
+        [field]: expected,
+      });
+      expect(persistedDraft.missingFields).toEqual([]);
+
+      const confirmed = await confirmRequirement({
+        projectId: fixture.projectId,
+        expectedVersion: reply.requirement.version,
+        actorUserId: fixture.userId,
+      });
+      expect(confirmed).toMatchObject({
+        version: 3,
+        status: "CUSTOMER_CONFIRMED",
+        missingFields: [],
+      });
+      expect(confirmed.fields[field]).toBe(expected);
+    },
+  );
 });

@@ -48,6 +48,9 @@ const positivePattern =
   /(?:允许|可以|可行|支持|能够|已有|有)/;
 const questionPattern =
   /[?？]|(?:吗|呢|么)\s*$/;
+const interrogativePattern = /(?:能不能|有没有|是否|能否)/;
+const explicitUncertaintyPattern =
+  /(?:不确定|待确认|不清楚|不知道|未确认|还说不好|暂未确定)/;
 const budgetSubjectPattern =
   /(?:预算|费用|价格|成本|金额)/;
 const conditionalPattern =
@@ -72,7 +75,10 @@ function splitClauses(message: string): ParsedClause[] {
     }
     const clauseIsConditional = conditionalPattern.test(text);
     const clauseIsQuestion =
-      endsWithQuestion || questionPattern.test(text);
+      endsWithQuestion ||
+      questionPattern.test(text) ||
+      (interrogativePattern.test(text) &&
+        !explicitUncertaintyPattern.test(text));
     clauses.push({
       text,
       isQuestion: clauseIsQuestion,

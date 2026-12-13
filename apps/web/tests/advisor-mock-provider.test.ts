@@ -504,6 +504,86 @@ describe("MockAIProvider", () => {
         professionalReviewRequired: true,
       },
     },
+    {
+      message: "外装能不能做",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "外装能不能做？",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "预算能不能控制在50万",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["budgetMax"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "预算能不能控制在50万？",
+      field: "budgetMax",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        budgetMax: 600_000,
+        missingFields: ["budgetMax"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "有没有图纸",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "有没有图纸？",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "外装是否能做",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
+      message: "图纸能否提供",
+      field: "drawingStatus",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+    },
   ];
   it.each(questionCases)(
     "keeps existing $field when the message is a question: $message",
@@ -634,5 +714,93 @@ describe("MockAIProvider", () => {
     expect(reply.requirementPatch.budgetMax).toBe(500_000);
     expect(reply.missingFields).not.toContain("budgetMax");
     expect(reply.clarificationFields).toContain("budgetMax");
+  });
+
+  it.each([
+    {
+      message: "外装可以做",
+      expected: {
+        externalInstallationAllowed: true,
+      },
+    },
+    {
+      message: "预算上限50万",
+      expected: {
+        budgetMax: 500_000,
+      },
+    },
+    {
+      message: "已有图纸",
+      expected: {
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+      },
+    },
+  ] as const)(
+    "still records an explicit statement: $message",
+    async ({ message, expected }) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          missingFields: [
+            "externalInstallationAllowed",
+            "budgetMax",
+            "drawingStatus",
+          ],
+          professionalReviewRequired: true,
+        },
+        userMessage: message,
+      });
+
+      expect(reply.requirementPatch).toMatchObject(expected);
+    },
+  );
+
+  it("still clears an explicit withdrawal without a question marker", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      userMessage: "外装不确定了",
+    });
+
+    expect(
+      reply.requirementPatch.externalInstallationAllowed,
+    ).toBeUndefined();
+    expect(reply.requirementClears).toContain(
+      "externalInstallationAllowed",
+    );
+  });
+
+  it("records independent facts while clarifying an unpunctuated question", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        buildingUse: "住宅",
+        floorCount: 8,
+        floorHeight: 3,
+        budgetMax: 600_000,
+        externalInstallationAllowed: false,
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      userMessage: "有没有图纸，住宅，8层，预算50万。",
+    });
+
+    expect(reply.requirementPatch).toMatchObject({
+      buildingUse: "住宅",
+      floorCount: 8,
+      budgetMax: 500_000,
+    });
+    expect(reply.requirementPatch.drawingStatus).toBeUndefined();
+    expect(reply.requirementClears).not.toContain("drawingStatus");
+    expect(reply.clarificationFields).toContain("drawingStatus");
+    expect(reply.missingFields).toEqual([]);
   });
 });
