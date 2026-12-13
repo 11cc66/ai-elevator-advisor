@@ -52,6 +52,7 @@ const budgetSubjectPattern =
   /(?:预算|费用|价格|成本|金额)/;
 const conditionalPattern =
   /(?:如果|若|假如|假设|要是|万一|一旦|倘若|若是|前提是|条件是|的话)/;
+const choiceQuestionPattern = /(?:还是|或者|或是|抑或)/;
 const clauseDelimiterPattern =
   /([，,。；;！!\n?？]|但|并且|而且|同时|另外)/;
 const sentenceBoundaryPattern = /^[。；;！!\n?？]$/;
@@ -61,7 +62,6 @@ function splitClauses(message: string): ParsedClause[] {
   const clauses: ParsedClause[] = [];
   let buffer = "";
   let sentenceIsConditional = false;
-  let sentenceIsQuestion = false;
   let sentenceStartIndex = 0;
 
   const flush = (endsWithQuestion: boolean): void => {
@@ -75,26 +75,22 @@ function splitClauses(message: string): ParsedClause[] {
       endsWithQuestion || questionPattern.test(text);
     clauses.push({
       text,
-      isQuestion: sentenceIsQuestion || clauseIsQuestion,
+      isQuestion: clauseIsQuestion,
       isConditional:
         sentenceIsConditional || clauseIsConditional,
     });
     sentenceIsConditional =
       sentenceIsConditional || clauseIsConditional;
-    sentenceIsQuestion = sentenceIsQuestion || clauseIsQuestion;
-    if (endsWithQuestion) {
-      for (
-        let index = sentenceStartIndex;
-        index < clauses.length;
-        index += 1
-      ) {
-        const clause = clauses[index];
-        if (clause) {
-          clause.isQuestion = true;
-        }
+    const previousIndex = clauses.length - 2;
+    if (
+      clauseIsQuestion &&
+      choiceQuestionPattern.test(text) &&
+      previousIndex >= sentenceStartIndex
+    ) {
+      const previousClause = clauses[previousIndex];
+      if (previousClause) {
+        previousClause.isQuestion = true;
       }
-      sentenceStartIndex = clauses.length;
-      sentenceIsQuestion = false;
     }
   };
 
@@ -107,10 +103,7 @@ function splitClauses(message: string): ParsedClause[] {
       flush(isQuestion);
       if (sentenceBoundaryPattern.test(part)) {
         sentenceIsConditional = false;
-        if (!isQuestion) {
-          sentenceStartIndex = clauses.length;
-          sentenceIsQuestion = false;
-        }
+        sentenceStartIndex = clauses.length;
       }
       continue;
     }
@@ -548,7 +541,6 @@ export class MockAIProvider {
     const missing = unique([
       ...detectedMissing,
       ...extracted.clears,
-      ...extracted.clarifications,
     ]);
     const answeredCount =
       Object.keys(patch).length - 1 + extracted.clears.length;

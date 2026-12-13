@@ -475,6 +475,16 @@ describe("MockAIProvider", () => {
       },
     },
     {
+      message: "外装可以，还是只能内装呢",
+      field: "externalInstallationAllowed",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: false,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+    },
+    {
       message: "外装可以呢",
       field: "externalInstallationAllowed",
       currentRequirement: {
@@ -554,5 +564,75 @@ describe("MockAIProvider", () => {
     expect(reply.requirementClears).not.toContain(
       "externalInstallationAllowed",
     );
+  });
+
+  it("keeps a mixed statement while clarifying only the related question", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+      userMessage: "住宅，8层，预算50万，外装可以吗？",
+    });
+
+    expect(reply.requirementPatch).toMatchObject({
+      buildingUse: "住宅",
+      floorCount: 8,
+      budgetMax: 500_000,
+    });
+    expect(
+      reply.requirementPatch.externalInstallationAllowed,
+    ).toBeUndefined();
+    expect(reply.clarificationFields).toEqual([
+      "externalInstallationAllowed",
+    ]);
+    expect(reply.missingFields).toContain(
+      "externalInstallationAllowed",
+    );
+  });
+
+  it("keeps a complete requirement complete when the question clarifies an existing budget", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        buildingUse: "住宅",
+        floorCount: 8,
+        floorHeight: 3,
+        budgetMax: 600_000,
+        externalInstallationAllowed: false,
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      userMessage: "预算能控制在50万吗？",
+    });
+
+    expect(reply.requirementPatch.budgetMax).toBeUndefined();
+    expect(reply.requirementClears).not.toContain("budgetMax");
+    expect(reply.missingFields).not.toContain("budgetMax");
+    expect(reply.clarificationFields).toContain("budgetMax");
+  });
+
+  it("saves a preceding budget statement while clarifying the following question", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        buildingUse: "住宅",
+        floorCount: 8,
+        floorHeight: 3,
+        budgetMax: 600_000,
+        externalInstallationAllowed: false,
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      userMessage: "预算50万。50万这个预算够吗？",
+    });
+
+    expect(reply.requirementPatch.budgetMax).toBe(500_000);
+    expect(reply.missingFields).not.toContain("budgetMax");
+    expect(reply.clarificationFields).toContain("budgetMax");
   });
 });
