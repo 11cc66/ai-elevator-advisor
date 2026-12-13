@@ -8,11 +8,28 @@ import type {
   SelectionRunRecord,
 } from "../mvp/types";
 
+export type BuildingHeightBasisSource =
+  | "CUSTOMER_STATED"
+  | "DOCUMENT_CONFIRMED"
+  | "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT"
+  | "UNAVAILABLE";
+
+export interface BuildingHeightBasis {
+  source: BuildingHeightBasisSource;
+  valueM: number | null;
+}
+
 type HeightBasis =
   | {
       kind: "CUSTOMER_STATED";
       valueM: number;
       label: "客户填写";
+      description: string;
+    }
+  | {
+      kind: "DOCUMENT_CONFIRMED";
+      valueM: number;
+      label: "文件确认";
       description: string;
     }
   | {
@@ -28,16 +45,20 @@ type HeightBasis =
       description: string;
     };
 
+export interface SelectionBasisInput {
+  key: string;
+  label: string;
+  value: string;
+  usedByRules: boolean;
+  verificationNote?: string;
+}
+
 export interface SelectionBasisPresentation {
   availability: "AVAILABLE" | "UNAVAILABLE";
   requirementId: string | null;
   requirementVersion: number | null;
   requirementStatus: string | null;
-  confirmedInputs: Array<{
-    key: string;
-    label: string;
-    value: string;
-  }>;
+  confirmedInputs: SelectionBasisInput[];
   heightBasis: HeightBasis;
   rulesVersion: string;
   derivedTargets: {
@@ -45,79 +66,269 @@ export interface SelectionBasisPresentation {
     minimumSpeedMps?: number;
     estimatedBuildingHeightM?: number;
   };
+  verificationNotes: string[];
 }
 
-interface SnapshotBasis {
+interface TrustedBasis {
   requirementId: string;
   requirementVersion: number;
-  requirementStatus: string | null;
+  requirementStatus: "CUSTOMER_CONFIRMED";
   fields: RequirementDraft;
+  snapshotBasis: BuildingHeightBasis | null;
 }
+
+type SnapshotResolution =
+  | TrustedBasis
+  | "IDENTITY_ONLY"
+  | "INVALID"
+  | null;
+
+type SelectionBasisRun = Pick<
+  SelectionRunRecord,
+  | "projectId"
+  | "requirementId"
+  | "rulesVersion"
+  | "result"
+  | "inputSnapshot"
+  | "requirement"
+>;
+
+const ruleInputFields = new Set([
+  "buildingUse",
+  "buildingType",
+  "floorCount",
+  "floorHeight",
+  "buildingHeight",
+  "budgetMin",
+  "budgetMax",
+]);
+
+const drawingStatusLabels = {
+  NONE: "暂无图纸",
+  AVAILABLE_NOT_ANALYZED: "有图纸，尚未解析",
+  ANALYSIS_UNAVAILABLE: "图纸解析暂不可用",
+} as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readSnapshot(
-  input: unknown,
-  expectedRequirementId: string,
-): SnapshotBasis | null {
-  if (!isRecord(input)) {
-    return null;
-  }
-  if (
-    input.requirementId !== expectedRequirementId ||
-    typeof input.requirementVersion !== "number" ||
-    !Number.isInteger(input.requirementVersion) ||
-    input.requirementVersion < 1
-  ) {
-    return null;
-  }
-  const fields = requirementDraftSchema.safeParse(
-    input.confirmedFields,
-  );
-  if (!fields.success) {
-    return null;
-  }
+function roundMeasurement(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
+function valuesEqual(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function businessFields(fields: RequirementDraft) {
   return {
-    requirementId: input.requirementId,
-    requirementVersion: input.requirementVersion,
-    requirementStatus:
-      typeof input.requirementStatus === "string"
-        ? input.requirementStatus
-        : null,
-    fields: fields.data,
+    installationScenario: fields.installationScenario,
+    buildingUse: fields.buildingUse ?? null,
+    buildingType: fields.buildingType ?? null,
+    floorCount: fields.floorCount ?? null,
+    floorHeight: fields.floorHeight ?? null,
+    buildingHeight: fields.buildingHeight ?? null,
+    budgetMin: fields.budgetMin ?? null,
+    budgetMax: fields.budgetMax ?? null,
+    externalInstallationAllowed:
+      fields.externalInstallationAllowed ?? null,
+    buildingDescription: fields.buildingDescription ?? null,
+    siteConditions: fields.siteConditions ?? null,
+    drawingStatus: fields.drawingStatus ?? null,
+    existingElevatorDescription:
+      fields.existingElevatorDescription ?? null,
+    renovationGoal: fields.renovationGoal ?? null,
+    missingFields: fields.missingFields,
+    professionalReviewRequired: fields.professionalReviewRequired,
   };
 }
 
+export function deriveBuildingHeightBasisFromFields(
+  fields: RequirementDraft,
+): BuildingHeightBasis {
+  if (fields.buildingHeight !== undefined) {
+    return {
+      source:
+        fields.fieldProvenance?.buildingHeight?.kind ===
+        "DOCUMENT_CONFIRMED"
+          ? "DOCUMENT_CONFIRMED"
+          : "CUSTOMER_STATED",
+      valueM: fields.buildingHeight,
+    };
+  }
+  if (fields.floorCount && fields.floorHeight) {
+    return {
+      source: "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT",
+      valueM: roundMeasurement(
+        fields.floorCount * fields.floorHeight,
+      ),
+    };
+  }
+  return {
+    source: "UNAVAILABLE",
+    valueM: null,
+  };
+}
+
+function parseValidatedFields(value: unknown): RequirementDraft | null {
+  const parsed = requirementDraftSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 function fromRequirement(
+  run: SelectionBasisRun,
   requirement: RequirementRecord,
-  expectedRequirementId: string,
-): SnapshotBasis | null {
-  if (requirement.id !== expectedRequirementId) {
+): TrustedBasis | null {
+  if (
+    requirement.id !== run.requirementId ||
+    requirement.projectId !== run.projectId ||
+    requirement.status !== "CUSTOMER_CONFIRMED" ||
+    !Number.isInteger(requirement.version) ||
+    requirement.version < 1 ||
+    requirement.missingFields.length !== 0
+  ) {
+    return null;
+  }
+  const fields = parseValidatedFields(requirement.fields);
+  if (
+    !fields ||
+    fields.installationScenario !== requirement.installationScenario
+  ) {
     return null;
   }
   return {
     requirementId: requirement.id,
     requirementVersion: requirement.version,
-    requirementStatus: requirement.status,
-    fields: requirement.fields,
+    requirementStatus: "CUSTOMER_CONFIRMED",
+    fields,
+    snapshotBasis: null,
   };
 }
 
-function resolveBasis(
-  run: Parameters<typeof buildSelectionBasisPresentation>[0],
-): SnapshotBasis | null {
-  if (run.requirement) {
-    const fromBoundRequirement = fromRequirement(
-      run.requirement,
-      run.requirementId,
-    );
-    if (fromBoundRequirement) {
-      return fromBoundRequirement;
-    }
+function readSnapshotBasis(
+  value: unknown,
+): BuildingHeightBasis | null | "INVALID" {
+  if (value === undefined) {
+    return null;
   }
-  return readSnapshot(run.inputSnapshot, run.requirementId);
+  if (!isRecord(value)) {
+    return "INVALID";
+  }
+  const source = value.source;
+  if (
+    source !== "CUSTOMER_STATED" &&
+    source !== "DOCUMENT_CONFIRMED" &&
+    source !== "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT" &&
+    source !== "UNAVAILABLE"
+  ) {
+    return "INVALID";
+  }
+  if (
+    value.valueM !== null &&
+    (typeof value.valueM !== "number" ||
+      !Number.isFinite(value.valueM) ||
+      value.valueM <= 0)
+  ) {
+    return "INVALID";
+  }
+  if (source === "UNAVAILABLE" && value.valueM !== null) {
+    return "INVALID";
+  }
+  if (source !== "UNAVAILABLE" && value.valueM === null) {
+    return "INVALID";
+  }
+  return {
+    source,
+    valueM:
+      typeof value.valueM === "number"
+        ? roundMeasurement(value.valueM)
+        : null,
+  };
+}
+
+function fromSnapshot(
+  run: SelectionBasisRun,
+): SnapshotResolution {
+  const snapshot = run.inputSnapshot;
+  if (snapshot === undefined || snapshot === null) {
+    return null;
+  }
+  if (!isRecord(snapshot)) {
+    return "INVALID";
+  }
+  if (
+    snapshot.requirementId !== run.requirementId ||
+    typeof snapshot.requirementVersion !== "number" ||
+    !Number.isInteger(snapshot.requirementVersion) ||
+    snapshot.requirementVersion < 1 ||
+    (snapshot.projectId !== undefined &&
+      snapshot.projectId !== run.projectId)
+  ) {
+    return "INVALID";
+  }
+  if (snapshot.requirementStatus === undefined) {
+    return "IDENTITY_ONLY";
+  }
+  if (snapshot.requirementStatus !== "CUSTOMER_CONFIRMED") {
+    return "INVALID";
+  }
+  if (snapshot.confirmedFields === undefined) {
+    return "IDENTITY_ONLY";
+  }
+  const fields = parseValidatedFields(snapshot.confirmedFields);
+  if (!fields) {
+    return "INVALID";
+  }
+  const snapshotBasis = readSnapshotBasis(
+    snapshot.buildingHeightBasis,
+  );
+  if (snapshotBasis === "INVALID") {
+    return "INVALID";
+  }
+  return {
+    requirementId: run.requirementId,
+    requirementVersion: snapshot.requirementVersion,
+    requirementStatus: "CUSTOMER_CONFIRMED",
+    fields,
+    snapshotBasis,
+  };
+}
+
+function resolveTrustedBasis(
+  run: SelectionBasisRun,
+): TrustedBasis | null {
+  const bound = run.requirement
+    ? fromRequirement(run, run.requirement)
+    : null;
+  const snapshot = fromSnapshot(run);
+  if (run.requirement && !bound) {
+    return null;
+  }
+  if (snapshot === "INVALID") {
+    return null;
+  }
+  if (!bound) {
+    return snapshot === "IDENTITY_ONLY" ? null : snapshot;
+  }
+  if (!snapshot || snapshot === "IDENTITY_ONLY") {
+    return bound;
+  }
+  if (
+    snapshot.requirementId !== bound.requirementId ||
+    snapshot.requirementVersion !== bound.requirementVersion ||
+    snapshot.requirementStatus !== bound.requirementStatus ||
+    !valuesEqual(
+      businessFields(snapshot.fields),
+      businessFields(bound.fields),
+    )
+  ) {
+    return null;
+  }
+  return {
+    ...bound,
+    snapshotBasis: snapshot.snapshotBasis,
+  };
 }
 
 function formatMoney(value: number): string {
@@ -126,11 +337,26 @@ function formatMoney(value: number): string {
 
 function buildConfirmedInputs(
   fields: RequirementDraft,
-): SelectionBasisPresentation["confirmedInputs"] {
-  const inputs: SelectionBasisPresentation["confirmedInputs"] = [];
-  const add = (key: string, label: string, value: string | undefined) => {
+): SelectionBasisInput[] {
+  const inputs: SelectionBasisInput[] = [];
+  const add = (
+    key: string,
+    label: string,
+    value: string | undefined,
+    options?: {
+      usedByRules?: boolean;
+      verificationNote?: string;
+    },
+  ) => {
     if (value !== undefined && value !== "") {
-      inputs.push({ key, label, value });
+      inputs.push({
+        key,
+        label,
+        value,
+        usedByRules:
+          options?.usedByRules ?? ruleInputFields.has(key),
+        verificationNote: options?.verificationNote,
+      });
     }
   };
 
@@ -152,7 +378,7 @@ function buildConfirmedInputs(
   );
   add(
     "buildingHeight",
-    "客户填写建筑总高",
+    "建筑总高",
     fields.buildingHeight === undefined
       ? undefined
       : `${fields.buildingHeight} m`,
@@ -173,6 +399,7 @@ function buildConfirmedInputs(
       key: "budget",
       label: "参考预算",
       value: `${minimum} 至 ${maximum}`,
+      usedByRules: true,
     });
   }
   add(
@@ -183,85 +410,147 @@ function buildConfirmedInputs(
       : fields.externalInstallationAllowed
         ? "允许"
         : "不允许",
+    {
+      usedByRules: false,
+      verificationNote:
+        "本轮规则仅记录该条件，尚未据此完成外装可行性判断，仍需现场核实。",
+    },
   );
-  add("drawingStatus", "图纸状态", fields.drawingStatus);
   add(
-    "existingElevatorDescription",
-    "原有电梯情况",
-    fields.existingElevatorDescription,
+    "drawingStatus",
+    "图纸状态",
+    fields.drawingStatus
+      ? drawingStatusLabels[fields.drawingStatus]
+      : undefined,
+    {
+      usedByRules: false,
+      verificationNote: "图纸状态不替代专业图纸审查。",
+    },
   );
-  add("renovationGoal", "改造目标", fields.renovationGoal);
-  add("buildingDescription", "建筑情况", fields.buildingDescription);
-  add("siteConditions", "现场条件", fields.siteConditions);
   return inputs;
 }
 
-function buildHeightBasis(fields: RequirementDraft): HeightBasis {
-  if (fields.buildingHeight !== undefined) {
+function buildHeightBasis(
+  basis: TrustedBasis,
+  run: SelectionBasisRun,
+): HeightBasis | null {
+  const derived = deriveBuildingHeightBasisFromFields(basis.fields);
+  const outputHeight = run.result.derivedTargets.estimatedBuildingHeightM;
+  if (derived.source === "UNAVAILABLE") {
+    if (basis.snapshotBasis?.source !== undefined &&
+        basis.snapshotBasis.source !== "UNAVAILABLE") {
+      return null;
+    }
     return {
-      kind: "CUSTOMER_STATED",
-      valueM: fields.buildingHeight,
-      label: "客户填写",
-      description: `客户明确填写建筑总高 ${fields.buildingHeight} m`,
+      kind: "UNAVAILABLE",
+      valueM: null,
+      label: "未提供",
+      description: "该次选型没有可核验的建筑总高依据。",
     };
   }
-  if (fields.floorCount && fields.floorHeight) {
-    const valueM =
-      Math.round(
-        fields.floorCount * fields.floorHeight * 10_000,
-      ) / 10_000;
+  if (
+    outputHeight === undefined ||
+    roundMeasurement(outputHeight) !== derived.valueM
+  ) {
+    return null;
+  }
+  if (
+    basis.snapshotBasis &&
+    (basis.snapshotBasis.source !== derived.source ||
+      basis.snapshotBasis.valueM !== derived.valueM)
+  ) {
+    return null;
+  }
+  if (derived.source === "DOCUMENT_CONFIRMED") {
     return {
-      kind: "DERIVED",
-      valueM,
-      label: "按楼层和层高推算",
-      description: `${fields.floorCount} 层 × ${fields.floorHeight} m/层 = ${valueM} m`,
+      kind: "DOCUMENT_CONFIRMED",
+      valueM: derived.valueM as number,
+      label: "文件确认",
+      description: `建筑总高 ${derived.valueM} m 来自文件字段确认，不等同客户手工填写。`,
+    };
+  }
+  if (derived.source === "CUSTOMER_STATED") {
+    return {
+      kind: "CUSTOMER_STATED",
+      valueM: derived.valueM as number,
+      label: "客户填写",
+      description: `客户确认建筑总高 ${derived.valueM} m。`,
     };
   }
   return {
-    kind: "UNAVAILABLE",
-    valueM: null,
-    label: "未提供",
-    description: "该历史选型没有保存可验证的建筑总高依据。",
+    kind: "DERIVED",
+    valueM: derived.valueM as number,
+    label: "按楼层和层高推算",
+    description: `${basis.fields.floorCount} 层 × ${basis.fields.floorHeight} m/层 = ${derived.valueM} m`,
+  };
+}
+
+function unavailable(
+  run: SelectionBasisRun,
+  description: string,
+): SelectionBasisPresentation {
+  return {
+    availability: "UNAVAILABLE",
+    requirementId: null,
+    requirementVersion: null,
+    requirementStatus: null,
+    confirmedInputs: [],
+    heightBasis: {
+      kind: "UNAVAILABLE",
+      valueM: null,
+      label: "无法读取",
+      description,
+    },
+    rulesVersion: run.rulesVersion,
+    derivedTargets: run.result.derivedTargets,
+    verificationNotes: [],
   };
 }
 
 export function buildSelectionBasisPresentation(
-  run: Pick<
-    SelectionRunRecord,
-    | "requirementId"
-    | "rulesVersion"
-    | "result"
-    | "inputSnapshot"
-    | "requirement"
-  >,
+  run: SelectionBasisRun,
 ): SelectionBasisPresentation {
-  const basis = resolveBasis(run);
-  if (!basis) {
-    return {
-      availability: "UNAVAILABLE",
-      requirementId: null,
-      requirementVersion: null,
-      requirementStatus: null,
-      confirmedInputs: [],
-      heightBasis: {
-        kind: "UNAVAILABLE",
-        valueM: null,
-        label: "无法读取",
-        description:
-          "该历史选型仍保留结果，但未找到可验证的需求依据。",
-      },
-      rulesVersion: run.rulesVersion,
-      derivedTargets: run.result.derivedTargets,
-    };
+  const trusted = resolveTrustedBasis(run);
+  if (!trusted) {
+    return unavailable(
+      run,
+      "历史结果仍保留，但需求绑定、确认状态或输入快照无法形成可信依据。",
+    );
   }
+  const heightBasis = buildHeightBasis(trusted, run);
+  if (!heightBasis) {
+    return unavailable(
+      run,
+      "需求中的高度依据、历史快照和规则输出不一致，不能作为可信输入展示。",
+    );
+  }
+  const confirmedInputs = buildConfirmedInputs(trusted.fields);
+  const verificationNotes = unique([
+    ...confirmedInputs
+      .map((input) => input.verificationNote)
+      .filter((note): note is string => Boolean(note)),
+    ...(trusted.fields.buildingDescription ||
+    trusted.fields.siteConditions ||
+    trusted.fields.existingElevatorDescription ||
+    trusted.fields.renovationGoal
+      ? [
+          "需求中的自由文本说明不作为公开选型摘要展示，现场条件、原有电梯和改造目标仍需专业核实。",
+        ]
+      : []),
+  ]);
   return {
     availability: "AVAILABLE",
-    requirementId: basis.requirementId,
-    requirementVersion: basis.requirementVersion,
-    requirementStatus: basis.requirementStatus,
-    confirmedInputs: buildConfirmedInputs(basis.fields),
-    heightBasis: buildHeightBasis(basis.fields),
+    requirementId: trusted.requirementId,
+    requirementVersion: trusted.requirementVersion,
+    requirementStatus: trusted.requirementStatus,
+    confirmedInputs,
+    heightBasis,
     rulesVersion: run.rulesVersion,
     derivedTargets: run.result.derivedTargets,
+    verificationNotes,
   };
+}
+
+function unique<T>(values: readonly T[]): T[] {
+  return [...new Set(values)];
 }

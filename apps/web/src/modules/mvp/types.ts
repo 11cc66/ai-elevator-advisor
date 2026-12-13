@@ -59,6 +59,17 @@ export interface SelectionRunRecord {
   createdAt: Date;
 }
 
+export type SelectionRunPublicDto = Pick<
+  SelectionRunRecord,
+  | "id"
+  | "projectId"
+  | "requirementId"
+  | "status"
+  | "rulesVersion"
+  | "result"
+  | "createdAt"
+>;
+
 export interface SalesHandoffRecord {
   id: string;
   projectId: string;

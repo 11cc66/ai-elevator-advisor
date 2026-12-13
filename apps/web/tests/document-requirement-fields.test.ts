@@ -9,6 +9,7 @@ import {
   applyAdvisorRequirementFieldSources,
   applyManualRequirementFieldSources,
   buildRequirementDraftFromConfirmedDocumentFields,
+  clearRequirementFields,
 } from "../src/modules/files/document-requirement-fields";
 
 function documentProvenance(
@@ -351,5 +352,44 @@ describe("document-backed requirement draft", () => {
       current.fieldProvenance.floorCount,
     );
     expect(result.advisorFields).toEqual(["budgetMax"]);
+  });
+
+  it("clears an optional value together with its source and provenance", () => {
+    const cleared = clearRequirementFields({
+      current: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        floorCount: 8,
+        floorHeight: 3,
+        buildingHeight: 24,
+        externalInstallationAllowed: false,
+        fieldSources: {
+          buildingHeight: "manual-entry:request-1:user-1",
+          floorCount: "fileVersion:version-1",
+          _documentExtractionId: "extraction-1",
+        },
+        fieldProvenance: {
+          buildingHeight: {
+            kind: "MANUAL_ENTRY",
+            value: 24,
+            requestId: "request-1",
+            updatedById: "user-1",
+            updatedAt: "2026-12-14T00:00:00.000Z",
+          },
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      fieldsToClear: ["buildingHeight"],
+    });
+
+    expect(cleared.buildingHeight).toBeUndefined();
+    expect(cleared.fieldSources?.buildingHeight).toBeUndefined();
+    expect(cleared.fieldProvenance?.buildingHeight).toBeUndefined();
+    expect(cleared.fieldSources?.floorCount).toBe(
+      "fileVersion:version-1",
+    );
+    expect(cleared.fieldSources?._documentExtractionId).toBe(
+      "extraction-1",
+    );
   });
 });

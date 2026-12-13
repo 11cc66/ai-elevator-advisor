@@ -21,6 +21,7 @@ const result = {
 describe("buildSelectionBasisPresentation", () => {
   it("distinguishes a customer-stated total height from a derived estimate", () => {
     const stated = buildSelectionBasisPresentation({
+      projectId: "project-1",
       requirementId: "requirement-v2",
       rulesVersion: "1.0.0",
       result,
@@ -64,6 +65,7 @@ describe("buildSelectionBasisPresentation", () => {
     });
 
     const derived = buildSelectionBasisPresentation({
+      projectId: "project-1",
       requirementId: "requirement-v3",
       rulesVersion: "1.0.0",
       result,
@@ -100,12 +102,21 @@ describe("buildSelectionBasisPresentation", () => {
 
   it("uses the persisted requirement identity when the snapshot is complete", () => {
     const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
       requirementId: "requirement-v1",
       rulesVersion: "1.0.0",
-      result,
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: 22.4,
+        },
+      },
       inputSnapshot: {
+        projectId: "project-1",
         requirementId: "requirement-v1",
         requirementVersion: 1,
+        requirementStatus: "CUSTOMER_CONFIRMED",
         confirmedFields: {
           installationScenario: "OLD_BUILDING_ADDITION",
           buildingUse: "住宅",
@@ -130,9 +141,50 @@ describe("buildSelectionBasisPresentation", () => {
     });
   });
 
+  it("stays compatible with legacy identity-only snapshots when the bound requirement is valid", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v2",
+      rulesVersion: "1.0.0",
+      result,
+      inputSnapshot: {
+        requirementId: "requirement-v2",
+        requirementVersion: 2,
+        products: [
+          {
+            productId: "product-1",
+            specificationVersion: 1,
+          },
+        ],
+      },
+      requirement: {
+        id: "requirement-v2",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 2,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 8,
+          buildingHeight: 24,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("AVAILABLE");
+    expect(basis.requirementVersion).toBe(2);
+  });
+
   it("fails closed when neither a bound requirement nor a safe snapshot exists", () => {
     expect(
       buildSelectionBasisPresentation({
+        projectId: "project-1",
         requirementId: "requirement-missing",
         rulesVersion: "1.0.0",
         result,
@@ -143,5 +195,291 @@ describe("buildSelectionBasisPresentation", () => {
       requirementVersion: null,
       confirmedInputs: [],
     });
+  });
+
+  it.each(["DRAFT", "UNKNOWN", null])(
+    "does not treat requirement status %s as customer-confirmed evidence",
+    (status) => {
+      const basis = buildSelectionBasisPresentation({
+        projectId: "project-1",
+        requirementId: "requirement-v2",
+        rulesVersion: "1.0.0",
+        result,
+        requirement: {
+          id: "requirement-v2",
+          projectId: "project-1",
+          conversationId: "conversation-1",
+          installationScenario: "OLD_BUILDING_ADDITION",
+          status: status as "DRAFT",
+          version: 2,
+          fields: {
+            installationScenario: "OLD_BUILDING_ADDITION",
+            buildingUse: "住宅",
+            floorCount: 8,
+            floorHeight: 3,
+            budgetMax: 500_000,
+            externalInstallationAllowed: false,
+            missingFields: [],
+            professionalReviewRequired: true,
+          },
+          missingFields: [],
+          professionalReviewRequired: true,
+          updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+        },
+      });
+
+      expect(basis.availability).toBe("UNAVAILABLE");
+      expect(basis.confirmedInputs).toEqual([]);
+    },
+  );
+
+  it("rejects project and version identity conflicts", () => {
+    const wrongProject = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v2",
+      rulesVersion: "1.0.0",
+      result,
+      requirement: {
+        id: "requirement-v2",
+        projectId: "project-2",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 2,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+    expect(wrongProject.availability).toBe("UNAVAILABLE");
+
+    const versionConflict = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v2",
+      rulesVersion: "1.0.0",
+      result,
+      requirement: {
+        id: "requirement-v2",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 2,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 8,
+          floorHeight: 3,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+      inputSnapshot: {
+        requirementId: "requirement-v2",
+        requirementVersion: 3,
+        requirementStatus: "CUSTOMER_CONFIRMED",
+        confirmedFields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 9,
+          floorHeight: 3,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+      },
+    });
+    expect(versionConflict.availability).toBe("UNAVAILABLE");
+  });
+
+  it("does not fall back to a snapshot when a bound requirement is malformed", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v2",
+      rulesVersion: "1.0.0",
+      result,
+      requirement: {
+        id: "requirement-v2",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "DRAFT",
+        version: 2,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 8,
+          floorHeight: 3,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+      inputSnapshot: {
+        projectId: "project-1",
+        requirementId: "requirement-v2",
+        requirementVersion: 2,
+        requirementStatus: "CUSTOMER_CONFIRMED",
+        confirmedFields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 8,
+          floorHeight: 3,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+      },
+    });
+
+    expect(basis.availability).toBe("UNAVAILABLE");
+    expect(basis.confirmedInputs).toEqual([]);
+  });
+
+  it("does not label a document-confirmed height as customer manual input", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v2",
+      rulesVersion: "1.0.0",
+      result,
+      requirement: {
+        id: "requirement-v2",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 2,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 8,
+          buildingHeight: 24,
+          buildingDescription: "合成建筑说明",
+          fieldSources: {
+            buildingHeight: "file:SENSITIVE_FILE_ID",
+          },
+          fieldProvenance: {
+            buildingHeight: {
+              kind: "DOCUMENT_CONFIRMED",
+              fileId: "file-1",
+              fileVersionId: "version-1",
+              extractionId: "extraction-1",
+              extractionFieldId: "field-1",
+              pageNumber: 1,
+              sourceText: "SENSITIVE_SOURCE_TEXT",
+              sourceRef: "SENSITIVE_SOURCE_REF",
+              positionData: { x: 1 },
+              originalValue: 24,
+              confirmedValue: 24,
+              review: {
+                id: "review-1",
+                reviewSequence: 1,
+                action: "CONFIRM",
+                correctedValue: null,
+                note: "SENSITIVE_REVIEW_NOTE",
+                actorUserId: "SENSITIVE_REVIEWER_ID",
+                reviewedAt: "2026-12-14T00:00:00.000Z",
+              },
+            },
+          },
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.heightBasis).toMatchObject({
+      kind: "DOCUMENT_CONFIRMED",
+      label: "文件确认",
+      valueM: 24,
+    });
+    const serialized = JSON.stringify(basis);
+    expect(serialized).not.toContain("SENSITIVE_");
+  });
+
+  it("fails closed when saved height and output-derived height conflict", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v2",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: 30,
+        },
+      },
+      requirement: {
+        id: "requirement-v2",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 2,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 8,
+          buildingHeight: 24,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("UNAVAILABLE");
+    expect(basis.confirmedInputs).toEqual([]);
+  });
+
+  it("localises drawing status and distinguishes non-rule external conditions", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v2",
+      rulesVersion: "1.0.0",
+      result,
+      requirement: {
+        id: "requirement-v2",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 2,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          floorCount: 8,
+          floorHeight: 3,
+          drawingStatus: "AVAILABLE_NOT_ANALYZED",
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.confirmedInputs).toContainEqual(
+      expect.objectContaining({
+        key: "drawingStatus",
+        value: "有图纸，尚未解析",
+      }),
+    );
+    expect(basis.confirmedInputs).toContainEqual(
+      expect.objectContaining({
+        key: "externalInstallationAllowed",
+        value: "不允许",
+        usedByRules: false,
+        verificationNote: expect.stringContaining("现场"),
+      }),
+    );
   });
 });

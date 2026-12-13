@@ -372,6 +372,14 @@ export const requirementFieldKeys = [
 
 export const requirementFieldKeySchema = z.enum(requirementFieldKeys);
 
+export const clearableRequirementFieldKeys = requirementFieldKeys.filter(
+  (key) => key !== "installationScenario",
+);
+
+export const clearableRequirementFieldKeySchema = z.enum(
+  clearableRequirementFieldKeys,
+);
+
 export const requirementMissingFieldKeys = [
   ...requirementFieldKeys,
   "buildingHeightOrFloorHeight",
@@ -493,8 +501,24 @@ export const requirementUpdateSchema = requirementDraftSchema
   .partial()
   .extend({
     installationScenario: installationScenarioSchema.optional(),
+    clearFields: z
+      .array(clearableRequirementFieldKeySchema)
+      .max(clearableRequirementFieldKeys.length)
+      .optional(),
+    expectedVersion: z.number().int().positive().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    for (const field of value.clearFields ?? []) {
+      if (value[field] !== undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["clearFields"],
+          message: `字段 ${field} 不能同时更新和清空。`,
+        });
+      }
+    }
+  });
 
 export const requirementConfirmSchema = z.object({
   expectedVersion: z.number().int().positive(),

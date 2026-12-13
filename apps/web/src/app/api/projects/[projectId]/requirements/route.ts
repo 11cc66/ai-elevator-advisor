@@ -12,7 +12,10 @@ import {
   createRequirementVersion,
   getLatestRequirement,
 } from "@/modules/mvp/store";
-import { applyManualRequirementFieldSources } from "@/modules/files/document-requirement-fields";
+import {
+  applyManualRequirementFieldSources,
+  clearRequirementFields,
+} from "@/modules/files/document-requirement-fields";
 import { parseJsonBody } from "@/server/http/body";
 import { AppError, errorResponse } from "@/server/http/errors";
 import { getRequestId } from "@/server/http/request-id";
@@ -51,15 +54,24 @@ export async function PATCH(
       throw new AppError("REQUIREMENT_NOT_FOUND", "需求草稿不存在。", 404);
     }
     const input = await parseJsonBody(request, requirementUpdateSchema);
+    const {
+      clearFields = [],
+      expectedVersion,
+      ...fieldUpdates
+    } = input;
     const sourceAdjusted = applyManualRequirementFieldSources({
       current: current.fields,
-      fieldUpdates: input,
+      fieldUpdates,
       requestId,
       actorUserId: actor.userId,
       updatedAt: new Date(),
     });
+    const clearedFields = clearRequirementFields({
+      current: sourceAdjusted.fields,
+      fieldsToClear: clearFields,
+    });
     const mergedFields = {
-      ...sourceAdjusted.fields,
+      ...clearedFields,
       installationScenario:
         input.installationScenario ?? current.installationScenario,
       professionalReviewRequired: true,
@@ -80,6 +92,7 @@ export async function PATCH(
       missingFields,
       createdById: actor.userId,
       source: "USER_EDIT",
+      expectedVersion,
     });
     return NextResponse.json(
       { requirement: updated },

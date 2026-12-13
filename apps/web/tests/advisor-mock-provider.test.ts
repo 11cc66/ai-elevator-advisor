@@ -96,4 +96,178 @@ describe("MockAIProvider", () => {
     });
     expect(second.missingFields).toEqual([]);
   });
+
+  it.each([
+    {
+      message: "外装不允许",
+      expectedExternal: false,
+    },
+    {
+      message: "不允许外装",
+      expectedExternal: false,
+    },
+    {
+      message: "外装可以，预算不能超50万",
+      expectedExternal: true,
+      expectedBudgetMax: 500_000,
+    },
+    {
+      message: "预算不能超过50万，外装允许",
+      expectedExternal: true,
+      expectedBudgetMax: 500_000,
+    },
+    {
+      message: "不能外装，图纸还不确定",
+      expectedExternal: false,
+      expectedDrawingUnspecified: true,
+    },
+    {
+      message: "图纸没有，外装可以",
+      expectedExternal: true,
+      expectedDrawingStatus: "NONE",
+    },
+  ])(
+    "associates clause semantics for $message",
+    async ({
+      message,
+      expectedExternal,
+      expectedBudgetMax,
+      expectedDrawingStatus,
+      expectedDrawingUnspecified,
+    }) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement: {},
+        userMessage: message,
+      });
+
+      expect(
+        reply.requirementPatch.externalInstallationAllowed,
+      ).toBe(expectedExternal);
+      if (expectedBudgetMax !== undefined) {
+        expect(reply.requirementPatch.budgetMax).toBe(
+          expectedBudgetMax,
+        );
+      }
+      if (expectedDrawingStatus !== undefined) {
+        expect(reply.requirementPatch.drawingStatus).toBe(
+          expectedDrawingStatus,
+        );
+      }
+      if (expectedDrawingUnspecified) {
+        expect(reply.requirementPatch.drawingStatus).toBeUndefined();
+      }
+    },
+  );
+
+  it.each([
+    "外装是否允许还不确定",
+    "外装条件待确认",
+    "图纸有没有还不确定",
+  ])("does not guess from an uncertain statement: %s", async (message) => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {},
+      userMessage: message,
+    });
+
+    expect(reply.requirementPatch).not.toHaveProperty(
+      "externalInstallationAllowed",
+    );
+    expect(reply.requirementPatch).not.toHaveProperty("drawingStatus");
+  });
+
+  it.each([
+    ["暂时没有图纸", "NONE"],
+    ["有图纸但尚未解析", "AVAILABLE_NOT_ANALYZED"],
+  ] as const)("maps explicit drawing state: %s", async (message, status) => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "NEW_BUILDING_INSTALLATION",
+      currentRequirement: {},
+      userMessage: message,
+    });
+
+    expect(reply.requirementPatch.drawingStatus).toBe(status);
+  });
+
+  it("clears an explicit prior answer when the customer retracts it", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        externalInstallationAllowed: true,
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      userMessage: "外装条件改回待确认。",
+    });
+
+    expect(reply).toMatchObject({
+      requirementClears: ["externalInstallationAllowed"],
+    });
+    expect(reply.missingFields).toContain(
+      "externalInstallationAllowed",
+    );
+  });
+
+  it("requires clarification for conflicting field statements", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {},
+      userMessage: "外装可以，但外装不允许。",
+    });
+
+    expect(reply).toMatchObject({
+      clarificationFields: ["externalInstallationAllowed"],
+      requirementClears: ["externalInstallationAllowed"],
+    });
+    expect(reply.missingFields).toContain(
+      "externalInstallationAllowed",
+    );
+    const sameClause = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {},
+      userMessage: "外装可以但不允许外装。",
+    });
+    expect(sameClause).toMatchObject({
+      clarificationFields: ["externalInstallationAllowed"],
+      requirementClears: ["externalInstallationAllowed"],
+    });
+  });
+
+  it("uses the sole missing field as context for a short answer", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        buildingUse: "住宅",
+        floorCount: 8,
+        floorHeight: 3,
+        budgetMax: 500_000,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+      userMessage: "不允许",
+    });
+
+    expect(reply.requirementPatch.externalInstallationAllowed).toBe(false);
+  });
+
+  it("does not attach an isolated answer when context is ambiguous", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        missingFields: [
+          "buildingUse",
+          "externalInstallationAllowed",
+        ],
+        professionalReviewRequired: true,
+      },
+      userMessage: "可以",
+    });
+
+    expect(reply.requirementPatch.externalInstallationAllowed).toBeUndefined();
+    expect(reply.requirementPatch.drawingStatus).toBeUndefined();
+  });
 });

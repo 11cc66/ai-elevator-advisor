@@ -50,7 +50,7 @@ export function SelectionBasisSummary({
 
       <div className="mt-3">
         <p className="text-xs font-medium text-slate-500">
-          客户已确认输入
+          客户已确认信息
         </p>
         {basis.confirmedInputs.length === 0 ? (
           <p className="mt-1">没有可展示的结构化输入。</p>
@@ -66,6 +66,9 @@ export function SelectionBasisSummary({
                 <dd className="min-w-0 break-words font-medium text-slate-800">
                   {input.value}
                 </dd>
+                <span className="ml-auto shrink-0 text-[11px] text-slate-500">
+                  {input.usedByRules ? "参与规则" : "仅记录"}
+                </span>
               </div>
             ))}
           </dl>
@@ -87,10 +90,25 @@ export function SelectionBasisSummary({
 
       <div className="mt-3">
         <p className="text-xs font-medium text-slate-500">
-          确定性规则推导
+          实际参与本轮确定性规则的输入
         </p>
         <p className="mt-1">
-          规则 v{basis.rulesVersion} · 最低载重{" "}
+          {basis.confirmedInputs
+            .filter((input) => input.usedByRules)
+            .map((input) => input.label)
+            .join("、") || "没有可展示的规则输入"}
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          规则版本 v{basis.rulesVersion}
+        </p>
+      </div>
+
+      <div className="mt-3">
+        <p className="text-xs font-medium text-slate-500">
+          规则推导结果
+        </p>
+        <p className="mt-1">
+          最低载重{" "}
           {formatNumber(
             basis.derivedTargets.minimumCapacityKg,
             " kg",
@@ -102,6 +120,19 @@ export function SelectionBasisSummary({
           )}
         </p>
       </div>
+
+      {basis.verificationNotes.length > 0 ? (
+        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-2">
+          <p className="text-xs font-medium text-amber-950">
+            仍需现场或专业核实
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-4 text-xs leading-5 text-amber-950">
+            {basis.verificationNotes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <p className="mt-3 text-xs leading-5 text-amber-900">
         本依据来自 DEMO_MOCK 确定性规则，不替代现场勘察、结构评估或专业复核。

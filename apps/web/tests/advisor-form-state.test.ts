@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  applyServerRequirementToDraft,
+  createRequirementFormValues,
+} from "../src/modules/advisor/form-state";
+
+function requirement(input: {
+  id: string;
+  floorCount?: number;
+  budgetMax?: number;
+  externalInstallationAllowed?: boolean;
+}) {
+  return {
+    id: input.id,
+    installationScenario: "OLD_BUILDING_ADDITION" as const,
+    version: Number(input.id.replace(/\D/g, "")) || 1,
+    status: "DRAFT" as const,
+    missingFields: [],
+    fields: {
+      buildingUse: "住宅",
+      floorCount: input.floorCount,
+      budgetMax: input.budgetMax,
+      externalInstallationAllowed:
+        input.externalInstallationAllowed,
+    },
+  };
+}
+
+describe("advisor form state", () => {
+  it("preserves dirty fields while synchronising untouched chat updates", () => {
+    const current = requirement({
+      id: "requirement-1",
+      floorCount: 7,
+      budgetMax: 500_000,
+    });
+    const values = createRequirementFormValues(current);
+    values.floorCount = "9";
+    values.budgetMax = "600000";
+    const next = requirement({
+      id: "requirement-2",
+      floorCount: 7,
+      budgetMax: 500_000,
+      externalInstallationAllowed: false,
+    });
+
+    const merged = applyServerRequirementToDraft({
+      currentValues: values,
+      dirtyFields: new Set(["floorCount", "budgetMax"]),
+      previousRequirement: current,
+      nextRequirement: next,
+    });
+
+    expect(merged.values.floorCount).toBe("9");
+    expect(merged.values.budgetMax).toBe("600000");
+    expect(merged.values.externalInstallationAllowed).toBe("false");
+    expect(merged.conflictFields).toEqual([]);
+  });
+
+  it("reports same-field chat and unsaved-edit conflicts without overwriting local input", () => {
+    const current = requirement({
+      id: "requirement-1",
+      floorCount: 7,
+    });
+    const values = createRequirementFormValues(current);
+    values.floorCount = "9";
+    const next = requirement({
+      id: "requirement-2",
+      floorCount: 8,
+    });
+
+    const merged = applyServerRequirementToDraft({
+      currentValues: values,
+      dirtyFields: new Set(["floorCount"]),
+      previousRequirement: current,
+      nextRequirement: next,
+    });
+
+    expect(merged.values.floorCount).toBe("9");
+    expect(merged.conflictFields).toEqual(["floorCount"]);
+  });
+});

@@ -8,6 +8,8 @@ import {
   listCatalogProducts,
   listSelectionRuns,
 } from "../mvp/store";
+import { deriveBuildingHeightBasisFromFields } from "./basis-presentation";
+import { toSelectionRunPublicDto } from "./public-dto";
 
 export async function runPreliminarySelection(input: {
   projectId: string;
@@ -57,29 +59,13 @@ export async function runPreliminarySelection(input: {
     expectedRequirementVersion: requirement.version,
     createdById: input.userId,
     inputSnapshot: {
+      projectId: input.projectId,
       requirementId: requirement.id,
       requirementVersion: requirement.version,
       requirementStatus: requirement.status,
       confirmedFields,
       buildingHeightBasis:
-        requirement.fields.buildingHeight !== undefined
-          ? {
-              source: "CUSTOMER_STATED",
-              valueM: requirement.fields.buildingHeight,
-            }
-          : requirement.fields.floorCount &&
-              requirement.fields.floorHeight
-            ? {
-                source:
-                  "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT",
-                valueM:
-                  requirement.fields.floorCount *
-                  requirement.fields.floorHeight,
-              }
-            : {
-                source: "UNAVAILABLE",
-                valueM: null,
-              },
+        deriveBuildingHeightBasisFromFields(confirmedFields),
       products: products.map((product) => ({
         productId: product.productId,
         specificationVersion: product.specificationVersion,
@@ -90,3 +76,8 @@ export async function runPreliminarySelection(input: {
 }
 
 export { listSelectionRuns };
+
+export async function listPublicSelectionRuns(projectId: string) {
+  const runs = await listSelectionRuns(projectId);
+  return runs.map(toSelectionRunPublicDto);
+}

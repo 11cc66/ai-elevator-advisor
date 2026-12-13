@@ -15,7 +15,10 @@ import {
   listConversations,
   listMessages,
 } from "../mvp/store";
-import { applyAdvisorRequirementFieldSources } from "@/modules/files/document-requirement-fields";
+import {
+  applyAdvisorRequirementFieldSources,
+  clearRequirementFields,
+} from "@/modules/files/document-requirement-fields";
 import { deriveMissingRequirementFields } from "./missing-fields";
 import {
   getMissingFieldQuestions,
@@ -130,8 +133,12 @@ export async function sendAdvisorMessage(input: {
     actorUserId: input.userId,
     updatedAt: userMessage.createdAt,
   });
+  const afterClears = clearRequirementFields({
+    current: sourceAdjusted.fields,
+    fieldsToClear: reply.requirementClears,
+  });
   const fields = requirementDraftSchema.parse({
-    ...sourceAdjusted.fields,
+    ...afterClears,
     installationScenario: input.installationScenario,
     missingFields: reply.missingFields,
     professionalReviewRequired: true,

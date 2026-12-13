@@ -9,6 +9,8 @@ import { deriveMissingRequirementFields } from "./missing-fields";
 export interface AdvisorReply {
   answerText: string;
   requirementPatch: Partial<RequirementDraft>;
+  requirementClears: RequirementMissingFieldKey[];
+  clarificationFields: RequirementMissingFieldKey[];
   missingFields: RequirementMissingFieldKey[];
   nextQuestions: string[];
   provider: "MOCK";
@@ -26,70 +28,312 @@ function parseChineseNumber(value: string): number | undefined {
   return Number.isFinite(numeric) ? numeric : undefined;
 }
 
-function extractPatch(input: MockAdvisorInput): Partial<RequirementDraft> {
+interface Observation<T> {
+  value?: T;
+  clear?: boolean;
+  conflict?: boolean;
+}
+
+const uncertainPattern =
+  /(?:不确定|待确认|是否|有没有|不清楚|不知道|未确认|还说不好|暂未确定)/;
+const negativePattern =
+  /(?:不允许|不可以|不可行|不支持|不能|无法|禁止|没有|暂无)/;
+const positivePattern =
+  /(?:允许|可以|可行|支持|能够|已有|有)/;
+
+function splitClauses(message: string): string[] {
+  return message
+    .split(/[，,。；;！!？?\n]+/)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+}
+
+function unique<T>(values: readonly T[]): T[] {
+  return [...new Set(values)];
+}
+
+function observeExternal(
+  clauses: readonly string[],
+  current: Partial<RequirementDraft>,
+  wholeMessage: string,
+): Observation<boolean> {
+  let externalClauses = clauses.filter((clause) =>
+    /外装/.test(clause),
+  );
+  if (
+    externalClauses.length === 0 &&
+    current.missingFields?.length === 1 &&
+    current.missingFields[0] === "externalInstallationAllowed"
+  ) {
+    externalClauses = [wholeMessage];
+  }
+  if (externalClauses.length === 0) {
+    return {};
+  }
+
+  const values: boolean[] = [];
+  let uncertain = false;
+  for (const clause of externalClauses) {
+    if (uncertainPattern.test(clause)) {
+      uncertain = true;
+      continue;
+    }
+    const negative = negativePattern.test(clause);
+    const positive = positivePattern.test(
+      clause.replace(negativePattern, ""),
+    );
+    if (negative && positive) {
+      return { conflict: true, clear: true };
+    }
+    if (negative) {
+      values.push(false);
+    } else if (positive) {
+      values.push(true);
+    }
+  }
+  if (new Set(values).size > 1) {
+    return { conflict: true, clear: true };
+  }
+  if (uncertain) {
+    return { clear: true };
+  }
+  return values.length > 0 ? { value: values[0] } : {};
+}
+
+function observeBudget(
+  clauses: readonly string[],
+): {
+  budgetMin?: Observation<number>;
+  budgetMax?: Observation<number>;
+} {
+  const budgetClauses = clauses.filter((clause) =>
+    /预算/.test(clause),
+  );
+  if (budgetClauses.length === 0) {
+    return {};
+  }
+
+  const minimumValues: number[] = [];
+  const maximumValues: number[] = [];
+  let minimumConflict = false;
+  let maximumConflict = false;
+  for (const clause of budgetClauses) {
+    const range = clause.match(
+      /(\d+(?:\.\d+)?)\s*[-至到]\s*(\d+(?:\.\d+)?)\s*万/,
+    );
+    if (range?.[1] && range[2]) {
+      const minimum = parseChineseNumber(range[1]);
+      const maximum = parseChineseNumber(range[2]);
+      if (minimum !== undefined) {
+        minimumValues.push(Math.round(minimum * 10_000));
+      }
+      if (maximum !== undefined) {
+        maximumValues.push(Math.round(maximum * 10_000));
+      }
+      continue;
+    }
+
+    const amount = clause.match(
+      /(?:预算[^0-9]{0,8})?(\d+(?:\.\d+)?)\s*万/,
+    );
+    const parsed = amount?.[1]
+      ? parseChineseNumber(amount[1])
+      : undefined;
+    if (parsed === undefined) {
+      continue;
+    }
+    const amountInYuan = Math.round(parsed * 10_000);
+    if (/(?:至少|不低于|起|下限)/.test(clause)) {
+      minimumValues.push(amountInYuan);
+    } else {
+      maximumValues.push(amountInYuan);
+    }
+  }
+
+  minimumConflict = new Set(minimumValues).size > 1;
+  maximumConflict = new Set(maximumValues).size > 1;
+  return {
+    budgetMin:
+      minimumConflict
+        ? { conflict: true, clear: true }
+        : minimumValues[0] !== undefined
+          ? { value: minimumValues[0] }
+          : undefined,
+    budgetMax:
+      maximumConflict
+        ? { conflict: true, clear: true }
+        : maximumValues[0] !== undefined
+          ? { value: maximumValues[0] }
+          : undefined,
+  };
+}
+
+type DrawingStatus =
+  | "NONE"
+  | "AVAILABLE_NOT_ANALYZED"
+  | "ANALYSIS_UNAVAILABLE";
+
+function observeDrawing(
+  clauses: readonly string[],
+  current: Partial<RequirementDraft>,
+  wholeMessage: string,
+): Observation<DrawingStatus> {
+  let drawingClauses = clauses.filter((clause) =>
+    /图纸/.test(clause),
+  );
+  if (
+    drawingClauses.length === 0 &&
+    current.missingFields?.length === 1 &&
+    current.missingFields[0] === "drawingStatus"
+  ) {
+    drawingClauses = [wholeMessage];
+  }
+  if (drawingClauses.length === 0) {
+    return {};
+  }
+
+  const statuses: DrawingStatus[] = [];
+  let uncertain = false;
+  for (const clause of drawingClauses) {
+    if (uncertainPattern.test(clause)) {
+      uncertain = true;
+      continue;
+    }
+    if (/(?:解析暂不可用|解析不可用)/.test(clause)) {
+      statuses.push("ANALYSIS_UNAVAILABLE");
+    } else if (
+      /(?:没有图纸|暂无图纸|无图纸|图纸没有)/.test(clause)
+    ) {
+      statuses.push("NONE");
+    } else if (/(?:有图纸|已有图纸)/.test(clause)) {
+      statuses.push("AVAILABLE_NOT_ANALYZED");
+    }
+  }
+  if (new Set(statuses).size > 1) {
+    return { conflict: true, clear: true };
+  }
+  if (uncertain) {
+    return { clear: true };
+  }
+  return statuses.length > 0 ? { value: statuses[0] } : {};
+}
+
+function observeNumber(
+  message: string,
+  pattern: RegExp,
+): Observation<number> {
+  const values = [...message.matchAll(pattern)]
+    .map((match) => parseChineseNumber(match[1] ?? ""))
+    .filter((value): value is number => value !== undefined);
+  const distinct = unique(values);
+  if (distinct.length > 1) {
+    return { conflict: true, clear: true };
+  }
+  return distinct[0] !== undefined ? { value: distinct[0] } : {};
+}
+
+function applyObservation<T>(
+  field: RequirementMissingFieldKey,
+  observation: Observation<T>,
+  patch: Partial<RequirementDraft>,
+  clears: RequirementMissingFieldKey[],
+  clarifications: RequirementMissingFieldKey[],
+) {
+  if (observation.conflict) {
+    clears.push(field);
+    clarifications.push(field);
+  } else if (observation.clear) {
+    clears.push(field);
+  } else if (observation.value !== undefined) {
+    (patch as Record<string, unknown>)[field] = observation.value;
+  }
+}
+
+function extractRequirementObservations(input: MockAdvisorInput): {
+  patch: Partial<RequirementDraft>;
+  clears: RequirementMissingFieldKey[];
+  clarifications: RequirementMissingFieldKey[];
+} {
   const message = input.userMessage;
+  const clauses = splitClauses(message);
   const patch: Partial<RequirementDraft> = {
     installationScenario: input.installationScenario,
   };
-  const usage = message.match(/(住宅|办公|商业|酒店|医院|学校)/);
-  if (usage?.[1]) {
-    patch.buildingUse = usage[1];
+  const clears: RequirementMissingFieldKey[] = [];
+  const clarifications: RequirementMissingFieldKey[] = [];
+  const usage = clauses
+    .map((clause) =>
+      clause.match(/(住宅|办公|商业|酒店|医院|学校)/)?.[1],
+    )
+    .filter((value): value is string => value !== undefined);
+  const distinctUsage = unique(usage);
+  if (distinctUsage.length > 1) {
+    clarifications.push("buildingUse");
+    clears.push("buildingUse");
+  } else if (distinctUsage[0]) {
+    patch.buildingUse = distinctUsage[0];
   }
 
-  const floors = message.match(/(\d+)\s*层/);
-  if (floors?.[1]) {
-    patch.floorCount = parseChineseNumber(floors[1]);
-  }
-
-  const floorHeight = message.match(
-    /层高(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*米/,
+  applyObservation(
+    "floorCount",
+    observeNumber(message, /(\d+)\s*层/g),
+    patch,
+    clears,
+    clarifications,
   );
-  if (floorHeight?.[1]) {
-    patch.floorHeight = parseChineseNumber(floorHeight[1]);
-  }
-
-  const buildingHeight = message.match(
-    /(?:建筑高度|总高)(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*米/,
+  applyObservation(
+    "floorHeight",
+    observeNumber(
+      message,
+      /层高(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*米/g,
+    ),
+    patch,
+    clears,
+    clarifications,
   );
-  if (buildingHeight?.[1]) {
-    patch.buildingHeight = parseChineseNumber(buildingHeight[1]);
-  }
-
-  const budgetRange = message.match(
-    /预算(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*[-至到]\s*(\d+(?:\.\d+)?)\s*万/,
+  applyObservation(
+    "buildingHeight",
+    observeNumber(
+      message,
+      /(?:建筑高度|总高)(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*米/g,
+    ),
+    patch,
+    clears,
+    clarifications,
   );
-  if (budgetRange?.[1] && budgetRange[2]) {
-    const minimum = parseChineseNumber(budgetRange[1]);
-    const maximum = parseChineseNumber(budgetRange[2]);
-    if (minimum !== undefined) {
-      patch.budgetMin = Math.round(minimum * 10_000);
-    }
-    if (maximum !== undefined) {
-      patch.budgetMax = Math.round(maximum * 10_000);
-    }
-  } else {
-    const budget = message.match(
-      /预算(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*万/,
+  const budget = observeBudget(clauses);
+  if (budget.budgetMin) {
+    applyObservation(
+      "budgetMin",
+      budget.budgetMin,
+      patch,
+      clears,
+      clarifications,
     );
-    if (budget?.[1]) {
-      const amount = parseChineseNumber(budget[1]);
-      if (amount !== undefined) {
-        patch.budgetMax = Math.round(amount * 10_000);
-      }
-    }
   }
-
-  if (/外装/.test(message)) {
-    if (/(?:不可以|不允许|不可行|不支持|不能)/.test(message)) {
-      patch.externalInstallationAllowed = false;
-    } else if (/(?:可以|允许|可行|支持)/.test(message)) {
-      patch.externalInstallationAllowed = true;
-    }
+  if (budget.budgetMax) {
+    applyObservation(
+      "budgetMax",
+      budget.budgetMax,
+      patch,
+      clears,
+      clarifications,
+    );
   }
-
-  if (/图纸/.test(message)) {
-    patch.drawingStatus = "AVAILABLE_NOT_ANALYZED";
-  }
+  applyObservation(
+    "externalInstallationAllowed",
+    observeExternal(clauses, input.currentRequirement, message),
+    patch,
+    clears,
+    clarifications,
+  );
+  applyObservation(
+    "drawingStatus",
+    observeDrawing(clauses, input.currentRequirement, message),
+    patch,
+    clears,
+    clarifications,
+  );
 
   if (input.installationScenario === "EXISTING_ELEVATOR_RENOVATION") {
     if (/(?:旧梯|原有电梯|现电梯)/.test(message)) {
@@ -100,7 +344,11 @@ function extractPatch(input: MockAdvisorInput): Partial<RequirementDraft> {
     }
   }
 
-  return patch;
+  return {
+    patch,
+    clears: unique(clears),
+    clarifications: unique(clarifications),
+  };
 }
 
 const questions: Partial<Record<RequirementMissingFieldKey, string>> = {
@@ -111,6 +359,20 @@ const questions: Partial<Record<RequirementMissingFieldKey, string>> = {
   externalInstallationAllowed: "建筑外部是否允许设置井道或相关外装结构？",
   existingElevatorDescription: "现有电梯的载重、速度和已使用年限大概是什么情况？",
   drawingStatus: "是否有可用于初步分析的建筑或电梯图纸？",
+};
+
+const fieldLabels: Partial<
+  Record<RequirementMissingFieldKey, string>
+> = {
+  buildingUse: "建筑用途",
+  floorCount: "楼层数量",
+  floorHeight: "层高",
+  buildingHeight: "建筑总高",
+  buildingHeightOrFloorHeight: "层高或建筑总高",
+  budgetMin: "预算下限",
+  budgetMax: "预算上限",
+  externalInstallationAllowed: "是否允许外装",
+  drawingStatus: "图纸状态",
 };
 
 export function getMissingFieldQuestions(
@@ -126,31 +388,51 @@ export class MockAIProvider {
   readonly kind = "MOCK" as const;
 
   async reply(input: MockAdvisorInput): Promise<AdvisorReply> {
-    const patch = extractPatch(input);
-    const merged = {
+    const extracted = extractRequirementObservations(input);
+    const patch = extracted.patch;
+    const currentAfterClears: Record<string, unknown> = {
       ...input.currentRequirement,
+    };
+    for (const field of extracted.clears) {
+      delete currentAfterClears[field];
+    }
+    const merged = {
+      ...currentAfterClears,
       ...patch,
       missingFields: [],
     };
-    const missing = deriveMissingRequirementFields(
+    const detectedMissing = deriveMissingRequirementFields(
       input.installationScenario,
       merged,
     );
+    const missing = unique([
+      ...detectedMissing,
+      ...extracted.clears,
+      ...extracted.clarifications,
+    ]);
     const answeredCount =
-      Object.keys(patch).length - 1;
+      Object.keys(patch).length - 1 + extracted.clears.length;
     const acknowledgements =
       answeredCount > 0
         ? `已记录 ${answeredCount} 项需求信息。`
         : "我已收到，但还没有识别出新的结构化字段。";
     const limitation =
       "这是 Mock AI 的确定性演示回复，不代表真实模型判断。";
+    const clarification =
+      extracted.clarifications.length > 0
+        ? `以下字段存在冲突或需要重新确认：${extracted.clarifications
+            .map((field) => fieldLabels[field] ?? field)
+            .join("、")}。请明确选择一个值。`
+        : "";
     const question = missing[0]
-      ? `为了继续，请补充：${questions[missing[0]] ?? missing[0]}`
-      : "需求信息已基本齐全，请核对结构化需求并确认。";
+      ? `${clarification}为了继续，请补充：${questions[missing[0]] ?? missing[0]}`
+      : `${clarification}需求信息已基本齐全，请核对结构化需求并确认。`;
 
     return {
       answerText: `${acknowledgements}${question}${limitation}`,
       requirementPatch: patch,
+      requirementClears: extracted.clears,
+      clarificationFields: extracted.clarifications,
       missingFields: missing,
       nextQuestions: getMissingFieldQuestions(missing),
       provider: "MOCK",

@@ -6,6 +6,7 @@ import {
   loginCredentialsSchema,
   productCreateSchema,
   requirementDraftSchema,
+  requirementUpdateSchema,
   uploadIntentSchema,
 } from "../src/index.js";
 
@@ -104,6 +105,31 @@ describe("Phase 2 contracts", () => {
       "buildingHeight",
       "buildingHeightOrFloorHeight",
     ]);
+  });
+
+  it("expresses optional-field clearing and optimistic version checks explicitly", () => {
+    expect(
+      requirementUpdateSchema.parse({
+        floorHeight: 3,
+        clearFields: ["buildingHeight"],
+        expectedVersion: 4,
+      }),
+    ).toMatchObject({
+      floorHeight: 3,
+      clearFields: ["buildingHeight"],
+      expectedVersion: 4,
+    });
+    expect(
+      requirementUpdateSchema.safeParse({
+        buildingHeight: 24,
+        clearFields: ["buildingHeight"],
+      }).success,
+    ).toBe(false);
+    expect(
+      requirementUpdateSchema.safeParse({
+        clearFields: ["installationScenario"],
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects impossible product price ranges", () => {

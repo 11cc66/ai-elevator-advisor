@@ -242,6 +242,34 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       fullPage: true,
     });
 
+    await page.locator('input[name="floorCount"]').fill("9");
+    await page.locator('input[name="budgetMax"]').fill("600000");
+
+    const externalResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await page
+      .getByPlaceholder(/住宅旧楼加装/)
+      .fill("外装不允许。");
+    await page
+      .getByRole("button", { name: "发送", exact: true })
+      .click();
+    const externalResponse = await externalResponsePromise;
+    expect(externalResponse.status(), await externalResponse.text()).toBe(201);
+    const external =
+      (await externalResponse.json()) as RequirementResponse;
+    expect(
+      external.requirement.fields.externalInstallationAllowed,
+    ).toBe(false);
+    await expect(
+      page.locator('input[name="floorCount"]'),
+    ).toHaveValue("9");
+    await expect(
+      page.locator('input[name="budgetMax"]'),
+    ).toHaveValue("600000");
+
     const completeResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -249,7 +277,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     );
     await page
       .getByPlaceholder(/住宅旧楼加装/)
-      .fill("共8层，预算40-50万，外装不允许。");
+      .fill("共8层，预算40-50万。");
     await page
       .getByRole("button", { name: "发送", exact: true })
       .click();
@@ -269,11 +297,52 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       page.locator('select[name="externalInstallationAllowed"]'),
     ).toHaveValue("false");
     await expect(
+      page.locator('input[name="floorCount"]'),
+    ).toHaveValue("9");
+    await expect(
+      page.locator('input[name="budgetMax"]'),
+    ).toHaveValue("600000");
+    await expect(
+      page.getByText(/页面已保留你的本地输入/),
+    ).toBeVisible();
+    await expect(
       page.getByRole("button", { name: "确认需求" }),
-    ).toBeEnabled();
+    ).toBeDisabled();
     await expect(
       page.getByText("需求信息已基本齐全，请核对结构化需求并确认。"),
     ).toBeVisible();
+
+    await page.locator('input[name="floorCount"]').fill("8");
+    await page.locator('input[name="budgetMax"]').fill("500000");
+    const saveCompleteResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        response.url().endsWith(
+          `/api/projects/${projectId}/requirements`,
+        ),
+    );
+    await page
+      .getByRole("button", { name: "保存修改" })
+      .click();
+    const saveCompleteResponse =
+      await saveCompleteResponsePromise;
+    expect(
+      saveCompleteResponse.status(),
+      await saveCompleteResponse.text(),
+    ).toBe(200);
+    const completeSaved =
+      ((await saveCompleteResponse.json()) as RequirementResponse)
+        .requirement;
+    expect(completeSaved.fields).toMatchObject({
+      floorCount: 8,
+      budgetMax: 500_000,
+    });
+    await expect(
+      page.getByText(/有未保存的表单修改/),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "确认需求" }),
+    ).toBeEnabled();
 
     const confirmResponsePromise = page.waitForResponse(
       (response) =>
@@ -340,7 +409,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     );
     await expect(firstRunCard).toContainText("客户填写");
     await expect(firstRunCard).toContainText("24 m");
-    await expect(firstRunCard).toContainText("规则 v1.0.0");
+    await expect(firstRunCard).toContainText("规则版本 v1.0.0");
     await expect(firstRunCard).toContainText("最低载重 1000 kg");
     await expect(firstRunCard).toContainText("最低速度 1.5 m/s");
     await expect(firstRunCard).toContainText(
@@ -361,6 +430,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     });
     expect(storedFirstRun.requirementId).toBe(firstConfirmed.id);
     expect(storedFirstRun.inputSnapshot).toMatchObject({
+      projectId,
       requirementId: firstConfirmed.id,
       requirementVersion: firstConfirmed.version,
       requirementStatus: "CUSTOMER_CONFIRMED",
@@ -399,6 +469,16 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       new RegExp(`/projects/${projectId}/advisor/[^/]+$`),
     );
 
+    await page
+      .locator('input[name="buildingHeight"]')
+      .fill("26");
+    await expect(
+      page.getByRole("button", { name: "生成初步方案" }),
+    ).toBeDisabled();
+    await expect(
+      page.getByText(/有未保存的表单修改/),
+    ).toBeVisible();
+
     const revisedResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === "PATCH" &&
@@ -406,9 +486,8 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
           `/api/projects/${projectId}/requirements`,
         ),
     );
-    await page
-      .locator('input[name="buildingHeight"]')
-      .fill("26");
+    await page.locator('input[name="buildingHeight"]').fill("");
+    await page.locator('input[name="floorHeight"]').fill("3");
     await page
       .getByRole("button", { name: "保存修改" })
       .click();
@@ -419,7 +498,8 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
         .requirement;
     expect(revised.id).not.toBe(firstConfirmed.id);
     expect(revised.status).toBe("DRAFT");
-    expect(revised.fields.buildingHeight).toBe(26);
+    expect(revised.fields.buildingHeight).toBeUndefined();
+    expect(revised.fields.floorHeight).toBe(3);
 
     const secondConfirmResponsePromise = page.waitForResponse(
       (response) =>
@@ -461,6 +541,9 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       ((await secondSelectionResponse.json()) as SelectionResponse).run;
     expect(secondRun.requirementId).toBe(secondConfirmed.id);
     expect(secondRun.requirementId).not.toBe(firstRun.requirementId);
+    expect(
+      secondRun.result.derivedTargets.estimatedBuildingHeightM,
+    ).toBe(24);
     await expect(page).toHaveURL(
       new RegExp(`/projects/${projectId}$`),
     );
@@ -490,8 +573,20 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       "data-requirement-version",
       String(secondConfirmed.version),
     );
+    await expect(
+      firstRunCard.locator("[data-building-height-source]"),
+    ).toHaveAttribute(
+      "data-building-height-source",
+      "CUSTOMER_STATED",
+    );
+    await expect(
+      secondRunCard.locator("[data-building-height-source]"),
+    ).toHaveAttribute("data-building-height-source", "DERIVED");
     await expect(firstRunCard).toContainText("24 m");
-    await expect(secondRunCard).toContainText("26 m");
+    await expect(secondRunCard).toContainText("24 m");
+    await expect(secondRunCard).toContainText(
+      "按楼层和层高推算",
+    );
     await expect(firstRunCard).toContainText("历史选型");
     await expect(secondRunCard).toContainText("当前需求选型");
 
@@ -529,24 +624,45 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       buildingHeight: 24,
       externalInstallationAllowed: false,
     });
+    const storedSecondRequirement =
+      await prisma.buildingRequirement.findUniqueOrThrow({
+        where: { id: secondConfirmed.id },
+        select: {
+          status: true,
+          fields: true,
+        },
+      });
+    expect(storedSecondRequirement.status).toBe(
+      "CUSTOMER_CONFIRMED",
+    );
+    expect(storedSecondRequirement.fields).toMatchObject({
+      floorHeight: 3,
+      externalInstallationAllowed: false,
+    });
+    expect(
+      (storedSecondRequirement.fields as Record<string, unknown>)
+        .buildingHeight,
+    ).toBeUndefined();
+    const storedSecondRun =
+      await prisma.selectionRun.findUniqueOrThrow({
+        where: { id: secondRun.id },
+        select: { inputSnapshot: true },
+      });
+    expect(storedSecondRun.inputSnapshot).toMatchObject({
+      projectId,
+      requirementId: secondConfirmed.id,
+      buildingHeightBasis: {
+        source: "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT",
+        valueM: 24,
+      },
+    });
 
     const runsApi = await page.request.get(
       `/api/projects/${projectId}/selection-runs`,
     );
     expect(runsApi.status(), await runsApi.text()).toBe(200);
     const runsApiBody = (await runsApi.json()) as {
-      runs: Array<{
-        id: string;
-        requirementId: string;
-        requirement?: {
-          id: string;
-          version: number;
-        } | null;
-        inputSnapshot?: {
-          requirementId?: string;
-          requirementVersion?: number;
-        };
-      }>;
+      runs: Array<Record<string, unknown>>;
     };
     const firstFromApi = runsApiBody.runs.find(
       (run) => run.id === firstRun.id,
@@ -554,18 +670,25 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     const secondFromApi = runsApiBody.runs.find(
       (run) => run.id === secondRun.id,
     );
-    expect(firstFromApi?.requirement).toMatchObject({
-      id: firstConfirmed.id,
-      version: firstConfirmed.version,
-    });
-    expect(secondFromApi?.requirement).toMatchObject({
-      id: secondConfirmed.id,
-      version: secondConfirmed.version,
-    });
-    expect(firstFromApi?.inputSnapshot).toMatchObject({
-      requirementId: firstConfirmed.id,
-      requirementVersion: firstConfirmed.version,
-    });
+    expect(firstFromApi).toBeDefined();
+    expect(secondFromApi).toBeDefined();
+    for (const run of [firstFromApi, secondFromApi]) {
+      expect(Object.keys(run ?? {}).sort()).toEqual([
+        "createdAt",
+        "id",
+        "projectId",
+        "requirementId",
+        "result",
+        "rulesVersion",
+        "status",
+      ]);
+      expect(run).not.toHaveProperty("inputSnapshot");
+      expect(run).not.toHaveProperty("requirement");
+      expect(JSON.stringify(run)).not.toContain("fieldSources");
+      expect(JSON.stringify(run)).not.toContain("fieldProvenance");
+    }
+    expect(firstFromApi?.requirementId).toBe(firstConfirmed.id);
+    expect(secondFromApi?.requirementId).toBe(secondConfirmed.id);
 
     await page.waitForLoadState("networkidle");
     await page.waitForTimeout(500);
