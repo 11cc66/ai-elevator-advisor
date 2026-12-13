@@ -313,4 +313,66 @@ describe("MockAIProvider", () => {
     });
     expect(reply.clarificationFields).toEqual([]);
   });
+
+  it("treats 外装预算 as a budget statement rather than an external answer", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        buildingUse: "住宅",
+        floorCount: 8,
+        floorHeight: 3,
+        missingFields: ["externalInstallationAllowed"],
+        professionalReviewRequired: true,
+      },
+      userMessage: "外装预算不能超过50万。",
+    });
+
+    expect(reply.requirementPatch.budgetMax).toBe(500_000);
+    expect(
+      reply.requirementPatch.externalInstallationAllowed,
+    ).toBeUndefined();
+    expect(reply.missingFields).toContain(
+      "externalInstallationAllowed",
+    );
+  });
+
+  it.each(["外装可以吗？", "可以？"])(
+    "does not treat a question as a declarative external answer: %s",
+    async (message) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          missingFields: ["externalInstallationAllowed"],
+          professionalReviewRequired: true,
+        },
+        userMessage: message,
+      });
+
+      expect(
+        reply.requirementPatch.externalInstallationAllowed,
+      ).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["有", "AVAILABLE_NOT_ANALYZED"],
+    ["没有", "NONE"],
+  ] as const)(
+    "uses unique drawing context for short answer %s",
+    async (message, status) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "NEW_BUILDING_INSTALLATION",
+        currentRequirement: {
+          installationScenario: "NEW_BUILDING_INSTALLATION",
+          missingFields: ["drawingStatus"],
+          professionalReviewRequired: true,
+        },
+        userMessage: message,
+      });
+
+      expect(reply.requirementPatch.drawingStatus).toBe(status);
+    },
+  );
 });

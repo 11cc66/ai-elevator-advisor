@@ -496,6 +496,18 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     const messageCountBefore = await prisma.advisorMessage.count({
       where: { conversationId },
     });
+    const requirementCountBefore =
+      await prisma.buildingRequirement.count({
+        where: { projectId },
+      });
+    const revisionCountBefore =
+      await prisma.requirementRevision.count({
+        where: {
+          requirement: {
+            projectId,
+          },
+        },
+      });
     const otherContext = await browser.newContext({
       baseURL: new URL(page.url()).origin,
       viewport: { width: 390, height: 844 },
@@ -545,6 +557,13 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     await page
       .getByPlaceholder(/住宅旧楼加装/)
       .fill("共9层。");
+    const syncResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        response.url().endsWith(
+          `/api/projects/${projectId}/requirements`,
+        ),
+    );
     const staleChatResponsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -558,12 +577,25 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       staleChatResponse.status(),
       await staleChatResponse.text(),
     ).toBe(409);
+    const syncResponse = await syncResponsePromise;
+    expect(syncResponse.status(), await syncResponse.text()).toBe(200);
     await expect(
-      page.getByText(/需求已在其他页面更新/),
+      page.getByText(
+        /需求已在其他页面更新，已同步到最新需求版本/,
+      ),
     ).toBeVisible();
+    await expect(
+      page.getByText(/以下字段需要你核对/),
+    ).toContainText("建筑总高");
     await expect(
       page.locator('input[name="floorCount"]'),
     ).toHaveValue("9");
+    await expect(
+      page.locator('input[name="buildingHeight"]'),
+    ).toHaveValue("");
+    await expect(
+      page.locator('input[name="floorHeight"]'),
+    ).toHaveValue("3");
     await expect(
       page.getByPlaceholder(/住宅旧楼加装/),
     ).toHaveValue("共9层。");
@@ -572,6 +604,27 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
         where: { conversationId },
       }),
     ).toBe(messageCountBefore);
+    expect(
+      await prisma.buildingRequirement.count({
+        where: { projectId },
+      }),
+    ).toBe(requirementCountBefore + 1);
+    expect(
+      await prisma.requirementRevision.count({
+        where: {
+          requirement: {
+            projectId,
+          },
+        },
+      }),
+    ).toBe(revisionCountBefore + 1);
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-03-chat-version-conflict-in-page-sync.png",
+      ),
+      fullPage: true,
+    });
 
     const retryResponsePromise = page.waitForResponse(
       (response) =>
@@ -585,21 +638,57 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     expect(
       retryResponse.status(),
       await retryResponse.text(),
-    ).toBe(409);
+    ).toBe(201);
+    const retried =
+      (await retryResponse.json()) as RequirementResponse;
+    expect(retried.requirement.version).toBe(
+      firstConfirmed.version + 2,
+    );
+    expect(retried.requirement.fields).toMatchObject({
+      floorCount: 9,
+      floorHeight: 3,
+    });
+    expect(retried.requirement.fields.buildingHeight).toBeUndefined();
+    await expect(
+      page.getByPlaceholder(/住宅旧楼加装/),
+    ).toHaveValue("");
     expect(
       await prisma.advisorMessage.count({
         where: { conversationId },
       }),
-    ).toBe(messageCountBefore);
-    await page.screenshot({
-      path: path.join(
-        screenshotRoot,
-        "390-03-chat-version-conflict.png",
-      ),
-      fullPage: true,
+    ).toBe(messageCountBefore + 2);
+    expect(
+      await prisma.buildingRequirement.count({
+        where: { projectId },
+      }),
+    ).toBe(requirementCountBefore + 2);
+    expect(
+      await prisma.requirementRevision.count({
+        where: {
+          requirement: {
+            projectId,
+          },
+        },
+      }),
+    ).toBe(revisionCountBefore + 2);
+    const latestMessages = await prisma.advisorMessage.findMany({
+      where: { conversationId },
+      orderBy: { sequence: "desc" },
+      take: 2,
+      select: {
+        role: true,
+        content: true,
+      },
     });
-
-    await page.reload({ waitUntil: "networkidle" });
+    expect(latestMessages.reverse()).toMatchObject([
+      {
+        role: "USER",
+        content: "共9层。",
+      },
+      {
+        role: "ASSISTANT",
+      },
+    ]);
     await expect(
       page.locator('input[name="buildingHeight"]'),
     ).toHaveValue("");

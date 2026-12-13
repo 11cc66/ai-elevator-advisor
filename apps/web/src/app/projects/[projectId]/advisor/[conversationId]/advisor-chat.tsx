@@ -97,13 +97,19 @@ export function AdvisorChat({
     options: {
       preserveDirty: boolean;
     },
-  ): RequirementFormFieldKey[] {
+  ): {
+    conflictFields: RequirementFormFieldKey[];
+    reviewFields: RequirementFormFieldKey[];
+  } {
     if (!requirement || !options.preserveDirty) {
       setFormValues(createRequirementFormValues(next));
       setDirtyFields(new Set());
       setConflictFields([]);
       setRequirement(next);
-      return [];
+      return {
+        conflictFields: [],
+        reviewFields: [],
+      };
     }
     const merged = applyServerRequirementToDraft({
       currentValues: formValues,
@@ -114,7 +120,47 @@ export function AdvisorChat({
     setFormValues(merged.values);
     setConflictFields(merged.conflictFields);
     setRequirement(next);
-    return merged.conflictFields;
+    return {
+      conflictFields: merged.conflictFields,
+      reviewFields: merged.reviewFields,
+    };
+  }
+
+  async function synchroniseLatestRequirementAfterConflict(): Promise<void> {
+    const response = await fetch(
+      `/api/projects/${projectId}/requirements`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+    const body = (await response.json().catch(() => null)) as
+      | {
+          requirement?: AdvisorRequirementSnapshot | null;
+          error?: { message?: string };
+        }
+      | null;
+    if (!response.ok || !body?.requirement) {
+      throw new Error(
+        body?.error?.message ??
+          "最新版需求同步失败，请保留当前输入后手动重试。",
+      );
+    }
+    const merged = acceptServerRequirement(body.requirement, {
+      preserveDirty: true,
+    });
+    setConflictFields(merged.reviewFields);
+    setErrorScope("chat");
+    setSuccess(null);
+    setError(
+      "需求已在其他页面更新，已同步到最新需求版本" +
+        ` v${body.requirement.version}。` +
+        (merged.reviewFields.length > 0
+          ? `请核对以下字段后再次发送：${merged.reviewFields
+              .map((field) => getRequirementFieldLabel(field))
+              .join("、")}。`
+          : "请核对后再次发送。"),
+    );
   }
 
   async function send() {
@@ -144,11 +190,17 @@ export function AdvisorChat({
         | {
             assistantMessage?: Message;
             requirement?: AdvisorRequirementSnapshot;
-            error?: { message?: string };
+            error?: { code?: string; message?: string };
           }
         | null;
       if (!response.ok || !body?.assistantMessage || !body.requirement) {
-        throw new Error(body?.error?.message ?? "发送失败。");
+        throw Object.assign(
+          new Error(body?.error?.message ?? "发送失败。"),
+          {
+            responseStatus: response.status,
+            responseCode: body?.error?.code,
+          },
+        );
       }
       setMessages((current) => [
         ...current,
@@ -161,16 +213,37 @@ export function AdvisorChat({
         },
         body.assistantMessage as Message,
       ]);
-      const conflicts = acceptServerRequirement(body.requirement, {
+      const synchronised = acceptServerRequirement(body.requirement, {
         preserveDirty: true,
       });
+      setConflictFields(synchronised.reviewFields);
       setText("");
       setSuccess(
-        conflicts.length > 0
+        synchronised.reviewFields.length > 0
           ? null
           : "Mock AI 已更新结构化需求。",
       );
     } catch (sendError) {
+      if (
+        sendError instanceof Error &&
+        "responseStatus" in sendError &&
+        sendError.responseStatus === 409 &&
+        "responseCode" in sendError &&
+        sendError.responseCode === "REQUIREMENT_VERSION_CONFLICT"
+      ) {
+        try {
+          await synchroniseLatestRequirementAfterConflict();
+          return;
+        } catch (syncError) {
+          setErrorScope("chat");
+          setError(
+            syncError instanceof Error
+              ? syncError.message
+              : "最新版需求同步失败。",
+          );
+          return;
+        }
+      }
       setErrorScope("chat");
       setError(sendError instanceof Error ? sendError.message : "发送失败。");
     } finally {
@@ -408,11 +481,11 @@ export function AdvisorChat({
           ) : null}
           {conflictFields.length > 0 ? (
             <p className="mt-3 rounded-lg border border-amber-300 bg-amber-100 p-3 text-sm text-amber-950">
-              顾问回复同时更新了以下已编辑字段：
+              以下字段需要你核对：
               {conflictFields
                 .map((field) => getRequirementFieldLabel(field))
                 .join("、")}
-              。页面已保留你的本地输入，请核对后保存。
+              。页面已保留你的本地输入，请核对后保存或再次发送。
             </p>
           ) : null}
           <form

@@ -164,7 +164,6 @@ describe("sendAdvisorMessage version barrier", () => {
       projectId: "project-1",
       conversationId: "conversation-1",
       userId: "customer-1",
-      installationScenario: "OLD_BUILDING_ADDITION",
       content: "共9层。",
     });
     await entered;
@@ -194,5 +193,65 @@ describe("sendAdvisorMessage version barrier", () => {
     );
     expect(mocks.appendMessage).not.toHaveBeenCalled();
     expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the installation scenario from the same requirement record as its fields and version", async () => {
+    const current = {
+      id: "requirement-v6",
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      installationScenario: "NEW_BUILDING_INSTALLATION" as const,
+      status: "DRAFT" as const,
+      version: 6,
+      fields: {
+        installationScenario: "NEW_BUILDING_INSTALLATION" as const,
+        buildingUse: "办公",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+      missingFields: ["drawingStatus"],
+      professionalReviewRequired: true,
+      updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+    };
+    mocks.getLatestRequirement.mockResolvedValue(current);
+    mocks.finishAdvisorRequirementTurn.mockResolvedValue({
+      assistantMessage: { id: "assistant-1" },
+      requirement: current,
+    });
+    const replySpy = vi
+      .spyOn(MockAIProvider.prototype, "reply")
+      .mockResolvedValue({
+        answerText: "已记录。",
+        requirementPatch: {
+          installationScenario: "NEW_BUILDING_INSTALLATION",
+        },
+        requirementClears: [],
+        clarificationFields: [],
+        missingFields: ["drawingStatus"],
+        nextQuestions: [],
+        provider: "MOCK",
+        requiresProfessionalReview: true,
+      });
+
+    await sendAdvisorMessage({
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      userId: "customer-1",
+      content: "补充一条无关说明。",
+    });
+
+    expect(replySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        installationScenario: "NEW_BUILDING_INSTALLATION",
+        currentRequirement: current.fields,
+      }),
+    );
+    expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRequirementId: "requirement-v6",
+        expectedRequirementVersion: 6,
+        installationScenario: "NEW_BUILDING_INSTALLATION",
+      }),
+    );
   });
 });

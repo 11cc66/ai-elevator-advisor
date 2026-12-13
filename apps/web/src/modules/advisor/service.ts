@@ -90,7 +90,6 @@ export async function sendAdvisorMessage(input: {
   projectId: string;
   conversationId: string;
   userId: string;
-  installationScenario: InstallationScenario;
   content: string;
   expectedRequirementVersion?: number;
 }) {
@@ -129,7 +128,7 @@ export async function sendAdvisorMessage(input: {
   const occurredAt = new Date();
   const userMessageId = randomUUID();
   const reply = await provider.reply({
-    installationScenario: input.installationScenario,
+    installationScenario: current.installationScenario,
     currentRequirement: currentFields,
     userMessage: input.content,
   });
@@ -149,7 +148,7 @@ export async function sendAdvisorMessage(input: {
   });
   const fields = requirementDraftSchema.parse({
     ...afterClears,
-    installationScenario: input.installationScenario,
+    installationScenario: current.installationScenario,
     missingFields: reply.missingFields,
     professionalReviewRequired: true,
   });
@@ -159,7 +158,7 @@ export async function sendAdvisorMessage(input: {
     conversationId: input.conversationId,
     expectedRequirementId: current.id,
     expectedRequirementVersion: current.version,
-    installationScenario: input.installationScenario,
+    installationScenario: current.installationScenario,
     fields,
     missingFields: reply.missingFields,
     createdById: input.userId,

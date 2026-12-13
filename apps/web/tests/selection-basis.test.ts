@@ -603,4 +603,177 @@ describe("buildSelectionBasisPresentation", () => {
       "预算上限",
     );
   });
+
+  it("preserves a valid five-decimal persisted building height", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v5",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: 24.12345,
+        },
+      },
+      requirement: {
+        id: "requirement-v5",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 5,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          buildingHeight: 24.12345,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("AVAILABLE");
+    expect(basis.heightBasis).toMatchObject({
+      kind: "CUSTOMER_STATED",
+      valueM: 24.12345,
+    });
+    expect(
+      basis.confirmedInputs.find(
+        (input) => input.key === "buildingHeight",
+      )?.value,
+    ).toBe("24.12345 m");
+  });
+
+  it.each([
+    {
+      name: "persisted rule output",
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: 24.12346,
+        },
+      },
+      inputSnapshot: undefined,
+    },
+    {
+      name: "persisted snapshot basis",
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: 24.12345,
+        },
+      },
+      inputSnapshot: {
+        projectId: "project-1",
+        requirementId: "requirement-v5",
+        requirementVersion: 5,
+        requirementStatus: "CUSTOMER_CONFIRMED",
+        confirmedFields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          buildingHeight: 24.12345,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        buildingHeightBasis: {
+          source: "CUSTOMER_STATED",
+          valueM: 24.12346,
+        },
+      },
+    },
+  ])(
+    "fails closed when $name contains a real height contradiction",
+    ({ result: contradictoryResult, inputSnapshot }) => {
+      const basis = buildSelectionBasisPresentation({
+        projectId: "project-1",
+        requirementId: "requirement-v5",
+        rulesVersion: "1.0.0",
+        result: contradictoryResult,
+        inputSnapshot,
+        requirement: {
+          id: "requirement-v5",
+          projectId: "project-1",
+          conversationId: "conversation-1",
+          installationScenario: "OLD_BUILDING_ADDITION",
+          status: "CUSTOMER_CONFIRMED",
+          version: 5,
+          fields: {
+            installationScenario: "OLD_BUILDING_ADDITION",
+            buildingUse: "住宅",
+            floorCount: 8,
+            buildingHeight: 24.12345,
+            budgetMax: 500_000,
+            externalInstallationAllowed: false,
+            missingFields: [],
+            professionalReviewRequired: true,
+          },
+          missingFields: [],
+          professionalReviewRequired: true,
+          updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+        },
+      });
+
+      expect(basis.availability).toBe("UNAVAILABLE");
+      expect(basis.derivedTargets).toEqual(
+        contradictoryResult.derivedTargets,
+      );
+    },
+  );
+
+  it("keeps an identity-only snapshot compatible with a valid five-decimal bound requirement", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-v5",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        derivedTargets: {
+          ...result.derivedTargets,
+          estimatedBuildingHeightM: 24.12345,
+        },
+      },
+      inputSnapshot: {
+        requirementId: "requirement-v5",
+        requirementVersion: 5,
+        products: [],
+      },
+      requirement: {
+        id: "requirement-v5",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 5,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          buildingHeight: 24.12345,
+          budgetMax: 500_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis.availability).toBe("AVAILABLE");
+    expect(basis.rulesVersion).toBe("1.0.0");
+    expect(basis.heightBasis.valueM).toBe(24.12345);
+  });
 });

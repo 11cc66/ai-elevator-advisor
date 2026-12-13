@@ -79,4 +79,41 @@ describe("advisor form state", () => {
     expect(merged.values.floorCount).toBe("9");
     expect(merged.conflictFields).toEqual(["floorCount"]);
   });
+
+  it("marks both local edits and server changes for review after a 409 sync", () => {
+    const current = {
+      ...requirement({
+        id: "requirement-4",
+        floorCount: 8,
+      }),
+      fields: {
+        ...requirement({
+          id: "requirement-4",
+          floorCount: 8,
+        }).fields,
+        buildingHeight: 24,
+      },
+    };
+    const values = createRequirementFormValues(current);
+    values.floorCount = "9";
+    const next = requirement({
+      id: "requirement-5",
+      floorCount: 8,
+    });
+
+    const merged = applyServerRequirementToDraft({
+      currentValues: values,
+      dirtyFields: new Set(["floorCount"]),
+      previousRequirement: current,
+      nextRequirement: next,
+    });
+
+    expect(merged.values.floorCount).toBe("9");
+    expect(merged.values.buildingHeight).toBe("");
+    expect(merged.serverChangedFields).toEqual(["buildingHeight"]);
+    expect(merged.reviewFields).toEqual([
+      "floorCount",
+      "buildingHeight",
+    ]);
+  });
 });

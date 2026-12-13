@@ -77,6 +77,8 @@ export function applyServerRequirementToDraft(input: {
 }): {
   values: RequirementFormValues;
   conflictFields: RequirementFormFieldKey[];
+  serverChangedFields: RequirementFormFieldKey[];
+  reviewFields: RequirementFormFieldKey[];
 } {
   const changedFields = new Set<RequirementFormFieldKey>();
   for (const field of requirementFormFieldKeys) {
@@ -94,6 +96,10 @@ export function applyServerRequirementToDraft(input: {
       ),
     ),
   );
+  const serverChangedFields = orderedFields(changedFields);
+  const reviewFields = orderedFields(
+    new Set([...input.dirtyFields, ...changedFields]),
+  );
   const values = {
     ...input.currentValues,
   };
@@ -102,7 +108,12 @@ export function applyServerRequirementToDraft(input: {
       values[field] = formValue(input.nextRequirement, field);
     }
   }
-  return { values, conflictFields };
+  return {
+    values,
+    conflictFields,
+    serverChangedFields,
+    reviewFields,
+  };
 }
 
 export function collectRequirementClearFields(input: {

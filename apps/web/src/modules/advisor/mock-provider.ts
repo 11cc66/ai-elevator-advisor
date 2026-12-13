@@ -35,11 +35,15 @@ interface Observation<T> {
 }
 
 const uncertainPattern =
-  /(?:不确定|待确认|是否|有没有|不清楚|不知道|未确认|还说不好|暂未确定)/;
+  /(?:不确定|待确认|是否|有没有|能否|可否|能不能|可不可以|允不允许|不清楚|不知道|未确认|还说不好|暂未确定)/;
 const negativePattern =
   /(?:不允许|不可以|不可行|不支持|不能|无法|禁止|没有|暂无)/;
 const positivePattern =
   /(?:允许|可以|可行|支持|能够|已有|有)/;
+const questionPattern =
+  /[?？]|(?:吗|呢|么)\s*$/;
+const budgetSubjectPattern =
+  /(?:预算|费用|价格|成本|金额)/;
 
 function splitClauses(message: string): string[] {
   return message
@@ -53,6 +57,9 @@ function unique<T>(values: readonly T[]): T[] {
 }
 
 function isBareShortAnswer(message: string): boolean {
+  if (questionPattern.test(message)) {
+    return false;
+  }
   const normalized = message
     .replace(/[。.!！?？\s]/g, "")
     .trim();
@@ -61,13 +68,39 @@ function isBareShortAnswer(message: string): boolean {
   );
 }
 
+function isQuestionClause(
+  clause: string,
+  wholeMessage: string,
+): boolean {
+  if (questionPattern.test(clause)) {
+    return true;
+  }
+  const normalizedClause = clause
+    .replace(/[。.!！?？\s]/g, "")
+    .trim();
+  const normalizedMessage = wholeMessage
+    .replace(/[。.!！?？\s]/g, "")
+    .trim();
+  return (
+    /[?？]/.test(wholeMessage) &&
+    normalizedClause === normalizedMessage
+  );
+}
+
 function observeExternal(
   clauses: readonly string[],
   current: Partial<RequirementDraft>,
   wholeMessage: string,
 ): Observation<boolean> {
-  let externalClauses = clauses.filter((clause) =>
-    /外装/.test(clause),
+  const externalPermissionStatement =
+    /(?:外装(?:是否|能不能|可不可以)?\s*(?:允许|可以|可行|支持|不允许|不可以|不可行|不支持|不能|无法|禁止)|(?:不允许|禁止|不能|无法|不支持)(?:设置|采用)?外装)/;
+  let externalClauses = clauses.filter(
+    (clause) =>
+      /外装/.test(clause) &&
+      !(
+        budgetSubjectPattern.test(clause) &&
+        !externalPermissionStatement.test(clause)
+      ),
   );
   if (
     externalClauses.length === 0 &&
@@ -188,14 +221,17 @@ function observeDrawing(
   current: Partial<RequirementDraft>,
   wholeMessage: string,
 ): Observation<DrawingStatus> {
+  const usesUniqueDrawingContext =
+    !clauses.some((clause) => /图纸/.test(clause)) &&
+    current.missingFields?.length === 1 &&
+    current.missingFields[0] === "drawingStatus" &&
+    isBareShortAnswer(wholeMessage);
   let drawingClauses = clauses.filter((clause) =>
     /图纸/.test(clause),
   );
   if (
     drawingClauses.length === 0 &&
-    current.missingFields?.length === 1 &&
-    current.missingFields[0] === "drawingStatus" &&
-    isBareShortAnswer(wholeMessage)
+    usesUniqueDrawingContext
   ) {
     drawingClauses = [wholeMessage];
   }
@@ -213,10 +249,16 @@ function observeDrawing(
     if (/(?:解析暂不可用|解析不可用)/.test(clause)) {
       statuses.push("ANALYSIS_UNAVAILABLE");
     } else if (
-      /(?:没有图纸|暂无图纸|无图纸|图纸没有)/.test(clause)
+      /(?:没有图纸|暂无图纸|无图纸|图纸没有)/.test(clause) ||
+      (usesUniqueDrawingContext &&
+        /^(?:没有|暂无|无|无图纸)$/.test(clause.trim()))
     ) {
       statuses.push("NONE");
-    } else if (/(?:有图纸|已有图纸)/.test(clause)) {
+    } else if (
+      /(?:有图纸|已有图纸)/.test(clause) ||
+      (usesUniqueDrawingContext &&
+        /^(?:有|已有)$/.test(clause.trim()))
+    ) {
       statuses.push("AVAILABLE_NOT_ANALYZED");
     }
   }
@@ -267,12 +309,16 @@ function extractRequirementObservations(input: MockAdvisorInput): {
 } {
   const message = input.userMessage;
   const clauses = splitClauses(message);
+  const statementClauses = clauses.filter(
+    (clause) => !isQuestionClause(clause, message),
+  );
+  const declarativeMessage = statementClauses.join("；");
   const patch: Partial<RequirementDraft> = {
     installationScenario: input.installationScenario,
   };
   const clears: RequirementMissingFieldKey[] = [];
   const clarifications: RequirementMissingFieldKey[] = [];
-  const usage = clauses
+  const usage = statementClauses
     .map((clause) =>
       clause.match(/(住宅|办公|商业|酒店|医院|学校)/)?.[1],
     )
@@ -287,7 +333,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
 
   applyObservation(
     "floorCount",
-    observeNumber(message, /(\d+)\s*层/g),
+    observeNumber(declarativeMessage, /(\d+)\s*层/g),
     patch,
     clears,
     clarifications,
@@ -295,7 +341,7 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   applyObservation(
     "floorHeight",
     observeNumber(
-      message,
+      declarativeMessage,
       /层高(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*米/g,
     ),
     patch,
@@ -305,14 +351,14 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   applyObservation(
     "buildingHeight",
     observeNumber(
-      message,
+      declarativeMessage,
       /(?:建筑高度|总高)(?:约|大约)?\s*(\d+(?:\.\d+)?)\s*米/g,
     ),
     patch,
     clears,
     clarifications,
   );
-  const budget = observeBudget(clauses);
+  const budget = observeBudget(statementClauses);
   if (budget.budgetMin) {
     applyObservation(
       "budgetMin",
@@ -333,14 +379,22 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   }
   applyObservation(
     "externalInstallationAllowed",
-    observeExternal(clauses, input.currentRequirement, message),
+    observeExternal(
+      statementClauses,
+      input.currentRequirement,
+      message,
+    ),
     patch,
     clears,
     clarifications,
   );
   applyObservation(
     "drawingStatus",
-    observeDrawing(clauses, input.currentRequirement, message),
+    observeDrawing(
+      statementClauses,
+      input.currentRequirement,
+      message,
+    ),
     patch,
     clears,
     clarifications,

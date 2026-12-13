@@ -119,12 +119,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function roundMeasurement(value: number): number {
-  return Math.round(value * 10_000) / 10_000;
+function measurementsEqual(left: number, right: number): boolean {
+  if (!Number.isFinite(left) || !Number.isFinite(right)) {
+    return false;
+  }
+  const tolerance =
+    Math.max(1, Math.abs(left), Math.abs(right)) * 1e-12;
+  return Math.abs(left - right) <= tolerance;
 }
 
-function valuesEqual(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+function normalizeCalculatedMeasurement(value: number): number {
+  return Number(value.toPrecision(15));
+}
+
+function businessFieldsEqual(
+  left: RequirementDraft,
+  right: RequirementDraft,
+): boolean {
+  const leftFields = businessFields(left);
+  const rightFields = businessFields(right);
+  for (const key of Object.keys(leftFields) as Array<
+    keyof typeof leftFields
+  >) {
+    const leftValue = leftFields[key];
+    const rightValue = rightFields[key];
+    if (
+      (key === "floorHeight" || key === "buildingHeight") &&
+      typeof leftValue === "number" &&
+      typeof rightValue === "number"
+    ) {
+      if (!measurementsEqual(leftValue, rightValue)) {
+        return false;
+      }
+      continue;
+    }
+    if (JSON.stringify(leftValue) !== JSON.stringify(rightValue)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function businessFields(fields: RequirementDraft) {
@@ -166,7 +199,7 @@ export function deriveBuildingHeightBasisFromFields(
   if (fields.floorCount && fields.floorHeight) {
     return {
       source: "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT",
-      valueM: roundMeasurement(
+      valueM: normalizeCalculatedMeasurement(
         fields.floorCount * fields.floorHeight,
       ),
     };
@@ -253,7 +286,7 @@ function readSnapshotBasis(
     source,
     valueM:
       typeof value.valueM === "number"
-        ? roundMeasurement(value.valueM)
+        ? value.valueM
         : null,
   };
 }
@@ -350,10 +383,7 @@ function resolveTrustedBasis(
     snapshot.requirementId !== bound.requirementId ||
     snapshot.requirementVersion !== bound.requirementVersion ||
     snapshot.requirementStatus !== bound.requirementStatus ||
-    !valuesEqual(
-      businessFields(snapshot.fields),
-      businessFields(bound.fields),
-    )
+    !businessFieldsEqual(snapshot.fields, bound.fields)
   ) {
     return null;
   }
@@ -499,14 +529,24 @@ function buildHeightBasis(
   }
   if (
     outputHeight === undefined ||
-    roundMeasurement(outputHeight) !== derived.valueM
+    derived.valueM === null ||
+    !measurementsEqual(outputHeight, derived.valueM)
   ) {
     return null;
   }
   if (
     basis.snapshotBasis &&
     (basis.snapshotBasis.source !== derived.source ||
-      basis.snapshotBasis.valueM !== derived.valueM)
+      !(
+        basis.snapshotBasis.valueM === null &&
+        derived.valueM === null
+      ) &&
+      (basis.snapshotBasis.valueM === null ||
+        derived.valueM === null ||
+        !measurementsEqual(
+          basis.snapshotBasis.valueM,
+          derived.valueM,
+        )))
   ) {
     return null;
   }
