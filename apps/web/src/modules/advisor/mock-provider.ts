@@ -58,6 +58,8 @@ const explicitUncertaintyPattern =
   /(?:不确定|待确认|不清楚|不知道|未确认|还说不好|暂未确定)/;
 const explicitWithdrawalPattern =
   /(?:不确定了|改回待确认|改为待确认|撤回(?:该|此)?(?:答案|信息)?|清除(?:该|此)?(?:答案|信息))/;
+const negatedWithdrawalPattern =
+  /(?:不|不能|无法|不可|不得|不要|别|无需|不必|没有|未|并未|暂不)\s*(?:再|需要|要|打算|准备|进行)?\s*(?:撤回|清除)/;
 const budgetSubjectPattern =
   /(?:预算|费用|价格|成本|金额)/;
 const conditionalPattern =
@@ -78,7 +80,8 @@ function classifyClauseIntent(
   const hasExplicitUncertainty =
     explicitUncertaintyPattern.test(text);
   const hasExplicitWithdrawal =
-    explicitWithdrawalPattern.test(text);
+    explicitWithdrawalPattern.test(text) &&
+    !negatedWithdrawalPattern.test(text);
   const hasCandidateValue =
     /\d+(?:\.\d+)?\s*(?:万|万元|元)/.test(text);
   if (hasQuestionForm) {
@@ -262,10 +265,23 @@ function observeBudget(
 
   const minimumValues: number[] = [];
   const maximumValues: number[] = [];
-  let minimumConflict = false;
-  let maximumConflict = false;
+  let withdrawMinimum = false;
+  let withdrawMaximum = false;
   for (const clause of budgetClauses) {
     if (clause.intent === "WITHDRAWAL") {
+      const mentionsMinimum = /(?:下限|最低|最小)/.test(
+        clause.text,
+      );
+      const mentionsMaximum = /(?:上限|最高|最大)/.test(
+        clause.text,
+      );
+      if (mentionsMinimum || mentionsMaximum) {
+        withdrawMinimum ||= mentionsMinimum;
+        withdrawMaximum ||= mentionsMaximum;
+      } else {
+        withdrawMinimum = true;
+        withdrawMaximum = true;
+      }
       continue;
     }
     const range = clause.text.match(
@@ -300,36 +316,29 @@ function observeBudget(
     }
   }
 
-  minimumConflict = new Set(minimumValues).size > 1;
-  maximumConflict = new Set(maximumValues).size > 1;
-  const hasWithdrawal = budgetClauses.some(
-    (clause) => clause.intent === "WITHDRAWAL",
-  );
-  if (hasWithdrawal) {
-    return {
-      budgetMin:
-        minimumValues.length > 0
-          ? { conflict: true, clear: true }
-          : { clear: true },
-      budgetMax:
-        maximumValues.length > 0
-          ? { conflict: true, clear: true }
-          : { clear: true },
-    };
-  }
+  const minimumConflict = new Set(minimumValues).size > 1;
+  const maximumConflict = new Set(maximumValues).size > 1;
+  const budgetMin = withdrawMinimum
+    ? minimumValues.length > 0
+      ? { conflict: true, clear: true }
+      : { clear: true }
+    : minimumConflict
+      ? { conflict: true, clear: true }
+      : minimumValues[0] !== undefined
+        ? { value: minimumValues[0] }
+        : undefined;
+  const budgetMax = withdrawMaximum
+    ? maximumValues.length > 0
+      ? { conflict: true, clear: true }
+      : { clear: true }
+    : maximumConflict
+      ? { conflict: true, clear: true }
+      : maximumValues[0] !== undefined
+        ? { value: maximumValues[0] }
+        : undefined;
   return {
-    budgetMin:
-      minimumConflict
-        ? { conflict: true, clear: true }
-        : minimumValues[0] !== undefined
-          ? { value: minimumValues[0] }
-          : undefined,
-    budgetMax:
-      maximumConflict
-        ? { conflict: true, clear: true }
-        : maximumValues[0] !== undefined
-          ? { value: maximumValues[0] }
-          : undefined,
+    budgetMin,
+    budgetMax,
   };
 }
 
@@ -643,10 +652,7 @@ export class MockAIProvider {
       input.installationScenario,
       merged,
     );
-    const missing = unique([
-      ...detectedMissing,
-      ...extracted.clears,
-    ]);
+    const missing = unique(detectedMissing);
     const answeredCount =
       Object.keys(patch).length - 1 + extracted.clears.length;
     const acknowledgements =

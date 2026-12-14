@@ -917,6 +917,65 @@ describe("MockAIProvider", () => {
     },
   );
 
+  it.each([
+    {
+      message: "不撤回预算",
+      expectedClears: [],
+      expectedBudgetMaxPatch: undefined,
+      expectedMissing: [],
+    },
+    {
+      message: "撤回预算下限",
+      expectedClears: ["budgetMin"],
+      expectedBudgetMaxPatch: undefined,
+      expectedMissing: [],
+    },
+    {
+      message: "撤回预算上限",
+      expectedClears: ["budgetMax"],
+      expectedBudgetMaxPatch: undefined,
+      expectedMissing: ["budgetMax"],
+    },
+    {
+      message: "撤回预算下限。预算上限55万。",
+      expectedClears: ["budgetMin"],
+      expectedBudgetMaxPatch: 550_000,
+      expectedMissing: [],
+    },
+  ])(
+    "binds budget withdrawal to the affected field: $message",
+    async ({
+      message,
+      expectedClears,
+      expectedBudgetMaxPatch,
+      expectedMissing,
+    }) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          floorHeight: 3,
+          budgetMin: 400_000,
+          budgetMax: 600_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        userMessage: message,
+      });
+
+      expect(reply.requirementClears).toEqual(expectedClears);
+      expect(reply.requirementPatch.budgetMin).toBeUndefined();
+      expect(reply.requirementPatch.budgetMax).toBe(
+        expectedBudgetMaxPatch,
+      );
+      expect(reply.missingFields).toEqual(expectedMissing);
+      expect(reply.clarificationFields).toEqual([]);
+    },
+  );
+
   it("records independent facts while clarifying an unpunctuated question", async () => {
     const reply = await new MockAIProvider().reply({
       installationScenario: "OLD_BUILDING_ADDITION",

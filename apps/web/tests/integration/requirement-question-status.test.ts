@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { requirementDraftSchema } from "@elevator/contracts";
 import { describe, expect, it } from "vitest";
 
 import { TEST_FIXTURE_IDS } from "../../scripts/test-db/seed";
@@ -36,6 +37,7 @@ async function createCompleteQuestionFixture(label: string) {
     buildingUse: "住宅",
     floorCount: 8,
     floorHeight: 3,
+    budgetMin: 400_000,
     budgetMax: 600_000,
     externalInstallationAllowed: false,
     drawingStatus: "AVAILABLE_NOT_ANALYZED" as const,
@@ -262,6 +264,106 @@ describe.sequential("advisor question requirement status", () => {
         missingFields: [],
       });
       expect(confirmed.fields[field]).toBe(expected);
+    },
+  );
+
+  it.each([
+    {
+      label: "NO_BUDGET_WITHDRAWAL",
+      message: "不撤回预算",
+      expectedMin: 400_000,
+      expectedMax: 600_000,
+      expectedMissing: [],
+      canConfirm: true,
+    },
+    {
+      label: "WITHDRAW_BUDGET_MIN",
+      message: "撤回预算下限",
+      expectedMin: undefined,
+      expectedMax: 600_000,
+      expectedMissing: [],
+      canConfirm: true,
+    },
+    {
+      label: "WITHDRAW_BUDGET_MAX",
+      message: "撤回预算上限",
+      expectedMin: 400_000,
+      expectedMax: undefined,
+      expectedMissing: ["budgetMax"],
+      canConfirm: false,
+    },
+    {
+      label: "WITHDRAW_BUDGET_MIN_AND_SET_MAX",
+      message: "撤回预算下限。预算上限55万。",
+      expectedMin: undefined,
+      expectedMax: 550_000,
+      expectedMissing: [],
+      canConfirm: true,
+    },
+  ] as const)(
+    "binds budget withdrawal to the requested boundary: $message",
+    async ({
+      label,
+      message,
+      expectedMin,
+      expectedMax,
+      expectedMissing,
+      canConfirm,
+    }) => {
+      const fixture = await createCompleteQuestionFixture(label);
+      const reply = await sendAdvisorMessage({
+        projectId: fixture.projectId,
+        conversationId: fixture.conversationId,
+        userId: fixture.userId,
+        content: message,
+      });
+
+      expect(reply.requirement).toMatchObject({
+        version: 2,
+        status: "DRAFT",
+        missingFields: expectedMissing,
+      });
+      expect(reply.requirement.fields.budgetMin).toBe(expectedMin);
+      expect(reply.requirement.fields.budgetMax).toBe(expectedMax);
+      const persistedDraft =
+        await prisma.buildingRequirement.findUniqueOrThrow({
+          where: { id: reply.requirement.id },
+          select: {
+            fields: true,
+            missingFields: true,
+          },
+        });
+      const persistedFields = requirementDraftSchema.parse(
+        persistedDraft.fields,
+      );
+      expect(persistedFields.budgetMin).toBe(expectedMin);
+      expect(persistedFields.budgetMax).toBe(expectedMax);
+      expect(persistedDraft.missingFields).toEqual(expectedMissing);
+
+      if (canConfirm) {
+        const confirmed = await confirmRequirement({
+          projectId: fixture.projectId,
+          expectedVersion: reply.requirement.version,
+          actorUserId: fixture.userId,
+        });
+        expect(confirmed).toMatchObject({
+          version: 3,
+          status: "CUSTOMER_CONFIRMED",
+          missingFields: [],
+        });
+        expect(confirmed.fields.budgetMin).toBe(expectedMin);
+        expect(confirmed.fields.budgetMax).toBe(expectedMax);
+      } else {
+        await expect(
+          confirmRequirement({
+            projectId: fixture.projectId,
+            expectedVersion: reply.requirement.version,
+            actorUserId: fixture.userId,
+          }),
+        ).rejects.toMatchObject({
+          code: "REQUIREMENT_INCOMPLETE",
+        });
+      }
     },
   );
 });
