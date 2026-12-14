@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import type { NextConfig } from "next";
 import {
+  PHASE_DEVELOPMENT_SERVER,
   PHASE_PRODUCTION_BUILD,
   PHASE_PRODUCTION_SERVER,
 } from "next/constants";
@@ -58,5 +59,8 @@ export default function nextConfig(phase: string): NextConfig {
     poweredByHeader: false,
     reactStrictMode: true,
     typescript: tsconfigPath ? { tsconfigPath } : undefined,
+    ...(phase === PHASE_DEVELOPMENT_SERVER
+      ? { experimental: { mcpServer: false } }
+      : {}),
   };
 };

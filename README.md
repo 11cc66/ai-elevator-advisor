@@ -11,7 +11,7 @@
 ```text
 Mock AI / DEMO_MOCK 产品闭环：MVP COMPLETE — DEMO-READY
 仓库级生产就绪度：PARTIAL / NOT VERIFIED
-真实 AI 模型：NOT IMPLEMENTED
+真实 AI 模型：DEV-ONLY 单项目预算追问联调（生产未启用）
 真实厂家产品与价格：NOT PRESENT
 生产部署：NOT AUTHORIZED
 ```
@@ -33,8 +33,8 @@ Mock AI / DEMO_MOCK 产品闭环：MVP COMPLETE — DEMO-READY
 
 - 所有产品参数、价格和推荐结果均为 `DEMO_MOCK`，不得用于采购、报价或
   工程决策。
-- AI 能力仅为浏览器内确定性文本解析，没有接入 OpenRouter、OpenAI、
-  Anthropic 或其他真实模型 API。
+- 默认 AI 能力仍为确定性 Mock 解析；只有开发环境精确白名单的一个合成项目
+  可在预算上限追问中使用 DeepSeek，生产环境不调用真实模型。
 - 客户确认需求不等于专业确认；Demo 中的选型结果始终要求专业复核和现场
   勘察。
 - 当前旧上传服务与 P1-3 Upload Attempt / Lifecycle 状态机尚未完成集成。
@@ -187,6 +187,33 @@ Windows 下的空库初始化、Web/Worker 同库同存储启动和冷启动主�
 Windows PostgreSQL 与私有存储同窗口备份、独立实例恢复和恢复后验收，
 见 [Windows MVP 备份恢复演练](docs/operations/windows-mvp-backup-restore-r1/README.md)。
 
+### 项目顾问 DeepSeek 开发联调
+
+项目内真实模型联调默认关闭，只在同时满足以下条件时启用：
+
+- `NODE_ENV=development`；
+- `DEEPSEEK_ADVISOR_DEMO_PROJECT_ID` 精确等于当前项目 ID；
+- 项目为 `OLD_BUILDING_ADDITION` 合成项目；
+- 当前唯一待补项为 `budgetMax`。
+
+`DEEPSEEK_PREVIEW_API_KEY` 只放在启动 Web 的本机进程环境中，不写入仓库、
+数据库或日志。非白名单项目、生产环境、其他安装场景或存在其他缺项时不调用
+模型。
+
+在上述唯一待补预算状态中，`是350000`、`最高36万` 等短答由应用侧解析为
+预算上限，原始客户消息保持不变。已有确认预算时，裸数字不会覆盖预算；明确的
+预算变更继续经过现有需求版本与客户确认流程。DeepSeek 只接收固定的
+`DEMO_MOCK` 旧楼加装合成上下文和预算答复状态，不接收客户原文或金额，只生成
+中文展示文本。模型回复不能写入预算字段；再次索要预算、金额、问句、建议或
+任何额外字段均会回退为本地确认/追问。空响应、超时、限流或结构异常时同样回退
+为本地 `MOCK` 回复。
+
+多个本机预览必须使用不同的 `P13_NEXT_DIST_DIR`，避免共享开发构建目录，例如
+分别设置 `.p13-releases/deepseek-preview-a` 和
+`.p13-releases/deepseek-preview-b`，再以不同端口启动 `next dev`。
+`experimental.mcpServer = false` 仅在开发阶段生效，用于避免自定义构建目录下
+的开发日志自监听；生产构建和启动配置不包含该开发修复。
+
 ## 测试与验证
 
 完整测试只能使用经身份保护的独立测试数据库。禁止用开发/共享数据库代替。
@@ -229,7 +256,8 @@ Repository typecheck:  FAIL — pre-existing P1-3 upload chain errors
 
 1. `MockAIProvider` 只识别有限、可测试的中文文本模式。
 2. 产品库、技术参数和参考价格全部为虚构 `DEMO_MOCK`。
-3. 未接入真实 AI、OCR、图纸理解、产品供应商数据或正式价格源。
+3. 真实 AI 仅限开发环境单项目预算追问联调；未接入 OCR、图纸理解、产品
+   供应商数据或正式价格源。
 4. 旧文件上传路径与 P1-3 Lifecycle 链未完成整合。
 5. 勘察、专业确认、正式技术审核、真实价格发布、合同、施工、交付和维保
    未实现。

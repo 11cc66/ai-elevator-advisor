@@ -394,6 +394,7 @@ export async function finishAdvisorRequirementTurn(input: {
   assistantMessage: {
     id: string;
     content: string;
+    provider: AdvisorMessageRecord["provider"];
     structuredPayload: unknown;
   };
 }): Promise<{
@@ -495,7 +496,7 @@ export async function finishAdvisorRequirementTurn(input: {
         (${input.assistantMessage.id}, ${input.conversationId},
          ${assistantSequence}, 'ASSISTANT'::"AdvisorMessageRole",
          ${input.assistantMessage.content},
-         'MOCK'::"AdvisorProviderKind",
+         ${input.assistantMessage.provider}::"AdvisorProviderKind",
          ${asJson(input.assistantMessage.structuredPayload)}::jsonb,
          ${input.occurredAt})
     `;

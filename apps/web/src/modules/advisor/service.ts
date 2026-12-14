@@ -22,6 +22,11 @@ import {
   applyAdvisorRequirementFieldSources,
   clearRequirementFields,
 } from "@/modules/files/document-requirement-fields";
+import {
+  isBudgetAnswerUndecided,
+  previewSyntheticAdvisorQuestion,
+  readShortBudgetMax,
+} from "./deepseek-synthetic-preview";
 import { deriveMissingRequirementFields } from "./missing-fields";
 import {
   getMissingFieldQuestions,
@@ -125,12 +130,38 @@ export async function sendAdvisorMessage(input: {
   }
   const currentFields: RequirementDraft =
     current.fields;
+  const demoProjectId =
+    process.env.DEEPSEEK_ADVISOR_DEMO_PROJECT_ID?.trim();
+  const isLiveDemoProject =
+    process.env.NODE_ENV === "development" &&
+    demoProjectId !== undefined &&
+    demoProjectId.length > 0 &&
+    demoProjectId === input.projectId &&
+    current.installationScenario === "OLD_BUILDING_ADDITION";
+  const missingBeforeTurn = isLiveDemoProject
+    ? deriveMissingRequirementFields(
+        current.installationScenario,
+        currentFields,
+      )
+    : [];
+  const wasWaitingForBudgetOnly =
+    isLiveDemoProject &&
+    missingBeforeTurn.length === 1 &&
+    missingBeforeTurn[0] === "budgetMax";
+  const shortBudgetMax = wasWaitingForBudgetOnly
+    ? readShortBudgetMax(input.content)
+    : undefined;
   const occurredAt = new Date();
   const userMessageId = randomUUID();
   const reply = await provider.reply({
     installationScenario: current.installationScenario,
     currentRequirement: currentFields,
-    userMessage: input.content,
+    // Interpret a standalone amount only while this allowlisted demo is
+    // waiting for the budget. The stored user message remains unchanged.
+    userMessage:
+      shortBudgetMax !== undefined
+        ? `预算上限${shortBudgetMax / 10_000}万元`
+        : input.content,
   });
 
   const sourceAdjusted = applyAdvisorRequirementFieldSources({
@@ -152,6 +183,34 @@ export async function sendAdvisorMessage(input: {
     missingFields: reply.missingFields,
     professionalReviewRequired: true,
   });
+  let answerText = reply.answerText;
+  let messageProvider: "MOCK" | "REAL_PROVIDER" = "MOCK";
+  if (wasWaitingForBudgetOnly) {
+    const isBudgetStillMissing =
+      reply.missingFields.length === 1 &&
+      reply.missingFields[0] === "budgetMax";
+    const isBudgetNowProvided =
+      reply.missingFields.length === 0 &&
+      typeof fields.budgetMax === "number" &&
+      fields.budgetMax > 0;
+    if (isBudgetStillMissing || isBudgetNowProvided) {
+      const modelReply = await previewSyntheticAdvisorQuestion({
+        live: true,
+        apiKey: process.env.DEEPSEEK_PREVIEW_API_KEY,
+        budgetStatus: isBudgetNowProvided
+          ? "provided"
+          : isBudgetAnswerUndecided(input.content)
+            ? "undecided"
+            : "needs_clarification",
+      });
+      if (modelReply.source === "DEEPSEEK") {
+        answerText = isBudgetNowProvided
+          ? `${modelReply.question}\n请在需求面板核对预算并确认需求，随后可运行初步选型。`
+          : modelReply.question;
+        messageProvider = "REAL_PROVIDER";
+      }
+    }
+  }
   const assistantMessageId = randomUUID();
   return finishAdvisorRequirementTurn({
     projectId: input.projectId,
@@ -170,8 +229,9 @@ export async function sendAdvisorMessage(input: {
     },
     assistantMessage: {
       id: assistantMessageId,
-      content: reply.answerText,
-      structuredPayload: reply,
+      content: answerText,
+      provider: messageProvider,
+      structuredPayload: { ...reply, answerText },
     },
   });
 }
