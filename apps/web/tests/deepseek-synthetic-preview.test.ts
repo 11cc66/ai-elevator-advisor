@@ -159,6 +159,21 @@ describe("DeepSeek synthetic budget guidance", () => {
     });
   });
 
+  it("accepts a natural confirmation that ends with a general invitation to ask questions", async () => {
+    const reply =
+      "已收到你的预算上限。请核对页面显示的识别结果，如有疑问请告知。";
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(completion(JSON.stringify({ reply })));
+    const result = await previewSyntheticAdvisorQuestion(liveConfig, request);
+
+    expect(result).toMatchObject({
+      source: "DEEPSEEK",
+      missingFields: [],
+      question: reply,
+    });
+  });
+
   it.each([
     ["empty content", "  ", "stop"],
     ["null content", null, "stop"],
