@@ -191,14 +191,14 @@ describe.sequential("advisor requirement transaction concurrency", () => {
     ).toBe(2);
   });
 
-  it("preserves budget and requirement state when an extra model budget request falls back locally", async () => {
+  it("preserves budget and requirement state when the page-check reply asks to state the budget", async () => {
     const { customerUserId, project, conversation } =
       await createBudgetOnlyProject("FALLBACK");
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("DEEPSEEK_ADVISOR_DEMO_PROJECT_ID", project.id);
     vi.stubEnv("DEEPSEEK_PREVIEW_API_KEY", "unit-test-key");
     const invalidReply =
-      "已收到你的预算上限，请核对页面显示的识别结果。请把预算再告诉我。";
+      "已收到你的预算上限。请核对页面后报出预算。";
     const request = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({
         choices: [
@@ -246,7 +246,7 @@ describe.sequential("advisor requirement transaction concurrency", () => {
     expect(messages[1]?.provider).toBe("MOCK");
     expect(messages[1]?.content).toContain("Mock AI");
     expect(messages[1]?.content).not.toContain(
-      "请把预算再告诉我",
+      "报出预算",
     );
     expect(
       await prisma.buildingRequirement.count({

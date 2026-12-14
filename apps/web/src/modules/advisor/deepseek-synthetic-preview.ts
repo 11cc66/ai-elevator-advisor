@@ -132,25 +132,19 @@ const contextualReplySchema = z.strictObject({
     .trim()
     .min(4)
     .max(120)
-    .regex(/^[\p{Script=Han}，、。；：？！ ?]+$/u)
+    .regex(/^[\p{Script=Han}，,。.、；;：:！!？ ?]+$/u)
     .refine(
       (text) => !/[零〇一二两三四五六七八九十百千]+[万亿元块]/.test(text),
     ),
 });
 
-const budgetAcknowledgementPattern =
-  /(?:收到|记录|识别|明白|了解|好的|谢谢|确认)/;
-const budgetDisplayReferencePattern =
-  /(?:页面|显示|识别结果|金额|预算)/;
-const unsafeCompletedReplyPattern =
-  /(?:不确定|不准确|错误|无法|不清楚|不知道|不符|建议|型号|载重|速度|报价|价格)/;
-const budgetSolicitationPattern =
-  /(?:告知|提供|补充|说明|填写|输入|告诉我|报一下|再说|再告诉|再说明|再补充|请把|还需要|仍需|多少|几|什么)/;
-const budgetClauseDelimiterPattern = /[，,。；;！!：:\n]+/u;
+const budgetClauseDelimiterPattern = /[，,。.；;！!：:\n]+/u;
 const standaloneAcknowledgementPattern =
   /^(?:好的|好|收到|明白|明白了|了解|知道了|谢谢|确认)$/u;
-const budgetPageCheckPrefixPattern =
-  /^(?:请|麻烦|建议)(?:您|你)?\s*(?:核对|查看|确认)/u;
+const budgetConfirmationClausePattern =
+  /^(?:(?:我)?(?:已|已经)?(?:收到|记录|识别|确认)(?:了)?(?:您|你)?的?(?:预算上限|预算金额|预算)(?:了)?|(?:您|你)?的?(?:预算上限|预算金额|预算)(?:已|已经)?(?:收到|记录|识别|确认)(?:了)?)$/u;
+const budgetPageCheckClausePattern =
+  /^(?:请|麻烦|建议)(?:您|你)?\s*(?:核对|查看|确认)(?:一下)?(?:页面(?:上)?(?:单独)?(?:的)?显示的?|页面(?:上)?(?:的)?)(?:预算金额|预算上限|预算|金额|识别结果|结果)$/u;
 const undecidedReplyPattern =
   /(?:待确认|未确定|不确定|先留|保留|确定后|之后再|稍后|不着急|不急)/;
 const clarificationReplyPattern = /(?:预算|费用|成本|金额)/;
@@ -160,24 +154,12 @@ function normalizeBudgetReplyClause(clause: string): string {
 }
 
 function isBudgetConfirmationClause(clause: string): boolean {
-  return (
-    clause.length <= 32 &&
-    /预算/.test(clause) &&
-    budgetAcknowledgementPattern.test(clause) &&
-    !budgetSolicitationPattern.test(clause) &&
-    !unsafeCompletedReplyPattern.test(clause)
-  );
+  return budgetConfirmationClausePattern.test(clause.trim());
 }
 
 function isBudgetPageCheckClause(clause: string): boolean {
   const normalized = normalizeBudgetReplyClause(clause);
-  return (
-    normalized.length <= 36 &&
-    budgetPageCheckPrefixPattern.test(normalized) &&
-    budgetDisplayReferencePattern.test(normalized) &&
-    !budgetSolicitationPattern.test(normalized) &&
-    !unsafeCompletedReplyPattern.test(normalized)
-  );
+  return budgetPageCheckClausePattern.test(normalized);
 }
 
 function isCompletedBudgetReply(text: string): boolean {

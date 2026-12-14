@@ -177,6 +177,35 @@ describe("DeepSeek synthetic budget guidance", () => {
   });
 
   it.each([
+    [
+      "separate acknowledgement and confirmation",
+      "收到，预算上限已识别。请核对页面显示的金额。",
+    ],
+    [
+      "ASCII punctuation variant",
+      "已收到你的预算上限, 请核对页面显示的识别结果.",
+    ],
+    [
+      "Chinese semicolon variant",
+      "已收到您的预算上限；请核对页面上的预算金额！",
+    ],
+  ] as const)(
+    "accepts limited wording and punctuation variant: %s",
+    async (_label, reply) => {
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(completion(JSON.stringify({ reply })));
+      const result = await previewSyntheticAdvisorQuestion(liveConfig, request);
+
+      expect(result).toMatchObject({
+        source: "DEEPSEEK",
+        missingFields: [],
+        question: reply,
+      });
+    },
+  );
+
+  it.each([
     ["empty content", "  ", "stop"],
     ["null content", null, "stop"],
     ["malformed JSON", "{", "stop"],
@@ -233,6 +262,13 @@ describe("DeepSeek synthetic budget guidance", () => {
       JSON.stringify({
         reply:
           "已收到你的预算上限，请核对页面显示的识别结果。请把预算再告诉我。",
+      }),
+      "stop",
+    ],
+    [
+      "page check followed by asking to state the budget",
+      JSON.stringify({
+        reply: "已收到你的预算上限。请核对页面后报出预算。",
       }),
       "stop",
     ],

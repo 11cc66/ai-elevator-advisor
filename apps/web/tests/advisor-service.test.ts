@@ -474,6 +474,7 @@ describe("DeepSeek project advisor integration", () => {
   it.each([
     "已收到并确认预算上限。请告知您的最高预算。",
     "已收到你的预算上限，请核对页面显示的识别结果。请把预算再告诉我。",
+    "已收到你的预算上限。请核对页面后报出预算。",
     "已收到你的预算上限。预算请再告诉我。",
   ])(
     "falls back to local confirmation for invalid reply %s without changing budget state",
@@ -509,6 +510,9 @@ describe("DeepSeek project advisor integration", () => {
       );
       expect(turn.assistantMessage.content).not.toContain(
         "预算请再告诉我",
+      );
+      expect(turn.assistantMessage.content).not.toContain(
+        "报出预算",
       );
     },
   );
