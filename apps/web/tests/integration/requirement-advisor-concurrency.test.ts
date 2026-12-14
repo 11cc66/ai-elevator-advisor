@@ -13,6 +13,7 @@ import {
 import { TEST_FIXTURE_IDS } from "../../scripts/test-db/seed";
 import { MockAIProvider } from "../../src/modules/advisor/mock-provider";
 import { sendAdvisorMessage } from "../../src/modules/advisor/service";
+import { confirmRequirement } from "../../src/modules/mvp/store";
 import { prisma } from "../../src/server/prisma";
 
 const secondConnection = new PrismaClient();
@@ -188,6 +189,109 @@ describe.sequential("advisor requirement transaction concurrency", () => {
         },
       }),
     ).toBe(2);
+  });
+
+  it("preserves budget and requirement state when an extra model budget request falls back locally", async () => {
+    const { customerUserId, project, conversation } =
+      await createBudgetOnlyProject("FALLBACK");
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("DEEPSEEK_ADVISOR_DEMO_PROJECT_ID", project.id);
+    vi.stubEnv("DEEPSEEK_PREVIEW_API_KEY", "unit-test-key");
+    const invalidReply =
+      "已收到你的预算上限，请核对页面显示的识别结果。请把预算再告诉我。";
+    const request = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify({ reply: invalidReply }),
+            },
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", request);
+
+    const result = await sendAdvisorMessage({
+      projectId: project.id,
+      conversationId: conversation.id,
+      userId: customerUserId,
+      content: "是350000",
+      expectedRequirementVersion: 1,
+    });
+
+    expect(request).toHaveBeenCalledOnce();
+    expect(result.requirement).toMatchObject({
+      version: 2,
+      status: "DRAFT",
+      missingFields: [],
+      fields: {
+        budgetMax: 350_000,
+        missingFields: [],
+      },
+    });
+    const messages = await prisma.advisorMessage.findMany({
+      where: { conversationId: conversation.id },
+      orderBy: { sequence: "asc" },
+    });
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toMatchObject({
+      role: "USER",
+      content: "是350000",
+      provider: "MOCK",
+    });
+    expect(messages[1]?.role).toBe("ASSISTANT");
+    expect(messages[1]?.provider).toBe("MOCK");
+    expect(messages[1]?.content).toContain("Mock AI");
+    expect(messages[1]?.content).not.toContain(
+      "请把预算再告诉我",
+    );
+    expect(
+      await prisma.buildingRequirement.count({
+        where: { projectId: project.id },
+      }),
+    ).toBe(2);
+    expect(
+      await prisma.requirementRevision.count({
+        where: {
+          requirement: { projectId: project.id },
+        },
+      }),
+    ).toBe(2);
+
+    const confirmed = await confirmRequirement({
+      projectId: project.id,
+      expectedVersion: 2,
+      actorUserId: customerUserId,
+    });
+    expect(confirmed).toMatchObject({
+      version: 3,
+      status: "CUSTOMER_CONFIRMED",
+      missingFields: [],
+      fields: {
+        budgetMax: 350_000,
+        missingFields: [],
+      },
+    });
+    expect(
+      await prisma.advisorMessage.count({
+        where: { conversationId: conversation.id },
+      }),
+    ).toBe(2);
+    expect(
+      await prisma.buildingRequirement.count({
+        where: { projectId: project.id },
+      }),
+    ).toBe(3);
+    expect(
+      await prisma.requirementRevision.count({
+        where: {
+          requirement: { projectId: project.id },
+        },
+      }),
+    ).toBe(3);
   });
 
   it("rejects a stale DeepSeek turn without partial writes", async () => {

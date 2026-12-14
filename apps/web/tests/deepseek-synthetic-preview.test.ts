@@ -13,6 +13,8 @@ const liveConfig = {
 };
 const naturalReply =
   "已收到你的预算上限。请核对页面上单独显示的识别结果。";
+const realVerifiedReply =
+  "已收到你的预算上限，请核对页面单独显示的识别结果。";
 
 function completion(content: string | null, finishReason = "stop") {
   return Response.json({
@@ -159,18 +161,18 @@ describe("DeepSeek synthetic budget guidance", () => {
     });
   });
 
-  it("accepts a natural confirmation that ends with a general invitation to ask questions", async () => {
-    const reply =
-      "已收到你的预算上限。请核对页面显示的识别结果，如有疑问请告知。";
+  it("keeps the verified real confirmation phrasing as a positive case", async () => {
     const request = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(completion(JSON.stringify({ reply })));
+      .mockResolvedValue(
+        completion(JSON.stringify({ reply: realVerifiedReply })),
+      );
     const result = await previewSyntheticAdvisorQuestion(liveConfig, request);
 
     expect(result).toMatchObject({
       source: "DEEPSEEK",
       missingFields: [],
-      question: reply,
+      question: realVerifiedReply,
     });
   });
 
@@ -223,6 +225,58 @@ describe("DeepSeek synthetic budget guidance", () => {
       "questionless budget amount request",
       JSON.stringify({
         reply: "预算已确认。请说明您的预算上限是多少。",
+      }),
+      "stop",
+    ],
+    [
+      "extra budget request after page check",
+      JSON.stringify({
+        reply:
+          "已收到你的预算上限，请核对页面显示的识别结果。请把预算再告诉我。",
+      }),
+      "stop",
+    ],
+    [
+      "extra general follow-up after page check",
+      JSON.stringify({
+        reply:
+          "已收到你的预算上限。请核对页面显示的识别结果，如有疑问请告知。",
+      }),
+      "stop",
+    ],
+    [
+      "budget placed before the repeat request verb",
+      JSON.stringify({
+        reply: "已收到你的预算上限。预算请再告诉我。",
+      }),
+      "stop",
+    ],
+    [
+      "questionless repeated request after page check",
+      JSON.stringify({
+        reply: "已收到你的预算上限。请再告诉我预算。",
+      }),
+      "stop",
+    ],
+    [
+      "budget request without page check",
+      JSON.stringify({
+        reply: "已收到你的预算上限。预算请补充一下。",
+      }),
+      "stop",
+    ],
+    [
+      "confirmation without budget semantics",
+      JSON.stringify({
+        reply: "已收到。请核对页面显示的识别结果。",
+      }),
+      "stop",
+    ],
+    [
+      "extra follow-up sentence after page check",
+      JSON.stringify({
+        reply:
+          "已收到你的预算上限。请核对页面显示的识别结果。还需要确认其他信息。",
       }),
       "stop",
     ],

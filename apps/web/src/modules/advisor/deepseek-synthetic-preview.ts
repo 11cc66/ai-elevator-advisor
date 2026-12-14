@@ -140,25 +140,78 @@ const contextualReplySchema = z.strictObject({
 
 const budgetAcknowledgementPattern =
   /(?:收到|记录|识别|明白|了解|好的|谢谢|确认)/;
-const budgetReviewPattern = /(?:核对|查看|确认)/;
 const budgetDisplayReferencePattern =
   /(?:页面|显示|识别结果|金额|预算)/;
 const unsafeCompletedReplyPattern =
   /(?:不确定|不准确|错误|无法|不清楚|不知道|不符|建议|型号|载重|速度|报价|价格)/;
-const repeatedBudgetRequestPattern =
-  /(?:(?:请|麻烦|方便|能否|可否|可以)[^。；，,]{0,12})?(?:告知|提供|补充|说明|填写|输入|告诉我|报一下|说出)[^。；，,]{0,12}(?:您|你)?的?(?:最高|总)?(?:预算|金额|费用|成本)|(?:最高|总)?预算(?:上限)?(?:是)?(?:多少|几|什么)/;
+const budgetSolicitationPattern =
+  /(?:告知|提供|补充|说明|填写|输入|告诉我|报一下|再说|再告诉|再说明|再补充|请把|还需要|仍需|多少|几|什么)/;
+const budgetClauseDelimiterPattern = /[，,。；;！!：:\n]+/u;
+const standaloneAcknowledgementPattern =
+  /^(?:好的|好|收到|明白|明白了|了解|知道了|谢谢|确认)$/u;
+const budgetPageCheckPrefixPattern =
+  /^(?:请|麻烦|建议)(?:您|你)?\s*(?:核对|查看|确认)/u;
 const undecidedReplyPattern =
   /(?:待确认|未确定|不确定|先留|保留|确定后|之后再|稍后|不着急|不急)/;
 const clarificationReplyPattern = /(?:预算|费用|成本|金额)/;
 
-function isCompletedBudgetReply(text: string): boolean {
+function normalizeBudgetReplyClause(clause: string): string {
+  return clause.trim().replace(/^(?:并|同时|也|然后)\s*/u, "");
+}
+
+function isBudgetConfirmationClause(clause: string): boolean {
   return (
-    !/[?？]/.test(text) &&
-    !unsafeCompletedReplyPattern.test(text) &&
-    !repeatedBudgetRequestPattern.test(text) &&
-    budgetAcknowledgementPattern.test(text) &&
-    budgetReviewPattern.test(text) &&
-    budgetDisplayReferencePattern.test(text)
+    clause.length <= 32 &&
+    /预算/.test(clause) &&
+    budgetAcknowledgementPattern.test(clause) &&
+    !budgetSolicitationPattern.test(clause) &&
+    !unsafeCompletedReplyPattern.test(clause)
+  );
+}
+
+function isBudgetPageCheckClause(clause: string): boolean {
+  const normalized = normalizeBudgetReplyClause(clause);
+  return (
+    normalized.length <= 36 &&
+    budgetPageCheckPrefixPattern.test(normalized) &&
+    budgetDisplayReferencePattern.test(normalized) &&
+    !budgetSolicitationPattern.test(normalized) &&
+    !unsafeCompletedReplyPattern.test(normalized)
+  );
+}
+
+function isCompletedBudgetReply(text: string): boolean {
+  if (/[?？]/.test(text) || text.length > 80) {
+    return false;
+  }
+  const clauses = text
+    .split(budgetClauseDelimiterPattern)
+    .map((clause) => clause.trim())
+    .filter((clause) => clause.length > 0);
+  if (clauses.length < 2 || clauses.length > 3) {
+    return false;
+  }
+  const finalClause = clauses.at(-1);
+  if (!finalClause || !isBudgetPageCheckClause(finalClause)) {
+    return false;
+  }
+  const preceding = clauses.slice(0, -1);
+  const confirmations = preceding.filter(
+    (clause) =>
+      !standaloneAcknowledgementPattern.test(clause) &&
+      isBudgetConfirmationClause(clause),
+  );
+  const acknowledgements = preceding.filter((clause) =>
+    standaloneAcknowledgementPattern.test(clause),
+  );
+  return (
+    confirmations.length === 1 &&
+    acknowledgements.length <= 1 &&
+    preceding.every(
+      (clause) =>
+        standaloneAcknowledgementPattern.test(clause) ||
+        isBudgetConfirmationClause(clause),
+    )
   );
 }
 

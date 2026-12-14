@@ -260,7 +260,7 @@ describe("sendAdvisorMessage version barrier", () => {
 });
 
 const naturalConfirmation =
-  "已收到你的预算上限。请核对页面上单独显示的识别结果。";
+  "已收到你的预算上限，请核对页面单独显示的识别结果。";
 
 const budgetOnlyFields: RequirementDraft = {
   installationScenario: "OLD_BUILDING_ADDITION",
@@ -471,33 +471,47 @@ describe("DeepSeek project advisor integration", () => {
     expect(turn.assistantMessage.provider).toBe("MOCK");
   });
 
-  it("falls back to local confirmation when the model repeats the budget question without a question mark", async () => {
-    const request = vi.fn<typeof fetch>().mockResolvedValue(
-      completion(
-        JSON.stringify({
-          reply: "已收到并确认预算上限。请告知您的最高预算。",
-        }),
-      ),
-    );
-    vi.stubGlobal("fetch", request);
+  it.each([
+    "已收到并确认预算上限。请告知您的最高预算。",
+    "已收到你的预算上限，请核对页面显示的识别结果。请把预算再告诉我。",
+    "已收到你的预算上限。预算请再告诉我。",
+  ])(
+    "falls back to local confirmation for invalid reply %s without changing budget state",
+    async (reply) => {
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          completion(JSON.stringify({ reply })),
+        );
+      vi.stubGlobal("fetch", request);
 
-    await sendAdvisorMessage({
-      projectId: "project-1",
-      conversationId: "conversation-1",
-      userId: "customer-1",
-      content: "是350000",
-      expectedRequirementVersion: 4,
-    });
+      await sendAdvisorMessage({
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        userId: "customer-1",
+        content: "是350000",
+        expectedRequirementVersion: 4,
+      });
 
-    expect(request).toHaveBeenCalledOnce();
-    const turn = turnInput();
-    expect(turn.fields.budgetMax).toBe(350_000);
-    expect(turn.assistantMessage.provider).toBe("MOCK");
-    expect(turn.assistantMessage.content).not.toContain(
-      "请告知您的最高预算",
-    );
-    expect(turn.assistantMessage.content).toContain("Mock AI");
-  });
+      expect(request).toHaveBeenCalledOnce();
+      const turn = turnInput();
+      expect(turn.expectedRequirementVersion).toBe(4);
+      expect(turn.fields.budgetMax).toBe(350_000);
+      expect(turn.fields.missingFields).toEqual([]);
+      expect(turn.assistantMessage.provider).toBe("MOCK");
+      expect(turn.assistantMessage.content).toContain("Mock AI");
+      expect(turn.assistantMessage.content).not.toBe(reply);
+      expect(turn.assistantMessage.content).not.toContain(
+        "请告知您的最高预算",
+      );
+      expect(turn.assistantMessage.content).not.toContain(
+        "请把预算再告诉我",
+      );
+      expect(turn.assistantMessage.content).not.toContain(
+        "预算请再告诉我",
+      );
+    },
+  );
 
   it.each([
     [
