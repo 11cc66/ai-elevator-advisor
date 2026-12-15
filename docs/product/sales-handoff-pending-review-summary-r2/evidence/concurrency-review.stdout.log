@@ -1,0 +1,17 @@
+Timing is on.
+BEGIN
+Time: 0.490 ms
+ committed_revision
+--------------------
+                  2
+(1 row)
+
+Time: 27.921 ms
+ pg_sleep
+----------
+
+(1 row)
+
+Time: 6015.384 ms (00:06.015)
+COMMIT
+Time: 3.239 ms

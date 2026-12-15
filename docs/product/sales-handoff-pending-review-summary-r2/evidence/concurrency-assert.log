@@ -1,0 +1,17 @@
+Timing is on.
+DO
+Time: 52.423 ms
+ outcome |         handoff_id          |         snapshot_id          | replayed | item_count
+---------+-----------------------------+------------------------------+----------+------------
+ OK      | handoff-r-concurrency-retry | snapshot-r-concurrency-retry | f        |          0
+(1 row)
+
+Time: 59.915 ms
+DO
+Time: 0.859 ms
+         result         | refreshed_item_count
+------------------------+----------------------
+ CONCURRENCY_STALE_PASS |                    0
+(1 row)
+
+Time: 0.843 ms

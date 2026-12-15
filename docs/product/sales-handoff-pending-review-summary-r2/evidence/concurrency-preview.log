@@ -1,0 +1,11 @@
+Timing is on.
+CREATE TABLE
+Time: 65.163 ms
+INSERT 0 1
+Time: 23.683 ms
+      result      |                          snapshotDigest
+------------------+------------------------------------------------------------------
+ PREVIEW_CAPTURED | b1a97c2df0403d595ed92c09d299f3a8f437630347b7fa4f48d02a1494d2710d
+(1 row)
+
+Time: 0.760 ms
