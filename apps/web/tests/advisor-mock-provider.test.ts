@@ -34,7 +34,7 @@ describe("MockAIProvider", () => {
       installationScenario: "OLD_BUILDING_ADDITION",
       currentRequirement: {},
       userMessage:
-        "住宅旧楼加装，8层，实际停靠8站，层高3米，预算60万，外装不允许。",
+        "住宅旧楼加装，8层，实际停靠8站，层高3米，预算60万，外装不允许，需要轮椅通行。",
     });
 
     expect(reply.requirementPatch).toMatchObject({
@@ -44,6 +44,7 @@ describe("MockAIProvider", () => {
       floorHeight: 3,
       budgetMax: 600_000,
       externalInstallationAllowed: false,
+      wheelchairAccessRequired: true,
     });
     expect(reply.requirementPatch).not.toHaveProperty("capacityKg");
     expect(reply.requirementPatch).not.toHaveProperty("speedMps");

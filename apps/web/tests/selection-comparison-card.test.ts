@@ -94,6 +94,71 @@ describe("selection comparison card", () => {
     expect(html).toContain("可比较，待现场测量");
     expect(html).toContain("不构成工程适配结论");
     expect(html).toContain("DEMO_MOCK synthetic whole-item quote");
+    expect(html).toContain('data-wheelchair-coverage="NOT_REQUIRED"');
+  });
+
+  it("distinguishes two 8-stop 630,000 quotes by sourced wheelchair-access coverage", () => {
+    const result = evaluateSelection(
+      { ...requirement, wheelchairAccessRequired: true },
+      [
+        product({
+          productId: "R630-ACCESSIBLE",
+          specification: {
+            ...product().specification,
+            maxStops: 8,
+            supportsWheelchairAccess: true,
+            wheelchairAccessSourceReference:
+              "DEMO_MOCK 轮椅通行配置来源",
+          },
+        }),
+        product({
+          productId: "R630-NO-WHEELCHAIR",
+          specification: {
+            ...product().specification,
+            maxStops: 8,
+            supportsWheelchairAccess: false,
+            wheelchairAccessSourceReference:
+              "DEMO_MOCK 无轮椅配置来源",
+          },
+        }),
+      ],
+    );
+    const eligible = result.improvementCandidates[0];
+    const unsupported = result.overBudgetCandidates?.[0];
+    if (!eligible || !unsupported) {
+      throw new Error("Expected two wheelchair comparison candidates.");
+    }
+    const eligibleHtml = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate: eligible }),
+    );
+    const unsupportedHtml = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, {
+        candidate: unsupported,
+      }),
+    );
+
+    expect(eligibleHtml).toContain(
+      'data-wheelchair-coverage="COVERED"',
+    );
+    expect(eligibleHtml).toContain(
+      'data-budget-assessment="SLIGHTLY_OVER_BUDGET_IMPROVEMENT"',
+    );
+    expect(eligibleHtml).toContain("轮椅通行：有来源支持");
+    expect(eligibleHtml).toContain("超出参考预算 ¥30,000");
+
+    expect(unsupportedHtml).toContain(
+      'data-wheelchair-coverage="UNSUPPORTED"',
+    );
+    expect(unsupportedHtml).toContain(
+      'data-budget-assessment="OVER_BUDGET"',
+    );
+    expect(unsupportedHtml).toContain("轮椅通行：未证明满足");
+    expect(unsupportedHtml).toContain(
+      "候选明确不支持已记录的轮椅通行需求",
+    );
+    expect(unsupportedHtml).not.toContain(
+      "值得比较：整项价格超出参考预算",
+    );
   });
 
   it("does not mark a 630,000 quote with insufficient stop coverage as worth comparing or within budget", () => {
@@ -193,6 +258,35 @@ describe("selection comparison card", () => {
       expect(html).toContain(expectedReason);
     },
   );
+
+  it("shows both conflicting same-scope whole-item amounts without choosing the lower one", () => {
+    const result = evaluateSelection(requirement, [
+      product({
+        price: {
+          ...defaultPrice,
+          wholeItemPriceAmount: 630_000,
+          conflictingWholeItemPriceAmount: 660_000,
+          priceEvidenceConflict: true,
+        },
+      }),
+    ]);
+    const candidate =
+      result.recommendations[0] ?? result.alternatives[0];
+    if (!candidate) {
+      throw new Error(
+        "Expected a candidate with conflicting price evidence.",
+      );
+    }
+    const html = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate }),
+    );
+    expect(html).toContain('data-budget-assessment="UNKNOWN"');
+    expect(html).toContain('data-worth-comparing="false"');
+    expect(html).toContain("证据冲突：¥630,000 / ¥660,000");
+    expect(html).toContain("总预算暂不可判断");
+    expect(html).toContain("同口径整项报价证据相互冲突");
+    expect(html).toContain("不自行取低价");
+  });
 
   it("renders an excluded dimension conflict without claiming engineering suitability", () => {
     const result = evaluateSelection(

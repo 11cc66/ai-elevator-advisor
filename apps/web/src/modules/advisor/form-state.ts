@@ -17,6 +17,7 @@ export const requirementFormFieldKeys = [
   "budgetMin",
   "budgetMax",
   "externalInstallationAllowed",
+  "wheelchairAccessRequired",
   "buildingDescription",
   "siteConditions",
   "drawingStatus",

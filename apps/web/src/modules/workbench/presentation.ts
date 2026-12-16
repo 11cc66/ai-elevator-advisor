@@ -365,6 +365,7 @@ const MISSING_FIELD_LABELS: Record<string, string> = {
   budgetMin: "预算下限",
   budgetMax: "预算上限",
   externalInstallationAllowed: "是否允许外装",
+  wheelchairAccessRequired: "轮椅通行需求",
   buildingDescription: "建筑情况说明",
   siteConditions: "现场条件",
   drawingStatus: "图纸状态",

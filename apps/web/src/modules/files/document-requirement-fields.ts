@@ -59,6 +59,7 @@ const REQUIREMENT_FIELD_KEYS = new Set([
   "budgetMin",
   "budgetMax",
   "externalInstallationAllowed",
+  "wheelchairAccessRequired",
   "buildingDescription",
   "siteConditions",
   "drawingStatus",

@@ -729,6 +729,13 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   ) {
     clarifications.push("drawingStatus");
   }
+  if (
+    clarificationClauses.some((clause) =>
+      /(?:轮椅|无障碍)/.test(clause.text),
+    )
+  ) {
+    clarifications.push("wheelchairAccessRequired");
+  }
   const usage = statementClauses
     .map((clause) =>
       clause.text.match(/(住宅|办公|商业|酒店|医院|学校)/)?.[1],
@@ -806,6 +813,42 @@ function extractRequirementObservations(input: MockAdvisorInput): {
     clears,
     clarifications,
   );
+  const wheelchairClauses = actionableClauses.filter((clause) =>
+    /(?:轮椅|无障碍)/.test(clause.text),
+  );
+  let wheelchairObservation: Observation<boolean> = {};
+  if (
+    wheelchairClauses.some(
+      (clause) => clause.intent === "WITHDRAWAL",
+    )
+  ) {
+    wheelchairObservation = wheelchairClauses.some(
+      (clause) => clause.intent === "STATEMENT",
+    )
+      ? { conflict: true, clear: true }
+      : { clear: true };
+  } else if (wheelchairClauses.length > 0) {
+    const values = unique(
+      wheelchairClauses.map((clause) =>
+        /(?:不需要|无需|不用|不要求|没有|不支持).{0,8}(?:轮椅|无障碍)|(?:轮椅|无障碍).{0,8}(?:不需要|无需|不用|不要求|没有|不支持)/.test(
+          clause.text,
+        )
+          ? false
+          : true,
+      ),
+    );
+    wheelchairObservation =
+      values.length > 1
+        ? { conflict: true, clear: true }
+        : { value: values[0] };
+  }
+  applyObservation(
+    "wheelchairAccessRequired",
+    wheelchairObservation,
+    patch,
+    clears,
+    clarifications,
+  );
   applyObservation(
     "drawingStatus",
     observeDrawing(
@@ -857,6 +900,7 @@ const fieldLabels: Partial<
   budgetMin: "预算下限",
   budgetMax: "预算上限",
   externalInstallationAllowed: "是否允许外装",
+  wheelchairAccessRequired: "轮椅通行需求",
   drawingStatus: "图纸状态",
 };
 

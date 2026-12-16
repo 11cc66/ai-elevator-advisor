@@ -74,8 +74,13 @@ async function createScreeningProduct(
     brandId: string;
     modelCode: string;
     name: string;
+    maxFloors?: number;
     maxStops: number;
+    supportsWheelchairAccess?: boolean;
+    wheelchairAccessSourceReference?: string;
     priceScope: "WHOLE_ITEM" | "EQUIPMENT_ONLY";
+    conflictingWholeItemPriceAmount?: number;
+    priceEvidenceConflict?: boolean;
   },
 ): Promise<string> {
   const sourceReference =
@@ -93,7 +98,7 @@ async function createScreeningProduct(
           version: 1,
           capacityKg: 630,
           speedMps: 1,
-          maxFloors: 18,
+          maxFloors: input.maxFloors ?? 18,
           maxStops: input.maxStops,
           maxTravelM: 51,
           shaftWidthMm: 1500,
@@ -101,6 +106,10 @@ async function createScreeningProduct(
           pitDepthMm: 1200,
           overheadMm: 3800,
           machineRoomType: "MRL",
+          supportsWheelchairAccess:
+            input.supportsWheelchairAccess ?? null,
+          wheelchairAccessSourceReference:
+            input.wheelchairAccessSourceReference ?? null,
           sourceReference,
           verificationStatus: "DEMO_MOCK",
         },
@@ -117,8 +126,10 @@ async function createScreeningProduct(
             input.priceScope === "WHOLE_ITEM" ? 60_000 : null,
           wholeItemPriceAmount:
             input.priceScope === "WHOLE_ITEM" ? 630_000 : null,
+          conflictingWholeItemPriceAmount:
+            input.conflictingWholeItemPriceAmount ?? null,
           priceScope: input.priceScope,
-          priceEvidenceConflict: false,
+          priceEvidenceConflict: input.priceEvidenceConflict ?? false,
           sourceReference,
           validityStatus: "DEMO_MOCK",
         },
@@ -217,18 +228,37 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       select: { id: true },
     });
 
+    const wheelchairSource =
+      "DEMO_MOCK 轮椅通行合成配置来源（非工程适配）";
     const eligibleProductId = await createScreeningProduct(prisma, {
       brandId: brand.id,
       modelCode: `R630-${suffix}`,
       name: `DEMO 基准型 630kg ${suffix}`,
-      maxStops: 18,
+      maxStops: 8,
+      supportsWheelchairAccess: true,
+      wheelchairAccessSourceReference: wheelchairSource,
       priceScope: "WHOLE_ITEM",
     });
+    const unsupportedProductId = await createScreeningProduct(
+      prisma,
+      {
+        brandId: brand.id,
+        modelCode: `R630-NW-${suffix}`,
+        name: `DEMO 对照型 630kg（无轮椅配置）${suffix}`,
+        maxStops: 8,
+        supportsWheelchairAccess: false,
+        wheelchairAccessSourceReference:
+          "DEMO_MOCK 合成配置：不支持轮椅通行",
+        priceScope: "WHOLE_ITEM",
+      },
+    );
     const limitedProductId = await createScreeningProduct(prisma, {
       brandId: brand.id,
       modelCode: `R630-L7-${suffix}`,
       name: `DEMO 对照型 630kg（7站上限）${suffix}`,
       maxStops: 7,
+      supportsWheelchairAccess: true,
+      wheelchairAccessSourceReference: wheelchairSource,
       priceScope: "WHOLE_ITEM",
     });
     const equipmentOnlyProductId = await createScreeningProduct(
@@ -237,8 +267,24 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         brandId: brand.id,
         modelCode: `R630-EQ-${suffix}`,
         name: `DEMO 仅设备价 630kg ${suffix}`,
-        maxStops: 18,
+        maxStops: 8,
+        supportsWheelchairAccess: true,
+        wheelchairAccessSourceReference: wheelchairSource,
         priceScope: "EQUIPMENT_ONLY",
+      },
+    );
+    const conflictingPriceProductId = await createScreeningProduct(
+      prisma,
+      {
+        brandId: brand.id,
+        modelCode: `R630-CONFLICT-${suffix}`,
+        name: `DEMO 同口径总价冲突 630kg ${suffix}`,
+        maxStops: 8,
+        supportsWheelchairAccess: true,
+        wheelchairAccessSourceReference: wheelchairSource,
+        priceScope: "WHOLE_ITEM",
+        conflictingWholeItemPriceAmount: 660_000,
+        priceEvidenceConflict: true,
       },
     );
 
@@ -308,7 +354,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     await page
       .getByPlaceholder(/住宅旧楼加装/)
       .fill(
-        "住宅旧楼加装，8层，实际停靠8站，层高3米，预算60万，外装不允许。",
+        "住宅旧楼加装，8层，实际停靠8站，层高3米，预算60万，外装不允许，需要轮椅通行。",
       );
     await page
       .getByRole("button", { name: "发送", exact: true })
@@ -327,6 +373,9 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     await expect(page.locator('input[name="budgetMax"]')).toHaveValue(
       "600000",
     );
+    await expect(
+      page.locator('select[name="wheelchairAccessRequired"]'),
+    ).toHaveValue("true");
 
     const confirmResponsePromise = page.waitForResponse(
       (response) =>
@@ -397,6 +446,10 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       "data-budget-assessment",
       "SLIGHTLY_OVER_BUDGET_IMPROVEMENT",
     );
+    await expect(eligibleCard).toHaveAttribute(
+      "data-wheelchair-coverage",
+      "COVERED",
+    );
     await expect(eligibleCard).toContainText("630 kg / 1 m/s");
     await expect(eligibleCard).toContainText(
       "作为初筛对比基准参数，不代表工程适配",
@@ -412,6 +465,12 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     );
     await expect(eligibleCard).toContainText(
       "值得比较：整项价格超出参考预算 ¥30,000",
+    );
+    await expect(eligibleCard).toContainText(
+      "轮椅通行：有来源支持",
+    );
+    await expect(eligibleCard).toContainText(
+      "候选明确支持已记录的轮椅通行需求",
     );
     await expect(
       eligibleCard.locator(
@@ -432,6 +491,42 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     await expect(eligibleCard).toContainText(
       "DEMO_MOCK 广州旧楼8站初筛与方案对比合成来源",
     );
+    await expect(eligibleCard).toContainText(
+      "DEMO_MOCK 轮椅通行合成配置来源（非工程适配）",
+    );
+
+    const unsupportedCard = firstRunCard.locator(
+      `[data-selection-candidate="${unsupportedProductId}"]`,
+    );
+    await expect(unsupportedCard).toBeVisible();
+    await expect(unsupportedCard).toHaveAttribute(
+      "data-budget-assessment",
+      "OVER_BUDGET",
+    );
+    await expect(unsupportedCard).toHaveAttribute(
+      "data-worth-comparing",
+      "false",
+    );
+    await expect(unsupportedCard).toHaveAttribute(
+      "data-wheelchair-coverage",
+      "UNSUPPORTED",
+    );
+    await expect(unsupportedCard).toContainText(
+      "超出参考预算 ¥30,000",
+    );
+    await expect(unsupportedCard).toContainText(
+      "候选明确不支持已记录的轮椅通行需求",
+    );
+    await expect(unsupportedCard).toContainText(
+      "不标为“值得比较”或预算内",
+    );
+    await expect(unsupportedCard).not.toContainText(
+      "值得比较：整项价格超出参考预算",
+    );
+    await expect(unsupportedCard).not.toHaveAttribute(
+      "data-budget-assessment",
+      "WITHIN_BUDGET",
+    );
 
     const limitedCard = firstRunCard.locator(
       `[data-selection-candidate="${limitedProductId}"]`,
@@ -445,10 +540,16 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       "data-worth-comparing",
       "false",
     );
+    await expect(limitedCard).toHaveAttribute(
+      "data-wheelchair-coverage",
+      "COVERED",
+    );
     await expect(limitedCard).toContainText(
       "超出参考预算 ¥30,000",
     );
-    await expect(limitedCard).toContainText("最大停靠站 7 站");
+    await expect(limitedCard).toContainText(
+      "候选最大停靠站 7 站，低于已记录实际停靠 8 站需求",
+    );
     await expect(limitedCard).toContainText(
       "不标为“值得比较”或预算内",
     );
@@ -475,6 +576,31 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       "仅有设备价，无法判断整项总预算",
     );
 
+    const conflictingPriceCard = firstRunCard.locator(
+      `[data-selection-candidate="${conflictingPriceProductId}"]`,
+    );
+    await expect(conflictingPriceCard).toBeVisible();
+    await expect(conflictingPriceCard).toHaveAttribute(
+      "data-budget-assessment",
+      "UNKNOWN",
+    );
+    await expect(conflictingPriceCard).toHaveAttribute(
+      "data-worth-comparing",
+      "false",
+    );
+    await expect(conflictingPriceCard).toContainText(
+      "证据冲突：¥630,000 / ¥660,000",
+    );
+    await expect(conflictingPriceCard).toContainText(
+      "总预算暂不可判断",
+    );
+    await expect(conflictingPriceCard).toContainText(
+      "同口径整项报价证据相互冲突",
+    );
+    await expect(conflictingPriceCard).toContainText(
+      "不自行取低价",
+    );
+
     const storedFirstRun =
       await prisma.selectionRun.findUniqueOrThrow({
         where: { id: firstRunId },
@@ -499,6 +625,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
           floorCount: 8,
           stopCount: 8,
           budgetMax: 600_000,
+          wheelchairAccessRequired: true,
         },
       },
     });
@@ -520,6 +647,12 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         "DEMO_MOCK 广州旧楼8站初筛与方案对比合成来源",
       priceSourceReference:
         "DEMO_MOCK 广州旧楼8站初筛与方案对比合成来源",
+      specification: {
+        maxStops: 8,
+        supportsWheelchairAccess: true,
+        wheelchairAccessSourceReference:
+          "DEMO_MOCK 轮椅通行合成配置来源（非工程适配）",
+      },
       price: {
         priceScope: "WHOLE_ITEM",
         equipmentPriceAmount: 570_000,
@@ -545,6 +678,30 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         overBudgetPercent: 5,
         worthComparing: true,
       },
+      requirementResolution: {
+        floorCovered: true,
+        stopCovered: true,
+        wheelchairAccessCovered: true,
+        wheelchairAccessEvidenceComplete: true,
+        resolvesRecordedRequirements: true,
+      },
+    });
+    expect(
+      findCandidate(
+        firstOutput.overBudgetCandidates,
+        unsupportedProductId,
+      ),
+    ).toMatchObject({
+      budgetAssessment: "OVER_BUDGET",
+      budgetComparison: {
+        totalAmount: 630_000,
+        worthComparing: false,
+      },
+      requirementResolution: {
+        stopCovered: true,
+        wheelchairAccessCovered: false,
+        resolvesRecordedRequirements: false,
+      },
     });
     expect(
       findCandidate(
@@ -557,6 +714,10 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         totalAmount: 630_000,
         worthComparing: false,
       },
+      requirementResolution: {
+        stopCovered: false,
+        resolvesRecordedRequirements: false,
+      },
     });
     expect(
       findCandidate(
@@ -564,6 +725,44 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         eligibleProductId,
       ),
     ).toBeUndefined();
+    expect(
+      findCandidate(
+        firstOutput.recommendations,
+        equipmentOnlyProductId,
+      ) ??
+        findCandidate(
+          firstOutput.alternatives,
+          equipmentOnlyProductId,
+        ),
+    ).toMatchObject({
+      budgetAssessment: "UNKNOWN",
+      budgetComparison: {
+        totalPriceStatus: "UNKNOWN",
+      },
+    });
+    const conflictingPersisted =
+      findCandidate(
+        firstOutput.recommendations,
+        conflictingPriceProductId,
+      ) ??
+      findCandidate(
+        firstOutput.alternatives,
+        conflictingPriceProductId,
+      );
+    expect(conflictingPersisted).toMatchObject({
+      budgetAssessment: "UNKNOWN",
+      budgetComparison: {
+        totalPriceStatus: "UNKNOWN",
+        priceEvidenceConflict: true,
+        wholeItemPriceEvidenceAmounts: [630_000, 660_000],
+      },
+    });
+    const conflictingComparison = readRecord(
+      conflictingPersisted?.budgetComparison,
+      "conflicting comparison",
+    );
+    expect(conflictingComparison.totalAmount).toBeUndefined();
+    expect(conflictingComparison.wholeItemPriceAmount).toBeUndefined();
 
     await page.screenshot({
       path: path.join(
@@ -578,7 +777,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         "390-02-worthy-comparison-card.png",
       ),
     });
-    await limitedCard.screenshot({
+    await unsupportedCard.screenshot({
       path: path.join(
         screenshotRoot,
         "390-03-not-worth-comparing-card.png",
@@ -588,6 +787,18 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       path: path.join(
         screenshotRoot,
         "390-04-unknown-budget-card.png",
+      ),
+    });
+    await limitedCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-07-seven-stop-card.png",
+      ),
+    });
+    await conflictingPriceCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-08-conflicting-total-price-card.png",
       ),
     });
 
@@ -701,7 +912,17 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     ).toHaveCount(0);
     await expect(
       secondRunCard.locator(
+        `[data-selection-candidate="${unsupportedProductId}"]`,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      secondRunCard.locator(
         `[data-selection-candidate="${equipmentOnlyProductId}"]`,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      secondRunCard.locator(
+        `[data-selection-candidate="${conflictingPriceProductId}"]`,
       ),
     ).toHaveCount(0);
 
@@ -755,7 +976,9 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     );
     for (const productId of [
       eligibleProductId,
+      unsupportedProductId,
       limitedProductId,
+      conflictingPriceProductId,
     ]) {
       const excluded = findCandidate(
         secondOutput.excludedCandidates,
@@ -795,10 +1018,259 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       ),
     });
 
+    await page
+      .getByRole("link", { name: "← 返回项目列表" })
+      .click();
+    await expect(page).toHaveURL(/\/projects$/);
+    await page.getByRole("link", { name: "新建项目" }).click();
+    await expect(page).toHaveURL(/\/projects\/new$/);
+    const mixedProjectName = `DEMO_MOCK 广州旧楼10层8站 ${suffix}`;
+    await page.getByLabel("项目名称").fill(mixedProjectName);
+    await page
+      .getByLabel("项目地址")
+      .fill("中国广东省广州市天河区 DEMO_MOCK 10层8站合成地址");
+    await page
+      .getByLabel("安装场景")
+      .selectOption("OLD_BUILDING_ADDITION");
+    const mixedProjectResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/api/projects"),
+    );
+    await page
+      .getByRole("button", { name: "创建并开始 AI 顾问" })
+      .click();
+    const mixedProjectResponse =
+      await mixedProjectResponsePromise;
+    expect(
+      mixedProjectResponse.status(),
+      await mixedProjectResponse.text(),
+    ).toBe(201);
+    const mixedProjectId = (
+      (await mixedProjectResponse.json()) as {
+        project: { id: string };
+      }
+    ).project.id;
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${mixedProjectId}/advisor$`),
+    );
+
+    const mixedConversationPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/projects/${mixedProjectId}/advisor/conversations`,
+        ),
+    );
+    await page
+      .getByRole("button", { name: "开始需求对话" })
+      .click();
+    const mixedConversation = await mixedConversationPromise;
+    expect(
+      mixedConversation.status(),
+      await mixedConversation.text(),
+    ).toBe(201);
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${mixedProjectId}/advisor/[^/]+$`),
+    );
+
+    const mixedMessagePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await page
+      .getByPlaceholder(/住宅旧楼加装/)
+      .fill(
+        "住宅旧楼加装，10层，实际停靠8站，层高3米，预算60万，外装不允许，需要轮椅通行。",
+      );
+    await page
+      .getByRole("button", { name: "发送", exact: true })
+      .click();
+    const mixedMessage = await mixedMessagePromise;
+    expect(
+      mixedMessage.status(),
+      await mixedMessage.text(),
+    ).toBe(201);
+    await expect(page.locator('input[name="floorCount"]')).toHaveValue(
+      "10",
+    );
+    await expect(page.locator('input[name="stopCount"]')).toHaveValue(
+      "8",
+    );
+    await expect(
+      page.locator('select[name="wheelchairAccessRequired"]'),
+    ).toHaveValue("true");
+
+    const mixedConfirmPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/projects/${mixedProjectId}/requirements/confirm`,
+        ),
+    );
+    await page
+      .getByRole("button", { name: "确认需求" })
+      .click();
+    const mixedConfirm = await mixedConfirmPromise;
+    expect(mixedConfirm.status(), await mixedConfirm.text()).toBe(
+      200,
+    );
+    const mixedConfirmed = (
+      (await mixedConfirm.json()) as {
+        requirement: { id: string; version: number };
+      }
+    ).requirement;
+
+    const mixedSelectionPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(
+          `/api/projects/${mixedProjectId}/selection-runs`,
+        ),
+    );
+    await page
+      .getByRole("button", { name: "生成初步方案" })
+      .click();
+    const mixedSelection = await mixedSelectionPromise;
+    expect(
+      mixedSelection.status(),
+      await mixedSelection.text(),
+    ).toBe(201);
+    const mixedRunId = (
+      (await mixedSelection.json()) as {
+        run: { id: string };
+      }
+    ).run.id;
+    await expect(page).toHaveURL(
+      new RegExp(`/projects/${mixedProjectId}$`),
+    );
+
+    const mixedSummaryCard = page
+      .locator("article")
+      .filter({ hasText: "需求摘要" });
+    await expect(mixedSummaryCard).toContainText("10");
+    await expect(mixedSummaryCard).toContainText("8 站");
+    await expect(mixedSummaryCard).toContainText("轮椅通行需求");
+    await expect(mixedSummaryCard).toContainText("需要");
+
+    const mixedRunCard = page.locator(
+      `[data-selection-run-id="${mixedRunId}"]`,
+    );
+    await expect(mixedRunCard).toBeVisible();
+    await expect(mixedRunCard).toContainText(
+      "实际停靠站数 8 站",
+    );
+    const mixedEligibleCard = mixedRunCard.locator(
+      `[data-selection-candidate="${eligibleProductId}"]`,
+    );
+    await expect(mixedEligibleCard).toBeVisible();
+    await expect(mixedEligibleCard).toHaveAttribute(
+      "data-budget-assessment",
+      "SLIGHTLY_OVER_BUDGET_IMPROVEMENT",
+    );
+    await expect(mixedEligibleCard).toHaveAttribute(
+      "data-wheelchair-coverage",
+      "COVERED",
+    );
+    await expect(mixedEligibleCard).toContainText(
+      "候选最大楼层 18，建筑楼层 10 层",
+    );
+    await expect(mixedEligibleCard).toContainText(
+      "实际停靠 8 站，候选最大停靠 8 站",
+    );
+    const mixedLimitedCard = mixedRunCard.locator(
+      `[data-selection-candidate="${limitedProductId}"]`,
+    );
+    await expect(mixedLimitedCard).toBeVisible();
+    await expect(mixedLimitedCard).toHaveAttribute(
+      "data-budget-assessment",
+      "OVER_BUDGET",
+    );
+    await expect(mixedLimitedCard).toContainText(
+      "候选最大停靠站 7 站，低于已记录实际停靠 8 站需求",
+    );
+    await expect(mixedLimitedCard).not.toContainText(
+      "实际停靠 10 站需求",
+    );
+
+    const storedMixedRun =
+      await prisma.selectionRun.findUniqueOrThrow({
+        where: { id: mixedRunId },
+        select: {
+          requirementId: true,
+          inputSnapshot: true,
+          outputSnapshot: true,
+        },
+      });
+    expect(storedMixedRun.requirementId).toBe(mixedConfirmed.id);
+    expect(storedMixedRun.inputSnapshot).toMatchObject({
+      requirementId: mixedConfirmed.id,
+      requirementVersion: mixedConfirmed.version,
+      confirmedFields: {
+        floorCount: 10,
+        stopCount: 8,
+        wheelchairAccessRequired: true,
+      },
+    });
+    const mixedOutput = readRecord(
+      storedMixedRun.outputSnapshot,
+      "mixed run output",
+    );
+    expect(
+      findCandidate(
+        mixedOutput.improvementCandidates,
+        eligibleProductId,
+      ),
+    ).toMatchObject({
+      requirementResolution: {
+        floorCovered: true,
+        stopCovered: true,
+        resolvesRecordedRequirements: true,
+      },
+    });
+    expect(
+      findCandidate(
+        mixedOutput.overBudgetCandidates,
+        limitedProductId,
+      ),
+    ).toMatchObject({
+      requirementResolution: {
+        stopCovered: false,
+        resolvesRecordedRequirements: false,
+      },
+    });
+
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-09-floor-count-different-from-stop-count.png",
+      ),
+      fullPage: true,
+    });
+    await mixedEligibleCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-10-ten-floor-eight-stop-worthy.png",
+      ),
+    });
+    await mixedLimitedCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-11-seven-stop-not-covered.png",
+      ),
+    });
+
     console.log(`SCREENING_PRODUCT_ELIGIBLE_ID=${eligibleProductId}`);
+    console.log(
+      `SCREENING_PRODUCT_UNSUPPORTED_ID=${unsupportedProductId}`,
+    );
     console.log(`SCREENING_PRODUCT_LIMITED_ID=${limitedProductId}`);
     console.log(
       `SCREENING_PRODUCT_EQUIPMENT_ONLY_ID=${equipmentOnlyProductId}`,
+    );
+    console.log(
+      `SCREENING_PRODUCT_CONFLICTING_PRICE_ID=${conflictingPriceProductId}`,
     );
     console.log(`SCREENING_PROJECT_ID=${projectId}`);
     console.log(
@@ -809,6 +1281,11 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     );
     console.log(`SCREENING_FIRST_SELECTION_RUN_ID=${firstRunId}`);
     console.log(`SCREENING_SECOND_SELECTION_RUN_ID=${secondRunId}`);
+    console.log(`SCREENING_MIXED_PROJECT_ID=${mixedProjectId}`);
+    console.log(
+      `SCREENING_MIXED_REQUIREMENT_ID=${mixedConfirmed.id}`,
+    );
+    console.log(`SCREENING_MIXED_SELECTION_RUN_ID=${mixedRunId}`);
   } finally {
     await prisma.$disconnect();
   }

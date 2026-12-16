@@ -1161,6 +1161,8 @@ model ProductSpecification {
   overheadMm         Int?
   doorConfiguration  String?                   @db.VarChar(100)
   machineRoomType    String?                   @db.VarChar(50)
+  supportsWheelchairAccess       Boolean?
+  wheelchairAccessSourceReference String?      @db.VarChar(500)
   sourceReference    String?                   @db.VarChar(500)
   verificationStatus CatalogVerificationStatus @default(DEMO_MOCK)
   effectiveFrom      DateTime?                 @db.Timestamptz(6)
@@ -1183,6 +1185,7 @@ model ProductPrice {
   equipmentPriceAmount Int?
   installationFeeAmount Int?
   wholeItemPriceAmount Int?
+  conflictingWholeItemPriceAmount Int?
   priceScope      String?             @db.VarChar(50)
   priceEvidenceConflict Boolean        @default(false)
   sourceReference String?             @db.VarChar(500)

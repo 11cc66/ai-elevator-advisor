@@ -500,6 +500,7 @@ export default async function CustomerProjectPage({
                   <div><dt className="text-slate-500">顶层高度</dt><dd>{requirement.fields.overheadMm !== undefined ? `${requirement.fields.overheadMm} mm` : "待现场测量"}</dd></div>
                   <div><dt className="text-slate-500">预算上限</dt><dd>{requirement.fields.budgetMax ? `¥${requirement.fields.budgetMax.toLocaleString("zh-CN")}` : "待确认"}</dd></div>
                   <div><dt className="text-slate-500">外装条件</dt><dd>{requirement.fields.externalInstallationAllowed === undefined ? "待确认" : requirement.fields.externalInstallationAllowed ? "可以考虑" : "不允许"}</dd></div>
+                  <div><dt className="text-slate-500">轮椅通行需求</dt><dd>{requirement.fields.wheelchairAccessRequired === undefined ? "待确认" : requirement.fields.wheelchairAccessRequired ? "需要" : "不需要"}</dd></div>
                   <div><dt className="text-slate-500">专业审核</dt><dd>{requirement.professionalReviewRequired ? "需要" : "不需要"}</dd></div>
                 </dl>
                 {requirement.missingFields.length > 0 ? (

@@ -737,6 +737,56 @@ describe("buildSelectionBasisPresentation", () => {
     });
   });
 
+  it("shows a recorded wheelchair-access requirement as an explicit preliminary rule input", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-wheelchair",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        derivedTargets: {
+          stopCount: 8,
+          estimatedBuildingHeightM: 24,
+        },
+      },
+      requirement: {
+        id: "requirement-wheelchair",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 8,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          stopCount: 8,
+          floorHeight: 3,
+          budgetMax: 600_000,
+          externalInstallationAllowed: false,
+          wheelchairAccessRequired: true,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-17T00:00:00.000Z"),
+      },
+    });
+    expect(
+      basis.confirmedInputs.find(
+        (input) => input.key === "wheelchairAccessRequired",
+      ),
+    ).toMatchObject({
+      label: "轮椅通行需求",
+      value: "需要",
+      usedByRules: true,
+      verificationNote: expect.stringContaining(
+        "不替代无障碍专业适配复核",
+      ),
+    });
+  });
+
   it("preserves a valid five-decimal persisted building height", () => {
     const basis = buildSelectionBasisPresentation({
       projectId: "project-1",

@@ -187,6 +187,8 @@ function businessFields(fields: RequirementDraft) {
     budgetMax: fields.budgetMax ?? null,
     externalInstallationAllowed:
       fields.externalInstallationAllowed ?? null,
+    wheelchairAccessRequired:
+      fields.wheelchairAccessRequired ?? null,
     buildingDescription: fields.buildingDescription ?? null,
     siteConditions: fields.siteConditions ?? null,
     drawingStatus: fields.drawingStatus ?? null,
@@ -584,6 +586,22 @@ function buildConfirmedInputs(
       usedByRules: false,
       verificationNote:
         "本轮规则仅记录该条件，尚未据此完成外装可行性判断，仍需现场核实。",
+    },
+  );
+  add(
+    "wheelchairAccessRequired",
+    "轮椅通行需求",
+    fields.wheelchairAccessRequired === undefined
+      ? undefined
+      : fields.wheelchairAccessRequired
+        ? "需要"
+        : "不需要",
+    {
+      usedByRules: fields.wheelchairAccessRequired === true,
+      verificationNote:
+        fields.wheelchairAccessRequired === true
+          ? "用于初筛候选轮椅通行覆盖与来源核对，不替代无障碍专业适配复核。"
+          : "客户未要求轮椅通行或尚未记录；该字段不参与候选排除。",
     },
   );
   add(

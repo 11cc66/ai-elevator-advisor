@@ -103,6 +103,8 @@ export async function runPreliminarySelection(input: {
       hardBudget: false,
       externalInstallationAllowed:
         requirement.fields.externalInstallationAllowed,
+      wheelchairAccessRequired:
+        requirement.fields.wheelchairAccessRequired,
       siteMeasurements,
     },
     products,

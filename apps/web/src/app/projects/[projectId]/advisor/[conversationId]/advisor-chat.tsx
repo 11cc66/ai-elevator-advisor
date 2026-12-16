@@ -289,6 +289,10 @@ export function AdvisorChat({
         formValues.externalInstallationAllowed === ""
           ? undefined
           : formValues.externalInstallationAllowed === "true",
+      wheelchairAccessRequired:
+        formValues.wheelchairAccessRequired === ""
+          ? undefined
+          : formValues.wheelchairAccessRequired === "true",
       buildingDescription:
         formValues.buildingDescription.trim() || undefined,
       siteConditions:
@@ -760,6 +764,25 @@ export function AdvisorChat({
                 <option value="">待确认</option>
                 <option value="true">可以</option>
                 <option value="false">不可以</option>
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              是否需要轮椅通行
+              <select
+                className="admin-input mt-1"
+                disabled={pending}
+                name="wheelchairAccessRequired"
+                onChange={(event) =>
+                  updateField(
+                    "wheelchairAccessRequired",
+                    event.target.value,
+                  )
+                }
+                value={formValues.wheelchairAccessRequired}
+              >
+                <option value="">待确认</option>
+                <option value="true">需要</option>
+                <option value="false">不需要</option>
               </select>
             </label>
             <label className="block text-sm font-medium">

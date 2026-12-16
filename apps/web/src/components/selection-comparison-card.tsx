@@ -67,6 +67,8 @@ function BudgetSummary({
   );
   const totalPriceStatus =
     comparison?.totalPriceStatus ?? "UNKNOWN";
+  const priceEvidenceConflict =
+    comparison?.priceEvidenceConflict === true;
 
   return (
     <div
@@ -94,7 +96,13 @@ function BudgetSummary({
         <div>
           <dt className="text-xs text-slate-500">整项价格</dt>
           <dd className="font-medium text-slate-800">
-            {formatMoney(comparison?.wholeItemPriceAmount)}
+            {priceEvidenceConflict
+              ? comparison?.wholeItemPriceEvidenceAmounts?.length
+                ? `证据冲突：${comparison.wholeItemPriceEvidenceAmounts
+                    .map((amount) => formatMoney(amount))
+                    .join(" / ")}`
+                : "证据冲突（未采用单一金额）"
+              : formatMoney(comparison?.wholeItemPriceAmount)}
           </dd>
         </div>
         <div>
@@ -153,6 +161,27 @@ export function SelectionComparisonCard({
   const remainingWarnings = candidate.warnings.filter(
     (warning) => warning !== siteVerification?.note,
   );
+  const requirementResolution = candidate.requirementResolution;
+  const wheelchairCoverage =
+    !requirementResolution
+      ? "UNAVAILABLE"
+      : !requirementResolution.wheelchairAccessRequired
+        ? "NOT_REQUIRED"
+        : !requirementResolution.wheelchairAccessCovered
+          ? "UNSUPPORTED"
+          : !requirementResolution.wheelchairAccessEvidenceComplete
+            ? "UNSOURCED"
+            : "COVERED";
+  const wheelchairCoverageText =
+    wheelchairCoverage === "COVERED"
+      ? "轮椅通行：有来源支持（初筛核对）"
+      : wheelchairCoverage === "UNSOURCED"
+        ? "轮椅通行：候选声明支持，但缺少来源依据"
+        : wheelchairCoverage === "UNSUPPORTED"
+          ? "轮椅通行：未证明满足"
+          : wheelchairCoverage === "NOT_REQUIRED"
+            ? "本需求未要求轮椅通行"
+            : "历史结果未记录需求覆盖明细";
 
   return (
     <div
@@ -164,6 +193,7 @@ export function SelectionComparisonCard({
       data-worth-comparing={
         candidate.budgetComparison?.worthComparing ? "true" : "false"
       }
+      data-wheelchair-coverage={wheelchairCoverage}
       data-selection-candidate={candidate.product.productId}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -218,6 +248,16 @@ export function SelectionComparisonCard({
             {candidate.product.specification.maxTravelM ?? "待确认"} m
           </dd>
         </div>
+        {requirementResolution ? (
+          <div className="sm:col-span-3">
+            <dt className="text-xs text-slate-500">
+              已记录需求覆盖（初筛）
+            </dt>
+            <dd className="font-medium text-slate-800">
+              {wheelchairCoverageText}
+            </dd>
+          </div>
+        ) : null}
       </dl>
 
       <BudgetSummary candidate={candidate} />

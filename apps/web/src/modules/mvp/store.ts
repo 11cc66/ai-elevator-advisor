@@ -82,12 +82,15 @@ interface ProductRow {
   pitDepthMm: number | null;
   overheadMm: number | null;
   machineRoomType: "MRL" | "MR" | "UNKNOWN" | null;
+  supportsWheelchairAccess: boolean | null;
+  wheelchairAccessSourceReference: string | null;
   priceVersion: number | null;
   minimumAmount: number | null;
   maximumAmount: number | null;
   equipmentPriceAmount: number | null;
   installationFeeAmount: number | null;
   wholeItemPriceAmount: number | null;
+  conflictingWholeItemPriceAmount: number | null;
   priceScope:
     | "EQUIPMENT_ONLY"
     | "INSTALLATION_ONLY"
@@ -599,6 +602,10 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
       pitDepthMm: row.pitDepthMm ?? undefined,
       overheadMm: row.overheadMm ?? undefined,
       machineRoomType: row.machineRoomType ?? undefined,
+      supportsWheelchairAccess:
+        row.supportsWheelchairAccess ?? undefined,
+      wheelchairAccessSourceReference:
+        row.wheelchairAccessSourceReference ?? undefined,
     },
     price:
       row.priceVersion === null
@@ -612,6 +619,8 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
               row.installationFeeAmount ?? undefined,
             wholeItemPriceAmount:
               row.wholeItemPriceAmount ?? undefined,
+            conflictingWholeItemPriceAmount:
+              row.conflictingWholeItemPriceAmount ?? undefined,
             priceScope: row.priceScope ?? undefined,
             priceEvidenceConflict: row.priceEvidenceConflict,
             currency: row.currency ?? "CNY",
@@ -624,6 +633,7 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
     sourceReferences: [
       row.sourceReference,
       row.specificationSourceReference,
+      row.wheelchairAccessSourceReference,
       row.priceSourceReference,
     ].filter((value): value is string => Boolean(value)),
     specificationId: row.specificationId,
@@ -645,9 +655,11 @@ export async function listCatalogProducts(): Promise<CatalogProductRecord[]> {
       s."version" AS "specificationVersion", s."capacityKg", s."speedMps",
       s."maxFloors", s."maxStops", s."maxTravelM", s."shaftWidthMm", s."shaftDepthMm",
       s."pitDepthMm", s."overheadMm", s."machineRoomType",
+      s."supportsWheelchairAccess", s."wheelchairAccessSourceReference",
       pr."version" AS "priceVersion", pr."minimumAmount", pr."maximumAmount",
       pr."equipmentPriceAmount", pr."installationFeeAmount",
-      pr."wholeItemPriceAmount", pr."priceScope",
+      pr."wholeItemPriceAmount", pr."conflictingWholeItemPriceAmount",
+      pr."priceScope",
       pr."priceEvidenceConflict",
       pr."currency", pr."validityStatus" AS "priceValidityStatus",
       GREATEST(p."updatedAt", s."createdAt") AS "updatedAt"
@@ -686,9 +698,11 @@ export async function getCatalogProduct(
       s."version" AS "specificationVersion", s."capacityKg", s."speedMps",
       s."maxFloors", s."maxStops", s."maxTravelM", s."shaftWidthMm", s."shaftDepthMm",
       s."pitDepthMm", s."overheadMm", s."machineRoomType",
+      s."supportsWheelchairAccess", s."wheelchairAccessSourceReference",
       pr."version" AS "priceVersion", pr."minimumAmount", pr."maximumAmount",
       pr."equipmentPriceAmount", pr."installationFeeAmount",
-      pr."wholeItemPriceAmount", pr."priceScope",
+      pr."wholeItemPriceAmount", pr."conflictingWholeItemPriceAmount",
+      pr."priceScope",
       pr."priceEvidenceConflict",
       pr."currency", pr."validityStatus" AS "priceValidityStatus",
       GREATEST(p."updatedAt", s."createdAt") AS "updatedAt"
@@ -767,6 +781,7 @@ export async function createCatalogProduct(
         ("id", "productId", "version", "capacityKg", "speedMps", "maxFloors",
          "maxStops", "maxTravelM", "shaftWidthMm", "shaftDepthMm", "pitDepthMm",
          "overheadMm", "doorConfiguration", "machineRoomType",
+         "supportsWheelchairAccess", "wheelchairAccessSourceReference",
          "sourceReference", "verificationStatus", "createdAt")
       VALUES
         (${specificationId}, ${productId}, 1,
@@ -781,6 +796,8 @@ export async function createCatalogProduct(
          ${input.specification.overheadMm ?? null},
          ${input.specification.doorConfiguration ?? null},
          ${input.specification.machineRoomType},
+         ${input.specification.supportsWheelchairAccess ?? null},
+         ${input.specification.wheelchairAccessSourceReference ?? null},
          ${input.sourceReference ?? null},
          ${input.verificationStatus}::"CatalogVerificationStatus", NOW())
     `;
@@ -790,7 +807,8 @@ export async function createCatalogProduct(
           ("id", "productId", "version", "currency", "region",
            "minimumAmount", "maximumAmount",
            "equipmentPriceAmount", "installationFeeAmount",
-           "wholeItemPriceAmount", "priceScope", "priceEvidenceConflict",
+           "wholeItemPriceAmount", "conflictingWholeItemPriceAmount",
+           "priceScope", "priceEvidenceConflict",
            "sourceReference",
            "validityStatus", "createdAt")
         VALUES
@@ -800,6 +818,7 @@ export async function createCatalogProduct(
            ${input.price.equipmentPriceAmount ?? null},
            ${input.price.installationFeeAmount ?? null},
            ${input.price.wholeItemPriceAmount ?? null},
+           ${input.price.conflictingWholeItemPriceAmount ?? null},
            ${input.price.priceScope ?? null},
            ${input.price.priceEvidenceConflict ?? false},
            ${input.price.sourceReference ?? null},
@@ -996,13 +1015,16 @@ export async function seedDemoCatalog(
         capacityKg: 630,
         speedMps: 1,
         maxFloors: 18,
-        maxStops: 18,
+        maxStops: 8,
         maxTravelM: 51,
         shaftWidthMm: 1500,
         shaftDepthMm: 1400,
         pitDepthMm: 1200,
         overheadMm: 3800,
         machineRoomType: "MRL",
+        supportsWheelchairAccess: true,
+        wheelchairAccessSourceReference:
+          "DEMO_MOCK 合成轮椅通行配置来源（非工程适配）",
       },
       price: {
         minimumAmount: 630_000,
@@ -1016,6 +1038,45 @@ export async function seedDemoCatalog(
         region: "DEMO",
         validityStatus: "DEMO_MOCK",
         sourceReference: "DEMO_MOCK synthetic 8-stop whole-item quote",
+      },
+    },
+    {
+      manufacturerName: "虚构厂家丙",
+      brandName: "丙品牌",
+      modelCode: "R630-NW",
+      name: "DEMO 对照型 630kg（无轮椅配置）",
+      applicableScenarios: ["OLD_BUILDING_ADDITION"],
+      verificationStatus: "DEMO_MOCK",
+      sourceReference:
+        "DEMO_MOCK 广州旧楼8站对比：未覆盖轮椅通行的同价候选（非工程适配）",
+      specification: {
+        capacityKg: 630,
+        speedMps: 1,
+        maxFloors: 18,
+        maxStops: 8,
+        maxTravelM: 51,
+        shaftWidthMm: 1500,
+        shaftDepthMm: 1400,
+        pitDepthMm: 1200,
+        overheadMm: 3800,
+        machineRoomType: "MRL",
+        supportsWheelchairAccess: false,
+        wheelchairAccessSourceReference:
+          "DEMO_MOCK 合成配置：不提供轮椅通行配置（非工程适配）",
+      },
+      price: {
+        minimumAmount: 630_000,
+        maximumAmount: 630_000,
+        equipmentPriceAmount: 570_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 630_000,
+        priceScope: "WHOLE_ITEM",
+        priceEvidenceConflict: false,
+        currency: "CNY",
+        region: "DEMO",
+        validityStatus: "DEMO_MOCK",
+        sourceReference:
+          "DEMO_MOCK synthetic 8-stop whole-item quote (no wheelchair support)",
       },
     },
     {
@@ -1038,6 +1099,9 @@ export async function seedDemoCatalog(
         pitDepthMm: 1200,
         overheadMm: 3800,
         machineRoomType: "MRL",
+        supportsWheelchairAccess: false,
+        wheelchairAccessSourceReference:
+          "DEMO_MOCK 合成配置：7站上限且不提供轮椅通行配置（非工程适配）",
       },
       price: {
         minimumAmount: 630_000,
@@ -1097,6 +1161,7 @@ export async function updateCatalogProduct(
         ("id", "productId", "version", "capacityKg", "speedMps", "maxFloors",
          "maxStops", "maxTravelM", "shaftWidthMm", "shaftDepthMm", "pitDepthMm",
          "overheadMm", "doorConfiguration", "machineRoomType",
+         "supportsWheelchairAccess", "wheelchairAccessSourceReference",
          "sourceReference", "verificationStatus", "createdAt")
       VALUES
         (${randomUUID()}, ${productId},
@@ -1112,6 +1177,8 @@ export async function updateCatalogProduct(
         ${input.specification.overheadMm ?? null},
         ${input.specification.doorConfiguration ?? null},
         ${input.specification.machineRoomType},
+        ${input.specification.supportsWheelchairAccess ?? null},
+        ${input.specification.wheelchairAccessSourceReference ?? null},
         ${input.sourceReference ?? null},
         ${input.verificationStatus}::"CatalogVerificationStatus", NOW())
     `;
@@ -1121,7 +1188,8 @@ export async function updateCatalogProduct(
           ("id", "productId", "version", "currency", "region",
            "minimumAmount", "maximumAmount",
            "equipmentPriceAmount", "installationFeeAmount",
-           "wholeItemPriceAmount", "priceScope", "priceEvidenceConflict",
+           "wholeItemPriceAmount", "conflictingWholeItemPriceAmount",
+           "priceScope", "priceEvidenceConflict",
            "sourceReference",
            "validityStatus", "createdAt")
         VALUES
@@ -1133,6 +1201,7 @@ export async function updateCatalogProduct(
           ${input.price.equipmentPriceAmount ?? null},
           ${input.price.installationFeeAmount ?? null},
           ${input.price.wholeItemPriceAmount ?? null},
+          ${input.price.conflictingWholeItemPriceAmount ?? null},
           ${input.price.priceScope ?? null},
           ${input.price.priceEvidenceConflict ?? false},
           ${input.price.sourceReference ?? null},

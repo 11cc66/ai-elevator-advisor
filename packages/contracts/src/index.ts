@@ -368,6 +368,7 @@ export const requirementFieldKeys = [
   "budgetMin",
   "budgetMax",
   "externalInstallationAllowed",
+  "wheelchairAccessRequired",
   "buildingDescription",
   "siteConditions",
   "drawingStatus",
@@ -476,6 +477,7 @@ export const requirementDraftSchema = z.object({
   budgetMin: z.number().int().nonnegative().max(1_000_000_000).optional(),
   budgetMax: z.number().int().nonnegative().max(1_000_000_000).optional(),
   externalInstallationAllowed: z.boolean().optional(),
+  wheelchairAccessRequired: z.boolean().optional(),
   buildingDescription: z.string().trim().max(4_000).optional(),
   siteConditions: z.string().trim().max(4_000).optional(),
   drawingStatus: z.enum([
@@ -561,6 +563,12 @@ export const productSpecSchema = z.object({
   overheadMm: z.number().int().positive().max(20_000).optional(),
   doorConfiguration: z.string().trim().max(100).optional(),
   machineRoomType: z.enum(["MRL", "MR", "UNKNOWN"]).default("UNKNOWN"),
+  supportsWheelchairAccess: z.boolean().optional(),
+  wheelchairAccessSourceReference: z
+    .string()
+    .trim()
+    .max(500)
+    .optional(),
 });
 
 export const priceScopeSchema = z.enum([
@@ -587,6 +595,12 @@ export const productPriceSchema = z
       .max(1_000_000_000)
       .optional(),
     wholeItemPriceAmount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(1_000_000_000)
+      .optional(),
+    conflictingWholeItemPriceAmount: z
       .number()
       .int()
       .nonnegative()

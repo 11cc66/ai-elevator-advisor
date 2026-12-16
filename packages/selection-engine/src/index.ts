@@ -52,6 +52,7 @@ export interface SelectionRequirement {
   budgetMax?: number;
   hardBudget?: boolean;
   externalInstallationAllowed?: boolean;
+  wheelchairAccessRequired?: boolean;
   siteMeasurements?: SelectionSiteMeasurements;
 }
 
@@ -74,6 +75,8 @@ export interface SelectionProduct {
     pitDepthMm?: number;
     overheadMm?: number;
     machineRoomType?: "MRL" | "MR" | "UNKNOWN";
+    supportsWheelchairAccess?: boolean;
+    wheelchairAccessSourceReference?: string;
   };
   price?: {
     minimumAmount?: number;
@@ -81,6 +84,7 @@ export interface SelectionProduct {
     equipmentPriceAmount?: number;
     installationFeeAmount?: number;
     wholeItemPriceAmount?: number;
+    conflictingWholeItemPriceAmount?: number;
     priceScope?: PriceScope;
     priceEvidenceConflict?: boolean;
     currency: string;
@@ -130,6 +134,8 @@ export interface BudgetComparison {
   equipmentPriceAmount?: number;
   installationFeeAmount?: number;
   wholeItemPriceAmount?: number;
+  wholeItemPriceEvidenceAmounts?: number[];
+  priceEvidenceConflict?: boolean;
   totalAmount?: number;
   overBudgetAmount?: number;
   overBudgetPercent?: number;
@@ -140,6 +146,9 @@ export interface RequirementResolution {
   floorCovered: boolean;
   stopCovered: boolean;
   travelCovered: boolean;
+  wheelchairAccessRequired: boolean;
+  wheelchairAccessCovered: boolean;
+  wheelchairAccessEvidenceComplete: boolean;
   evidenceComplete: boolean;
   resolvesRecordedRequirements: boolean;
   missingEvidenceReasons: string[];
@@ -341,6 +350,17 @@ function buildRequirementResolution(input: {
       ? true
       : product.specification.maxTravelM !== undefined &&
         product.specification.maxTravelM >= estimatedBuildingHeightM;
+  const wheelchairAccessRequired =
+    requirement.wheelchairAccessRequired === true;
+  const wheelchairAccessCovered =
+    !wheelchairAccessRequired ||
+    product.specification.supportsWheelchairAccess === true;
+  const wheelchairAccessSource =
+    product.specification.wheelchairAccessSourceReference?.trim() ||
+    null;
+  const wheelchairAccessEvidenceComplete =
+    !wheelchairAccessRequired ||
+    (wheelchairAccessCovered && Boolean(wheelchairAccessSource));
   const priceEvidenceReference =
     product.price?.sourceReference ?? product.priceSourceReference;
   const genericSourceReference = product.sourceReferences.find(
@@ -359,15 +379,28 @@ function buildRequirementResolution(input: {
   if (!priceEvidence) {
     missingEvidenceReasons.push("缺少候选价格来源依据");
   }
+  if (
+    wheelchairAccessRequired &&
+    wheelchairAccessCovered &&
+    !wheelchairAccessSource
+  ) {
+    missingEvidenceReasons.push("缺少候选轮椅通行来源依据");
+  }
   const evidenceComplete = missingEvidenceReasons.length === 0;
 
   return {
     floorCovered,
     stopCovered,
     travelCovered,
+    wheelchairAccessRequired,
+    wheelchairAccessCovered,
+    wheelchairAccessEvidenceComplete,
     evidenceComplete,
     resolvesRecordedRequirements:
-      floorCovered && stopCovered && travelCovered,
+      floorCovered &&
+      stopCovered &&
+      travelCovered &&
+      wheelchairAccessCovered,
     missingEvidenceReasons,
   };
 }
@@ -377,11 +410,14 @@ type TotalPriceAssessment =
       status: "DETERMINED";
       totalAmount: number;
       priceScope: PriceScope;
+      priceEvidenceConflict: false;
     }
   | {
       status: "UNKNOWN";
       priceScope: PriceScope;
       reason: string;
+      priceEvidenceConflict: boolean;
+      wholeItemPriceEvidenceAmounts?: number[];
     };
 
 function assessTotalPrice(
@@ -393,6 +429,7 @@ function assessTotalPrice(
       status: "UNKNOWN",
       priceScope: "UNKNOWN",
       reason: "缺少价格依据",
+      priceEvidenceConflict: false,
     };
   }
 
@@ -402,13 +439,34 @@ function assessTotalPrice(
       status: "UNKNOWN",
       priceScope,
       reason: "价格依据已过期",
+      priceEvidenceConflict: false,
     };
   }
-  if (price.priceEvidenceConflict) {
+  const wholeItemPriceEvidenceAmounts = [
+    price.wholeItemPriceAmount,
+    price.conflictingWholeItemPriceAmount,
+  ].filter((value): value is number => value !== undefined);
+  const distinctWholeItemPriceEvidence = [
+    ...new Set(wholeItemPriceEvidenceAmounts),
+  ];
+  const sameScopeWholeItemConflict =
+    priceScope === "WHOLE_ITEM" &&
+    distinctWholeItemPriceEvidence.length > 1;
+  if (price.priceEvidenceConflict || sameScopeWholeItemConflict) {
     return {
       status: "UNKNOWN",
       priceScope,
-      reason: "总价证据存在冲突",
+      reason: sameScopeWholeItemConflict
+        ? `同口径整项报价证据相互冲突（${formatMoney(
+            wholeItemPriceEvidenceAmounts[0] ?? 0,
+          )} 与 ${formatMoney(
+            wholeItemPriceEvidenceAmounts[1] ?? 0,
+          )}），不自行取低价`
+        : "总价证据存在冲突，不采用单一价格",
+      priceEvidenceConflict: true,
+      ...(wholeItemPriceEvidenceAmounts.length > 0
+        ? { wholeItemPriceEvidenceAmounts }
+        : {}),
     };
   }
   if (priceScope !== "WHOLE_ITEM") {
@@ -422,6 +480,7 @@ function assessTotalPrice(
       reason: onlyEquipmentPrice
         ? "仅有设备价，无法判断整项总预算"
         : "价格口径或范围不明，无法判断整项总预算",
+      priceEvidenceConflict: false,
     };
   }
   if (price.wholeItemPriceAmount === undefined) {
@@ -429,6 +488,7 @@ function assessTotalPrice(
       status: "UNKNOWN",
       priceScope,
       reason: "缺少整项价格金额，无法判断总预算",
+      priceEvidenceConflict: false,
     };
   }
   if (
@@ -441,6 +501,7 @@ function assessTotalPrice(
       status: "UNKNOWN",
       priceScope,
       reason: "设备价与安装费合计与整项价格不一致，总价证据冲突",
+      priceEvidenceConflict: true,
     };
   }
 
@@ -448,6 +509,36 @@ function assessTotalPrice(
     status: "DETERMINED",
     totalAmount: price.wholeItemPriceAmount,
     priceScope,
+    priceEvidenceConflict: false,
+  };
+}
+
+function buildPriceComparisonFields(
+  product: SelectionProduct,
+  totalPrice: TotalPriceAssessment,
+): Pick<
+  BudgetComparison,
+  | "priceScope"
+  | "equipmentPriceAmount"
+  | "installationFeeAmount"
+  | "wholeItemPriceAmount"
+  | "wholeItemPriceEvidenceAmounts"
+  | "priceEvidenceConflict"
+> {
+  return {
+    priceScope: totalPrice.priceScope,
+    equipmentPriceAmount: product.price?.equipmentPriceAmount,
+    installationFeeAmount: product.price?.installationFeeAmount,
+    wholeItemPriceAmount:
+      totalPrice.status === "DETERMINED"
+        ? product.price?.wholeItemPriceAmount
+        : undefined,
+    wholeItemPriceEvidenceAmounts:
+      totalPrice.status === "UNKNOWN" &&
+      totalPrice.priceEvidenceConflict
+        ? totalPrice.wholeItemPriceEvidenceAmounts
+        : undefined,
+    priceEvidenceConflict: totalPrice.priceEvidenceConflict,
   };
 }
 
@@ -611,6 +702,30 @@ export function evaluateSelection(
       unmatchedConstraints.push(message);
       warnings.push(message);
     }
+    if (requirement.wheelchairAccessRequired === true) {
+      if (
+        product.specification.supportsWheelchairAccess === true
+      ) {
+        if (
+          product.specification.wheelchairAccessSourceReference?.trim()
+        ) {
+          matchingReasons.push(
+            "候选明确支持已记录的轮椅通行需求，并具备可核对的轮椅通行配置来源（初筛覆盖核对，不替代无障碍专业适配复核）。",
+          );
+        } else {
+          warnings.push(
+            "候选声明支持轮椅通行，但缺少轮椅通行来源依据，不能据此标为「值得比较」。",
+          );
+        }
+      } else {
+        const message =
+          product.specification.supportsWheelchairAccess === false
+            ? "候选明确不支持已记录的轮椅通行需求。"
+            : "候选未提供轮椅通行支持信息，无法证明覆盖已记录轮椅通行需求。";
+        unmatchedConstraints.push(message);
+        warnings.push(message);
+      }
+    }
     unmatchedConstraints.push(
       ...requirementResolution.missingEvidenceReasons,
     );
@@ -618,15 +733,16 @@ export function evaluateSelection(
     let budgetAssessment: BudgetAssessment;
     let budgetComparison: BudgetComparison;
     let worthComparing = false;
+    const priceComparisonFields = buildPriceComparisonFields(
+      product,
+      totalPrice,
+    );
 
     if (requirement.budgetMax === undefined) {
       budgetAssessment = "UNKNOWN";
       budgetComparison = {
+        ...priceComparisonFields,
         totalPriceStatus: totalPrice.status,
-        priceScope: totalPrice.priceScope,
-        equipmentPriceAmount: product.price?.equipmentPriceAmount,
-        installationFeeAmount: product.price?.installationFeeAmount,
-        wholeItemPriceAmount: product.price?.wholeItemPriceAmount,
         totalPriceReason:
           totalPrice.status === "UNKNOWN"
             ? totalPrice.reason
@@ -642,13 +758,10 @@ export function evaluateSelection(
     } else if (totalPrice.status === "UNKNOWN") {
       budgetAssessment = "UNKNOWN";
       budgetComparison = {
+        ...priceComparisonFields,
         referenceBudgetMax: requirement.budgetMax,
         totalPriceStatus: "UNKNOWN",
         totalPriceReason: totalPrice.reason,
-        priceScope: totalPrice.priceScope,
-        equipmentPriceAmount: product.price?.equipmentPriceAmount,
-        installationFeeAmount: product.price?.installationFeeAmount,
-        wholeItemPriceAmount: product.price?.wholeItemPriceAmount,
       };
       warnings.push(`总预算暂不可判断：${totalPrice.reason}。`);
     } else {
@@ -670,12 +783,9 @@ export function evaluateSelection(
         requirement.budgetMax > 0 &&
         worthComparingConditionsMet;
       budgetComparison = {
+        ...priceComparisonFields,
         referenceBudgetMax: requirement.budgetMax,
         totalPriceStatus: "DETERMINED",
-        priceScope: totalPrice.priceScope,
-        equipmentPriceAmount: product.price?.equipmentPriceAmount,
-        installationFeeAmount: product.price?.installationFeeAmount,
-        wholeItemPriceAmount: product.price?.wholeItemPriceAmount,
         totalAmount,
         overBudgetAmount,
         overBudgetPercent: Number(overBudgetPercent.toFixed(1)),
