@@ -63,9 +63,10 @@ export interface SelectionBasisPresentation {
   heightBasis: HeightBasis;
   rulesVersion: string;
   derivedTargets: {
+    stopCount?: number;
+    estimatedBuildingHeightM?: number;
     minimumCapacityKg?: number;
     minimumSpeedMps?: number;
-    estimatedBuildingHeightM?: number;
   };
   verificationNotes: string[];
 }
@@ -103,10 +104,15 @@ type SelectionBasisRun = Pick<
 
 const ruleInputFields = new Set([
   "floorCount",
+  "stopCount",
   "floorHeight",
   "buildingHeight",
   "budgetMin",
   "budgetMax",
+  "shaftWidthMm",
+  "shaftDepthMm",
+  "pitDepthMm",
+  "overheadMm",
 ]);
 
 const drawingStatusLabels = {
@@ -170,8 +176,13 @@ function businessFields(fields: RequirementDraft) {
     buildingUse: fields.buildingUse ?? null,
     buildingType: fields.buildingType ?? null,
     floorCount: fields.floorCount ?? null,
+    stopCount: fields.stopCount ?? null,
     floorHeight: fields.floorHeight ?? null,
     buildingHeight: fields.buildingHeight ?? null,
+    shaftWidthMm: fields.shaftWidthMm ?? null,
+    shaftDepthMm: fields.shaftDepthMm ?? null,
+    pitDepthMm: fields.pitDepthMm ?? null,
+    overheadMm: fields.overheadMm ?? null,
     budgetMin: fields.budgetMin ?? null,
     budgetMax: fields.budgetMax ?? null,
     externalInstallationAllowed:
@@ -426,6 +437,32 @@ function formatMoney(value: number): string {
   return `¥${value.toLocaleString("zh-CN")}`;
 }
 
+const siteMeasurementSourceLabels = {
+  MANUAL_ENTRY: "客户表单填写",
+  DOCUMENT_CONFIRMED: "文件确认",
+  ADVISOR_MESSAGE: "顾问对话补答",
+} as const;
+
+function formatSiteMeasurement(
+  fields: RequirementDraft,
+  key:
+    | "shaftWidthMm"
+    | "shaftDepthMm"
+    | "pitDepthMm"
+    | "overheadMm",
+): string | undefined {
+  const value = fields[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  const provenance = fields.fieldProvenance?.[key];
+  const sourceLabel =
+    provenance === undefined
+      ? "来源未标记"
+      : siteMeasurementSourceLabels[provenance.kind];
+  return `${value} mm（${sourceLabel}）`;
+}
+
 function buildConfirmedInputs(
   fields: RequirementDraft,
 ): SelectionBasisInput[] {
@@ -469,6 +506,17 @@ function buildConfirmedInputs(
       : `${fields.floorCount} 层`,
   );
   add(
+    "stopCount",
+    "实际停靠站数",
+    fields.stopCount === undefined
+      ? undefined
+      : `${fields.stopCount} 站`,
+    {
+      verificationNote:
+        "实际停靠站数作为初筛覆盖核对输入，不替代现场停靠方案确认。",
+    },
+  );
+  add(
     "floorHeight",
     "层高",
     fields.floorHeight === undefined
@@ -489,6 +537,20 @@ function buildConfirmedInputs(
       ? undefined
       : `${fields.buildingHeight} m`,
   );
+  for (const [key, label] of [
+    ["shaftWidthMm", "井道净宽"],
+    ["shaftDepthMm", "井道净深"],
+    ["pitDepthMm", "底坑深度"],
+    ["overheadMm", "顶层高度"],
+  ] as const) {
+    const hasSource = Boolean(fields.fieldProvenance?.[key]);
+    add(key, label, formatSiteMeasurement(fields, key), {
+      usedByRules: hasSource,
+      verificationNote: hasSource
+        ? "该记录仅用于初筛尺寸冲突核对，不构成工程适配结论，仍需现场复测。"
+        : "该记录缺少来源标记，未作为初筛冲突证据，仍需现场测量。",
+    });
+  }
   if (
     fields.budgetMin !== undefined ||
     fields.budgetMax !== undefined

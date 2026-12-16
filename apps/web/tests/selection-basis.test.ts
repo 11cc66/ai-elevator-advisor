@@ -608,6 +608,135 @@ describe("buildSelectionBasisPresentation", () => {
     );
   });
 
+  it("shows actual stops and sourced site measurements used only for preliminary conflict screening", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-stop-basis",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        derivedTargets: {
+          stopCount: 8,
+          estimatedBuildingHeightM: 24,
+        },
+      },
+      requirement: {
+        id: "requirement-stop-basis",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 6,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          stopCount: 8,
+          floorHeight: 3,
+          budgetMax: 600_000,
+          externalInstallationAllowed: false,
+          shaftWidthMm: 1600,
+          pitDepthMm: 1300,
+          fieldProvenance: {
+            shaftWidthMm: {
+              kind: "MANUAL_ENTRY",
+              value: 1600,
+              requestId: "request-1",
+              updatedById: "user-1",
+              updatedAt: "2026-12-17T00:00:00.000Z",
+            },
+            pitDepthMm: {
+              kind: "DOCUMENT_CONFIRMED",
+              fileId: "file-1",
+              fileVersionId: "version-1",
+              extractionId: "extraction-1",
+              extractionFieldId: "field-1",
+              pageNumber: 1,
+              sourceText: "SENSITIVE_SITE_SOURCE_TEXT",
+              sourceRef: "SENSITIVE_SITE_SOURCE_REF",
+              positionData: { x: 1 },
+              originalValue: 1300,
+              confirmedValue: 1300,
+              review: {
+                id: "review-1",
+                reviewSequence: 1,
+                action: "CONFIRM",
+                correctedValue: null,
+                note: "SENSITIVE_SITE_REVIEW_NOTE",
+                actorUserId: "SENSITIVE_REVIEWER_ID",
+                reviewedAt: "2026-12-17T00:00:00.000Z",
+              },
+            },
+          },
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-17T00:00:00.000Z"),
+      },
+    });
+
+    const byKey = new Map(
+      basis.confirmedInputs.map((input) => [input.key, input]),
+    );
+    expect(byKey.get("stopCount")).toMatchObject({
+      value: "8 站",
+      usedByRules: true,
+    });
+    expect(byKey.get("shaftWidthMm")).toMatchObject({
+      value: "1600 mm（客户表单填写）",
+      usedByRules: true,
+      verificationNote: expect.stringContaining("不构成工程适配结论"),
+    });
+    expect(byKey.get("pitDepthMm")).toMatchObject({
+      value: "1300 mm（文件确认）",
+      usedByRules: true,
+    });
+    expect(basis.derivedTargets.stopCount).toBe(8);
+    expect(JSON.stringify(basis)).not.toContain("SENSITIVE_");
+  });
+
+  it("does not treat an unsourced dimension as preliminary conflict evidence", () => {
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-1",
+      requirementId: "requirement-unsourced-dimension",
+      rulesVersion: "1.0.0",
+      result,
+      requirement: {
+        id: "requirement-unsourced-dimension",
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 7,
+        fields: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          floorHeight: 3,
+          budgetMax: 600_000,
+          externalInstallationAllowed: false,
+          overheadMm: 3500,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-17T00:00:00.000Z"),
+      },
+    });
+
+    const overhead = basis.confirmedInputs.find(
+      (input) => input.key === "overheadMm",
+    );
+    expect(overhead).toMatchObject({
+      value: "3500 mm（来源未标记）",
+      usedByRules: false,
+      verificationNote: expect.stringContaining("缺少来源标记"),
+    });
+  });
+
   it("preserves a valid five-decimal persisted building height", () => {
     const basis = buildSelectionBasisPresentation({
       projectId: "project-1",

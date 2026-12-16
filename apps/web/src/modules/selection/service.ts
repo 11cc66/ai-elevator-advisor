@@ -1,6 +1,11 @@
-import { evaluateSelection } from "../../../../../packages/selection-engine/src/index";
+import {
+  evaluateSelection,
+  type SelectionSiteMeasurements,
+  type SiteMeasurementSource,
+} from "../../../../../packages/selection-engine/src/index";
 
 import { AppError } from "@/server/http/errors";
+import type { RequirementDraft } from "@elevator/contracts";
 
 import {
   createSelectionRun,
@@ -10,6 +15,50 @@ import {
 } from "../mvp/store";
 import { deriveBuildingHeightBasisFromFields } from "./basis-presentation";
 import { toSelectionRunPublicDto } from "./public-dto";
+
+const SITE_MEASUREMENT_FIELDS = [
+  "shaftWidthMm",
+  "shaftDepthMm",
+  "pitDepthMm",
+  "overheadMm",
+] as const;
+
+function deriveSiteMeasurementSource(
+  fields: RequirementDraft,
+  fieldKey: (typeof SITE_MEASUREMENT_FIELDS)[number],
+): SiteMeasurementSource | null {
+  const provenance = fields.fieldProvenance?.[fieldKey];
+  if (!provenance) {
+    return null;
+  }
+  if (provenance.kind === "MANUAL_ENTRY") {
+    return "MANUAL_ENTRY";
+  }
+  if (provenance.kind === "DOCUMENT_CONFIRMED") {
+    return "DOCUMENT_CONFIRMED";
+  }
+  if (provenance.kind === "ADVISOR_MESSAGE") {
+    return "ADVISOR_MESSAGE";
+  }
+  return null;
+}
+
+function deriveSiteMeasurements(
+  fields: RequirementDraft,
+): SelectionSiteMeasurements | undefined {
+  const measurements: SelectionSiteMeasurements = {};
+  let hasSourceBackedMeasurement = false;
+  for (const fieldKey of SITE_MEASUREMENT_FIELDS) {
+    const valueMm = fields[fieldKey];
+    const source = deriveSiteMeasurementSource(fields, fieldKey);
+    if (valueMm === undefined || !source) {
+      continue;
+    }
+    hasSourceBackedMeasurement = true;
+    measurements[fieldKey] = { valueMm, source };
+  }
+  return hasSourceBackedMeasurement ? measurements : undefined;
+}
 
 export async function runPreliminarySelection(input: {
   projectId: string;
@@ -39,17 +88,22 @@ export async function runPreliminarySelection(input: {
     missingFields: [],
     professionalReviewRequired: true,
   };
+  const siteMeasurements = deriveSiteMeasurements(confirmedFields);
   const result = evaluateSelection(
     {
       installationScenario: requirement.installationScenario,
       buildingUse: requirement.fields.buildingUse,
       buildingType: requirement.fields.buildingType,
       floorCount: requirement.fields.floorCount,
+      stopCount: requirement.fields.stopCount,
       floorHeight: requirement.fields.floorHeight,
       buildingHeight: requirement.fields.buildingHeight,
       budgetMin: requirement.fields.budgetMin,
       budgetMax: requirement.fields.budgetMax,
       hardBudget: false,
+      externalInstallationAllowed:
+        requirement.fields.externalInstallationAllowed,
+      siteMeasurements,
     },
     products,
   );
@@ -64,11 +118,23 @@ export async function runPreliminarySelection(input: {
       requirementVersion: requirement.version,
       requirementStatus: requirement.status,
       confirmedFields,
+      siteMeasurements: siteMeasurements ?? null,
       buildingHeightBasis:
         deriveBuildingHeightBasisFromFields(confirmedFields),
       products: products.map((product) => ({
         productId: product.productId,
+        modelCode: product.modelCode,
         specificationVersion: product.specificationVersion,
+        specificationId: product.specificationId,
+        priceVersion: product.priceVersion,
+        verificationStatus: product.verificationStatus,
+        specificationSourceReference:
+          product.specificationSourceReference ?? null,
+        priceSourceReference:
+          product.priceSourceReference ?? null,
+        sourceReferences: product.sourceReferences,
+        specification: { ...product.specification },
+        price: product.price ? { ...product.price } : null,
       })),
     },
     result,

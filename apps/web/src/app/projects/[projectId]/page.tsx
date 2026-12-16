@@ -75,6 +75,10 @@ import { StatusBadge } from "@/components/status-badge";
 import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 import { SelectionBasisSummary } from "@/components/selection-basis-summary";
+import {
+  ExcludedSelectionCandidateCard,
+  SelectionComparisonCard,
+} from "@/components/selection-comparison-card";
 import { SurveyAppointmentResponseForm } from "./survey-appointment-response-form";
 
 export const dynamic = "force-dynamic";
@@ -487,8 +491,13 @@ export default async function CustomerProjectPage({
                 <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                   <div><dt className="text-slate-500">建筑用途</dt><dd>{requirement.fields.buildingUse ?? "待确认"}</dd></div>
                   <div><dt className="text-slate-500">楼层</dt><dd>{requirement.fields.floorCount ?? "待确认"}</dd></div>
+                  <div><dt className="text-slate-500">实际停靠站数</dt><dd>{requirement.fields.stopCount ? `${requirement.fields.stopCount} 站` : "待确认"}</dd></div>
                   <div><dt className="text-slate-500">层高</dt><dd>{requirement.fields.floorHeight ? `${requirement.fields.floorHeight} m` : "待确认"}</dd></div>
                   <div><dt className="text-slate-500">建筑总高</dt><dd>{requirement.fields.buildingHeight ? `${requirement.fields.buildingHeight} m` : "待确认"}</dd></div>
+                  <div><dt className="text-slate-500">井道净宽</dt><dd>{requirement.fields.shaftWidthMm !== undefined ? `${requirement.fields.shaftWidthMm} mm` : "待现场测量"}</dd></div>
+                  <div><dt className="text-slate-500">井道净深</dt><dd>{requirement.fields.shaftDepthMm !== undefined ? `${requirement.fields.shaftDepthMm} mm` : "待现场测量"}</dd></div>
+                  <div><dt className="text-slate-500">底坑深度</dt><dd>{requirement.fields.pitDepthMm !== undefined ? `${requirement.fields.pitDepthMm} mm` : "待现场测量"}</dd></div>
+                  <div><dt className="text-slate-500">顶层高度</dt><dd>{requirement.fields.overheadMm !== undefined ? `${requirement.fields.overheadMm} mm` : "待现场测量"}</dd></div>
                   <div><dt className="text-slate-500">预算上限</dt><dd>{requirement.fields.budgetMax ? `¥${requirement.fields.budgetMax.toLocaleString("zh-CN")}` : "待确认"}</dd></div>
                   <div><dt className="text-slate-500">外装条件</dt><dd>{requirement.fields.externalInstallationAllowed === undefined ? "待确认" : requirement.fields.externalInstallationAllowed ? "可以考虑" : "不允许"}</dd></div>
                   <div><dt className="text-slate-500">专业审核</dt><dd>{requirement.professionalReviewRequired ? "需要" : "不需要"}</dd></div>
@@ -525,7 +534,10 @@ export default async function CustomerProjectPage({
                     ...run.result.recommendations,
                     ...run.result.alternatives,
                     ...run.result.improvementCandidates,
+                    ...(run.result.overBudgetCandidates ?? []),
                   ];
+                  const excludedCandidates =
+                    run.result.excludedCandidates ?? [];
                   return (
                   <section
                     className="rounded-xl bg-slate-50 p-4"
@@ -560,11 +572,12 @@ export default async function CustomerProjectPage({
                       <span className="text-xs text-slate-500">{run.createdAt.toLocaleString("zh-CN")}</span>
                     </div>
                     <SelectionBasisSummary run={run} />
-                    {candidates.length === 0 ? (
+                    {candidates.length === 0 &&
+                    excludedCandidates.length === 0 ? (
                       <p className="mt-3 text-sm text-slate-600">
                         当前没有满足全部硬约束或预算条件的 DEMO 产品。
                       </p>
-                    ) : (
+                    ) : candidates.length > 0 ? (
                       <div className="mt-3 space-y-3">
                         {candidates.length > 1 ? (
                           <div
@@ -577,7 +590,7 @@ export default async function CustomerProjectPage({
                                   <th className="px-3 py-2">方案</th>
                                   <th className="px-3 py-2">预算</th>
                                   <th className="px-3 py-2">载重 / 速度</th>
-                                  <th className="px-3 py-2">层数 / 行程</th>
+                                  <th className="px-3 py-2">最大楼层 / 停靠站 / 行程</th>
                                   <th className="px-3 py-2">适用场景</th>
                                   <th className="px-3 py-2">数据状态</th>
                                 </tr>
@@ -607,7 +620,7 @@ export default async function CustomerProjectPage({
                                       {candidate.product.specification.capacityKg ?? "待确认"} kg / {candidate.product.specification.speedMps ?? "待确认"} m/s
                                     </td>
                                     <td className="px-3 py-2">
-                                      {candidate.product.specification.maxFloors ?? "待确认"} / {candidate.product.specification.maxTravelM ?? "待确认"} m
+                                      {candidate.product.specification.maxFloors ?? "待确认"} 层 / {candidate.product.specification.maxStops ?? "待确认"} 站 / {candidate.product.specification.maxTravelM ?? "待确认"} m
                                     </td>
                                     <td className="px-3 py-2">
                                       {candidate.product.applicableScenarios
@@ -631,58 +644,31 @@ export default async function CustomerProjectPage({
                           </div>
                         ) : null}
                         {candidates.map((candidate) => (
-                          <div className="rounded-lg border border-slate-200 bg-white p-4" key={`${run.id}-${candidate.product.productId}-${candidate.recommendationType}`}>
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <div>
-                                <p className="font-semibold">{candidate.product.manufacturer} · {candidate.product.brand} {candidate.product.modelCode}</p>
-                                <p className="text-sm text-slate-500">{candidate.product.name}</p>
-                              </div>
-                              <StatusBadge
-                                label={
-                                  getRecommendationTypePresentation(
-                                    candidate.recommendationType,
-                                  ).label
-                                }
-                                tone={
-                                  getRecommendationTypePresentation(
-                                    candidate.recommendationType,
-                                  ).tone
-                                }
-                              />
-                            </div>
-                            <p className="mt-2 text-sm text-slate-600">
-                              预算判断：
-                              {
-                                getBudgetAssessmentPresentation(
-                                  candidate.budgetAssessment,
-                                ).label
-                              }{" "}
-                              · 参考价格：
-                              {candidate.product.price?.minimumAmount
-                                ? `¥${candidate.product.price.minimumAmount.toLocaleString("zh-CN")} 起`
-                                : "待询价"}
-                            </p>
-                            <p className="mt-2 text-sm text-slate-600">
-                              数据状态：
-                              {
-                                getDataClassificationPresentation(
-                                  candidate.dataClassification,
-                                ).label
-                              }
-                            </p>
-                            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-600">
-                              {candidate.matchingReasons.map((reason) => <li key={reason}>{reason}</li>)}
-                              {candidate.warnings.map((warning) => <li className="text-amber-800" key={warning}>{warning}</li>)}
-                            </ul>
-                            <p className="mt-3 text-xs leading-5 text-slate-500">
-                              数据来源：
-                              {candidate.sourceReferences.join("；") ||
-                                "待补充"}
-                            </p>
-                          </div>
+                          <SelectionComparisonCard
+                            candidate={candidate}
+                            key={`${run.id}-${candidate.product.productId}-${candidate.recommendationType}`}
+                          />
                         ))}
                       </div>
-                    )}
+                    ) : null}
+                    {excludedCandidates.length > 0 ? (
+                      <div className="mt-3 space-y-3">
+                        <div>
+                          <p className="text-sm font-semibold text-rose-950">
+                            因现场尺寸冲突排除
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-rose-900">
+                            有来源的现场记录与候选尺寸存在明确冲突时仅保留排除证据，不输出工程适配结论。
+                          </p>
+                        </div>
+                        {excludedCandidates.map((candidate) => (
+                          <ExcludedSelectionCandidateCard
+                            candidate={candidate}
+                            key={`excluded-${run.id}-${candidate.product.productId}`}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
                     {run.result.missingInformation.length > 0 ? (
                       <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-950">
                         尚缺信息：

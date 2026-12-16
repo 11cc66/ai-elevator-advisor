@@ -1,14 +1,24 @@
 export type RequirementNumericField =
   | "floorCount"
+  | "stopCount"
   | "floorHeight"
   | "buildingHeight"
+  | "shaftWidthMm"
+  | "shaftDepthMm"
+  | "pitDepthMm"
+  | "overheadMm"
   | "budgetMin"
   | "budgetMax";
 
 export interface RequirementNumericValues {
   floorCount?: number;
+  stopCount?: number;
   floorHeight?: number;
   buildingHeight?: number;
+  shaftWidthMm?: number;
+  shaftDepthMm?: number;
+  pitDepthMm?: number;
+  overheadMm?: number;
   budgetMin?: number;
   budgetMax?: number;
 }
@@ -78,11 +88,46 @@ export function validateRequirementForm(
       integer: true,
     },
     {
+      key: "stopCount",
+      label: "实际停靠站数",
+      min: 1,
+      max: 200,
+      integer: true,
+    },
+    {
       key: "floorHeight",
       label: "层高",
       min: 0,
       max: 20,
       exclusiveMin: true,
+    },
+    {
+      key: "shaftWidthMm",
+      label: "井道净宽",
+      min: 1,
+      max: 20_000,
+      integer: true,
+    },
+    {
+      key: "shaftDepthMm",
+      label: "井道净深",
+      min: 1,
+      max: 20_000,
+      integer: true,
+    },
+    {
+      key: "pitDepthMm",
+      label: "底坑深度",
+      min: 1,
+      max: 20_000,
+      integer: true,
+    },
+    {
+      key: "overheadMm",
+      label: "顶层高度",
+      min: 1,
+      max: 20_000,
+      integer: true,
     },
     {
       key: "buildingHeight",

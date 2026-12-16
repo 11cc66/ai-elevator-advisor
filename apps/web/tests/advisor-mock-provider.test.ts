@@ -29,6 +29,26 @@ describe("MockAIProvider", () => {
     expect(reply.requiresProfessionalReview).toBe(true);
   });
 
+  it("records actual stops separately from floor count without asking the customer to choose load or speed", async () => {
+    const reply = await new MockAIProvider().reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {},
+      userMessage:
+        "住宅旧楼加装，8层，实际停靠8站，层高3米，预算60万，外装不允许。",
+    });
+
+    expect(reply.requirementPatch).toMatchObject({
+      buildingUse: "住宅",
+      floorCount: 8,
+      stopCount: 8,
+      floorHeight: 3,
+      budgetMax: 600_000,
+      externalInstallationAllowed: false,
+    });
+    expect(reply.requirementPatch).not.toHaveProperty("capacityKg");
+    expect(reply.requirementPatch).not.toHaveProperty("speedMps");
+  });
+
   it("asks for missing fields deterministically", async () => {
     const first = await new MockAIProvider().reply({
       installationScenario: "NEW_BUILDING_INSTALLATION",

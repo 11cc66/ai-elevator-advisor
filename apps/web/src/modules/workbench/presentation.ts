@@ -225,8 +225,13 @@ const RECOMMENDATION_TYPE: Record<string, Presentation> = {
     tone: "info",
   },
   IMPROVEMENT: {
-    label: "预算改善候选",
-    description: "参考价格略高于当前预算，需要进一步沟通。",
+    label: "值得比较候选",
+    description: "整项价格超出参考预算但满足初筛比较条件，仍需核实。",
+    tone: "warning",
+  },
+  OVER_BUDGET_COMPARISON: {
+    label: "预算外对照",
+    description: "整项价格超出参考预算，仅用于对照，不标为值得比较或预算内。",
     tone: "warning",
   },
 };
@@ -234,22 +239,22 @@ const RECOMMENDATION_TYPE: Record<string, Presentation> = {
 const BUDGET_ASSESSMENT: Record<string, Presentation> = {
   WITHIN_BUDGET: {
     label: "参考预算内",
-    description: "候选的演示参考价格下限在当前预算内。",
+    description: "整项价格在当前参考预算上限内，仍需确认正式范围与有效期。",
     tone: "success",
   },
   SLIGHTLY_OVER_BUDGET_IMPROVEMENT: {
-    label: "略高于参考预算",
-    description: "作为改善候选展示，正式价格和范围仍需确认。",
+    label: "值得比较",
+    description: "整项价格超出参考预算但具备比较依据，仍需核实范围与工程条件。",
     tone: "warning",
   },
   OVER_BUDGET: {
     label: "超出参考预算",
-    description: "当前预算下不宜视为首选，需调整条件或另行确认。",
+    description: "整项价格超出参考预算，不标为值得比较或预算内。",
     tone: "danger",
   },
   UNKNOWN: {
-    label: "预算待确认",
-    description: "缺少可用价格依据，不能作为正式报价判断。",
+    label: "总预算暂不可判断",
+    description: "仅有设备价、价格范围不明或总价证据冲突，不能判断总预算。",
     tone: "neutral",
   },
 };
@@ -349,8 +354,13 @@ const MISSING_FIELD_LABELS: Record<string, string> = {
   buildingType: "建筑类型",
   installationScenario: "安装场景",
   floorCount: "楼层数量",
+  stopCount: "实际停靠站数",
   floorHeight: "层高",
   buildingHeight: "建筑总高",
+  shaftWidthMm: "井道净宽",
+  shaftDepthMm: "井道净深",
+  pitDepthMm: "底坑深度",
+  overheadMm: "顶层高度",
   buildingHeightOrFloorHeight: "层高或建筑总高",
   budgetMin: "预算下限",
   budgetMax: "预算上限",

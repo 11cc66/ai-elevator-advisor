@@ -11,17 +11,48 @@ export type VerificationStatus =
   | "DEMO_MOCK"
   | "EXPIRED";
 
+export type PriceScope =
+  | "EQUIPMENT_ONLY"
+  | "INSTALLATION_ONLY"
+  | "WHOLE_ITEM"
+  | "UNKNOWN";
+
+export type SiteMeasurementKey =
+  | "shaftWidthMm"
+  | "shaftDepthMm"
+  | "pitDepthMm"
+  | "overheadMm";
+
+export type SiteMeasurementSource =
+  | "MANUAL_ENTRY"
+  | "DOCUMENT_CONFIRMED"
+  | "ADVISOR_MESSAGE";
+
+export interface SelectionSiteMeasurement {
+  valueMm: number;
+  source: SiteMeasurementSource;
+}
+
+export interface SelectionSiteMeasurements {
+  shaftWidthMm?: SelectionSiteMeasurement;
+  shaftDepthMm?: SelectionSiteMeasurement;
+  pitDepthMm?: SelectionSiteMeasurement;
+  overheadMm?: SelectionSiteMeasurement;
+}
+
 export interface SelectionRequirement {
   installationScenario: InstallationScenario;
   buildingUse?: string;
   buildingType?: string;
   floorCount?: number;
+  stopCount?: number;
   floorHeight?: number;
   buildingHeight?: number;
   budgetMin?: number;
   budgetMax?: number;
   hardBudget?: boolean;
   externalInstallationAllowed?: boolean;
+  siteMeasurements?: SelectionSiteMeasurements;
 }
 
 export interface SelectionProduct {
@@ -36,6 +67,7 @@ export interface SelectionProduct {
     capacityKg?: number;
     speedMps?: number;
     maxFloors?: number;
+    maxStops?: number;
     maxTravelM?: number;
     shaftWidthMm?: number;
     shaftDepthMm?: number;
@@ -46,10 +78,17 @@ export interface SelectionProduct {
   price?: {
     minimumAmount?: number;
     maximumAmount?: number;
+    equipmentPriceAmount?: number;
+    installationFeeAmount?: number;
+    wholeItemPriceAmount?: number;
+    priceScope?: PriceScope;
+    priceEvidenceConflict?: boolean;
     currency: string;
     validityStatus: "VALID" | "EXPIRED" | "DEMO_MOCK";
     sourceReference?: string;
   };
+  specificationSourceReference?: string;
+  priceSourceReference?: string;
   sourceReferences: string[];
   specificationVersion?: number;
 }
@@ -60,13 +99,75 @@ export type BudgetAssessment =
   | "OVER_BUDGET"
   | "UNKNOWN";
 
+export type SiteVerificationStatus =
+  | "MISSING_MEASUREMENT"
+  | "CANDIDATE_DATA_MISSING"
+  | "NO_CLEAR_CONFLICT"
+  | "CONFLICT";
+
+export interface SiteVerificationItem {
+  key: SiteMeasurementKey;
+  label: string;
+  status: SiteVerificationStatus;
+  measuredMm?: number;
+  measuredSource?: SiteMeasurementSource;
+  candidateRequirementMm?: number;
+  message: string;
+}
+
+export interface SiteVerification {
+  items: SiteVerificationItem[];
+  hasConflict: boolean;
+  requiresOnSiteVerification: true;
+  note: string;
+}
+
+export interface BudgetComparison {
+  referenceBudgetMax?: number;
+  totalPriceStatus: "DETERMINED" | "UNKNOWN";
+  totalPriceReason?: string;
+  priceScope?: PriceScope;
+  equipmentPriceAmount?: number;
+  installationFeeAmount?: number;
+  wholeItemPriceAmount?: number;
+  totalAmount?: number;
+  overBudgetAmount?: number;
+  overBudgetPercent?: number;
+  worthComparing?: boolean;
+}
+
+export interface RequirementResolution {
+  floorCovered: boolean;
+  stopCovered: boolean;
+  travelCovered: boolean;
+  evidenceComplete: boolean;
+  resolvesRecordedRequirements: boolean;
+  missingEvidenceReasons: string[];
+}
+
 export interface SelectionCandidate {
   product: SelectionProduct;
   budgetAssessment: BudgetAssessment;
-  recommendationType: "PRIMARY" | "ALTERNATIVE" | "IMPROVEMENT";
+  recommendationType:
+    | "PRIMARY"
+    | "ALTERNATIVE"
+    | "IMPROVEMENT"
+    | "OVER_BUDGET_COMPARISON";
   score: number;
   matchingReasons: string[];
   unmatchedConstraints: string[];
+  warnings: string[];
+  sourceReferences: string[];
+  dataClassification: "DEMO_MOCK" | "OPERATIONAL";
+  siteVerification?: SiteVerification;
+  budgetComparison?: BudgetComparison;
+  requirementResolution?: RequirementResolution;
+}
+
+export interface SelectionExcludedCandidate {
+  product: SelectionProduct;
+  exclusionReason: "SITE_DIMENSION_CONFLICT";
+  conflictItems: SiteVerificationItem[];
   warnings: string[];
   sourceReferences: string[];
   dataClassification: "DEMO_MOCK" | "OPERATIONAL";
@@ -78,13 +179,20 @@ export interface SelectionResult {
   recommendations: SelectionCandidate[];
   alternatives: SelectionCandidate[];
   improvementCandidates: SelectionCandidate[];
+  overBudgetCandidates?: SelectionCandidate[];
+  excludedCandidates?: SelectionExcludedCandidate[];
   missingInformation: string[];
   riskWarnings: string[];
   professionalReviewRequired: true;
   derivedTargets: {
+    stopCount?: number;
+    estimatedBuildingHeightM?: number;
+    /**
+     * Legacy fields retained only for reading historical snapshots.
+     * The current screening engine does not derive capacity or speed from floors.
+     */
     minimumCapacityKg?: number;
     minimumSpeedMps?: number;
-    estimatedBuildingHeightM?: number;
   };
 }
 
@@ -92,6 +200,24 @@ export interface SelectionEngineDescriptor {
   name: "deterministic-selection-engine";
   version: string;
   implemented: true;
+}
+
+const SITE_MEASUREMENT_DEFINITIONS = [
+  { key: "shaftWidthMm", label: "井道净尺寸（宽）" },
+  { key: "shaftDepthMm", label: "井道净尺寸（深）" },
+  { key: "pitDepthMm", label: "底坑深度" },
+  { key: "overheadMm", label: "顶层高度" },
+] as const satisfies ReadonlyArray<{
+  key: SiteMeasurementKey;
+  label: string;
+}>;
+
+const SITE_VERIFICATION_NOTE =
+  "井道净尺寸、底坑深度、顶层高度仍需现场测量与专业复核，本结果不构成工程适配结论。";
+const COMPARISON_MARGIN_RATIO = 0.15;
+
+function formatMoney(value: number): string {
+  return `¥${value.toLocaleString("zh-CN")}`;
 }
 
 export function describeSelectionEngine(): SelectionEngineDescriptor {
@@ -105,69 +231,265 @@ export function describeSelectionEngine(): SelectionEngineDescriptor {
 export function derivePreliminaryTargets(
   requirement: SelectionRequirement,
 ): SelectionResult["derivedTargets"] {
-  if (!requirement.floorCount) {
-    return {};
-  }
-
-  const minimumCapacityKg =
-    requirement.floorCount <= 6
-      ? 800
-      : requirement.floorCount <= 12
-        ? 1000
-        : 1150;
-  const minimumSpeedMps =
-    requirement.floorCount <= 6
-      ? 1
-      : requirement.floorCount <= 12
-        ? 1.5
-        : 1.75;
   const estimatedBuildingHeightM =
     requirement.buildingHeight ??
-    (requirement.floorHeight
+    (requirement.floorCount !== undefined &&
+    requirement.floorHeight !== undefined
       ? requirement.floorCount * requirement.floorHeight
       : undefined);
 
   return {
-    minimumCapacityKg,
-    minimumSpeedMps,
-    estimatedBuildingHeightM,
+    ...(requirement.stopCount !== undefined
+      ? { stopCount: requirement.stopCount }
+      : {}),
+    ...(estimatedBuildingHeightM !== undefined
+      ? { estimatedBuildingHeightM }
+      : {}),
   };
 }
 
-function assessBudget(
+function isValidSiteMeasurement(
+  measurement: SelectionSiteMeasurement | undefined,
+): measurement is SelectionSiteMeasurement {
+  return Boolean(
+    measurement &&
+      Number.isFinite(measurement.valueMm) &&
+      measurement.valueMm > 0 &&
+      (measurement.source === "MANUAL_ENTRY" ||
+        measurement.source === "DOCUMENT_CONFIRMED" ||
+        measurement.source === "ADVISOR_MESSAGE"),
+  );
+}
+
+function buildSiteVerification(
   requirement: SelectionRequirement,
   product: SelectionProduct,
-): BudgetAssessment {
+): SiteVerification {
+  const items = SITE_MEASUREMENT_DEFINITIONS.map((definition) => {
+    const measured = requirement.siteMeasurements?.[definition.key];
+    const candidateRequirementMm =
+      product.specification[definition.key];
+    if (!isValidSiteMeasurement(measured)) {
+      return {
+        key: definition.key,
+        label: definition.label,
+        status: "MISSING_MEASUREMENT" as const,
+        ...(candidateRequirementMm !== undefined
+          ? { candidateRequirementMm }
+          : {}),
+        message: "可比较，待现场测量",
+      };
+    }
+    if (candidateRequirementMm === undefined) {
+      return {
+        key: definition.key,
+        label: definition.label,
+        status: "CANDIDATE_DATA_MISSING" as const,
+        measuredMm: measured.valueMm,
+        measuredSource: measured.source,
+        message: "候选尺寸待确认，仍需现场核实",
+      };
+    }
+    if (candidateRequirementMm > measured.valueMm) {
+      return {
+        key: definition.key,
+        label: definition.label,
+        status: "CONFLICT" as const,
+        measuredMm: measured.valueMm,
+        measuredSource: measured.source,
+        candidateRequirementMm,
+        message: `冲突：现场记录 ${measured.valueMm} mm 小于候选要求 ${candidateRequirementMm} mm`,
+      };
+    }
+    return {
+      key: definition.key,
+      label: definition.label,
+      status: "NO_CLEAR_CONFLICT" as const,
+      measuredMm: measured.valueMm,
+      measuredSource: measured.source,
+      candidateRequirementMm,
+      message: "初筛未见明显冲突，仍需现场复核",
+    };
+  });
+
+  return {
+    items,
+    hasConflict: items.some((item) => item.status === "CONFLICT"),
+    requiresOnSiteVerification: true,
+    note: SITE_VERIFICATION_NOTE,
+  };
+}
+
+function buildRequirementResolution(input: {
+  requirement: SelectionRequirement;
+  product: SelectionProduct;
+  estimatedBuildingHeightM?: number;
+}): RequirementResolution {
+  const { requirement, product, estimatedBuildingHeightM } = input;
+  const floorCovered =
+    requirement.floorCount === undefined
+      ? true
+      : product.specification.maxFloors !== undefined &&
+        product.specification.maxFloors >= requirement.floorCount;
+  const stopCovered =
+    requirement.stopCount === undefined
+      ? true
+      : product.specification.maxStops !== undefined &&
+        product.specification.maxStops >= requirement.stopCount;
+  const travelCovered =
+    estimatedBuildingHeightM === undefined
+      ? true
+      : product.specification.maxTravelM !== undefined &&
+        product.specification.maxTravelM >= estimatedBuildingHeightM;
+  const priceEvidenceReference =
+    product.price?.sourceReference ?? product.priceSourceReference;
+  const genericSourceReference = product.sourceReferences.find(
+    (reference) => reference.trim().length > 0,
+  );
+  const specificationEvidence =
+    product.specificationSourceReference?.trim() ||
+    genericSourceReference ||
+    null;
+  const priceEvidence =
+    priceEvidenceReference?.trim() || genericSourceReference || null;
+  const missingEvidenceReasons: string[] = [];
+  if (!specificationEvidence) {
+    missingEvidenceReasons.push("缺少候选规格来源依据");
+  }
+  if (!priceEvidence) {
+    missingEvidenceReasons.push("缺少候选价格来源依据");
+  }
+  const evidenceComplete = missingEvidenceReasons.length === 0;
+
+  return {
+    floorCovered,
+    stopCovered,
+    travelCovered,
+    evidenceComplete,
+    resolvesRecordedRequirements:
+      floorCovered && stopCovered && travelCovered,
+    missingEvidenceReasons,
+  };
+}
+
+type TotalPriceAssessment =
+  | {
+      status: "DETERMINED";
+      totalAmount: number;
+      priceScope: PriceScope;
+    }
+  | {
+      status: "UNKNOWN";
+      priceScope: PriceScope;
+      reason: string;
+    };
+
+function assessTotalPrice(
+  product: SelectionProduct,
+): TotalPriceAssessment {
+  const price = product.price;
+  if (!price) {
+    return {
+      status: "UNKNOWN",
+      priceScope: "UNKNOWN",
+      reason: "缺少价格依据",
+    };
+  }
+
+  const priceScope = price.priceScope ?? "UNKNOWN";
+  if (price.validityStatus === "EXPIRED") {
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason: "价格依据已过期",
+    };
+  }
+  if (price.priceEvidenceConflict) {
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason: "总价证据存在冲突",
+    };
+  }
+  if (priceScope !== "WHOLE_ITEM") {
+    const onlyEquipmentPrice =
+      priceScope === "EQUIPMENT_ONLY" ||
+      (price.equipmentPriceAmount !== undefined &&
+        price.wholeItemPriceAmount === undefined);
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason: onlyEquipmentPrice
+        ? "仅有设备价，无法判断整项总预算"
+        : "价格口径或范围不明，无法判断整项总预算",
+    };
+  }
+  if (price.wholeItemPriceAmount === undefined) {
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason: "缺少整项价格金额，无法判断总预算",
+    };
+  }
   if (
-    requirement.budgetMax === undefined ||
-    product.price?.minimumAmount === undefined ||
-    product.price.validityStatus === "EXPIRED"
+    price.equipmentPriceAmount !== undefined &&
+    price.installationFeeAmount !== undefined &&
+    price.equipmentPriceAmount + price.installationFeeAmount !==
+      price.wholeItemPriceAmount
   ) {
-    return "UNKNOWN";
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason: "设备价与安装费合计与整项价格不一致，总价证据冲突",
+    };
   }
-  if (product.price.minimumAmount <= requirement.budgetMax) {
-    return "WITHIN_BUDGET";
-  }
-  if (product.price.minimumAmount <= requirement.budgetMax * 1.15) {
-    return "SLIGHTLY_OVER_BUDGET_IMPROVEMENT";
-  }
-  return "OVER_BUDGET";
+
+  return {
+    status: "DETERMINED",
+    totalAmount: price.wholeItemPriceAmount,
+    priceScope,
+  };
+}
+
+function candidateScore(input: {
+  budgetAssessment: BudgetAssessment;
+  product: SelectionProduct;
+  requirement: SelectionRequirement;
+}): number {
+  const { budgetAssessment, product, requirement } = input;
+  const base =
+    budgetAssessment === "WITHIN_BUDGET"
+      ? 100
+      : budgetAssessment === "SLIGHTLY_OVER_BUDGET_IMPROVEMENT"
+        ? 70
+        : budgetAssessment === "OVER_BUDGET"
+          ? 20
+          : 40;
+  const floorMargin =
+    product.specification.maxFloors !== undefined &&
+    requirement.floorCount !== undefined
+      ? (product.specification.maxFloors - requirement.floorCount) * 0.1
+      : 0;
+  return base + floorMargin;
 }
 
 export function evaluateSelection(
   requirement: SelectionRequirement,
   products: readonly SelectionProduct[],
 ): SelectionResult {
-  const floorCount = requirement.floorCount;
-  const requiredFloorCount = floorCount ?? 0;
+  const requirementFloorCount = requirement.floorCount;
   const missingInformation: string[] = [];
   const riskWarnings = [
-    "本结果仅为基于已记录需求的初步建议。",
+    "本结果仅为基于已记录需求的初步初筛与对比建议。",
     "结构、基础、井道、底坑和现场安装条件必须由专业勘察确认。",
+    "初筛不根据楼层数推导最低载重或最低速度，载重与速度仅作为候选对比参数，不代表工程适配结论。",
   ];
 
-  if (!floorCount) {
+  if (!requirementFloorCount) {
     missingInformation.push("floorCount");
+  }
+  if (!requirement.stopCount) {
+    missingInformation.push("stopCount");
   }
   if (
     requirement.buildingHeight === undefined &&
@@ -181,11 +503,9 @@ export function evaluateSelection(
 
   const targets = derivePreliminaryTargets(requirement);
   const accepted: SelectionCandidate[] = [];
+  const excludedCandidates: SelectionExcludedCandidate[] = [];
 
   for (const product of products) {
-    const warnings: string[] = [];
-    const reasons: string[] = [];
-
     if (
       product.verificationStatus !== "VERIFIED" &&
       product.verificationStatus !== "DEMO_MOCK"
@@ -196,22 +516,9 @@ export function evaluateSelection(
       continue;
     }
     if (
-      targets.minimumCapacityKg === undefined ||
-      product.specification.capacityKg === undefined ||
-      product.specification.capacityKg < targets.minimumCapacityKg
-    ) {
-      continue;
-    }
-    if (
-      targets.minimumSpeedMps === undefined ||
-      product.specification.speedMps === undefined ||
-      product.specification.speedMps < targets.minimumSpeedMps
-    ) {
-      continue;
-    }
-    if (
-      product.specification.maxFloors === undefined ||
-      product.specification.maxFloors < requiredFloorCount
+      requirementFloorCount !== undefined &&
+      (product.specification.maxFloors === undefined ||
+        product.specification.maxFloors < requirementFloorCount)
     ) {
       continue;
     }
@@ -223,50 +530,209 @@ export function evaluateSelection(
       continue;
     }
 
-    const budget = assessBudget(requirement, product);
-    if (budget === "OVER_BUDGET" && requirement.hardBudget) {
+    const siteVerification = buildSiteVerification(requirement, product);
+    const dataClassification =
+      product.verificationStatus === "DEMO_MOCK"
+        ? "DEMO_MOCK"
+        : "OPERATIONAL";
+    if (siteVerification.hasConflict) {
+      const conflicts = siteVerification.items.filter(
+        (item) => item.status === "CONFLICT",
+      );
+      excludedCandidates.push({
+        product,
+        exclusionReason: "SITE_DIMENSION_CONFLICT",
+        conflictItems: conflicts,
+        warnings: [
+          `有来源的现场测量与候选尺寸存在明确冲突，已排除该候选：${conflicts
+            .map((item) => `${item.label} ${item.message}`)
+            .join("；")}。`,
+          SITE_VERIFICATION_NOTE,
+        ],
+        sourceReferences: [...product.sourceReferences],
+        dataClassification,
+      });
       continue;
     }
-    if (budget === "UNKNOWN") {
-      warnings.push("价格缺失、过期或预算待确认，不能作为正式报价依据。");
-    } else if (budget === "WITHIN_BUDGET") {
-      reasons.push("产品价格下限处于客户参考预算内。");
-    } else if (budget === "SLIGHTLY_OVER_BUDGET_IMPROVEMENT") {
-      reasons.push("产品略高于参考预算，作为改善候选并需销售确认。");
-    }
 
-    reasons.push(
-      `载重 ${product.specification.capacityKg} kg，满足初步推导下限。`,
-      `速度 ${product.specification.speedMps} m/s，满足初步推导下限。`,
-      `最大层数 ${product.specification.maxFloors}，覆盖客户 ${requiredFloorCount} 层。`,
-    );
-    if (product.verificationStatus === "DEMO_MOCK") {
-      warnings.push("该产品为 DEMO_MOCK，不得作为真实采购或工程依据。");
-    }
-
-    accepted.push({
+    const requirementResolution = buildRequirementResolution({
+      requirement,
       product,
-      budgetAssessment: budget,
+      estimatedBuildingHeightM: targets.estimatedBuildingHeightM,
+    });
+    const totalPrice = assessTotalPrice(product);
+    const matchingReasons: string[] = [];
+    const unmatchedConstraints: string[] = [];
+    const warnings: string[] = [SITE_VERIFICATION_NOTE];
+    const comparisonSpecParts: string[] = [];
+    if (product.specification.capacityKg !== undefined) {
+      comparisonSpecParts.push(`载重 ${product.specification.capacityKg} kg`);
+    }
+    if (product.specification.speedMps !== undefined) {
+      comparisonSpecParts.push(`速度 ${product.specification.speedMps} m/s`);
+    }
+    if (comparisonSpecParts.length > 0) {
+      matchingReasons.push(
+        `${comparisonSpecParts.join("、")} 作为初筛对比基准参数，不代表工程适配。`,
+      );
+    } else {
+      warnings.push("候选载重或速度未提供，不能据此判断对比范围。");
+    }
+    if (
+      requirementFloorCount !== undefined &&
+      product.specification.maxFloors !== undefined
+    ) {
+      matchingReasons.push(
+        `候选最大楼层 ${product.specification.maxFloors}，建筑楼层 ${requirementFloorCount} 层（初筛覆盖核对）。`,
+      );
+    }
+    if (requirement.stopCount !== undefined) {
+      if (product.specification.maxStops === undefined) {
+        const message = `候选未提供最大停靠站数，无法证明覆盖已记录实际停靠 ${requirement.stopCount} 站需求。`;
+        unmatchedConstraints.push(message);
+        warnings.push(message);
+      } else if (
+        product.specification.maxStops < requirement.stopCount
+      ) {
+        const message = `候选最大停靠站 ${product.specification.maxStops} 站，低于已记录实际停靠 ${requirement.stopCount} 站需求。`;
+        unmatchedConstraints.push(message);
+        warnings.push(message);
+      } else {
+        matchingReasons.push(
+          `实际停靠 ${requirement.stopCount} 站，候选最大停靠 ${product.specification.maxStops} 站（初筛覆盖核对，仍需专业确认）。`,
+        );
+      }
+    }
+    if (
+      targets.estimatedBuildingHeightM !== undefined &&
+      product.specification.maxTravelM === undefined
+    ) {
+      const message = `候选未提供最大行程，无法证明覆盖已记录建筑高度 ${targets.estimatedBuildingHeightM} m 的初筛行程需求。`;
+      unmatchedConstraints.push(message);
+      warnings.push(message);
+    }
+    unmatchedConstraints.push(
+      ...requirementResolution.missingEvidenceReasons,
+    );
+
+    let budgetAssessment: BudgetAssessment;
+    let budgetComparison: BudgetComparison;
+    let worthComparing = false;
+
+    if (requirement.budgetMax === undefined) {
+      budgetAssessment = "UNKNOWN";
+      budgetComparison = {
+        totalPriceStatus: totalPrice.status,
+        priceScope: totalPrice.priceScope,
+        equipmentPriceAmount: product.price?.equipmentPriceAmount,
+        installationFeeAmount: product.price?.installationFeeAmount,
+        wholeItemPriceAmount: product.price?.wholeItemPriceAmount,
+        totalPriceReason:
+          totalPrice.status === "UNKNOWN"
+            ? totalPrice.reason
+            : "客户预算上限未确认",
+      };
+      warnings.push(
+        `总预算暂不可判断：${
+          totalPrice.status === "UNKNOWN"
+            ? totalPrice.reason
+            : "客户预算上限未确认"
+        }。`,
+      );
+    } else if (totalPrice.status === "UNKNOWN") {
+      budgetAssessment = "UNKNOWN";
+      budgetComparison = {
+        referenceBudgetMax: requirement.budgetMax,
+        totalPriceStatus: "UNKNOWN",
+        totalPriceReason: totalPrice.reason,
+        priceScope: totalPrice.priceScope,
+        equipmentPriceAmount: product.price?.equipmentPriceAmount,
+        installationFeeAmount: product.price?.installationFeeAmount,
+        wholeItemPriceAmount: product.price?.wholeItemPriceAmount,
+      };
+      warnings.push(`总预算暂不可判断：${totalPrice.reason}。`);
+    } else {
+      const totalAmount = totalPrice.totalAmount;
+      const overBudgetAmount = Math.max(
+        0,
+        totalAmount - requirement.budgetMax,
+      );
+      const overBudgetPercent =
+        requirement.budgetMax > 0
+          ? (overBudgetAmount / requirement.budgetMax) * 100
+          : 0;
+      const worthComparingConditionsMet =
+        requirementResolution.resolvesRecordedRequirements &&
+        requirementResolution.evidenceComplete &&
+        overBudgetPercent <= COMPARISON_MARGIN_RATIO * 100;
+      worthComparing =
+        totalAmount > requirement.budgetMax &&
+        requirement.budgetMax > 0 &&
+        worthComparingConditionsMet;
+      budgetComparison = {
+        referenceBudgetMax: requirement.budgetMax,
+        totalPriceStatus: "DETERMINED",
+        priceScope: totalPrice.priceScope,
+        equipmentPriceAmount: product.price?.equipmentPriceAmount,
+        installationFeeAmount: product.price?.installationFeeAmount,
+        wholeItemPriceAmount: product.price?.wholeItemPriceAmount,
+        totalAmount,
+        overBudgetAmount,
+        overBudgetPercent: Number(overBudgetPercent.toFixed(1)),
+        worthComparing,
+      };
+      if (totalAmount <= requirement.budgetMax) {
+        budgetAssessment = "WITHIN_BUDGET";
+        matchingReasons.push(
+          `整项价格 ${formatMoney(totalAmount)} 在客户参考预算上限 ${formatMoney(requirement.budgetMax)} 内（初筛预算对照）。`,
+        );
+      } else if (worthComparing) {
+        budgetAssessment = "SLIGHTLY_OVER_BUDGET_IMPROVEMENT";
+        matchingReasons.push(
+          `整项价格 ${formatMoney(totalAmount)}，超出参考预算 ${formatMoney(overBudgetAmount)}（${overBudgetPercent.toFixed(1)}%）；已明确覆盖已记录需求并具备依据，标为「值得比较」，不代表预算内或工程适配。`,
+        );
+      } else {
+        budgetAssessment = "OVER_BUDGET";
+        const why =
+          !requirementResolution.resolvesRecordedRequirements
+            ? "未明确覆盖全部已记录需求"
+            : !requirementResolution.evidenceComplete
+              ? "缺少完整规格或价格依据"
+              : "超出初筛比较范围";
+        warnings.push(
+          `整项价格 ${formatMoney(totalAmount)}，超出参考预算 ${formatMoney(overBudgetAmount)}（${overBudgetPercent.toFixed(1)}%）；${why}，不标为「值得比较」或预算内。`,
+        );
+      }
+    }
+
+    const candidate: SelectionCandidate = {
+      product,
+      budgetAssessment,
       recommendationType:
-        budget === "SLIGHTLY_OVER_BUDGET_IMPROVEMENT"
+        budgetAssessment === "SLIGHTLY_OVER_BUDGET_IMPROVEMENT"
           ? "IMPROVEMENT"
-          : "PRIMARY",
-      score:
-        (budget === "WITHIN_BUDGET"
-          ? 100
-          : budget === "SLIGHTLY_OVER_BUDGET_IMPROVEMENT"
-            ? 70
-            : 40) +
-        (product.specification.maxFloors - requiredFloorCount) * 0.1,
-      matchingReasons: reasons,
-      unmatchedConstraints: [],
+          : budgetAssessment === "OVER_BUDGET"
+            ? "OVER_BUDGET_COMPARISON"
+            : "PRIMARY",
+      score: candidateScore({
+        budgetAssessment,
+        product,
+        requirement,
+      }),
+      matchingReasons,
+      unmatchedConstraints,
       warnings,
       sourceReferences: [...product.sourceReferences],
-      dataClassification:
-        product.verificationStatus === "DEMO_MOCK"
-          ? "DEMO_MOCK"
-          : "OPERATIONAL",
-    });
+      dataClassification,
+      siteVerification,
+      budgetComparison,
+      requirementResolution,
+    };
+
+    if (budgetAssessment === "OVER_BUDGET" && requirement.hardBudget) {
+      continue;
+    }
+    accepted.push(candidate);
   }
 
   accepted.sort((left, right) => right.score - left.score);
@@ -280,12 +746,21 @@ export function evaluateSelection(
       candidate.budgetAssessment ===
       "SLIGHTLY_OVER_BUDGET_IMPROVEMENT",
   );
+  const overBudgetCandidates = accepted.filter(
+    (candidate) => candidate.budgetAssessment === "OVER_BUDGET",
+  );
   const recommended = primary[0];
   if (recommended) {
     recommended.recommendationType = "PRIMARY";
   }
   for (const candidate of primary.slice(1)) {
     candidate.recommendationType = "ALTERNATIVE";
+  }
+  for (const candidate of improvementCandidates) {
+    candidate.recommendationType = "IMPROVEMENT";
+  }
+  for (const candidate of overBudgetCandidates) {
+    candidate.recommendationType = "OVER_BUDGET_COMPARISON";
   }
 
   return {
@@ -294,6 +769,8 @@ export function evaluateSelection(
     recommendations: recommended ? [recommended] : [],
     alternatives: primary.slice(1),
     improvementCandidates,
+    overBudgetCandidates,
+    excludedCandidates,
     missingInformation,
     riskWarnings,
     professionalReviewRequired: true,

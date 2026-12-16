@@ -1,0 +1,227 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import {
+  evaluateSelection,
+  type SelectionProduct,
+  type SelectionRequirement,
+} from "../../../packages/selection-engine/src/index";
+import {
+  ExcludedSelectionCandidateCard,
+  SelectionComparisonCard,
+} from "../src/components/selection-comparison-card";
+
+const requirement: SelectionRequirement = {
+  installationScenario: "OLD_BUILDING_ADDITION",
+  buildingUse: "住宅",
+  floorCount: 8,
+  stopCount: 8,
+  floorHeight: 3,
+  budgetMax: 600_000,
+  externalInstallationAllowed: false,
+};
+
+const defaultPrice: NonNullable<SelectionProduct["price"]> = {
+  equipmentPriceAmount: 570_000,
+  installationFeeAmount: 60_000,
+  wholeItemPriceAmount: 630_000,
+  priceScope: "WHOLE_ITEM",
+  priceEvidenceConflict: false,
+  currency: "CNY",
+  validityStatus: "DEMO_MOCK",
+  sourceReference: "DEMO_MOCK synthetic whole-item quote",
+};
+
+function product(
+  overrides: Partial<SelectionProduct> = {},
+): SelectionProduct {
+  return {
+    productId: "R630",
+    manufacturer: "虚构厂家丙",
+    brand: "丙品牌",
+    modelCode: "R630",
+    name: "DEMO 基准型 630kg",
+    applicableScenarios: ["OLD_BUILDING_ADDITION"],
+    verificationStatus: "DEMO_MOCK",
+    specification: {
+      capacityKg: 630,
+      speedMps: 1,
+      maxFloors: 18,
+      maxStops: 18,
+      maxTravelM: 51,
+      shaftWidthMm: 1500,
+      shaftDepthMm: 1400,
+      pitDepthMm: 1200,
+      overheadMm: 3800,
+      machineRoomType: "MRL",
+    },
+    price: { ...defaultPrice },
+    specificationSourceReference: "DEMO_MOCK synthetic specification",
+    priceSourceReference: "DEMO_MOCK synthetic whole-item quote",
+    sourceReferences: [
+      "DEMO_MOCK synthetic specification",
+      "DEMO_MOCK synthetic whole-item quote",
+    ],
+    ...overrides,
+  };
+}
+
+describe("selection comparison card", () => {
+  it("renders benchmark reasons, price breakdown, missing measurements, and the worth-comparing result", () => {
+    const result = evaluateSelection(requirement, [product()]);
+    const candidate = result.improvementCandidates[0];
+    if (!candidate) {
+      throw new Error("Expected a worth-comparing candidate.");
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate }),
+    );
+
+    expect(html).toContain('data-budget-assessment="SLIGHTLY_OVER_BUDGET_IMPROVEMENT"');
+    expect(html).toContain('data-worth-comparing="true"');
+    expect(html).toContain("630 kg / 1 m/s");
+    expect(html).toContain("设备价");
+    expect(html).toContain("¥570,000");
+    expect(html).toContain("安装费");
+    expect(html).toContain("¥60,000");
+    expect(html).toContain("整项价格");
+    expect(html).toContain("¥630,000");
+    expect(html).toContain("整项价格（设备、安装及已声明范围）");
+    expect(html).toContain("值得比较");
+    expect(html).toContain("超出参考预算 ¥30,000");
+    expect(html).toContain("可比较，待现场测量");
+    expect(html).toContain("不构成工程适配结论");
+    expect(html).toContain("DEMO_MOCK synthetic whole-item quote");
+  });
+
+  it("does not mark a 630,000 quote with insufficient stop coverage as worth comparing or within budget", () => {
+    const result = evaluateSelection(requirement, [
+      product(),
+      product({
+        productId: "R630-L7",
+        modelCode: "R630-L7",
+        name: "DEMO 对照型 630kg（7站上限）",
+        specification: {
+          ...product().specification,
+          maxStops: 7,
+        },
+      }),
+    ]);
+    const candidate = result.overBudgetCandidates?.[0];
+    if (!candidate) {
+      throw new Error("Expected an over-budget comparison candidate.");
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate }),
+    );
+
+    expect(html).toContain('data-budget-assessment="OVER_BUDGET"');
+    expect(html).toContain('data-worth-comparing="false"');
+    expect(html).toContain("未证明满足：");
+    expect(html).toContain("候选最大停靠站 7 站");
+    expect(html).toContain("不标为“值得比较”或预算内");
+    expect(html).not.toContain("data-budget-assessment=\"WITHIN_BUDGET\"");
+  });
+
+  it("shows total budget as undetermined when only equipment price is available", () => {
+    const result = evaluateSelection(requirement, [
+      product({
+        price: {
+          ...defaultPrice,
+          equipmentPriceAmount: 570_000,
+          installationFeeAmount: undefined,
+          wholeItemPriceAmount: undefined,
+          priceScope: "EQUIPMENT_ONLY",
+        },
+      }),
+    ]);
+    const candidate = result.recommendations[0] ?? result.alternatives[0];
+    if (!candidate) {
+      throw new Error("Expected a candidate with unknown total price.");
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate }),
+    );
+
+    expect(html).toContain('data-budget-assessment="UNKNOWN"');
+    expect(html).toContain('data-total-price-status="UNKNOWN"');
+    expect(html).toContain("总预算暂不可判断");
+    expect(html).toContain("仅有设备价");
+    expect(html).toContain("仅设备价（未包含安装费和整项费用）");
+  });
+
+  it.each([
+    {
+      label: "scope is unknown",
+      price: {
+        ...defaultPrice,
+        priceScope: "UNKNOWN" as const,
+      },
+      expectedReason: "价格口径或范围不明，无法判断整项总预算",
+    },
+    {
+      label: "price evidence conflicts",
+      price: {
+        ...defaultPrice,
+        priceEvidenceConflict: true,
+      },
+      expectedReason: "总价证据存在冲突",
+    },
+  ])(
+    "shows total budget as undetermined when $label",
+    ({ price, expectedReason }) => {
+      const result = evaluateSelection(requirement, [
+        product({ price }),
+      ]);
+      const candidate =
+        result.recommendations[0] ?? result.alternatives[0];
+      if (!candidate) {
+        throw new Error(
+          "Expected a candidate with an unknown total price.",
+        );
+      }
+      const html = renderToStaticMarkup(
+        createElement(SelectionComparisonCard, { candidate }),
+      );
+      expect(html).toContain('data-budget-assessment="UNKNOWN"');
+      expect(html).toContain('data-total-price-status="UNKNOWN"');
+      expect(html).toContain("总预算暂不可判断");
+      expect(html).toContain(expectedReason);
+    },
+  );
+
+  it("renders an excluded dimension conflict without claiming engineering suitability", () => {
+    const result = evaluateSelection(
+      {
+        ...requirement,
+        siteMeasurements: {
+          shaftWidthMm: {
+            valueMm: 1400,
+            source: "DOCUMENT_CONFIRMED",
+          },
+        },
+      },
+      [product()],
+    );
+    const excluded = result.excludedCandidates?.[0];
+    if (!excluded) {
+      throw new Error("Expected an excluded dimension-conflict candidate.");
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(ExcludedSelectionCandidateCard, {
+        candidate: excluded,
+      }),
+    );
+
+    expect(html).toContain('data-excluded-candidate="R630"');
+    expect(html).toContain("尺寸冲突，已排除");
+    expect(html).toContain("井道净尺寸（宽）");
+    expect(html).toContain("1400 mm 小于候选要求 1500 mm");
+    expect(html).toContain("不构成工程适配结论");
+  });
+});

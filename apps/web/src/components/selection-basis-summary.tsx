@@ -1,16 +1,44 @@
 import type { SelectionRunRecord } from "@/modules/mvp/types";
 import { buildSelectionBasisPresentation } from "@/modules/selection/basis-presentation";
 
-function formatNumber(value: number | undefined, suffix: string): string {
-  return value === undefined ? "待推导" : `${value}${suffix}`;
-}
-
 export function SelectionBasisSummary({
   run,
 }: {
   run: SelectionRunRecord;
 }) {
   const basis = buildSelectionBasisPresentation(run);
+  const derivedTargetParts: string[] = [];
+  if (basis.derivedTargets.stopCount !== undefined) {
+    derivedTargetParts.push(
+      `实际停靠站数 ${basis.derivedTargets.stopCount} 站`,
+    );
+  }
+  if (
+    basis.derivedTargets.estimatedBuildingHeightM !== undefined
+  ) {
+    derivedTargetParts.push(
+      `建筑总高 ${basis.derivedTargets.estimatedBuildingHeightM} m`,
+    );
+  }
+  if (
+    basis.derivedTargets.minimumCapacityKg !== undefined ||
+    basis.derivedTargets.minimumSpeedMps !== undefined
+  ) {
+    derivedTargetParts.push(
+      `历史规则最低载重 ${
+        basis.derivedTargets.minimumCapacityKg === undefined
+          ? "未记录"
+          : `${basis.derivedTargets.minimumCapacityKg} kg`
+      } / 最低速度 ${
+        basis.derivedTargets.minimumSpeedMps === undefined
+          ? "未记录"
+          : `${basis.derivedTargets.minimumSpeedMps} m/s`
+      }`,
+    );
+  }
+  const hasLegacyCapacitySpeed =
+    basis.derivedTargets.minimumCapacityKg !== undefined ||
+    basis.derivedTargets.minimumSpeedMps !== undefined;
 
   if (basis.availability === "UNAVAILABLE") {
     return (
@@ -107,17 +135,15 @@ export function SelectionBasisSummary({
         <p className="text-xs font-medium text-slate-500">
           规则推导结果
         </p>
-        <p className="mt-1">
-          最低载重{" "}
-          {formatNumber(
-            basis.derivedTargets.minimumCapacityKg,
-            " kg",
-          )}{" "}
-          · 最低速度{" "}
-          {formatNumber(
-            basis.derivedTargets.minimumSpeedMps,
-            " m/s",
-          )}
+        {derivedTargetParts.length > 0 ? (
+          <p className="mt-1">{derivedTargetParts.join(" · ")}</p>
+        ) : (
+          <p className="mt-1">尚未记录可展示的规则推导结果。</p>
+        )}
+        <p className="mt-1 text-xs leading-5 text-slate-500">
+          {hasLegacyCapacitySpeed
+            ? "载重与速度为该历史结果已保存的旧规则输出，未按当前规则重新计算。"
+            : "当前规则不根据楼层数推导最低载重或速度；载重与速度仅作为候选对比基准，不代表工程适配结论。"}
         </p>
       </div>
 

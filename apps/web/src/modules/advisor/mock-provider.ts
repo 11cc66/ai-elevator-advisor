@@ -750,6 +750,13 @@ function extractRequirementObservations(input: MockAdvisorInput): {
     clarifications,
   );
   applyObservation(
+    "stopCount",
+    observeNumber(declarativeMessage, /(\d+)\s*站/g),
+    patch,
+    clears,
+    clarifications,
+  );
+  applyObservation(
     "floorHeight",
     observeNumber(
       declarativeMessage,
@@ -843,6 +850,7 @@ const fieldLabels: Partial<
 > = {
   buildingUse: "建筑用途",
   floorCount: "楼层数量",
+  stopCount: "实际停靠站数",
   floorHeight: "层高",
   buildingHeight: "建筑总高",
   buildingHeightOrFloorHeight: "层高或建筑总高",

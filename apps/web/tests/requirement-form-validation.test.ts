@@ -94,4 +94,40 @@ describe("validateRequirementForm", () => {
     expect(result.valid).toBe(true);
     expect(result.values).toEqual({});
   });
+
+  it("accepts actual stops and bounded site measurements", () => {
+    const result = validateRequirementForm({
+      stopCount: "8",
+      shaftWidthMm: "1500",
+      shaftDepthMm: "1400",
+      pitDepthMm: "1200",
+      overheadMm: "3800",
+    });
+
+    expect(result.valid).toBe(true);
+    expect(result.values).toEqual({
+      stopCount: 8,
+      shaftWidthMm: 1500,
+      shaftDepthMm: 1400,
+      pitDepthMm: 1200,
+      overheadMm: 3800,
+    });
+  });
+
+  it("rejects non-integer stops and invalid site measurements", () => {
+    const result = validateRequirementForm({
+      stopCount: "8.5",
+      shaftWidthMm: "0",
+      shaftDepthMm: "-1",
+      pitDepthMm: "20001",
+      overheadMm: "not-a-number",
+    });
+
+    expect(result.valid).toBe(false);
+    expect(result.errors.stopCount).toContain("整数");
+    expect(result.errors.shaftWidthMm).toContain("不能小于 1");
+    expect(result.errors.shaftDepthMm).toContain("不能小于 1");
+    expect(result.errors.pitDepthMm).toContain("不能大于 20000");
+    expect(result.errors.overheadMm).toContain("有效数字");
+  });
 });
