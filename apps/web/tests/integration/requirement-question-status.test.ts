@@ -300,6 +300,38 @@ describe.sequential("advisor question requirement status", () => {
       expectedMissing: [],
       canConfirm: true,
     },
+    {
+      label: "MIXED_WITHDRAW_MIN_KEEP_MAX",
+      message: "只撤回预算下限并保留预算上限",
+      expectedMin: undefined,
+      expectedMax: 600_000,
+      expectedMissing: [],
+      canConfirm: true,
+    },
+    {
+      label: "MIXED_WITHDRAW_MAX_KEEP_MIN",
+      message: "只撤回预算上限并保留预算下限",
+      expectedMin: 400_000,
+      expectedMax: undefined,
+      expectedMissing: ["budgetMax"],
+      canConfirm: false,
+    },
+    {
+      label: "MIXED_WITHDRAW_MIN_NOT_MAX",
+      message: "只撤回预算下限不撤回预算上限",
+      expectedMin: undefined,
+      expectedMax: 600_000,
+      expectedMissing: [],
+      canConfirm: true,
+    },
+    {
+      label: "MIXED_KEEP_MAX_ALTERNATIVE",
+      message: "不撤回预算上限（50万只是备选）",
+      expectedMin: 400_000,
+      expectedMax: 600_000,
+      expectedMissing: [],
+      canConfirm: true,
+    },
   ] as const)(
     "binds budget withdrawal to the requested boundary: $message",
     async ({

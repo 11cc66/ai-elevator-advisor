@@ -32,7 +32,10 @@ interface Observation<T> {
   value?: T;
   clear?: boolean;
   conflict?: boolean;
+  clarify?: boolean;
 }
+
+type BudgetField = "budgetMin" | "budgetMax";
 
 type ClauseIntent =
   | "STATEMENT"
@@ -68,6 +71,21 @@ const choiceQuestionPattern = /(?:还是|或者|或是|抑或)/;
 const clauseDelimiterPattern =
   /([，,。；;！!\n?？]|但|并且|而且|同时|另外)/;
 const sentenceBoundaryPattern = /^[。；;！!\n?？]$/;
+const budgetMinFieldPattern = /(?:下限|最低|最小)/;
+const budgetMaxFieldPattern = /(?:上限|最高|最大)/;
+const budgetWithdrawPattern =
+  /(?:撤回|清除|取消|撤销|不确定了|改回待确认|改为待确认)/;
+const budgetNegatedWithdrawalPattern =
+  /(?:不|不能|无法|不可|不得|不要|别|无需|不必|没有|未|并未|暂不)\s*(?:再|需要|要|打算|准备|进行)?\s*(?:撤回|清除|取消|撤销)/;
+const budgetRetentionPattern = /(?:保留|保持|维持|不变)/;
+const budgetOperationPattern =
+  /(?:(?:不|不能|无法|不可|不得|不要|别|无需|不必|没有|未|并未|暂不)\s*(?:再|需要|要|打算|准备|进行)?\s*(?:撤回|清除|取消|撤销)|(?:撤回|清除|取消|撤销)|(?:保留|保持|维持|不变))/;
+const budgetConnectorPattern =
+  /(?:并且|而且|同时|另外|但是|并|且|但|而)/;
+const budgetAlternativePattern =
+  /(?:备选|备用|候选|参考|可选|只是参考|仅作参考|可以考虑)/;
+const budgetUncertainPattern =
+  /(?:大概|大约|左右|差不多|可能|也许|或许|待定|说不准|不好说)/;
 
 function classifyClauseIntent(
   text: string,
@@ -245,100 +263,281 @@ function observeExternal(
   return values.length > 0 ? { value: values[0] } : {};
 }
 
+// Budget clauses can mix withdraw, retain, and assign operations. Split each
+// operation so it can be bound to the specific budget field it mentions.
+function budgetOperationRegex(): RegExp {
+  return new RegExp(budgetOperationPattern.source, "gu");
+}
+
+function budgetFieldsMentioned(text: string): BudgetField[] {
+  const fields: BudgetField[] = [];
+  if (budgetMinFieldPattern.test(text)) {
+    fields.push("budgetMin");
+  }
+  if (budgetMaxFieldPattern.test(text)) {
+    fields.push("budgetMax");
+  }
+  return fields;
+}
+
+function parseBudgetAmounts(text: string): {
+  range?: { min: number; max: number };
+  values: number[];
+} {
+  const range = text.match(
+    /(\d+(?:\.\d+)?)\s*[-至到]\s*(\d+(?:\.\d+)?)\s*万/,
+  );
+  if (range?.[1] && range[2]) {
+    const minimum = parseChineseNumber(range[1]);
+    const maximum = parseChineseNumber(range[2]);
+    if (minimum !== undefined && maximum !== undefined) {
+      return {
+        range: {
+          min: Math.round(minimum * 10_000),
+          max: Math.round(maximum * 10_000),
+        },
+        values: [],
+      };
+    }
+  }
+  const values = [...text.matchAll(/(\d+(?:\.\d+)?)\s*万/g)]
+    .map((match) => parseChineseNumber(match[1] ?? ""))
+    .filter((value): value is number => value !== undefined)
+    .map((value) => Math.round(value * 10_000));
+  return { values: unique(values) };
+}
+
+function splitBudgetInstructionSegments(text: string): string[] {
+  const parts = text
+    .split(budgetConnectorPattern)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const segments: string[] = [];
+  for (const part of parts) {
+    const cuts: number[] = [];
+    for (const match of part.matchAll(budgetOperationRegex())) {
+      const index = match.index ?? 0;
+      if (index === 0) {
+        continue;
+      }
+      const prefix = part.slice(0, index).trim();
+      if (!prefix || /^(?:只|仅|先|再|请|麻烦)$/.test(prefix)) {
+        continue;
+      }
+      if (
+        !/(?:预算|下限|最低|最小|上限|最高|最大|\d+(?:\.\d+)?\s*万|元)/.test(
+          prefix,
+        )
+      ) {
+        continue;
+      }
+      cuts.push(index);
+    }
+    let start = 0;
+    for (const cut of cuts) {
+      const segment = part.slice(start, cut).trim();
+      if (segment) {
+        segments.push(segment);
+      }
+      start = cut;
+    }
+    const tail = part.slice(start).trim();
+    if (tail) {
+      segments.push(tail);
+    }
+  }
+  return segments;
+}
+
 function observeBudget(
   clauses: readonly ParsedClause[],
 ): {
   budgetMin?: Observation<number>;
   budgetMax?: Observation<number>;
 } {
-  const budgetClauses = clauses
-    .filter(
-      (clause) =>
-        !clause.isConditional &&
-        /预算/.test(clause.text) &&
-        (clause.intent === "STATEMENT" ||
-          clause.intent === "WITHDRAWAL"),
-    );
+  const budgetClauses = clauses.filter(
+    (clause) =>
+      !clause.isConditional &&
+      /预算/.test(clause.text) &&
+      (clause.intent === "STATEMENT" ||
+        clause.intent === "WITHDRAWAL"),
+  );
   if (budgetClauses.length === 0) {
     return {};
   }
 
   const minimumValues: number[] = [];
   const maximumValues: number[] = [];
-  let withdrawMinimum = false;
-  let withdrawMaximum = false;
-  for (const clause of budgetClauses) {
-    if (clause.intent === "WITHDRAWAL") {
-      const mentionsMinimum = /(?:下限|最低|最小)/.test(
-        clause.text,
-      );
-      const mentionsMaximum = /(?:上限|最高|最大)/.test(
-        clause.text,
-      );
-      if (mentionsMinimum || mentionsMaximum) {
-        withdrawMinimum ||= mentionsMinimum;
-        withdrawMaximum ||= mentionsMaximum;
-      } else {
-        withdrawMinimum = true;
-        withdrawMaximum = true;
-      }
-      continue;
+  const withdrawn = new Set<BudgetField>();
+  const retained = new Set<BudgetField>();
+  const ambiguous = new Set<BudgetField>();
+
+  const addTargets = (
+    set: Set<BudgetField>,
+    targets: readonly BudgetField[],
+  ) => {
+    const fields =
+      targets.length > 0
+        ? targets
+        : (["budgetMin", "budgetMax"] as const);
+    for (const field of fields) {
+      set.add(field);
     }
-    const range = clause.text.match(
-      /(\d+(?:\.\d+)?)\s*[-至到]\s*(\d+(?:\.\d+)?)\s*万/,
-    );
-    if (range?.[1] && range[2]) {
-      const minimum = parseChineseNumber(range[1]);
-      const maximum = parseChineseNumber(range[2]);
-      if (minimum !== undefined) {
-        minimumValues.push(Math.round(minimum * 10_000));
-      }
-      if (maximum !== undefined) {
-        maximumValues.push(Math.round(maximum * 10_000));
-      }
+  };
+
+  for (const clause of budgetClauses) {
+    const clauseFields = budgetFieldsMentioned(clause.text);
+    const clauseAmountMatches = [
+      ...clause.text.matchAll(/(\d+(?:\.\d+)?)\s*万/g),
+    ];
+    const clauseOperationMatches = [
+      ...clause.text.matchAll(budgetOperationRegex()),
+    ];
+    // An unpunctuated choice such as "A还是B" is ambiguous; keep prior values.
+    if (
+      choiceQuestionPattern.test(clause.text) &&
+      (clauseAmountMatches.length >= 2 ||
+        clauseOperationMatches.length >= 2)
+    ) {
+      addTargets(ambiguous, clauseFields);
       continue;
     }
 
-    const amount = clause.text.match(
-      /(?:预算[^0-9]{0,8})?(\d+(?:\.\d+)?)\s*万/,
-    );
-    const parsed = amount?.[1]
-      ? parseChineseNumber(amount[1])
-      : undefined;
-    if (parsed === undefined) {
-      continue;
-    }
-    const amountInYuan = Math.round(parsed * 10_000);
-    if (/(?:至少|不低于|起|下限)/.test(clause.text)) {
-      minimumValues.push(amountInYuan);
-    } else {
-      maximumValues.push(amountInYuan);
+    let lastMentionedFields: BudgetField[] = [];
+    for (const segment of splitBudgetInstructionSegments(clause.text)) {
+      const explicitFields = budgetFieldsMentioned(segment);
+      const hasNegatedWithdrawal =
+        budgetNegatedWithdrawalPattern.test(segment);
+      const hasWithdraw =
+        budgetWithdrawPattern.test(segment) &&
+        !hasNegatedWithdrawal;
+      const hasRetain =
+        budgetRetentionPattern.test(segment) ||
+        hasNegatedWithdrawal;
+      const hasOperation = hasWithdraw || hasRetain;
+
+      let targetFields: BudgetField[];
+      if (explicitFields.length > 0) {
+        targetFields = explicitFields;
+        lastMentionedFields = explicitFields;
+      } else if (
+        hasOperation &&
+        lastMentionedFields.length > 0 &&
+        !/预算/.test(segment)
+      ) {
+        targetFields = lastMentionedFields;
+      } else {
+        targetFields = [];
+        if (/预算/.test(segment)) {
+          lastMentionedFields = [];
+        }
+      }
+
+      const { range, values } = parseBudgetAmounts(segment);
+      const hasAmount = range !== undefined || values.length > 0;
+      const hasAlternative = budgetAlternativePattern.test(segment);
+      const hasUncertainValue = budgetUncertainPattern.test(segment);
+      const nonAlternativeAmount = hasAmount && !hasAlternative;
+
+      let assignmentFields: BudgetField[];
+      if (explicitFields.length > 0) {
+        assignmentFields = explicitFields;
+      } else {
+        const minHint = /(?:至少|不低于|起)/.test(segment);
+        const maxHint =
+          /(?:不超过|不能超过|不超|不高于|最多|至多)/.test(segment);
+        if (minHint && !maxHint) {
+          assignmentFields = ["budgetMin"];
+        } else if (maxHint && !minHint) {
+          assignmentFields = ["budgetMax"];
+        } else if (minHint && maxHint) {
+          assignmentFields = ["budgetMin", "budgetMax"];
+        } else {
+          assignmentFields = ["budgetMax"];
+        }
+      }
+
+      if (hasWithdraw && hasRetain) {
+        addTargets(
+          ambiguous,
+          targetFields.length > 0 ? targetFields : assignmentFields,
+        );
+        continue;
+      }
+
+      if (hasOperation) {
+        if (nonAlternativeAmount) {
+          addTargets(
+            ambiguous,
+            unique([...targetFields, ...assignmentFields]),
+          );
+          continue;
+        }
+        if (hasWithdraw) {
+          addTargets(withdrawn, targetFields);
+        } else {
+          addTargets(retained, targetFields);
+        }
+        continue;
+      }
+
+      if (!hasAmount) {
+        continue;
+      }
+      if (hasAlternative || hasUncertainValue) {
+        addTargets(ambiguous, assignmentFields);
+        continue;
+      }
+      if (range) {
+        minimumValues.push(range.min);
+        maximumValues.push(range.max);
+        continue;
+      }
+      if (values.length !== 1 || assignmentFields.length !== 1) {
+        addTargets(ambiguous, assignmentFields);
+        continue;
+      }
+      const field = assignmentFields[0];
+      const amount = values[0];
+      if (field === "budgetMin" && amount !== undefined) {
+        minimumValues.push(amount);
+      } else if (field === "budgetMax" && amount !== undefined) {
+        maximumValues.push(amount);
+      }
     }
   }
 
-  const minimumConflict = new Set(minimumValues).size > 1;
-  const maximumConflict = new Set(maximumValues).size > 1;
-  const budgetMin = withdrawMinimum
-    ? minimumValues.length > 0
-      ? { conflict: true, clear: true }
-      : { clear: true }
-    : minimumConflict
-      ? { conflict: true, clear: true }
-      : minimumValues[0] !== undefined
-        ? { value: minimumValues[0] }
-        : undefined;
-  const budgetMax = withdrawMaximum
-    ? maximumValues.length > 0
-      ? { conflict: true, clear: true }
-      : { clear: true }
-    : maximumConflict
-      ? { conflict: true, clear: true }
-      : maximumValues[0] !== undefined
-        ? { value: maximumValues[0] }
-        : undefined;
+  // Enforce per-field invariants so retaining one boundary never clears it.
+  function observationFor(
+    field: BudgetField,
+  ): Observation<number> | undefined {
+    if (ambiguous.has(field)) {
+      return { clarify: true };
+    }
+    const fieldWithdrawn = withdrawn.has(field);
+    const fieldRetained = retained.has(field);
+    const fieldValues =
+      field === "budgetMin" ? minimumValues : maximumValues;
+    const distinctValues = unique(fieldValues);
+    if (
+      (fieldWithdrawn && fieldRetained) ||
+      (fieldWithdrawn && distinctValues.length > 0) ||
+      distinctValues.length > 1
+    ) {
+      return { clarify: true };
+    }
+    if (fieldWithdrawn) {
+      return { clear: true };
+    }
+    if (distinctValues[0] !== undefined) {
+      return { value: distinctValues[0] };
+    }
+    return undefined;
+  }
+
   return {
-    budgetMin,
-    budgetMax,
+    budgetMin: observationFor("budgetMin"),
+    budgetMax: observationFor("budgetMax"),
   };
 }
 
@@ -442,6 +641,8 @@ function applyObservation<T>(
   if (observation.conflict) {
     clears.push(field);
     clarifications.push(field);
+  } else if (observation.clarify) {
+    clarifications.push(field);
   } else if (observation.clear) {
     clears.push(field);
   } else if (observation.value !== undefined) {
@@ -485,12 +686,25 @@ function extractRequirementObservations(input: MockAdvisorInput): {
   ) {
     clarifications.push("externalInstallationAllowed");
   }
-  if (
-    clarificationClauses.some((clause) =>
-      /预算/.test(clause.text),
-    )
-  ) {
-    clarifications.push("budgetMax");
+  const budgetClarificationClauses = clarificationClauses.filter(
+    (clause) => /预算/.test(clause.text),
+  );
+  if (budgetClarificationClauses.length > 0) {
+    const mentionsMinimum = budgetClarificationClauses.some((clause) =>
+      budgetMinFieldPattern.test(clause.text),
+    );
+    const mentionsMaximum = budgetClarificationClauses.some((clause) =>
+      budgetMaxFieldPattern.test(clause.text),
+    );
+    if (mentionsMinimum) {
+      clarifications.push("budgetMin");
+    }
+    if (mentionsMaximum) {
+      clarifications.push("budgetMax");
+    }
+    if (!mentionsMinimum && !mentionsMaximum) {
+      clarifications.push("budgetMax");
+    }
   }
   if (
     clarificationClauses.some((clause) =>

@@ -942,6 +942,30 @@ describe("MockAIProvider", () => {
       expectedBudgetMaxPatch: 550_000,
       expectedMissing: [],
     },
+    {
+      message: "只撤回预算下限并保留预算上限",
+      expectedClears: ["budgetMin"],
+      expectedBudgetMaxPatch: undefined,
+      expectedMissing: [],
+    },
+    {
+      message: "只撤回预算上限并保留预算下限",
+      expectedClears: ["budgetMax"],
+      expectedBudgetMaxPatch: undefined,
+      expectedMissing: ["budgetMax"],
+    },
+    {
+      message: "只撤回预算下限不撤回预算上限",
+      expectedClears: ["budgetMin"],
+      expectedBudgetMaxPatch: undefined,
+      expectedMissing: [],
+    },
+    {
+      message: "不撤回预算上限（50万只是备选）",
+      expectedClears: [],
+      expectedBudgetMaxPatch: undefined,
+      expectedMissing: [],
+    },
   ])(
     "binds budget withdrawal to the affected field: $message",
     async ({
@@ -973,6 +997,36 @@ describe("MockAIProvider", () => {
       );
       expect(reply.missingFields).toEqual(expectedMissing);
       expect(reply.clarificationFields).toEqual([]);
+    },
+  );
+
+  it.each([
+    "撤回预算上限还是保留预算上限",
+    "预算上限大概50万",
+    "撤回预算上限50万",
+  ])(
+    "keeps prior budget values and clarifies ambiguous instructions: %s",
+    async (message) => {
+      const reply = await new MockAIProvider().reply({
+        installationScenario: "OLD_BUILDING_ADDITION",
+        currentRequirement: {
+          installationScenario: "OLD_BUILDING_ADDITION",
+          buildingUse: "住宅",
+          floorCount: 8,
+          floorHeight: 3,
+          budgetMin: 400_000,
+          budgetMax: 600_000,
+          externalInstallationAllowed: false,
+          missingFields: [],
+          professionalReviewRequired: true,
+        },
+        userMessage: message,
+      });
+
+      expect(reply.requirementClears).not.toContain("budgetMax");
+      expect(reply.requirementPatch.budgetMax).toBeUndefined();
+      expect(reply.missingFields).toEqual([]);
+      expect(reply.clarificationFields).toContain("budgetMax");
     },
   );
 
