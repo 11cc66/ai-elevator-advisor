@@ -966,6 +966,12 @@ describe("MockAIProvider", () => {
       expectedBudgetMaxPatch: undefined,
       expectedMissing: [],
     },
+    {
+      message: "保留下限，上限改为50万",
+      expectedClears: [],
+      expectedBudgetMaxPatch: 500_000,
+      expectedMissing: [],
+    },
   ])(
     "binds budget withdrawal to the affected field: $message",
     async ({
@@ -1004,6 +1010,8 @@ describe("MockAIProvider", () => {
     "撤回预算上限还是保留预算上限",
     "预算上限大概50万",
     "撤回预算上限50万",
+    "保留预算上限，预算上限改为50万",
+    "预算上限改为50万，保留预算上限",
   ])(
     "keeps prior budget values and clarifies ambiguous instructions: %s",
     async (message) => {

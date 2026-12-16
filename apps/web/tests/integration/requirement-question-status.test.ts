@@ -332,6 +332,14 @@ describe.sequential("advisor question requirement status", () => {
       expectedMissing: [],
       canConfirm: true,
     },
+    {
+      label: "KEEP_MIN_SET_MAX",
+      message: "保留下限，上限改为50万",
+      expectedMin: 400_000,
+      expectedMax: 500_000,
+      expectedMissing: [],
+      canConfirm: true,
+    },
   ] as const)(
     "binds budget withdrawal to the requested boundary: $message",
     async ({
@@ -396,6 +404,67 @@ describe.sequential("advisor question requirement status", () => {
           code: "REQUIREMENT_INCOMPLETE",
         });
       }
+    },
+  );
+
+  it.each([
+    {
+      label: "SAME_FIELD_KEEP_THEN_SET_MAX",
+      message: "保留预算上限，预算上限改为50万",
+    },
+    {
+      label: "SAME_FIELD_SET_THEN_KEEP_MAX",
+      message: "预算上限改为50万，保留预算上限",
+    },
+  ] as const)(
+    "keeps the prior value and clarifies when the same budget field is both retained and changed: $message",
+    async ({ label, message }) => {
+      const fixture = await createCompleteQuestionFixture(label);
+      const reply = await sendAdvisorMessage({
+        projectId: fixture.projectId,
+        conversationId: fixture.conversationId,
+        userId: fixture.userId,
+        content: message,
+      });
+
+      expect(reply.requirement).toMatchObject({
+        version: 2,
+        status: "DRAFT",
+        missingFields: [],
+      });
+      expect(reply.requirement.fields.budgetMin).toBe(400_000);
+      expect(reply.requirement.fields.budgetMax).toBe(600_000);
+      expect(reply.assistantMessage.content).toContain("预算上限");
+      expect(reply.assistantMessage.content).toContain(
+        "无法可靠判断陈述意图",
+      );
+      const persistedDraft =
+        await prisma.buildingRequirement.findUniqueOrThrow({
+          where: { id: reply.requirement.id },
+          select: {
+            fields: true,
+            missingFields: true,
+          },
+        });
+      const persistedFields = requirementDraftSchema.parse(
+        persistedDraft.fields,
+      );
+      expect(persistedFields.budgetMin).toBe(400_000);
+      expect(persistedFields.budgetMax).toBe(600_000);
+      expect(persistedDraft.missingFields).toEqual([]);
+
+      const confirmed = await confirmRequirement({
+        projectId: fixture.projectId,
+        expectedVersion: reply.requirement.version,
+        actorUserId: fixture.userId,
+      });
+      expect(confirmed).toMatchObject({
+        version: 3,
+        status: "CUSTOMER_CONFIRMED",
+        missingFields: [],
+      });
+      expect(confirmed.fields.budgetMin).toBe(400_000);
+      expect(confirmed.fields.budgetMax).toBe(600_000);
     },
   );
 });

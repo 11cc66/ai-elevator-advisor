@@ -280,6 +280,21 @@ function budgetFieldsMentioned(text: string): BudgetField[] {
   return fields;
 }
 
+function isBudgetClause(text: string): boolean {
+  if (/预算/.test(text)) {
+    return true;
+  }
+  if (!/(?:上限|下限)/.test(text)) {
+    return false;
+  }
+  return (
+    /\d+(?:\.\d+)?\s*万/.test(text) ||
+    budgetWithdrawPattern.test(text) ||
+    budgetRetentionPattern.test(text) ||
+    budgetNegatedWithdrawalPattern.test(text)
+  );
+}
+
 function parseBudgetAmounts(text: string): {
   range?: { min: number; max: number };
   values: number[];
@@ -358,7 +373,7 @@ function observeBudget(
   const budgetClauses = clauses.filter(
     (clause) =>
       !clause.isConditional &&
-      /预算/.test(clause.text) &&
+      isBudgetClause(clause.text) &&
       (clause.intent === "STATEMENT" ||
         clause.intent === "WITHDRAWAL"),
   );
@@ -522,6 +537,7 @@ function observeBudget(
     if (
       (fieldWithdrawn && fieldRetained) ||
       (fieldWithdrawn && distinctValues.length > 0) ||
+      (fieldRetained && distinctValues.length > 0) ||
       distinctValues.length > 1
     ) {
       return { clarify: true };
