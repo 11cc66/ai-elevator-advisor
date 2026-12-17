@@ -3,7 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { SalesInitialScreeningSummaryPanel } from "../src/components/sales-initial-screening-summary";
-import { buildSalesInitialScreeningSummary } from "../src/modules/selection/sales-screening-summary";
+import {
+  buildSalesInitialScreeningSummary,
+  isOldBuildingAdditionRequirement,
+} from "../src/modules/selection/sales-screening-summary";
 import {
   buildSalesScreeningSuggestions,
   WHEELCHAIR_STEPS_SUGGESTION_LABEL,
@@ -622,7 +625,6 @@ describe("sales screening survey suggestions", () => {
         professionalReviewRequired: true,
       },
       existingChecklistLabels: [],
-      projectHasFiles: false,
     });
 
     expect(suggestions.map((item) => item.label)).toEqual([
@@ -640,7 +642,7 @@ describe("sales screening survey suggestions", () => {
     ).toContain("设备支持轮椅通行不等于全程无台阶");
   });
 
-  it("does not repeat suggestions for existing project materials or checklist items", () => {
+  it("does not repeat suggestions for existing drawings or checklist items", () => {
     const summary = buildFixtureSummary({ drawn: true });
     const width = summary.siteChecks.find(
       (check) => check.key === "shaftWidthMm",
@@ -661,7 +663,6 @@ describe("sales screening survey suggestions", () => {
         professionalReviewRequired: true,
       },
       existingChecklistLabels: ["  现场测量井道净深  "],
-      projectHasFiles: true,
     });
 
     expect(suggestions.map((item) => item.label)).toEqual([
@@ -672,6 +673,77 @@ describe("sales screening survey suggestions", () => {
     expect(suggestions.map((item) => item.id)).not.toContain(
       "drawing-shaft-section",
     );
+  });
+
+  it("keeps site measurements when drawings exist but dimensions are unconfirmed", () => {
+    const summary = buildFixtureSummary({ drawn: true });
+    const suggestions = buildSalesScreeningSuggestions({
+      summary,
+      requirementFields: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "AVAILABLE_NOT_ANALYZED",
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      existingChecklistLabels: [],
+    });
+
+    expect(suggestions.map((item) => item.id)).toEqual([
+      "site-measure-shaftWidthMm",
+      "site-measure-shaftDepthMm",
+      "site-measure-pitDepthMm",
+      "site-measure-overheadMm",
+      "wheelchair-steps",
+    ]);
+    expect(suggestions.map((item) => item.id)).not.toContain(
+      "drawing-shaft-section",
+    );
+  });
+
+  it("does not treat an unrelated receipt checklist item as drawing evidence", () => {
+    const summary = buildFixtureSummary({ drawn: false });
+    const suggestions = buildSalesScreeningSuggestions({
+      summary,
+      requirementFields: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "NONE",
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      existingChecklistLabels: ["上传资料收据"],
+    });
+
+    expect(suggestions.map((item) => item.id)).toContain(
+      "drawing-shaft-section",
+    );
+    expect(
+      suggestions.filter((item) =>
+        item.id.startsWith("site-measure-"),
+      ),
+    ).toHaveLength(4);
+  });
+
+  it("accepts an explicit corresponding drawing checklist item as drawing evidence", () => {
+    const summary = buildFixtureSummary({ drawn: false });
+    const suggestions = buildSalesScreeningSuggestions({
+      summary,
+      requirementFields: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        drawingStatus: "NONE",
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      existingChecklistLabels: ["井道尺寸图"],
+    });
+
+    expect(suggestions.map((item) => item.id)).not.toContain(
+      "drawing-shaft-section",
+    );
+    expect(
+      suggestions.filter((item) =>
+        item.id.startsWith("site-measure-"),
+      ),
+    ).toHaveLength(4);
   });
 
   it("uses a review suggestion instead of asking for a recorded dimension again", () => {
@@ -695,7 +767,6 @@ describe("sales screening survey suggestions", () => {
         professionalReviewRequired: true,
       },
       existingChecklistLabels: [],
-      projectHasFiles: true,
     });
 
     expect(
@@ -721,9 +792,27 @@ describe("sales screening survey suggestions", () => {
         summary,
         requirementFields: null,
         existingChecklistLabels: [],
-        projectHasFiles: false,
       }),
     ).toEqual([]);
+  });
+
+  it("limits the screening survey area to old-building additions", () => {
+    expect(
+      isOldBuildingAdditionRequirement({
+        installationScenario: "OLD_BUILDING_ADDITION",
+      }),
+    ).toBe(true);
+    expect(
+      isOldBuildingAdditionRequirement({
+        installationScenario: "NEW_BUILDING_INSTALLATION",
+      }),
+    ).toBe(false);
+    expect(
+      isOldBuildingAdditionRequirement({
+        installationScenario: "EXISTING_ELEVATOR_RENOVATION",
+      }),
+    ).toBe(false);
+    expect(isOldBuildingAdditionRequirement(null)).toBe(false);
   });
 });
 
@@ -739,7 +828,6 @@ describe("sales initial screening summary panel", () => {
         professionalReviewRequired: true,
       },
       existingChecklistLabels: [],
-      projectHasFiles: false,
     });
     const html = renderToStaticMarkup(
       createElement(SalesInitialScreeningSummaryPanel, {

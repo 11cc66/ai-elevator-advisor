@@ -6,6 +6,18 @@ import type {
 export const SALES_SCREENING_DISCLAIMER =
   "仅用于首次勘察准备，不是正式报价，也不构成工程适配结论或专业审核结果。";
 
+export function isOldBuildingAdditionRequirement(
+  requirement: Pick<
+    RequirementRecord,
+    "installationScenario"
+  > | null,
+): boolean {
+  return (
+    requirement?.installationScenario ===
+    "OLD_BUILDING_ADDITION"
+  );
+}
+
 export type SalesScreeningAvailability = "AVAILABLE" | "UNAVAILABLE";
 
 export type SalesScreeningSiteKey =

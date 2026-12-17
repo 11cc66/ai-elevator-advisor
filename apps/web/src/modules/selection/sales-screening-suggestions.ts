@@ -28,11 +28,30 @@ function readDrawingStatus(fields: RequirementDraft | null): string | null {
     : null;
 }
 
+function isCorrespondingDrawingChecklistItem(
+  label: string,
+): boolean {
+  const normalized = normalizeLabel(label);
+  if (
+    normalized ===
+    normalizeLabel("补充井道尺寸图或建筑剖面图")
+  ) {
+    return true;
+  }
+  return [
+    "井道尺寸图",
+    "建筑剖面图",
+    "井道剖面图",
+    "井道平面图",
+    "建筑平面图",
+    "井道图纸",
+  ].some((term) => normalized.includes(term));
+}
+
 export function buildSalesScreeningSuggestions(input: {
   summary: SalesInitialScreeningSummary;
   requirementFields: RequirementDraft | null;
   existingChecklistLabels: readonly string[];
-  projectHasFiles: boolean;
 }): SalesScreeningSuggestion[] {
   if (input.summary.availability !== "AVAILABLE") {
     return [];
@@ -58,10 +77,14 @@ export function buildSalesScreeningSuggestions(input: {
   const drawingStatus = readDrawingStatus(
     input.requirementFields,
   );
+  // Attachment type is not reliably represented here. An uploaded receipt or
+  // an otherwise unrecognized file must not suppress the drawing suggestion.
   const hasExistingDrawing =
-    input.projectHasFiles ||
     drawingStatus === "AVAILABLE_NOT_ANALYZED" ||
-    drawingStatus === "ANALYSIS_UNAVAILABLE";
+    drawingStatus === "ANALYSIS_UNAVAILABLE" ||
+    input.existingChecklistLabels.some(
+      isCorrespondingDrawingChecklistItem,
+    );
   let needsSiteMeasurement = false;
 
   for (const check of input.summary.siteChecks) {
