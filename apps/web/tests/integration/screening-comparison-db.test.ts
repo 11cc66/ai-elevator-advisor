@@ -398,6 +398,7 @@ describe.sequential("old-building screening DB regression", () => {
       unsupportedProductId,
     );
     expect(unmet).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
         totalAmount: 580_000,
@@ -415,6 +416,7 @@ describe.sequential("old-building screening DB regression", () => {
       limitedProductId,
     );
     expect(limitedUnmet).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
         totalAmount: 590_000,
@@ -453,7 +455,12 @@ describe.sequential("old-building screening DB regression", () => {
         unknownStopsProductId,
       ),
     ).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNKNOWN_REQUIREMENT",
+      budgetComparison: {
+        totalAmount: 580_000,
+        worthComparing: false,
+      },
       requirementResolution: {
         requirementCoverageStatus: "UNKNOWN",
         stopCovered: false,
@@ -818,6 +825,7 @@ describe.sequential("old-building screening DB regression", () => {
       sevenStopProductId,
     );
     expect(sevenStop).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
         totalAmount: 590_000,

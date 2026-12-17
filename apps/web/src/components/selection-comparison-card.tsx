@@ -220,7 +220,7 @@ export function SelectionComparisonCard({
                 : "COVERED";
   const wheelchairCoverageText =
     wheelchairCoverage === "COVERED"
-      ? "轮椅通行：有来源支持（初筛核对）"
+      ? "轮椅通行：电梯设备有来源支持轮椅通行；楼栋入口到家门是否有台阶，待现场确认"
       : wheelchairCoverage === "UNSOURCED"
         ? "轮椅通行：缺少来源证明"
         : wheelchairCoverage === "NOT_MET"

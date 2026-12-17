@@ -562,7 +562,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       "值得比较：整项价格超出参考预算 ¥30,000",
     );
     await expect(eligibleCard).toContainText(
-      "轮椅通行：有来源支持",
+      "轮椅通行：电梯设备有来源支持轮椅通行；楼栋入口到家门是否有台阶，待现场确认",
     );
     await expect(eligibleCard).toContainText(
       "候选明确支持已记录的轮椅通行需求",
@@ -597,6 +597,10 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     await expect(unsupportedCard).toHaveAttribute(
       "data-requirement-status",
       "NOT_MET",
+    );
+    await expect(unsupportedCard).toHaveAttribute(
+      "data-budget-assessment",
+      "UNKNOWN",
     );
     await expect(unsupportedCard).toHaveAttribute(
       "data-worth-comparing",
@@ -642,6 +646,10 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       "NOT_MET",
     );
     await expect(limitedCard).toHaveAttribute(
+      "data-budget-assessment",
+      "UNKNOWN",
+    );
+    await expect(limitedCard).toHaveAttribute(
       "data-worth-comparing",
       "false",
     );
@@ -682,10 +690,15 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       "UNKNOWN",
     );
     await expect(unknownSpecCard).toHaveAttribute(
+      "data-budget-assessment",
+      "UNKNOWN",
+    );
+    await expect(unknownSpecCard).toHaveAttribute(
       "data-wheelchair-coverage",
       "COVERED",
     );
     await expect(unknownSpecCard).toContainText("关键规格未知");
+    await expect(unknownSpecCard).toContainText("¥580,000");
     await expect(unknownSpecCard).toContainText(
       "候选未提供最大停靠站数，无法证明覆盖已记录实际停靠 8 站需求",
     );
@@ -894,6 +907,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         unsupportedProductId,
       ),
     ).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
         totalAmount: 580_000,
@@ -912,6 +926,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         limitedProductId,
       ),
     ).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
         totalAmount: 590_000,
@@ -929,7 +944,12 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         unknownSpecProductId,
       ),
     ).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNKNOWN_REQUIREMENT",
+      budgetComparison: {
+        totalAmount: 580_000,
+        worthComparing: false,
+      },
       requirementResolution: {
         stopCovered: false,
         requirementCoverageStatus: "UNKNOWN",
@@ -1486,6 +1506,10 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       "NOT_MET",
     );
     await expect(mixedLimitedCard).toHaveAttribute(
+      "data-budget-assessment",
+      "UNKNOWN",
+    );
+    await expect(mixedLimitedCard).toHaveAttribute(
       "data-worth-comparing",
       "false",
     );
@@ -1546,6 +1570,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
         limitedProductId,
       ),
     ).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       requirementResolution: {
         stopCovered: false,
         requirementCoverageStatus: "NOT_MET",

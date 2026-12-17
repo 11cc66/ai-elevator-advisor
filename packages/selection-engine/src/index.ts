@@ -817,6 +817,12 @@ export function evaluateSelection(
     let worthComparing = false;
     const coverageSatisfied =
       requirementResolution.requirementCoverageStatus === "SATISFIED";
+    // In this pilot, only recorded wheelchair access requires dedicated
+    // equipment-source proof to justify a slightly over-budget comparison.
+    const hasSourcedSpecificRequirement =
+      requirementResolution.wheelchairAccessRequired &&
+      requirementResolution.wheelchairAccessCovered &&
+      requirementResolution.wheelchairAccessEvidenceComplete;
     const priceComparisonFields = buildPriceComparisonFields(
       product,
       totalPrice,
@@ -866,6 +872,7 @@ export function evaluateSelection(
           : 0;
       const worthComparingConditionsMet =
         coverageSatisfied &&
+        hasSourcedSpecificRequirement &&
         requirementResolution.evidenceComplete &&
         overBudgetPercent <= COMPARISON_MARGIN_RATIO * 100;
       worthComparing =
@@ -898,7 +905,9 @@ export function evaluateSelection(
         if (coverageSatisfied) {
           const why = !requirementResolution.evidenceComplete
             ? "缺少完整规格或价格依据"
-            : "超出初筛比较范围";
+            : !hasSourcedSpecificRequirement
+              ? "缺少可由来源证明解决的已记录专项需求"
+              : "超出初筛比较范围";
           warnings.push(
             `整项价格 ${formatMoney(totalAmount)}，超出参考预算 ${formatMoney(overBudgetAmount)}（${overBudgetPercent.toFixed(1)}%）；${why}，不标为「值得比较」或预算内。`,
           );
@@ -906,12 +915,16 @@ export function evaluateSelection(
       }
     }
 
+    const candidateBudgetAssessment =
+      requirementResolution.requirementCoverageStatus === "SATISFIED"
+        ? budgetAssessment
+        : "UNKNOWN";
     const candidate: SelectionCandidate = {
       product,
-      budgetAssessment,
+      budgetAssessment: candidateBudgetAssessment,
       recommendationType: "UNKNOWN_BUDGET",
       score: candidateScore({
-        budgetAssessment,
+        budgetAssessment: candidateBudgetAssessment,
         product,
         requirement,
       }),

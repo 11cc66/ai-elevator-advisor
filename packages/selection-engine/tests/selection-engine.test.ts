@@ -79,8 +79,34 @@ function product(
 }
 
 describe("deterministic selection engine", () => {
-  it("keeps an 8-stop 630 kg / 1.0 m/s candidate comparable without floor-based capacity or speed exclusion", () => {
-    const result = evaluateSelection(requirement, [product()]);
+  it("prefers a 590,000 8-stop candidate and keeps a 630 kg / 1.0 m/s 8-stop candidate only over budget when no extra need is recorded", () => {
+    const withinBudget = product({
+      productId: "demo-product-590",
+      modelCode: "R630-590",
+      name: "DEMO 590,000 8站候选",
+      specification: {
+        ...product().specification,
+        maxStops: 8,
+      },
+      price: {
+        ...defaultPrice,
+        minimumAmount: 590_000,
+        maximumAmount: 590_000,
+        equipmentPriceAmount: 530_000,
+        wholeItemPriceAmount: 590_000,
+      },
+    });
+    const overBudget = product({
+      productId: "demo-product-630",
+      specification: {
+        ...product().specification,
+        maxStops: 8,
+      },
+    });
+    const result = evaluateSelection(requirement, [
+      overBudget,
+      withinBudget,
+    ]);
     expect(result.status).toBe("COMPLETED");
     expect(result.derivedTargets).toMatchObject({
       stopCount: 8,
@@ -88,23 +114,50 @@ describe("deterministic selection engine", () => {
     });
     expect(result.derivedTargets.minimumCapacityKg).toBeUndefined();
     expect(result.derivedTargets.minimumSpeedMps).toBeUndefined();
-    expect(result.improvementCandidates).toHaveLength(1);
-    expect(result.improvementCandidates[0]).toMatchObject({
-      budgetAssessment: "SLIGHTLY_OVER_BUDGET_IMPROVEMENT",
-      dataClassification: "DEMO_MOCK",
+    expect(result.recommendations).toHaveLength(1);
+    expect(result.recommendations[0]).toMatchObject({
       product: {
+        productId: "demo-product-590",
         specification: {
           capacityKg: 630,
           speedMps: 1,
           maxStops: 8,
         },
       },
+      budgetAssessment: "WITHIN_BUDGET",
+      recommendationType: "PRIMARY",
+      budgetComparison: {
+        totalAmount: 590_000,
+        worthComparing: false,
+      },
+    });
+    expect(result.alternatives).toHaveLength(0);
+    expect(result.improvementCandidates).toHaveLength(0);
+    expect(result.overBudgetCandidates).toHaveLength(1);
+    expect(result.overBudgetCandidates?.[0]).toMatchObject({
+      product: {
+        productId: "demo-product-630",
+        specification: {
+          capacityKg: 630,
+          speedMps: 1,
+          maxStops: 8,
+        },
+      },
+      budgetAssessment: "OVER_BUDGET",
+      recommendationType: "OVER_BUDGET_COMPARISON",
+      dataClassification: "DEMO_MOCK",
+      budgetComparison: {
+        totalAmount: 630_000,
+        overBudgetAmount: 30_000,
+        overBudgetPercent: 5,
+        worthComparing: false,
+      },
     });
     expect(
-      result.improvementCandidates[0]?.matchingReasons.join(" "),
+      result.overBudgetCandidates?.[0]?.matchingReasons.join(" "),
     ).toContain("630 kg");
     expect(
-      result.improvementCandidates[0]?.matchingReasons.join(" "),
+      result.overBudgetCandidates?.[0]?.matchingReasons.join(" "),
     ).toContain("不代表工程适配");
     expect(result.professionalReviewRequired).toBe(true);
   });
@@ -112,7 +165,7 @@ describe("deterministic selection engine", () => {
   it("shows comparable measurements as pending on-site verification when dimensions are absent", () => {
     const result = evaluateSelection(requirement, [product()]);
     const verification =
-      result.improvementCandidates[0]?.siteVerification;
+      result.overBudgetCandidates?.[0]?.siteVerification;
     expect(verification?.requiresOnSiteVerification).toBe(true);
     expect(verification?.items).toHaveLength(4);
     expect(
@@ -177,7 +230,7 @@ describe("deterministic selection engine", () => {
       },
       [product()],
     );
-    const width = result.improvementCandidates[0]?.siteVerification
+    const width = result.overBudgetCandidates?.[0]?.siteVerification
       ?.items.find((item) => item.key === "shaftWidthMm");
     expect(width).toMatchObject({
       status: "NO_CLEAR_CONFLICT",
@@ -333,7 +386,7 @@ describe("deterministic selection engine", () => {
 
     expect(result.unmetCandidates?.[0]).toMatchObject({
       product: { productId: "unsupported-wheelchair-630" },
-      budgetAssessment: "OVER_BUDGET",
+      budgetAssessment: "UNKNOWN",
       recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
         totalAmount: 630_000,
@@ -595,7 +648,7 @@ describe("deterministic selection engine", () => {
     ]);
     expect(slowButComparable.status).toBe("COMPLETED");
     expect(
-      slowButComparable.improvementCandidates[0]?.product.productId,
+      slowButComparable.overBudgetCandidates?.[0]?.product.productId,
     ).toBe("slow-benchmark");
   });
 
@@ -736,6 +789,10 @@ describe("deterministic selection engine", () => {
       expect(
         candidate.requirementResolution?.requirementCoverageStatus,
       ).toBe("NOT_MET");
+      expect(candidate.budgetAssessment).toBe("UNKNOWN");
+      expect(candidate.budgetComparison?.totalAmount).toEqual(
+        expect.any(Number),
+      );
       expect(candidate.budgetComparison?.worthComparing).not.toBe(
         true,
       );
@@ -754,6 +811,10 @@ describe("deterministic selection engine", () => {
       expect(
         candidate.requirementResolution?.requirementCoverageStatus,
       ).toBe("UNKNOWN");
+      expect(candidate.budgetAssessment).toBe("UNKNOWN");
+      expect(candidate.budgetComparison?.totalAmount).toEqual(
+        expect.any(Number),
+      );
       expect(candidate.budgetComparison?.worthComparing).not.toBe(
         true,
       );

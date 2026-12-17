@@ -68,33 +68,76 @@ function product(
 }
 
 describe("selection comparison card", () => {
-  it("renders benchmark reasons, price breakdown, missing measurements, and the worth-comparing result", () => {
-    const result = evaluateSelection(requirement, [product()]);
-    const candidate = result.improvementCandidates[0];
-    if (!candidate) {
-      throw new Error("Expected a worth-comparing candidate.");
+  it("shows a 590,000 8-stop quote as primary and only marks a 630,000 8-stop quote over budget when no extra need is recorded", () => {
+    const result = evaluateSelection(requirement, [
+      product({
+        productId: "R630-590",
+        modelCode: "R630-590",
+        name: "DEMO 590,000 8站候选",
+        specification: {
+          ...product().specification,
+          maxStops: 8,
+        },
+        price: {
+          ...defaultPrice,
+          equipmentPriceAmount: 530_000,
+          installationFeeAmount: 60_000,
+          wholeItemPriceAmount: 590_000,
+        },
+      }),
+      product({
+        productId: "R630-630",
+        modelCode: "R630-630",
+        name: "DEMO 630,000 8站候选",
+        specification: {
+          ...product().specification,
+          maxStops: 8,
+        },
+      }),
+    ]);
+    const primary = result.recommendations[0];
+    const overBudget = result.overBudgetCandidates?.[0];
+    if (!primary || !overBudget) {
+      throw new Error(
+        "Expected a primary candidate and an over-budget comparison.",
+      );
     }
+    expect(result.improvementCandidates).toHaveLength(0);
 
-    const html = renderToStaticMarkup(
-      createElement(SelectionComparisonCard, { candidate }),
+    const primaryHtml = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate: primary }),
     );
+    expect(primaryHtml).toContain('data-budget-assessment="WITHIN_BUDGET"');
+    expect(primaryHtml).toContain("首选方案");
+    expect(primaryHtml).toContain("参考预算内");
+    expect(primaryHtml).toContain("¥590,000");
 
-    expect(html).toContain('data-budget-assessment="SLIGHTLY_OVER_BUDGET_IMPROVEMENT"');
-    expect(html).toContain('data-worth-comparing="true"');
-    expect(html).toContain("630 kg / 1 m/s");
-    expect(html).toContain("设备价");
-    expect(html).toContain("¥570,000");
-    expect(html).toContain("安装费");
-    expect(html).toContain("¥60,000");
-    expect(html).toContain("整项价格");
-    expect(html).toContain("¥630,000");
-    expect(html).toContain("整项价格（设备、安装及已声明范围）");
-    expect(html).toContain("值得比较");
-    expect(html).toContain("超出参考预算 ¥30,000");
-    expect(html).toContain("可比较，待现场测量");
-    expect(html).toContain("不构成工程适配结论");
-    expect(html).toContain("DEMO_MOCK synthetic whole-item quote");
-    expect(html).toContain('data-wheelchair-coverage="NOT_REQUIRED"');
+    const overBudgetHtml = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate: overBudget }),
+    );
+    expect(overBudgetHtml).toContain('data-budget-assessment="OVER_BUDGET"');
+    expect(overBudgetHtml).toContain('data-worth-comparing="false"');
+    expect(overBudgetHtml).toContain("630 kg / 1 m/s");
+    expect(overBudgetHtml).toContain("设备价");
+    expect(overBudgetHtml).toContain("¥570,000");
+    expect(overBudgetHtml).toContain("安装费");
+    expect(overBudgetHtml).toContain("¥60,000");
+    expect(overBudgetHtml).toContain("整项价格");
+    expect(overBudgetHtml).toContain("¥630,000");
+    expect(overBudgetHtml).toContain("整项价格（设备、安装及已声明范围）");
+    expect(overBudgetHtml).toContain("超出参考预算 ¥30,000");
+    expect(overBudgetHtml).toContain(
+      "不标为“值得比较”或预算内",
+    );
+    expect(overBudgetHtml).not.toContain(
+      "值得比较：整项价格超出参考预算",
+    );
+    expect(overBudgetHtml).toContain("可比较，待现场测量");
+    expect(overBudgetHtml).toContain("不构成工程适配结论");
+    expect(overBudgetHtml).toContain("DEMO_MOCK synthetic whole-item quote");
+    expect(overBudgetHtml).toContain(
+      'data-wheelchair-coverage="NOT_REQUIRED"',
+    );
   });
 
   it("distinguishes two 8-stop 630,000 quotes by sourced wheelchair-access coverage", () => {
@@ -143,15 +186,18 @@ describe("selection comparison card", () => {
     expect(eligibleHtml).toContain(
       'data-budget-assessment="SLIGHTLY_OVER_BUDGET_IMPROVEMENT"',
     );
-    expect(eligibleHtml).toContain("轮椅通行：有来源支持");
+    expect(eligibleHtml).toContain(
+      "电梯设备有来源支持轮椅通行；楼栋入口到家门是否有台阶，待现场确认",
+    );
     expect(eligibleHtml).toContain("超出参考预算 ¥30,000");
 
     expect(unsupportedHtml).toContain(
       'data-wheelchair-coverage="NOT_MET"',
     );
     expect(unsupportedHtml).toContain(
-      'data-budget-assessment="OVER_BUDGET"',
+      'data-budget-assessment="UNKNOWN"',
     );
+    expect(unsupportedHtml).toContain("¥630,000");
     expect(unsupportedHtml).toContain("轮椅通行：明确不满足");
     expect(unsupportedHtml).toContain(
       "候选明确不支持已记录的轮椅通行需求",
@@ -207,7 +253,13 @@ describe("selection comparison card", () => {
         createElement(SelectionComparisonCard, { candidate }),
       );
       expect(html).toContain('data-requirement-status="NOT_MET"');
+      expect(html).toContain('data-budget-assessment="UNKNOWN"');
       expect(html).toContain("不满足需求");
+      expect(html).toContain(
+        candidate.product.productId === "seven-stop-590"
+          ? "¥590,000"
+          : "¥580,000",
+      );
       expect(html).not.toContain("参考预算内");
       expect(html).not.toContain(
         "值得比较：整项价格超出参考预算",
@@ -238,6 +290,7 @@ describe("selection comparison card", () => {
     );
 
     expect(html).toContain('data-requirement-status="NOT_MET"');
+    expect(html).toContain('data-budget-assessment="UNKNOWN"');
     expect(html).toContain('data-worth-comparing="false"');
     expect(html).toContain("未证明满足：");
     expect(html).toContain("候选最大停靠站 7 站");
