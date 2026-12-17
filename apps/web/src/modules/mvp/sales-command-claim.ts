@@ -5,6 +5,7 @@ import {
   randomUUID,
 } from "node:crypto";
 
+import { quoteResponseTypeSchema } from "@elevator/contracts";
 import type {
   QuotePublishInput,
   ProjectReviewerRole,
@@ -3309,12 +3310,12 @@ export function mapQuoteResponseRow(
       replayed: false,
     });
   }
+  const responseType = quoteResponseTypeSchema.safeParse(row.responseType);
   if (
     typeof row.responseId !== "string" ||
     typeof row.publicationId !== "string" ||
     typeof row.version !== "number" ||
-    (row.responseType !== "INTERESTED" &&
-      row.responseType !== "CONTACT_REQUESTED") ||
+    !responseType.success ||
     !(row.createdAt instanceof Date)
   ) {
     throw new AppError(
@@ -3328,7 +3329,7 @@ export function mapQuoteResponseRow(
     responseId: row.responseId,
     publicationId: row.publicationId,
     version: row.version,
-    responseType: row.responseType,
+    responseType: responseType.data,
     createdAt: row.createdAt,
     replayed: row.replayed,
   };
@@ -3387,6 +3388,7 @@ function parseSalesQuoteResponse(
     );
   }
   const response = value as Record<string, unknown>;
+  const responseType = quoteResponseTypeSchema.safeParse(response.responseType);
   if (
     typeof response.responseId !== "string" ||
     typeof response.projectId !== "string" ||
@@ -3395,8 +3397,7 @@ function parseSalesQuoteResponse(
     typeof response.publicationId !== "string" ||
     typeof response.versionId !== "string" ||
     typeof response.version !== "number" ||
-    (response.responseType !== "INTERESTED" &&
-      response.responseType !== "CONTACT_REQUESTED") ||
+    !responseType.success ||
     typeof response.createdAt !== "string" ||
     typeof response.contextState !== "string"
   ) {
@@ -3447,7 +3448,7 @@ function parseSalesQuoteResponse(
     publicationId: response.publicationId,
     versionId: response.versionId,
     version: response.version,
-    responseType: response.responseType,
+    responseType: responseType.data,
     createdAt: new Date(response.createdAt),
     contextState: response.contextState,
     handlingState,
@@ -4988,11 +4989,11 @@ function parseCustomerQuoteResponse(
     );
   }
   const response = value as Record<string, unknown>;
+  const responseType = quoteResponseTypeSchema.safeParse(response.responseType);
   if (
     typeof response.id !== "string" ||
     response.publicationId !== publicationId ||
-    (response.responseType !== "INTERESTED" &&
-      response.responseType !== "CONTACT_REQUESTED") ||
+    !responseType.success ||
     typeof response.createdAt !== "string"
   ) {
     throw new AppError(
@@ -5026,7 +5027,7 @@ function parseCustomerQuoteResponse(
   return {
     id: response.id,
     publicationId: response.publicationId,
-    responseType: response.responseType,
+    responseType: responseType.data,
     createdAt: new Date(response.createdAt),
     handlingState,
     handledAt:

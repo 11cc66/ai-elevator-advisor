@@ -1536,6 +1536,7 @@ enum QuotationDraftLineCategory {
 enum QuotationDraftPublicationResponseType {
   INTERESTED
   CONTACT_REQUESTED
+  ADJUSTMENT_REQUESTED
 }
 
 model QuotationDraft {

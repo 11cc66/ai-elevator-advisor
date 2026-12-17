@@ -255,7 +255,7 @@ async function publishQuote(input: {
   return { publicationId, versionId };
 }
 
-test("revised quote response, reschedule, attendance, checklist and document review stay bound", async ({
+test("revised quote adjustment response, reschedule, attendance, checklist and document review stay bound", async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -763,8 +763,55 @@ test("revised quote response, reschedule, attendance, checklist and document rev
       "DEMO_MOCK 换版后客户报价公开范围。",
     );
     await expect(publishedQuote).toContainText("¥550,000.00");
+    const revisedQuoteStateBeforeResponse =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: revisedQuote.versionId },
+        select: {
+          status: true,
+          subtotalAmountMinor: true,
+          taxAmountMinor: true,
+          totalAmountMinor: true,
+          review: {
+            select: {
+              decision: true,
+              reviewerUserId: true,
+            },
+          },
+          publication: {
+            select: {
+              id: true,
+              projectId: true,
+              handoffId: true,
+              versionId: true,
+              version: {
+                select: { version: true },
+              },
+            },
+          },
+        },
+      });
+    expect(revisedQuoteStateBeforeResponse).toMatchObject({
+      status: "INTERNAL_REVIEW_APPROVED",
+      subtotalAmountMinor: 53_500_000,
+      taxAmountMinor: 1_500_000,
+      totalAmountMinor: 55_000_000,
+      review: {
+        decision: "APPROVED",
+        reviewerUserId: salesOtherUser.id,
+      },
+      publication: {
+        id: revisedQuote.publicationId,
+        projectId: project.id,
+        handoffId: revisedHandoffId,
+        versionId: revisedQuote.versionId,
+      },
+    });
+    const revisedQuoteVersion =
+      revisedQuoteStateBeforeResponse.publication?.version
+        .version ?? 0;
+    expect(revisedQuoteVersion).toBeGreaterThan(0);
 
-    await page.getByLabel("有意向").check();
+    await page.getByLabel("需要调整").check();
     const responsePromise = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -780,7 +827,7 @@ test("revised quote response, reschedule, attendance, checklist and document rev
     const revisedResponseId = (
       (await response.json()) as { responseId: string }
     ).responseId;
-    await expect(page.getByText("已记录：有意向")).toBeVisible();
+    await expect(page.getByText("已记录：需要调整")).toBeVisible();
     await publishedQuote.screenshot({
       path: path.join(
         screenshotRoot,
@@ -788,7 +835,7 @@ test("revised quote response, reschedule, attendance, checklist and document rev
       ),
     });
     await page.reload({ waitUntil: "networkidle" });
-    await expect(page.getByText("已记录：有意向")).toBeVisible();
+    await expect(page.getByText("已记录：需要调整")).toBeVisible();
     await page.screenshot({
       path: path.join(
         screenshotRoot,
@@ -855,8 +902,73 @@ test("revised quote response, reschedule, attendance, checklist and document rev
       projectId: project.id,
       requirementId: revisedRequirement.id,
       selectionRunId: revisedSelectionRun.id,
-      responseType: "INTERESTED",
+      responseType: "ADJUSTMENT_REQUESTED",
     });
+    const duplicateAdjustmentResponse = await page.request.post(
+      `/api/projects/${project.id}/quote-responses`,
+      {
+        data: {
+          projectId: project.id,
+          publicationId: revisedQuote.publicationId,
+          responseType: "ADJUSTMENT_REQUESTED",
+        },
+      },
+    );
+    expect(
+      duplicateAdjustmentResponse.status(),
+      await duplicateAdjustmentResponse.text(),
+    ).toBe(200);
+    expect(
+      (await duplicateAdjustmentResponse.json()) as {
+        responseId: string;
+        publicationId: string;
+        responseType: string;
+        replayed: boolean;
+      },
+    ).toMatchObject({
+      responseId: revisedResponseId,
+      publicationId: revisedQuote.publicationId,
+      responseType: "ADJUSTMENT_REQUESTED",
+      replayed: true,
+    });
+    expect(
+      await ownerPrisma.quotationDraftPublicationResponse.count({
+        where: {
+          publicationId: revisedQuote.publicationId,
+          customerUserId: customerUser.id,
+        },
+      }),
+    ).toBe(1);
+    const revisedQuoteStateAfterResponse =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: revisedQuote.versionId },
+        select: {
+          status: true,
+          subtotalAmountMinor: true,
+          taxAmountMinor: true,
+          totalAmountMinor: true,
+          review: {
+            select: {
+              decision: true,
+              reviewerUserId: true,
+            },
+          },
+          publication: {
+            select: {
+              id: true,
+              projectId: true,
+              handoffId: true,
+              versionId: true,
+              version: {
+                select: { version: true },
+              },
+            },
+          },
+        },
+      });
+    expect(revisedQuoteStateAfterResponse).toEqual(
+      revisedQuoteStateBeforeResponse,
+    );
 
     await signOut(page.request);
     await signIn(page.request, salesUsername, salesPassword);
@@ -867,6 +979,7 @@ test("revised quote response, reschedule, attendance, checklist and document rev
     );
     await expect(revisionTodo).toBeVisible();
     await expect(revisionTodo).toContainText(projectName);
+    await expect(revisionTodo).toContainText("客户请求调整报价");
     await expect(
       revisionTodo.getByRole("link", { name: "处理报价回应" }),
     ).toHaveAttribute(
@@ -905,7 +1018,10 @@ test("revised quote response, reschedule, attendance, checklist and document rev
     );
     await expect(quoteResponseSection).toBeVisible();
     await expect(quoteResponseSection).toContainText(
-      "客户原回应：有意向",
+      "客户原回应：需要调整",
+    );
+    await expect(quoteResponseSection).toContainText(
+      `报价版本 v${revisedQuoteVersion}`,
     );
     await quoteResponseSection.screenshot({
       path: path.join(
@@ -2153,7 +2269,7 @@ test("revised quote response, reschedule, attendance, checklist and document rev
     await page.goto(`/projects/${project.id}#published-quote`, {
       waitUntil: "networkidle",
     });
-    await expect(page.getByText("已处理：有意向")).toBeVisible();
+    await expect(page.getByText("已处理：需要调整")).toBeVisible();
     await expect(
       page.getByText("DEMO_MOCK 客户确认愿意继续推进新版报价。"),
     ).toHaveCount(0);
@@ -2164,7 +2280,7 @@ test("revised quote response, reschedule, attendance, checklist and document rev
       ),
     });
     await page.reload({ waitUntil: "networkidle" });
-    await expect(page.getByText("已处理：有意向")).toBeVisible();
+    await expect(page.getByText("已处理：需要调整")).toBeVisible();
 
     const revisedPublication =
       await ownerPrisma.quotationDraftPublication.findUniqueOrThrow({

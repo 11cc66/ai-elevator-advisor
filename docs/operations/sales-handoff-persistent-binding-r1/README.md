@@ -138,6 +138,13 @@ Customer quote response upgrade order is fixed:
 38. Apply `36-sales-quote-response-context-identity-fix.sql`.
 39. Apply `37-sales-quote-response-context-identity-verification.sql`.
 
+For the customer quote adjustment choice, apply Prisma migration
+`20261218100000_quote_adjustment_response`, then run
+`38-customer-quote-adjustment-response-candidate.sql` against the database
+with the existing quote response write command installed. Bring up the Web
+version that supports the new response type after those database steps.
+The original customer response types and version bindings still apply.
+
 SQL `20` and `22` contain the corrected response-list definition for fresh
 installs. Existing installs must apply forward fix `36` before verification
 `37`; the fix replaces only the read function and preserves ownership,

@@ -890,6 +890,7 @@ export const quotePublishSchema = z
 export const quoteResponseTypeSchema = z.enum([
   "INTERESTED",
   "CONTACT_REQUESTED",
+  "ADJUSTMENT_REQUESTED",
 ]);
 
 export const quoteResponseSchema = z

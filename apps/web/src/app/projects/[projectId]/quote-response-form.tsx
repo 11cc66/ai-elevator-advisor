@@ -3,15 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-import type { QuoteResponseType } from "@elevator/contracts";
+import { quoteResponseTypeSchema, type QuoteResponseType } from "@elevator/contracts";
 
 import { FormFeedback } from "@/components/form-feedback";
+import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import type { CustomerQuoteResponse } from "@/modules/mvp/sales-command-claim";
 import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
-
-function responseLabel(responseType: QuoteResponseType): string {
-  return responseType === "INTERESTED" ? "有意向" : "请销售联系";
-}
 
 export function QuoteResponseForm({
   projectId,
@@ -106,8 +103,8 @@ export function QuoteResponseForm({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-medium text-emerald-950">
             {response.handlingState === "HANDLED"
-              ? `已处理：${responseLabel(response.responseType)}`
-              : `已记录：${responseLabel(response.responseType)}`}
+              ? `已处理：${quoteResponseLabels[response.responseType].label}`
+              : `已记录：${quoteResponseLabels[response.responseType].label}`}
           </p>
           <span className="text-xs text-emerald-800">
             {response.handledAt
@@ -124,7 +121,7 @@ export function QuoteResponseForm({
         </p>
         <p className="mt-2 text-xs leading-5 text-emerald-900">
           {response.handlingState === "HANDLED"
-            ? "销售已登记联系结果。内部跟进备注不会在客户页面展示。"
+            ? "销售已登记处理结果。内部跟进备注不会在客户页面展示。"
             : "回应绑定当前已发布报价，销售负责人将在工作台查看并处理。"}
         </p>
       </div>
@@ -138,34 +135,32 @@ export function QuoteResponseForm({
         回应只记录在当前不可变报价版本上；不会视为下单、合同或技术确认。
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {(
-          [
-            ["INTERESTED", "有意向", "希望继续了解当前报价"],
-            ["CONTACT_REQUESTED", "请销售联系", "请销售负责人联系我"],
-          ] as const
-        ).map(([value, label, description]) => (
-          <label
-            className={
-              selected === value
-                ? "cursor-pointer rounded-lg border border-cyan-700 bg-white p-3"
-                : "cursor-pointer rounded-lg border border-cyan-200 bg-white/70 p-3"
-            }
-            key={value}
-          >
-            <input
-              checked={selected === value}
-              disabled={pending || expired}
-              name="responseType"
-              onChange={() => setSelected(value)}
-              type="radio"
-              value={value}
-            />
-            <span className="ml-2 font-medium">{label}</span>
-            <span className="mt-1 block text-xs text-slate-500">
-              {description}
-            </span>
-          </label>
-        ))}
+        {quoteResponseTypeSchema.options.map((value) => {
+          const { label, description } = quoteResponseLabels[value];
+          return (
+            <label
+              className={
+                selected === value
+                  ? "cursor-pointer rounded-lg border border-cyan-700 bg-white p-3"
+                  : "cursor-pointer rounded-lg border border-cyan-200 bg-white/70 p-3"
+              }
+              key={value}
+            >
+              <input
+                checked={selected === value}
+                disabled={pending || expired}
+                name="responseType"
+                onChange={() => setSelected(value)}
+                type="radio"
+                value={value}
+              />
+              <span className="ml-2 font-medium">{label}</span>
+              <span className="mt-1 block text-xs text-slate-500">
+                {description}
+              </span>
+            </label>
+          );
+        })}
       </div>
       <button
         className="admin-button mt-3"
