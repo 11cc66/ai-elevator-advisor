@@ -100,7 +100,10 @@ export interface SalesHandoffRecord {
       | "rulesVersion"
       | "result"
       | "createdAt"
-    >
+    > & {
+      projectId?: string;
+      inputSnapshot?: unknown;
+    }
   >;
   selectionRun: Pick<
     SelectionRunRecord,

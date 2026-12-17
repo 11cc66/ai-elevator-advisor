@@ -30,8 +30,10 @@ import {
   loadSalesQualificationInbox,
 } from "@/modules/mvp/sales-assignment";
 import { listSalesHandoffs } from "@/modules/mvp/store";
+import { loadProjectSurveyMaterialFacts } from "@/modules/mvp/survey-material-service";
+import { buildSalesInitialScreeningSummary } from "@/modules/selection/sales-screening-summary";
+import { buildSalesScreeningSuggestions } from "@/modules/selection/sales-screening-suggestions";
 import {
-  getDataClassificationPresentation,
   getMissingFieldLabels,
   getRequirementFieldLabel,
   getSalesHandoffSelectionPresentation,
@@ -39,12 +41,17 @@ import {
   getScenarioPresentation,
   getSelectionStatusPresentation,
 } from "@/modules/workbench/presentation";
+import { resolveBoundSalesHandoffSelectionRun } from "@/modules/workbench/selection-consistency";
 import { buildSalesWorkbenchTodos } from "@/modules/workbench/sales-workbench-todos";
 
 import { FollowUpForm } from "./follow-up-form";
 import { SalesAssignmentForm } from "./sales-assignment-form";
 import { SalesQualificationForm } from "./sales-qualification-form";
 import { SalesWorkbenchTodosPanel } from "./sales-workbench-todos-panel";
+import {
+  SalesInitialScreeningSummaryPanel,
+  type SalesScreeningSuggestionActionState,
+} from "@/components/sales-initial-screening-summary";
 import { StatusBadge } from "@/components/status-badge";
 import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-form";
 import { SurveyAttendanceForm } from "./survey-attendance-form";
@@ -138,6 +145,10 @@ export default async function SalesPage() {
           .get(handoff.projectId)
           ?.has(PERMISSIONS.SALES_MANAGE),
       );
+  const materialFactsByProject =
+    await loadProjectSurveyMaterialFacts(
+      handoffs.map((handoff) => handoff.projectId),
+    );
   const statusCounts = handoffs.reduce<Record<string, number>>(
     (counts, handoff) => {
       counts[handoff.status] = (counts[handoff.status] ?? 0) + 1;
@@ -518,11 +529,8 @@ export default async function SalesPage() {
           const fieldProvenanceEntries = Object.entries(
             handoff.requirement?.fields.fieldProvenance ?? {},
           );
-          const boundSelectionRun = handoff.selectionRuns.find(
-            (run) =>
-              run.id === handoff.boundSelectionRunId &&
-              run.requirementId === handoff.boundRequirementId,
-          );
+          const boundSelectionRun =
+            resolveBoundSalesHandoffSelectionRun(handoff);
           const reportAvailable = Boolean(
             handoff.boundRequirementId &&
               handoff.boundSelectionRunId &&
@@ -540,6 +548,61 @@ export default async function SalesPage() {
                 : !boundSelectionRun
                   ? "绑定选型缺失或与绑定需求不一致，资料核对报告不可用。"
                   : null;
+          const screeningSummary =
+            buildSalesInitialScreeningSummary({
+              projectId: handoff.projectId,
+              boundRequirementId: handoff.boundRequirementId,
+              boundSelectionRunId: handoff.boundSelectionRunId,
+              requirement: handoff.requirement,
+              run: boundSelectionRun,
+            });
+          const checklistFrozenStatus =
+            documentReviewState?.state === "AVAILABLE"
+              ? documentReviewState.submissions[0]?.status ?? null
+              : null;
+          const existingChecklistLabels =
+            checklistState?.state === "AVAILABLE"
+              ? checklistState.items.map((item) => item.label)
+              : [];
+          const screeningSuggestions =
+            buildSalesScreeningSuggestions({
+              summary: screeningSummary,
+              requirementFields:
+                handoff.requirement?.fields ?? null,
+              existingChecklistLabels,
+              projectHasFiles:
+                materialFactsByProject.get(handoff.projectId)
+                  ?.hasFiles ?? false,
+            });
+          const checklistEditable =
+            handoff.assignedToId === session.user.id &&
+            handoff.selectionActionable &&
+            !handoffClosed &&
+            attendanceState?.state === "AVAILABLE" &&
+            Boolean(attendanceState.record) &&
+            checklistState?.state === "AVAILABLE" &&
+            checklistFrozenStatus !== "PENDING_REVIEW" &&
+            checklistFrozenStatus !== "COMPLETE";
+          const suggestionAction: SalesScreeningSuggestionActionState =
+            checklistEditable &&
+            attendanceState?.state === "AVAILABLE" &&
+            attendanceState.record
+              ? {
+                  mode: "EDITABLE",
+                  attendanceId: attendanceState.record.id,
+                  note: "复用现有首次勘察待补清单；请按现场需要逐项选用，不会自动登记为已收件、已测量或已通过审核。",
+                }
+              : {
+                  mode: "READ_ONLY",
+                  note: handoffClosed || !handoff.selectionActionable
+                    ? "当前交接仅可查看绑定历史快照，不能继续写入勘察清单。"
+                    : checklistFrozenStatus === "PENDING_REVIEW" ||
+                        checklistFrozenStatus === "COMPLETE"
+                      ? "当前清单处于送审或已确认齐全状态，建议仅供查看。"
+                      : handoff.assignedToId !== session.user.id
+                        ? "仅当前负责销售可在首次勘察清单中加入建议；当前仅供查看。"
+                        : "尚未登记到场并建立首次勘察清单；完成到场记录后可将建议加入待补项。",
+                };
           return (
           <section
             className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-6"
@@ -759,51 +822,13 @@ export default async function SalesPage() {
             ) : (
               <p className="mt-4 text-sm text-slate-500">尚无结构化需求。</p>
             )}
-            {handoff.selectionRun ? (
-              <div className="mt-3 rounded-xl border border-slate-200 p-4 text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-medium">初步选型</p>
-                  <span className="text-xs text-slate-500">
-                    当前状态：
-                    {handoff.currentSelectionStatus
-                      ? getSelectionStatusPresentation(
-                          handoff.currentSelectionStatus,
-                        ).label
-                      : "无当前选型"}
-                  </span>
-                  <StatusBadge
-                    label={
-                      getSelectionStatusPresentation(
-                        handoff.selectionRun.status,
-                      ).label
-                    }
-                    tone={
-                      getSelectionStatusPresentation(
-                        handoff.selectionRun.status,
-                      ).tone
-                    }
-                  />
-                </div>
-                {handoff.selectionRun.result.recommendations[0] ? (
-                  <p className="mt-2 text-slate-700">
-                    首选 {handoff.selectionRun.result.recommendations[0].product.manufacturer} ·
-                    {handoff.selectionRun.result.recommendations[0].product.modelCode} ·
-                    {
-                      getDataClassificationPresentation(
-                        handoff.selectionRun.result.recommendations[0]
-                          .dataClassification,
-                      ).label
-                    }
-                  </p>
-                ) : (
-                  <p className="mt-2 text-slate-500">当前没有有效推荐，需人工核对约束。</p>
-                )}
-              </div>
-            ) : (
-              <p className="mt-3 text-sm text-slate-500">
-                当前需求尚无有效初步选型记录。
-              </p>
-            )}
+            <SalesInitialScreeningSummaryPanel
+              handoffId={handoff.id}
+              projectId={handoff.projectId}
+              suggestionAction={suggestionAction}
+              suggestions={screeningSuggestions}
+              summary={screeningSummary}
+            />
             {handoff.selectionRuns.length > 0 ? (
               <details className="mt-3 rounded-xl bg-slate-50 p-3 text-sm">
                 <summary className="cursor-pointer font-medium">
@@ -814,9 +839,9 @@ export default async function SalesPage() {
                     <li key={run.id}>
                       {run.createdAt.toLocaleString("zh-CN")} ·{" "}
                       {getSelectionStatusPresentation(run.status).label}
-                      {run.id === handoff.selectionRun?.id
-                        ? " · 当前"
-                        : " · 历史"}
+                      {run.id === handoff.boundSelectionRunId
+                        ? " · 交接绑定"
+                        : " · 其他历史"}
                     </li>
                   ))}
                 </ul>
