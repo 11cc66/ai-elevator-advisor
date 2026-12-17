@@ -8,8 +8,11 @@ import {
 function requirement(input: {
   id: string;
   floorCount?: number;
+  stopCount?: number;
   budgetMax?: number;
   externalInstallationAllowed?: boolean;
+  wheelchairAccessRequired?: boolean;
+  shaftWidthMm?: number;
 }) {
   return {
     id: input.id,
@@ -20,9 +23,12 @@ function requirement(input: {
     fields: {
       buildingUse: "住宅",
       floorCount: input.floorCount,
+      stopCount: input.stopCount,
       budgetMax: input.budgetMax,
       externalInstallationAllowed:
         input.externalInstallationAllowed,
+      wheelchairAccessRequired: input.wheelchairAccessRequired,
+      shaftWidthMm: input.shaftWidthMm,
     },
   };
 }
@@ -115,5 +121,40 @@ describe("advisor form state", () => {
       "floorCount",
       "buildingHeight",
     ]);
+  });
+
+  it("round-trips actual stops and sourced site measurements through the form", () => {
+    const current = requirement({
+      id: "requirement-8",
+      floorCount: 8,
+      stopCount: 8,
+      wheelchairAccessRequired: true,
+      shaftWidthMm: 1600,
+    });
+    const values = createRequirementFormValues(current);
+
+    expect(values.floorCount).toBe("8");
+    expect(values.stopCount).toBe("8");
+    expect(values.wheelchairAccessRequired).toBe("true");
+    expect(values.shaftWidthMm).toBe("1600");
+
+    const next = requirement({
+      id: "requirement-9",
+      floorCount: 8,
+      stopCount: 7,
+      wheelchairAccessRequired: false,
+      shaftWidthMm: 1700,
+    });
+    const merged = applyServerRequirementToDraft({
+      currentValues: values,
+      dirtyFields: new Set(["shaftWidthMm"]),
+      previousRequirement: current,
+      nextRequirement: next,
+    });
+
+    expect(merged.values.stopCount).toBe("7");
+    expect(merged.values.wheelchairAccessRequired).toBe("false");
+    expect(merged.values.shaftWidthMm).toBe("1600");
+    expect(merged.conflictFields).toEqual(["shaftWidthMm"]);
   });
 });

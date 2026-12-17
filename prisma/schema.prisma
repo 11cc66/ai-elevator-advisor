@@ -1153,6 +1153,7 @@ model ProductSpecification {
   capacityKg         Int?
   speedMps           Decimal?                  @db.Decimal(5, 2)
   maxFloors          Int?
+  maxStops           Int?
   maxTravelM         Decimal?                  @db.Decimal(7, 2)
   shaftWidthMm       Int?
   shaftDepthMm       Int?
@@ -1160,6 +1161,8 @@ model ProductSpecification {
   overheadMm         Int?
   doorConfiguration  String?                   @db.VarChar(100)
   machineRoomType    String?                   @db.VarChar(50)
+  supportsWheelchairAccess       Boolean?
+  wheelchairAccessSourceReference String?      @db.VarChar(500)
   sourceReference    String?                   @db.VarChar(500)
   verificationStatus CatalogVerificationStatus @default(DEMO_MOCK)
   effectiveFrom      DateTime?                 @db.Timestamptz(6)
@@ -1179,6 +1182,12 @@ model ProductPrice {
   region          String              @default("DEMO") @db.VarChar(80)
   minimumAmount   Int?
   maximumAmount   Int?
+  equipmentPriceAmount Int?
+  installationFeeAmount Int?
+  wholeItemPriceAmount Int?
+  conflictingWholeItemPriceAmount Int?
+  priceScope      String?             @db.VarChar(50)
+  priceEvidenceConflict Boolean        @default(false)
   sourceReference String?             @db.VarChar(500)
   validityStatus  PriceValidityStatus @default(DEMO_MOCK)
   effectiveFrom   DateTime?           @db.Timestamptz(6)

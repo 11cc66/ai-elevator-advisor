@@ -87,6 +87,7 @@ interface SelectionResponse {
     result: {
       rulesVersion: string;
       derivedTargets: {
+        stopCount?: number;
         minimumCapacityKg?: number;
         minimumSpeedMps?: number;
         estimatedBuildingHeightM?: number;
@@ -387,10 +388,10 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       ((await firstSelectionResponse.json()) as SelectionResponse).run;
     expect(firstRun.requirementId).toBe(firstConfirmed.id);
     expect(firstRun.result.derivedTargets).toMatchObject({
-      minimumCapacityKg: 1000,
-      minimumSpeedMps: 1.5,
       estimatedBuildingHeightM: 24,
     });
+    expect(firstRun.result.derivedTargets.minimumCapacityKg).toBeUndefined();
+    expect(firstRun.result.derivedTargets.minimumSpeedMps).toBeUndefined();
     const stalePatch = await page.request.patch(
       `/api/projects/${projectId}/requirements`,
       {
@@ -425,9 +426,10 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     );
     await expect(firstRunCard).toContainText("客户填写");
     await expect(firstRunCard).toContainText("24 m");
-    await expect(firstRunCard).toContainText("规则版本 v1.0.0");
-    await expect(firstRunCard).toContainText("最低载重 1000 kg");
-    await expect(firstRunCard).toContainText("最低速度 1.5 m/s");
+    await expect(firstRunCard).toContainText("规则版本 v1.1.0");
+    await expect(firstRunCard).toContainText(
+      "当前规则不根据楼层数推导最低载重或速度",
+    );
     await expect(firstRunCard).toContainText(
       "本依据来自 DEMO_MOCK 确定性规则",
     );

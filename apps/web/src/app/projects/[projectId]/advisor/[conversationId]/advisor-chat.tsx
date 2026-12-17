@@ -257,8 +257,13 @@ export function AdvisorChat({
     }
     const validation = validateRequirementForm({
       floorCount: formValues.floorCount,
+      stopCount: formValues.stopCount,
       floorHeight: formValues.floorHeight,
       buildingHeight: formValues.buildingHeight,
+      shaftWidthMm: formValues.shaftWidthMm,
+      shaftDepthMm: formValues.shaftDepthMm,
+      pitDepthMm: formValues.pitDepthMm,
+      overheadMm: formValues.overheadMm,
       budgetMin: formValues.budgetMin,
       budgetMax: formValues.budgetMax,
     });
@@ -284,6 +289,10 @@ export function AdvisorChat({
         formValues.externalInstallationAllowed === ""
           ? undefined
           : formValues.externalInstallationAllowed === "true",
+      wheelchairAccessRequired:
+        formValues.wheelchairAccessRequired === ""
+          ? undefined
+          : formValues.wheelchairAccessRequired === "true",
       buildingDescription:
         formValues.buildingDescription.trim() || undefined,
       siteConditions:
@@ -550,6 +559,34 @@ export function AdvisorChat({
               ) : null}
             </label>
             <label className="block text-sm font-medium">
+              实际停靠站数（可选）
+              <input
+                aria-describedby={
+                  fieldErrors.stopCount ? "stop-count-error" : undefined
+                }
+                aria-invalid={Boolean(fieldErrors.stopCount)}
+                className="admin-input mt-1"
+                disabled={pending}
+                max="200"
+                min="1"
+                name="stopCount"
+                onChange={(event) =>
+                  updateField("stopCount", event.target.value)
+                }
+                step="1"
+                type="number"
+                value={formValues.stopCount}
+              />
+              {fieldErrors.stopCount ? (
+                <span
+                  className="mt-1 block text-xs text-red-700"
+                  id="stop-count-error"
+                >
+                  {fieldErrors.stopCount}
+                </span>
+              ) : null}
+            </label>
+            <label className="block text-sm font-medium">
               层高（米）
               <input
                 aria-describedby={
@@ -607,6 +644,53 @@ export function AdvisorChat({
                 </span>
               ) : null}
             </label>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p className="text-sm font-medium text-slate-800">
+                现场测量记录（可选）
+              </p>
+              <p className="mt-1 text-xs leading-5 text-slate-500">
+                仅用于初筛核对候选尺寸冲突，不构成工程适配结论；仍需现场与专业复核。
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {(
+                  [
+                    ["shaftWidthMm", "井道净宽（mm）"],
+                    ["shaftDepthMm", "井道净深（mm）"],
+                    ["pitDepthMm", "底坑深度（mm）"],
+                    ["overheadMm", "顶层高度（mm）"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label className="block text-sm font-medium" key={key}>
+                    {label}
+                    <input
+                      aria-describedby={
+                        fieldErrors[key] ? `${key}-error` : undefined
+                      }
+                      aria-invalid={Boolean(fieldErrors[key])}
+                      className="admin-input mt-1"
+                      disabled={pending}
+                      max="20000"
+                      min="1"
+                      name={key}
+                      onChange={(event) =>
+                        updateField(key, event.target.value)
+                      }
+                      step="1"
+                      type="number"
+                      value={formValues[key]}
+                    />
+                    {fieldErrors[key] ? (
+                      <span
+                        className="mt-1 block text-xs text-red-700"
+                        id={`${key}-error`}
+                      >
+                        {fieldErrors[key]}
+                      </span>
+                    ) : null}
+                  </label>
+                ))}
+              </div>
+            </div>
             <label className="block text-sm font-medium">
               参考预算下限（元，可选）
               <input
@@ -680,6 +764,25 @@ export function AdvisorChat({
                 <option value="">待确认</option>
                 <option value="true">可以</option>
                 <option value="false">不可以</option>
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              是否需要轮椅通行
+              <select
+                className="admin-input mt-1"
+                disabled={pending}
+                name="wheelchairAccessRequired"
+                onChange={(event) =>
+                  updateField(
+                    "wheelchairAccessRequired",
+                    event.target.value,
+                  )
+                }
+                value={formValues.wheelchairAccessRequired}
+              >
+                <option value="">待确认</option>
+                <option value="true">需要</option>
+                <option value="false">不需要</option>
               </select>
             </label>
             <label className="block text-sm font-medium">

@@ -358,11 +358,17 @@ export const requirementFieldKeys = [
   "buildingType",
   "installationScenario",
   "floorCount",
+  "stopCount",
   "floorHeight",
   "buildingHeight",
+  "shaftWidthMm",
+  "shaftDepthMm",
+  "pitDepthMm",
+  "overheadMm",
   "budgetMin",
   "budgetMax",
   "externalInstallationAllowed",
+  "wheelchairAccessRequired",
   "buildingDescription",
   "siteConditions",
   "drawingStatus",
@@ -461,11 +467,17 @@ export const requirementDraftSchema = z.object({
   buildingUse: z.string().trim().max(80).optional(),
   buildingType: z.string().trim().max(80).optional(),
   floorCount: z.number().int().min(1).max(200).optional(),
+  stopCount: z.number().int().min(1).max(200).optional(),
   floorHeight: z.number().positive().max(20).optional(),
   buildingHeight: z.number().positive().max(1000).optional(),
+  shaftWidthMm: z.number().int().positive().max(20_000).optional(),
+  shaftDepthMm: z.number().int().positive().max(20_000).optional(),
+  pitDepthMm: z.number().int().positive().max(20_000).optional(),
+  overheadMm: z.number().int().positive().max(20_000).optional(),
   budgetMin: z.number().int().nonnegative().max(1_000_000_000).optional(),
   budgetMax: z.number().int().nonnegative().max(1_000_000_000).optional(),
   externalInstallationAllowed: z.boolean().optional(),
+  wheelchairAccessRequired: z.boolean().optional(),
   buildingDescription: z.string().trim().max(4_000).optional(),
   siteConditions: z.string().trim().max(4_000).optional(),
   drawingStatus: z.enum([
@@ -543,6 +555,7 @@ export const productSpecSchema = z.object({
   capacityKg: z.number().int().positive().max(100_000).optional(),
   speedMps: z.number().positive().max(20).optional(),
   maxFloors: z.number().int().positive().max(200).optional(),
+  maxStops: z.number().int().positive().max(200).optional(),
   maxTravelM: z.number().positive().max(1_000).optional(),
   shaftWidthMm: z.number().int().positive().max(20_000).optional(),
   shaftDepthMm: z.number().int().positive().max(20_000).optional(),
@@ -550,12 +563,51 @@ export const productSpecSchema = z.object({
   overheadMm: z.number().int().positive().max(20_000).optional(),
   doorConfiguration: z.string().trim().max(100).optional(),
   machineRoomType: z.enum(["MRL", "MR", "UNKNOWN"]).default("UNKNOWN"),
+  supportsWheelchairAccess: z.boolean().optional(),
+  wheelchairAccessSourceReference: z
+    .string()
+    .trim()
+    .max(500)
+    .optional(),
 });
+
+export const priceScopeSchema = z.enum([
+  "EQUIPMENT_ONLY",
+  "INSTALLATION_ONLY",
+  "WHOLE_ITEM",
+  "UNKNOWN",
+]);
 
 export const productPriceSchema = z
   .object({
     minimumAmount: z.number().int().nonnegative().max(1_000_000_000).optional(),
     maximumAmount: z.number().int().nonnegative().max(1_000_000_000).optional(),
+    equipmentPriceAmount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(1_000_000_000)
+      .optional(),
+    installationFeeAmount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(1_000_000_000)
+      .optional(),
+    wholeItemPriceAmount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(1_000_000_000)
+      .optional(),
+    conflictingWholeItemPriceAmount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(1_000_000_000)
+      .optional(),
+    priceScope: priceScopeSchema.optional(),
+    priceEvidenceConflict: z.boolean().optional(),
     currency: z.string().trim().min(3).max(8).default("CNY"),
     region: z.string().trim().min(1).max(80).default("DEMO"),
     validityStatus: z.enum(["DEMO_MOCK", "VALID", "EXPIRED"]),
@@ -978,6 +1030,7 @@ export type ProductCreateInput = z.infer<typeof productCreateSchema>;
 export type ProductUpdateInput = z.infer<typeof productUpdateSchema>;
 export type ProductSpecInput = z.infer<typeof productSpecSchema>;
 export type ProductPriceInput = z.infer<typeof productPriceSchema>;
+export type PriceScope = z.infer<typeof priceScopeSchema>;
 export type SalesHandoffCreateInput = z.infer<
   typeof salesHandoffCreateSchema
 >;
