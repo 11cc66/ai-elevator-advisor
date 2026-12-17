@@ -1,3 +1,4 @@
+import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -204,10 +205,7 @@ export default async function QuoteDraftPage({
                 label={
                   selectedQuoteResponse.handlingState === "HANDLED"
                     ? "已处理"
-                    : selectedQuoteResponse.responseType ===
-                        "CONTACT_REQUESTED"
-                      ? "待联系"
-                      : "待处理"
+                    : quoteResponseLabels[selectedQuoteResponse.responseType].pending
                 }
                 tone={
                   selectedQuoteResponse.handlingState === "HANDLED"
@@ -222,9 +220,7 @@ export default async function QuoteDraftPage({
               <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm">
                 <p className="font-medium">
                   客户原回应：
-                  {selectedQuoteResponse.responseType === "INTERESTED"
-                    ? "有意向"
-                    : "请销售联系"}
+                  {quoteResponseLabels[selectedQuoteResponse.responseType].label}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   报价版本 v{selectedQuoteResponse.version} · 回应时间{" "}

@@ -1,3 +1,4 @@
+import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -436,9 +437,7 @@ export default async function SalesPage() {
                   <div>
                     <p className="font-semibold">{response.projectName}</p>
                     <p className="mt-1 text-sm text-slate-600">
-                      {response.responseType === "INTERESTED"
-                        ? "客户表示有意向"
-                        : "客户请求销售联系"}{" "}
+                      {quoteResponseLabels[response.responseType].summary}{" "}
                       · 报价版本 v{response.version}
                     </p>
                   </div>
@@ -447,10 +446,7 @@ export default async function SalesPage() {
                       label={
                         response.handlingState === "HANDLED"
                           ? "已处理"
-                          : response.responseType ===
-                              "CONTACT_REQUESTED"
-                            ? "待联系"
-                            : "待处理"
+                          : quoteResponseLabels[response.responseType].pending
                       }
                       tone={
                         response.handlingState === "HANDLED"

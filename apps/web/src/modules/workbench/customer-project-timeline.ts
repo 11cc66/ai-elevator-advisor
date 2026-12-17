@@ -1,3 +1,4 @@
+import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import type {
   CustomerPublishedQuote,
   SurveyAttendanceReadState,
@@ -70,10 +71,7 @@ function quoteResponseEvent(
     id: `quote-responded:${response.id}`,
     kind: "QUOTE_RESPONDED",
     eventAt: response.createdAt,
-    title:
-      response.responseType === "INTERESTED"
-        ? "客户表示有意向"
-        : "客户请求销售联系",
+    title: quoteResponseLabels[response.responseType].summary,
     description: `报价版本 v${quote.version}`,
     href: "#published-quote",
   };

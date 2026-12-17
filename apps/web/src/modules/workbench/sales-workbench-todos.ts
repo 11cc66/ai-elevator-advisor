@@ -1,3 +1,4 @@
+import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import type {
   SalesQuoteResponseRecord,
   SurveyAppointmentRecord,
@@ -126,9 +127,7 @@ export function buildSalesWorkbenchTodos(input: {
         projectName: handoff.projectName,
         title: "处理客户报价回应",
         description: `${handoff.projectName} · ${
-          response.responseType === "INTERESTED"
-            ? "客户表示有意向"
-            : "客户请求销售联系"
+          quoteResponseLabels[response.responseType].summary
         } · 报价 v${response.version}`,
         actionLabel: "处理报价回应",
         href:
