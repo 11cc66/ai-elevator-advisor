@@ -35,6 +35,28 @@ export interface SalesHandoffBinding {
   boundSelectionRunId: string | null;
 }
 
+export function resolveBoundSalesHandoffSelectionRun<
+  T extends SelectionRunCandidate,
+>(handoff: {
+  boundRequirementId: string | null;
+  boundSelectionRunId: string | null;
+  selectionRuns: readonly T[];
+}): T | null {
+  if (
+    !handoff.boundRequirementId ||
+    !handoff.boundSelectionRunId
+  ) {
+    return null;
+  }
+  return (
+    handoff.selectionRuns.find(
+      (run) =>
+        run.id === handoff.boundSelectionRunId &&
+        run.requirementId === handoff.boundRequirementId,
+    ) ?? null
+  );
+}
+
 export interface SalesHandoffSelectionContext<
   T extends SelectionRunCandidate,
 > {
