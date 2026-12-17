@@ -537,8 +537,20 @@ export default async function CustomerProjectPage({
                     ...run.result.improvementCandidates,
                     ...(run.result.overBudgetCandidates ?? []),
                   ];
+                  const budgetUnknownCandidates =
+                    run.result.budgetUnknownCandidates ?? [];
+                  const unmetCandidates =
+                    run.result.unmetCandidates ?? [];
+                  const unknownCandidates =
+                    run.result.unknownCandidates ?? [];
                   const excludedCandidates =
                     run.result.excludedCandidates ?? [];
+                  const shownCandidateCount =
+                    candidates.length +
+                    budgetUnknownCandidates.length +
+                    unmetCandidates.length +
+                    unknownCandidates.length +
+                    excludedCandidates.length;
                   return (
                   <section
                     className="rounded-xl bg-slate-50 p-4"
@@ -573,13 +585,16 @@ export default async function CustomerProjectPage({
                       <span className="text-xs text-slate-500">{run.createdAt.toLocaleString("zh-CN")}</span>
                     </div>
                     <SelectionBasisSummary run={run} />
-                    {candidates.length === 0 &&
-                    excludedCandidates.length === 0 ? (
+                    {shownCandidateCount === 0 ? (
                       <p className="mt-3 text-sm text-slate-600">
                         当前没有满足全部硬约束或预算条件的 DEMO 产品。
                       </p>
-                    ) : candidates.length > 0 ? (
-                      <div className="mt-3 space-y-3">
+                    ) : null}
+                    {candidates.length > 0 ? (
+                      <div
+                        className="mt-3 space-y-3"
+                        data-selection-group="comparable"
+                      >
                         {candidates.length > 1 ? (
                           <div
                             className="min-w-0 max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white"
@@ -652,8 +667,74 @@ export default async function CustomerProjectPage({
                         ))}
                       </div>
                     ) : null}
+                    {unmetCandidates.length > 0 ? (
+                      <div
+                        className="mt-3 space-y-3"
+                        data-selection-group="unmet"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-rose-950">
+                            不满足已记录需求
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-rose-900">
+                            以下候选明确不满足已记录需求，不进入首推或备选，也不据此判为预算内或值得比较。
+                          </p>
+                        </div>
+                        {unmetCandidates.map((candidate) => (
+                          <SelectionComparisonCard
+                            candidate={candidate}
+                            key={`unmet-${run.id}-${candidate.product.productId}`}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                    {unknownCandidates.length > 0 ? (
+                      <div
+                        className="mt-3 space-y-3"
+                        data-selection-group="unknown-spec"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-amber-950">
+                            关键规格未知
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-amber-900">
+                            关键规格或需求覆盖来源尚未确认，不冒充满足，不进入首推或备选。
+                          </p>
+                        </div>
+                        {unknownCandidates.map((candidate) => (
+                          <SelectionComparisonCard
+                            candidate={candidate}
+                            key={`unknown-${run.id}-${candidate.product.productId}`}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                    {budgetUnknownCandidates.length > 0 ? (
+                      <div
+                        className="mt-3 space-y-3"
+                        data-selection-group="budget-unknown"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-slate-800">
+                            总预算暂不可判断
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-slate-600">
+                            缺少明确人民币整项报价来源、币种不符或总价证据冲突时，不判预算内或值得比较，不自行换汇或取低价。
+                          </p>
+                        </div>
+                        {budgetUnknownCandidates.map((candidate) => (
+                          <SelectionComparisonCard
+                            candidate={candidate}
+                            key={`budget-unknown-${run.id}-${candidate.product.productId}`}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
                     {excludedCandidates.length > 0 ? (
-                      <div className="mt-3 space-y-3">
+                      <div
+                        className="mt-3 space-y-3"
+                        data-selection-group="excluded"
+                      >
                         <div>
                           <p className="text-sm font-semibold text-rose-950">
                             因现场尺寸冲突排除

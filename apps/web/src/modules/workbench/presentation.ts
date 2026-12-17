@@ -234,6 +234,21 @@ const RECOMMENDATION_TYPE: Record<string, Presentation> = {
     description: "整项价格超出参考预算，仅用于对照，不标为值得比较或预算内。",
     tone: "warning",
   },
+  UNMET_REQUIREMENT: {
+    label: "不满足需求",
+    description: "候选明确不满足已记录需求，不进入首推或备选。",
+    tone: "danger",
+  },
+  UNKNOWN_REQUIREMENT: {
+    label: "关键规格未知",
+    description: "关键规格或来源尚未确认，不冒充满足，不进入首推或备选。",
+    tone: "warning",
+  },
+  UNKNOWN_BUDGET: {
+    label: "总预算暂不可判断",
+    description: "缺少明确人民币整项报价来源、币种不符或总价证据冲突，不判预算内或值得比较。",
+    tone: "neutral",
+  },
 };
 
 const BUDGET_ASSESSMENT: Record<string, Presentation> = {

@@ -51,6 +51,7 @@ function productInput(input: {
   modelCode: string;
   name: string;
   maxStops?: number;
+  unknownMaxStops?: boolean;
   supportsWheelchairAccess?: boolean;
   wheelchairAccessSourceReference?: string;
   price: ProductCreateInput["price"];
@@ -67,7 +68,9 @@ function productInput(input: {
       capacityKg: 630,
       speedMps: 1,
       maxFloors: 18,
-      maxStops: input.maxStops ?? 8,
+      maxStops: input.unknownMaxStops
+        ? undefined
+        : input.maxStops ?? 8,
       maxTravelM: 51,
       shaftWidthMm: 1500,
       shaftDepthMm: 1400,
@@ -114,6 +117,20 @@ describe.sequential("old-building screening DB regression", () => {
       validityStatus: "DEMO_MOCK" as const,
       sourceReference: "DEMO_MOCK 整项合成报价",
     };
+    const price580 = {
+      ...wholeItemPrice,
+      minimumAmount: 580_000,
+      maximumAmount: 580_000,
+      equipmentPriceAmount: 520_000,
+      wholeItemPriceAmount: 580_000,
+    };
+    const price590 = {
+      ...wholeItemPrice,
+      minimumAmount: 590_000,
+      maximumAmount: 590_000,
+      equipmentPriceAmount: 530_000,
+      wholeItemPriceAmount: 590_000,
+    };
     const wheelchairSource =
       "DEMO_MOCK 轮椅通行合成配置来源（非工程适配）";
     const eligibleProductId = await createCatalogProduct(
@@ -134,7 +151,7 @@ describe.sequential("old-building screening DB regression", () => {
         supportsWheelchairAccess: false,
         wheelchairAccessSourceReference:
           "DEMO_MOCK 合成配置：不支持轮椅通行",
-        price: wholeItemPrice,
+        price: price580,
       }),
       audit,
     );
@@ -145,7 +162,7 @@ describe.sequential("old-building screening DB regression", () => {
         maxStops: 7,
         supportsWheelchairAccess: true,
         wheelchairAccessSourceReference: wheelchairSource,
-        price: wholeItemPrice,
+        price: price590,
       }),
       audit,
     );
@@ -178,6 +195,44 @@ describe.sequential("old-building screening DB regression", () => {
           priceEvidenceConflict: true,
           sourceReference: "DEMO_MOCK 同口径冲突整项报价证据",
         },
+      }),
+      audit,
+    );
+    const usdProductId = await createCatalogProduct(
+      productInput({
+        modelCode: `R630-USD-${suffix}`,
+        name: "DEMO 非人民币报价 580 USD",
+        supportsWheelchairAccess: true,
+        wheelchairAccessSourceReference: wheelchairSource,
+        price: {
+          ...price580,
+          currency: "USD",
+          sourceReference: "DEMO_MOCK USD 整项报价来源",
+        },
+      }),
+      audit,
+    );
+    const missingPriceSourceProductId = await createCatalogProduct(
+      productInput({
+        modelCode: `R630-NO-PRICE-SOURCE-${suffix}`,
+        name: "DEMO 缺整项价格来源 580k",
+        supportsWheelchairAccess: true,
+        wheelchairAccessSourceReference: wheelchairSource,
+        price: {
+          ...price580,
+          sourceReference: undefined,
+        },
+      }),
+      audit,
+    );
+    const unknownStopsProductId = await createCatalogProduct(
+      productInput({
+        modelCode: `R630-UNKNOWN-STOPS-${suffix}`,
+        name: "DEMO 停靠站未知 580k",
+        unknownMaxStops: true,
+        supportsWheelchairAccess: true,
+        wheelchairAccessSourceReference: wheelchairSource,
+        price: price580,
       }),
       audit,
     );
@@ -236,7 +291,7 @@ describe.sequential("old-building screening DB regression", () => {
       requirementVersion: 1,
     });
     expect(firstRun.requirementId).toBe(requirementV1.id);
-    expect(firstRun.rulesVersion).toBe("1.0.0");
+    expect(firstRun.rulesVersion).toBe("1.1.0");
 
     const storedFirst = await prisma.selectionRun.findUniqueOrThrow({
       where: { id: firstRun.id },
@@ -251,7 +306,7 @@ describe.sequential("old-building screening DB regression", () => {
     expect(storedFirst).toMatchObject({
       requirementId: requirementV1.id,
       requirementProjectId: project.id,
-      rulesVersion: "1.0.0",
+      rulesVersion: "1.1.0",
       inputSnapshot: {
         projectId: project.id,
         requirementId: requirementV1.id,
@@ -316,6 +371,7 @@ describe.sequential("old-building screening DB regression", () => {
         wheelchairAccessRequired: true,
         wheelchairAccessCovered: true,
         wheelchairAccessEvidenceComplete: true,
+        requirementCoverageStatus: "SATISFIED",
         resolvesRecordedRequirements: true,
       },
     });
@@ -331,44 +387,48 @@ describe.sequential("old-building screening DB regression", () => {
     ).toContain("轮椅通行");
 
     expect(
-      findCandidateByProductId(
-        output.overBudgetCandidates,
-        unsupportedProductId,
-      ),
-    ).toMatchObject({
-      budgetAssessment: "OVER_BUDGET",
+      readArray(output.recommendations, "recommendations"),
+    ).toHaveLength(0);
+    expect(
+      readArray(output.alternatives, "alternatives"),
+    ).toHaveLength(0);
+
+    const unmet = findCandidateByProductId(
+      output.unmetCandidates,
+      unsupportedProductId,
+    );
+    expect(unmet).toMatchObject({
+      recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
-        totalAmount: 630_000,
+        totalAmount: 580_000,
         worthComparing: false,
       },
       requirementResolution: {
         stopCovered: true,
         wheelchairAccessCovered: false,
+        requirementCoverageStatus: "NOT_MET",
         resolvesRecordedRequirements: false,
       },
     });
-    expect(
-      findCandidateByProductId(
-        output.overBudgetCandidates,
-        limitedProductId,
-      ),
-    ).toMatchObject({
-      budgetAssessment: "OVER_BUDGET",
+    const limitedUnmet = findCandidateByProductId(
+      output.unmetCandidates,
+      limitedProductId,
+    );
+    expect(limitedUnmet).toMatchObject({
+      recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
-        totalAmount: 630_000,
+        totalAmount: 590_000,
         worthComparing: false,
       },
       requirementResolution: {
         stopCovered: false,
+        requirementCoverageStatus: "NOT_MET",
         resolvesRecordedRequirements: false,
       },
     });
     expect(
       readArray(
-        findCandidateByProductId(
-          output.overBudgetCandidates,
-          limitedProductId,
-        )?.unmatchedConstraints,
+        limitedUnmet?.unmatchedConstraints,
         "limited constraints",
       ).join(" "),
     ).toContain(
@@ -380,12 +440,48 @@ describe.sequential("old-building screening DB regression", () => {
         eligibleProductId,
       ),
     ).toBeUndefined();
+    expect(
+      findCandidateByProductId(
+        output.improvementCandidates,
+        eligibleProductId,
+      ),
+    ).toBeDefined();
 
-    const positiveCandidates = [
-      ...readArray(output.recommendations, "recommendations"),
-      ...readArray(output.alternatives, "alternatives"),
-    ].map((item) => readRecord(item, "candidate"));
-    const equipmentOnlyCandidate = positiveCandidates.find(
+    expect(
+      findCandidateByProductId(
+        output.unknownCandidates,
+        unknownStopsProductId,
+      ),
+    ).toMatchObject({
+      recommendationType: "UNKNOWN_REQUIREMENT",
+      requirementResolution: {
+        requirementCoverageStatus: "UNKNOWN",
+        stopCovered: false,
+        resolvesRecordedRequirements: false,
+      },
+    });
+
+    const budgetUnknownCandidates = readArray(
+      output.budgetUnknownCandidates,
+      "budget unknown candidates",
+    ).map((item) => readRecord(item, "budget unknown candidate"));
+    const budgetUnknownIds = new Set([
+      equipmentOnlyProductId,
+      conflictingPriceProductId,
+      usdProductId,
+      missingPriceSourceProductId,
+    ]);
+    const targetBudgetUnknownCandidates =
+      budgetUnknownCandidates.filter((candidate) =>
+        budgetUnknownIds.has(
+          String(
+            readRecord(candidate.product, "candidate product")
+              .productId,
+          ),
+        ),
+      );
+    expect(targetBudgetUnknownCandidates).toHaveLength(4);
+    const equipmentOnlyCandidate = targetBudgetUnknownCandidates.find(
       (candidate) =>
         readRecord(candidate.product, "candidate product").productId ===
         equipmentOnlyProductId,
@@ -396,7 +492,7 @@ describe.sequential("old-building screening DB regression", () => {
         totalPriceStatus: "UNKNOWN",
       },
     });
-    const conflictingCandidate = positiveCandidates.find(
+    const conflictingCandidate = targetBudgetUnknownCandidates.find(
       (candidate) =>
         readRecord(candidate.product, "candidate product").productId ===
         conflictingPriceProductId,
@@ -418,6 +514,64 @@ describe.sequential("old-building screening DB regression", () => {
     expect(
       String(conflictingComparison.totalPriceReason),
     ).toContain("不自行取低价");
+    const usdCandidate = targetBudgetUnknownCandidates.find(
+      (candidate) =>
+        readRecord(candidate.product, "candidate product").productId ===
+        usdProductId,
+    );
+    expect(usdCandidate).toMatchObject({
+      budgetAssessment: "UNKNOWN",
+      budgetComparison: {
+        currency: "USD",
+        worthComparing: false,
+      },
+    });
+    expect(
+      String(
+        readRecord(usdCandidate?.budgetComparison, "USD comparison")
+          .totalPriceReason,
+      ),
+    ).toContain("不自行换汇");
+    const missingPriceSourceCandidate =
+      targetBudgetUnknownCandidates.find(
+      (candidate) =>
+        readRecord(candidate.product, "candidate product").productId ===
+        missingPriceSourceProductId,
+    );
+    expect(
+      String(
+        readRecord(
+          missingPriceSourceCandidate?.budgetComparison,
+          "missing price source comparison",
+        ).totalPriceReason,
+      ),
+    ).toContain("缺少整项价格来源");
+
+    const persistedRecommendations =
+      await prisma.selectionRecommendation.findMany({
+        where: {
+          selectionRunId: firstRun.id,
+          productId: {
+            in: [
+              eligibleProductId,
+              unsupportedProductId,
+              limitedProductId,
+              equipmentOnlyProductId,
+              conflictingPriceProductId,
+              usdProductId,
+              missingPriceSourceProductId,
+              unknownStopsProductId,
+            ],
+          },
+        },
+        select: { productId: true, budgetAssessment: true },
+      });
+    expect(persistedRecommendations).toEqual([
+      {
+        productId: eligibleProductId,
+        budgetAssessment: "SLIGHTLY_OVER_BUDGET_IMPROVEMENT",
+      },
+    ]);
 
     const conflictedFields = {
       ...confirmedFields,
@@ -539,6 +693,14 @@ describe.sequential("old-building screening DB regression", () => {
       validityStatus: "DEMO_MOCK" as const,
       sourceReference: "DEMO_MOCK 10层8站整项合成报价",
     };
+    const price590 = {
+      ...price,
+      minimumAmount: 590_000,
+      maximumAmount: 590_000,
+      equipmentPriceAmount: 530_000,
+      wholeItemPriceAmount: 590_000,
+      sourceReference: "DEMO_MOCK 10层8站59万整项合成报价",
+    };
     const wheelchairSource =
       "DEMO_MOCK 10层8站轮椅通行合成配置来源（非工程适配）";
     const eightStopProductId = await createCatalogProduct(
@@ -559,7 +721,7 @@ describe.sequential("old-building screening DB regression", () => {
         maxStops: 7,
         supportsWheelchairAccess: true,
         wheelchairAccessSourceReference: wheelchairSource,
-        price,
+        price: price590,
       }),
       audit,
     );
@@ -614,6 +776,7 @@ describe.sequential("old-building screening DB regression", () => {
       userId: customerUser.id,
       requirementVersion: 1,
     });
+    expect(run.rulesVersion).toBe("1.1.0");
     const stored = await prisma.selectionRun.findUniqueOrThrow({
       where: { id: run.id },
       select: {
@@ -643,20 +806,41 @@ describe.sequential("old-building screening DB regression", () => {
       requirementResolution: {
         floorCovered: true,
         stopCovered: true,
+        wheelchairAccessRequired: true,
+        wheelchairAccessCovered: true,
+        wheelchairAccessEvidenceComplete: true,
+        requirementCoverageStatus: "SATISFIED",
         resolvesRecordedRequirements: true,
       },
     });
     const sevenStop = findCandidateByProductId(
-      output.overBudgetCandidates,
+      output.unmetCandidates,
       sevenStopProductId,
     );
     expect(sevenStop).toMatchObject({
-      budgetAssessment: "OVER_BUDGET",
+      recommendationType: "UNMET_REQUIREMENT",
+      budgetComparison: {
+        totalAmount: 590_000,
+        worthComparing: false,
+      },
       requirementResolution: {
         stopCovered: false,
+        requirementCoverageStatus: "NOT_MET",
         resolvesRecordedRequirements: false,
       },
     });
+    expect(
+      [
+        ...readArray(output.recommendations, "recommendations"),
+        ...readArray(output.alternatives, "alternatives"),
+      ]
+        .map((item) => readRecord(item, "candidate"))
+        .some(
+          (candidate) =>
+            readRecord(candidate.product, "candidate product")
+              .productId === sevenStopProductId,
+        ),
+    ).toBe(false);
     const sevenStopConstraints = readArray(
       sevenStop?.unmatchedConstraints,
       "seven-stop constraints",

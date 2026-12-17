@@ -12,10 +12,17 @@ import {
 
 import { StatusBadge } from "./status-badge";
 
-function formatMoney(value: number | undefined): string {
-  return value === undefined
-    ? "待确认"
-    : `¥${value.toLocaleString("zh-CN")}`;
+function formatMoney(
+  value: number | undefined,
+  currency = "CNY",
+): string {
+  if (value === undefined) {
+    return "待确认";
+  }
+  const normalized = currency.trim().toUpperCase();
+  return normalized === "CNY"
+    ? `¥${value.toLocaleString("zh-CN")}`
+    : `${currency} ${value.toLocaleString("zh-CN")}`;
 }
 
 const PRICE_SCOPE_LABELS: Record<PriceScope, string> = {
@@ -69,6 +76,18 @@ function BudgetSummary({
     comparison?.totalPriceStatus ?? "UNKNOWN";
   const priceEvidenceConflict =
     comparison?.priceEvidenceConflict === true;
+  const suppressBudgetVerdict =
+    candidate.recommendationType === "UNMET_REQUIREMENT" ||
+    candidate.recommendationType === "UNKNOWN_REQUIREMENT";
+  const suppressedVerdictLabel =
+    candidate.recommendationType === "UNMET_REQUIREMENT"
+      ? "不满足需求"
+      : "关键规格未知";
+  const suppressionNote =
+    candidate.recommendationType === "UNMET_REQUIREMENT"
+      ? "该候选明确不满足已记录需求，不进入首推或备选；价格信息仅留档。"
+      : "该候选关键规格或来源未确认，不冒充满足，不进入首推或备选；价格信息仅留档。";
+  const currency = comparison?.currency ?? "CNY";
 
   return (
     <div
@@ -78,19 +97,32 @@ function BudgetSummary({
         <p className="text-sm font-semibold text-slate-900">
           预算与价格口径
         </p>
-        <StatusBadge label={assessment.label} tone={assessment.tone} />
+        <StatusBadge
+          label={
+            suppressBudgetVerdict
+              ? suppressedVerdictLabel
+              : assessment.label
+          }
+          tone={
+            suppressBudgetVerdict
+              ? candidate.recommendationType === "UNMET_REQUIREMENT"
+                ? "danger"
+                : "warning"
+              : assessment.tone
+          }
+        />
       </div>
       <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs text-slate-500">设备价</dt>
           <dd className="font-medium text-slate-800">
-            {formatMoney(comparison?.equipmentPriceAmount)}
+            {formatMoney(comparison?.equipmentPriceAmount, currency)}
           </dd>
         </div>
         <div>
           <dt className="text-xs text-slate-500">安装费</dt>
           <dd className="font-medium text-slate-800">
-            {formatMoney(comparison?.installationFeeAmount)}
+            {formatMoney(comparison?.installationFeeAmount, currency)}
           </dd>
         </div>
         <div>
@@ -99,10 +131,10 @@ function BudgetSummary({
             {priceEvidenceConflict
               ? comparison?.wholeItemPriceEvidenceAmounts?.length
                 ? `证据冲突：${comparison.wholeItemPriceEvidenceAmounts
-                    .map((amount) => formatMoney(amount))
+                    .map((amount) => formatMoney(amount, currency))
                     .join(" / ")}`
                 : "证据冲突（未采用单一金额）"
-              : formatMoney(comparison?.wholeItemPriceAmount)}
+              : formatMoney(comparison?.wholeItemPriceAmount, currency)}
           </dd>
         </div>
         <div>
@@ -118,7 +150,11 @@ function BudgetSummary({
           {formatMoney(comparison.referenceBudgetMax)}
         </p>
       ) : null}
-      {totalPriceStatus === "UNKNOWN" ? (
+      {suppressBudgetVerdict ? (
+        <p className="mt-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs leading-5 text-slate-600">
+          {suppressionNote}
+        </p>
+      ) : totalPriceStatus === "UNKNOWN" ? (
         <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-950">
           总预算暂不可判断
           {comparison?.totalPriceReason
@@ -126,19 +162,23 @@ function BudgetSummary({
             : "。"}
         </p>
       ) : null}
-      {comparison?.worthComparing &&
+      {!suppressBudgetVerdict &&
+      comparison?.worthComparing &&
       comparison.overBudgetAmount !== undefined ? (
         <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-950">
           {`值得比较：整项价格超出参考预算 ${formatMoney(
             comparison.overBudgetAmount,
+            currency,
           )}（${comparison.overBudgetPercent ?? 0}%），已明确覆盖已记录需求并具备规格和价格依据；此结论不代表预算内或工程适配。`}
         </p>
       ) : null}
-      {candidate.budgetAssessment === "OVER_BUDGET" &&
+      {!suppressBudgetVerdict &&
+      candidate.budgetAssessment === "OVER_BUDGET" &&
       comparison?.overBudgetAmount !== undefined ? (
         <p className="mt-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm leading-6 text-rose-950">
           {`超出参考预算 ${formatMoney(
             comparison.overBudgetAmount,
+            currency,
           )}（${comparison.overBudgetPercent ?? 0}%），不标为“值得比较”或预算内。`}
         </p>
       ) : null}
@@ -162,26 +202,34 @@ export function SelectionComparisonCard({
     (warning) => warning !== siteVerification?.note,
   );
   const requirementResolution = candidate.requirementResolution;
+  const supportsWheelchairAccess =
+    candidate.product.specification.supportsWheelchairAccess;
   const wheelchairCoverage =
     !requirementResolution
       ? "UNAVAILABLE"
       : !requirementResolution.wheelchairAccessRequired
         ? "NOT_REQUIRED"
-        : !requirementResolution.wheelchairAccessCovered
-          ? "UNSUPPORTED"
-          : !requirementResolution.wheelchairAccessEvidenceComplete
-            ? "UNSOURCED"
-            : "COVERED";
+        : supportsWheelchairAccess === false
+          ? "NOT_MET"
+          : supportsWheelchairAccess === undefined
+            ? "UNKNOWN"
+            : !requirementResolution.wheelchairAccessCovered
+              ? "UNKNOWN"
+              : !requirementResolution.wheelchairAccessEvidenceComplete
+                ? "UNSOURCED"
+                : "COVERED";
   const wheelchairCoverageText =
     wheelchairCoverage === "COVERED"
       ? "轮椅通行：有来源支持（初筛核对）"
       : wheelchairCoverage === "UNSOURCED"
-        ? "轮椅通行：候选声明支持，但缺少来源依据"
-        : wheelchairCoverage === "UNSUPPORTED"
-          ? "轮椅通行：未证明满足"
-          : wheelchairCoverage === "NOT_REQUIRED"
-            ? "本需求未要求轮椅通行"
-            : "历史结果未记录需求覆盖明细";
+        ? "轮椅通行：缺少来源证明"
+        : wheelchairCoverage === "NOT_MET"
+          ? "轮椅通行：明确不满足"
+          : wheelchairCoverage === "UNKNOWN"
+            ? "轮椅通行：关键规格未知"
+            : wheelchairCoverage === "NOT_REQUIRED"
+              ? "本需求未要求轮椅通行"
+              : "历史结果未记录需求覆盖明细";
 
   return (
     <div
@@ -192,6 +240,9 @@ export function SelectionComparisonCard({
       }
       data-worth-comparing={
         candidate.budgetComparison?.worthComparing ? "true" : "false"
+      }
+      data-requirement-status={
+        requirementResolution?.requirementCoverageStatus ?? "UNAVAILABLE"
       }
       data-wheelchair-coverage={wheelchairCoverage}
       data-selection-candidate={candidate.product.productId}

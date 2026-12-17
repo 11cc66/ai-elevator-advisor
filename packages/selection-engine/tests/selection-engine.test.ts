@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  SELECTION_ENGINE_VERSION,
+  describeSelectionEngine,
   evaluateSelection,
   type SelectionProduct,
   type SelectionRequirement,
@@ -21,6 +23,12 @@ const requirement: SelectionRequirement = {
 const wheelchairRequirement: SelectionRequirement = {
   ...requirement,
   wheelchairAccessRequired: true,
+};
+
+const closeoutRequirement: SelectionRequirement = {
+  ...wheelchairRequirement,
+  budgetMax: 600_000,
+  stopCount: 8,
 };
 
 const defaultPrice: NonNullable<SelectionProduct["price"]> = {
@@ -201,10 +209,9 @@ describe("deterministic selection engine", () => {
       }),
     ];
     const result = evaluateSelection(requirement, cases);
-    const candidates = [
-      ...result.recommendations,
-      ...result.alternatives,
-    ];
+    const candidates = result.budgetUnknownCandidates ?? [];
+    expect(result.recommendations).toHaveLength(0);
+    expect(result.alternatives).toHaveLength(0);
     expect(candidates).toHaveLength(2);
     for (const candidate of candidates) {
       expect(candidate.budgetAssessment).toBe("UNKNOWN");
@@ -235,8 +242,7 @@ describe("deterministic selection engine", () => {
         },
       }),
     ]);
-    const candidate =
-      result.recommendations[0] ?? result.alternatives[0];
+    const candidate = result.budgetUnknownCandidates?.[0];
     expect(candidate).toMatchObject({
       budgetAssessment: "UNKNOWN",
       budgetComparison: {
@@ -261,7 +267,7 @@ describe("deterministic selection engine", () => {
     );
   });
 
-  it("marks two 8-stop 630,000 quotes as over budget and only labels the sourced wheelchair-capable one as worth comparing", () => {
+  it("routes an 8-stop wheelchair-unsupported quote out of primary/alternatives while the sourced wheelchair-capable 630,000 quote is worth comparing", () => {
     const eligible = product({
       productId: "eligible-630",
       modelCode: "R630",
@@ -291,7 +297,7 @@ describe("deterministic selection engine", () => {
     ]);
 
     expect(result.improvementCandidates).toHaveLength(1);
-    expect(result.overBudgetCandidates).toHaveLength(1);
+    expect(result.unmetCandidates).toHaveLength(1);
     expect(result.recommendations).toHaveLength(0);
     expect(result.alternatives).toHaveLength(0);
 
@@ -325,10 +331,10 @@ describe("deterministic selection engine", () => {
       result.improvementCandidates[0]?.matchingReasons.join(" "),
     ).toContain("轮椅通行");
 
-    expect(result.overBudgetCandidates?.[0]).toMatchObject({
+    expect(result.unmetCandidates?.[0]).toMatchObject({
       product: { productId: "unsupported-wheelchair-630" },
       budgetAssessment: "OVER_BUDGET",
-      recommendationType: "OVER_BUDGET_COMPARISON",
+      recommendationType: "UNMET_REQUIREMENT",
       budgetComparison: {
         totalAmount: 630_000,
         overBudgetAmount: 30_000,
@@ -339,16 +345,17 @@ describe("deterministic selection engine", () => {
         wheelchairAccessRequired: true,
         wheelchairAccessCovered: false,
         wheelchairAccessEvidenceComplete: false,
+        requirementCoverageStatus: "NOT_MET",
         resolvesRecordedRequirements: false,
       },
     });
     expect(
-      result.overBudgetCandidates?.[0]?.unmatchedConstraints.join(" "),
+      result.unmetCandidates?.[0]?.unmatchedConstraints.join(" "),
     ).toContain("候选明确不支持已记录的轮椅通行需求");
 
     for (const candidate of [
       ...result.improvementCandidates,
-      ...(result.overBudgetCandidates ?? []),
+      ...(result.unmetCandidates ?? []),
     ]) {
       expect(candidate.budgetAssessment).not.toBe("WITHIN_BUDGET");
       expect(candidate.budgetComparison?.wholeItemPriceAmount).toBe(
@@ -379,21 +386,17 @@ describe("deterministic selection engine", () => {
       }),
     ]);
     expect(result.improvementCandidates).toHaveLength(0);
-    expect(result.overBudgetCandidates?.[0]).toMatchObject({
-      budgetAssessment: "OVER_BUDGET",
-      budgetComparison: {
-        worthComparing: false,
-        overBudgetAmount: 30_000,
-      },
+    expect(result.unknownCandidates?.[0]).toMatchObject({
       requirementResolution: {
+        requirementCoverageStatus: "UNKNOWN",
         wheelchairAccessCovered: true,
         wheelchairAccessEvidenceComplete: false,
         evidenceComplete: false,
-        resolvesRecordedRequirements: true,
+        resolvesRecordedRequirements: false,
       },
     });
     expect(
-      result.overBudgetCandidates?.[0]?.unmatchedConstraints.join(" "),
+      result.unknownCandidates?.[0]?.unmatchedConstraints.join(" "),
     ).toContain("缺少候选轮椅通行来源依据");
   });
 
@@ -411,16 +414,16 @@ describe("deterministic selection engine", () => {
         },
       }),
     ]);
-    expect(result.overBudgetCandidates?.[0]).toMatchObject({
-      budgetAssessment: "OVER_BUDGET",
+    expect(result.unmetCandidates?.[0]).toMatchObject({
       requirementResolution: {
+        requirementCoverageStatus: "NOT_MET",
         stopCovered: false,
         wheelchairAccessCovered: true,
         resolvesRecordedRequirements: false,
       },
     });
     expect(
-      result.overBudgetCandidates?.[0]?.unmatchedConstraints.join(" "),
+      result.unmetCandidates?.[0]?.unmatchedConstraints.join(" "),
     ).toContain(
       "候选最大停靠站 7 站，低于已记录实际停靠 8 站需求",
     );
@@ -466,17 +469,18 @@ describe("deterministic selection engine", () => {
         resolvesRecordedRequirements: true,
       },
     });
-    expect(result.overBudgetCandidates?.[0]).toMatchObject({
+    expect(result.unmetCandidates?.[0]).toMatchObject({
       product: { productId: "seven-stop-limited" },
       requirementResolution: {
+        requirementCoverageStatus: "NOT_MET",
         stopCovered: false,
       },
     });
     expect(
-      result.overBudgetCandidates?.[0]?.unmatchedConstraints.join(" "),
+      result.unmetCandidates?.[0]?.unmatchedConstraints.join(" "),
     ).toContain("实际停靠 8 站需求");
     expect(
-      result.overBudgetCandidates?.[0]?.unmatchedConstraints.join(" "),
+      result.unmetCandidates?.[0]?.unmatchedConstraints.join(" "),
     ).not.toContain("实际停靠 10 站需求");
   });
 
@@ -494,11 +498,10 @@ describe("deterministic selection engine", () => {
       }),
     ]);
     expect(result.improvementCandidates).toHaveLength(0);
-    expect(result.overBudgetCandidates?.[0]).toMatchObject({
-      budgetAssessment: "OVER_BUDGET",
+    expect(result.budgetUnknownCandidates?.[0]).toMatchObject({
+      budgetAssessment: "UNKNOWN",
       budgetComparison: {
-        worthComparing: false,
-        overBudgetAmount: 30_000,
+        totalPriceStatus: "UNKNOWN",
       },
       requirementResolution: {
         evidenceComplete: false,
@@ -506,8 +509,12 @@ describe("deterministic selection engine", () => {
       },
     });
     expect(
-      result.overBudgetCandidates?.[0]?.unmatchedConstraints.join(" "),
+      result.budgetUnknownCandidates?.[0]?.unmatchedConstraints.join(" "),
     ).toContain("缺少候选规格来源依据");
+    expect(
+      result.budgetUnknownCandidates?.[0]?.budgetComparison
+        ?.totalPriceReason,
+    ).toContain("缺少整项价格来源");
   });
 
   it("returns a traceable demo recommendation within budget using whole-item pricing", () => {
@@ -611,5 +618,300 @@ describe("deterministic selection engine", () => {
     const left = evaluateSelection(requirement, [product()]);
     const right = evaluateSelection(requirement, [product()]);
     expect(right).toEqual(left);
+  });
+
+  it("separates explicit unmet candidates from unknown key specs and keeps a sourced 630,000 candidate as an over-budget comparison", () => {
+    const validSpecification = {
+      ...product().specification,
+      maxStops: 8,
+      supportsWheelchairAccess: true,
+      wheelchairAccessSourceReference:
+        "DEMO fixture wheelchair access source",
+    };
+    const sevenStop = product({
+      productId: "seven-stop-590",
+      modelCode: "R630-L7",
+      specification: {
+        ...validSpecification,
+        maxStops: 7,
+      },
+      price: {
+        ...defaultPrice,
+        minimumAmount: 590_000,
+        maximumAmount: 590_000,
+        equipmentPriceAmount: 530_000,
+        wholeItemPriceAmount: 590_000,
+      },
+    });
+    const unsupportedWheelchair = product({
+      productId: "no-wheelchair-580",
+      modelCode: "R630-NW",
+      specification: {
+        ...validSpecification,
+        supportsWheelchairAccess: false,
+        wheelchairAccessSourceReference:
+          "DEMO fixture no-wheelchair source",
+      },
+      price: {
+        ...defaultPrice,
+        minimumAmount: 580_000,
+        maximumAmount: 580_000,
+        equipmentPriceAmount: 520_000,
+        wholeItemPriceAmount: 580_000,
+      },
+    });
+    const supportedWorthComparing = product({
+      productId: "supported-630",
+      specification: validSpecification,
+    });
+    const unknownStopCount = product({
+      productId: "unknown-stops-580",
+      specification: {
+        ...validSpecification,
+        maxStops: undefined,
+      },
+      price: {
+        ...defaultPrice,
+        minimumAmount: 580_000,
+        maximumAmount: 580_000,
+        equipmentPriceAmount: 520_000,
+        wholeItemPriceAmount: 580_000,
+      },
+    });
+    const unknownWheelchair = product({
+      productId: "unknown-wheelchair-580",
+      specification: {
+        ...validSpecification,
+        supportsWheelchairAccess: undefined,
+        wheelchairAccessSourceReference: undefined,
+      },
+      price: {
+        ...defaultPrice,
+        minimumAmount: 580_000,
+        maximumAmount: 580_000,
+        equipmentPriceAmount: 520_000,
+        wholeItemPriceAmount: 580_000,
+      },
+    });
+
+    const result = evaluateSelection(closeoutRequirement, [
+      sevenStop,
+      unsupportedWheelchair,
+      supportedWorthComparing,
+      unknownStopCount,
+      unknownWheelchair,
+    ]);
+    const primaryAndAlternatives = [
+      ...result.recommendations,
+      ...result.alternatives,
+    ];
+    expect(primaryAndAlternatives).toHaveLength(0);
+    expect(result.rulesVersion).toBe("1.1.0");
+    expect(result.improvementCandidates).toHaveLength(1);
+    expect(result.improvementCandidates[0]).toMatchObject({
+      product: { productId: "supported-630" },
+      budgetAssessment: "SLIGHTLY_OVER_BUDGET_IMPROVEMENT",
+      budgetComparison: {
+        worthComparing: true,
+        overBudgetAmount: 30_000,
+      },
+      requirementResolution: {
+        requirementCoverageStatus: "SATISFIED",
+        wheelchairAccessCovered: true,
+        wheelchairAccessEvidenceComplete: true,
+      },
+    });
+
+    expect(
+      (result.unmetCandidates ?? []).map(
+        (candidate) => candidate.product.productId,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "seven-stop-590",
+        "no-wheelchair-580",
+      ]),
+    );
+    for (const candidate of result.unmetCandidates ?? []) {
+      expect(
+        candidate.requirementResolution?.requirementCoverageStatus,
+      ).toBe("NOT_MET");
+      expect(candidate.budgetComparison?.worthComparing).not.toBe(
+        true,
+      );
+    }
+    expect(
+      (result.unknownCandidates ?? []).map(
+        (candidate) => candidate.product.productId,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "unknown-stops-580",
+        "unknown-wheelchair-580",
+      ]),
+    );
+    for (const candidate of result.unknownCandidates ?? []) {
+      expect(
+        candidate.requirementResolution?.requirementCoverageStatus,
+      ).toBe("UNKNOWN");
+      expect(candidate.budgetComparison?.worthComparing).not.toBe(
+        true,
+      );
+    }
+  });
+
+  it("refuses non-CNY, missing explicit price source, same-scope conflict, and equipment-only prices without choosing a low amount", () => {
+    const validSpecification = {
+      ...product().specification,
+      maxStops: 8,
+      supportsWheelchairAccess: true,
+      wheelchairAccessSourceReference:
+        "DEMO fixture wheelchair access source",
+    };
+    const usdPrice = product({
+      productId: "usd-580",
+      specification: validSpecification,
+      price: {
+        ...defaultPrice,
+        currency: "USD",
+        minimumAmount: 580_000,
+        maximumAmount: 580_000,
+        equipmentPriceAmount: 520_000,
+        wholeItemPriceAmount: 580_000,
+      },
+    });
+    const genericSourceOnly = product({
+      productId: "generic-source-580",
+      specification: validSpecification,
+      price: {
+        ...defaultPrice,
+        minimumAmount: 580_000,
+        maximumAmount: 580_000,
+        equipmentPriceAmount: 520_000,
+        wholeItemPriceAmount: 580_000,
+        sourceReference: undefined,
+      },
+      priceSourceReference: undefined,
+      sourceReferences: [
+        "DEMO fixture specification",
+        "DEMO 产品通用资料",
+      ],
+    });
+    const conflictingWholeItem = product({
+      productId: "conflicting-630",
+      specification: validSpecification,
+      price: {
+        ...defaultPrice,
+        wholeItemPriceAmount: 630_000,
+        conflictingWholeItemPriceAmount: 660_000,
+        priceEvidenceConflict: true,
+      },
+    });
+    const equipmentOnly = product({
+      productId: "equipment-only",
+      specification: validSpecification,
+      price: {
+        ...defaultPrice,
+        equipmentPriceAmount: 570_000,
+        installationFeeAmount: undefined,
+        wholeItemPriceAmount: undefined,
+        priceScope: "EQUIPMENT_ONLY",
+      },
+    });
+
+    const result = evaluateSelection(closeoutRequirement, [
+      usdPrice,
+      genericSourceOnly,
+      conflictingWholeItem,
+      equipmentOnly,
+    ]);
+    expect(result.recommendations).toHaveLength(0);
+    expect(result.alternatives).toHaveLength(0);
+    expect(result.improvementCandidates).toHaveLength(0);
+    const unknownBudget = result.budgetUnknownCandidates ?? [];
+    expect(
+      unknownBudget.map(
+        (candidate) => candidate.product.productId,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "usd-580",
+        "generic-source-580",
+        "conflicting-630",
+        "equipment-only",
+      ]),
+    );
+    for (const candidate of unknownBudget) {
+      expect(candidate.budgetAssessment).toBe("UNKNOWN");
+      expect(candidate.budgetComparison?.worthComparing).not.toBe(
+        true,
+      );
+    }
+    const byId = new Map(
+      unknownBudget.map((candidate) => [
+        candidate.product.productId,
+        candidate,
+      ]),
+    );
+    expect(
+      byId.get("usd-580")?.budgetComparison?.totalPriceReason,
+    ).toContain("非人民币");
+    expect(
+      byId.get("usd-580")?.budgetComparison?.totalPriceReason,
+    ).toContain("不自行换汇");
+    expect(
+      byId.get("generic-source-580")?.budgetComparison
+        ?.totalPriceReason,
+    ).toContain("缺少整项价格来源");
+    expect(
+      byId.get("conflicting-630")?.budgetComparison,
+    ).toMatchObject({
+      wholeItemPriceAmount: undefined,
+      wholeItemPriceEvidenceAmounts: [630_000, 660_000],
+    });
+    expect(
+      byId.get("conflicting-630")?.budgetComparison
+        ?.totalPriceReason,
+    ).toContain("不自行取低价");
+    expect(
+      byId.get("equipment-only")?.budgetComparison
+        ?.totalPriceReason,
+    ).toContain("仅有设备价");
+  });
+
+  it("does not award worth-comparing without source proof for the recorded wheelchair requirement", () => {
+    const result = evaluateSelection(closeoutRequirement, [
+      product({
+        productId: "wheelchair-claim-without-source",
+        specification: {
+          ...product().specification,
+          maxStops: 8,
+          supportsWheelchairAccess: true,
+          wheelchairAccessSourceReference: undefined,
+        },
+      }),
+    ]);
+    expect(result.improvementCandidates).toHaveLength(0);
+    expect(result.recommendations).toHaveLength(0);
+    expect(result.alternatives).toHaveLength(0);
+    expect(result.unknownCandidates?.[0]).toMatchObject({
+      product: { productId: "wheelchair-claim-without-source" },
+      requirementResolution: {
+        requirementCoverageStatus: "UNKNOWN",
+        wheelchairAccessCovered: true,
+        wheelchairAccessEvidenceComplete: false,
+      },
+    });
+    expect(
+      result.unknownCandidates?.[0]?.budgetComparison
+        ?.worthComparing,
+    ).not.toBe(true);
+  });
+
+  it("uses a new rule version for new evaluations", () => {
+    expect(SELECTION_ENGINE_VERSION).toBe("1.1.0");
+    expect(describeSelectionEngine().version).toBe("1.1.0");
+    const result = evaluateSelection(requirement, [product()]);
+    expect(result.rulesVersion).toBe("1.1.0");
   });
 });

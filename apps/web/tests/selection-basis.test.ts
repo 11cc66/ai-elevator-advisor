@@ -145,6 +145,68 @@ describe("buildSelectionBasisPresentation", () => {
     });
   });
 
+  it("keeps a historical 1.0.0 selection, its original snapshot, and its original binding intact", () => {
+    const fields = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      buildingUse: "住宅",
+      floorCount: 8,
+      floorHeight: 3,
+      budgetMax: 500_000,
+      externalInstallationAllowed: false,
+      missingFields: [],
+      professionalReviewRequired: true,
+    };
+    const basis = buildSelectionBasisPresentation({
+      projectId: "project-legacy",
+      requirementId: "requirement-legacy-v1",
+      rulesVersion: "1.0.0",
+      result: {
+        ...result,
+        rulesVersion: "1.0.0",
+        derivedTargets: {
+          minimumCapacityKg: 1000,
+          minimumSpeedMps: 1.5,
+          estimatedBuildingHeightM: 24,
+        },
+      },
+      inputSnapshot: {
+        projectId: "project-legacy",
+        requirementId: "requirement-legacy-v1",
+        requirementVersion: 1,
+        requirementStatus: "CUSTOMER_CONFIRMED",
+        confirmedFields: fields,
+        buildingHeightBasis: {
+          source: "DERIVED_FROM_FLOOR_COUNT_AND_FLOOR_HEIGHT",
+          valueM: 24,
+        },
+      },
+      requirement: {
+        id: "requirement-legacy-v1",
+        projectId: "project-legacy",
+        conversationId: "conversation-legacy",
+        installationScenario: "OLD_BUILDING_ADDITION",
+        status: "CUSTOMER_CONFIRMED",
+        version: 1,
+        fields,
+        missingFields: [],
+        professionalReviewRequired: true,
+        updatedAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+    });
+
+    expect(basis).toMatchObject({
+      availability: "AVAILABLE",
+      requirementId: "requirement-legacy-v1",
+      requirementVersion: 1,
+      rulesVersion: "1.0.0",
+      derivedTargets: {
+        minimumCapacityKg: 1000,
+        minimumSpeedMps: 1.5,
+        estimatedBuildingHeightM: 24,
+      },
+    });
+  });
+
   it("stays compatible with legacy identity-only snapshots when the bound requirement is valid", () => {
     const basis = buildSelectionBasisPresentation({
       projectId: "project-1",

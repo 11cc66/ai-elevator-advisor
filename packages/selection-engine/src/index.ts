@@ -1,4 +1,4 @@
-export const SELECTION_ENGINE_VERSION = "1.0.0";
+export const SELECTION_ENGINE_VERSION = "1.1.0";
 
 export type InstallationScenario =
   | "OLD_BUILDING_ADDITION"
@@ -131,6 +131,7 @@ export interface BudgetComparison {
   totalPriceStatus: "DETERMINED" | "UNKNOWN";
   totalPriceReason?: string;
   priceScope?: PriceScope;
+  currency?: string;
   equipmentPriceAmount?: number;
   installationFeeAmount?: number;
   wholeItemPriceAmount?: number;
@@ -142,6 +143,11 @@ export interface BudgetComparison {
   worthComparing?: boolean;
 }
 
+export type RequirementCoverageStatus =
+  | "SATISFIED"
+  | "UNKNOWN"
+  | "NOT_MET";
+
 export interface RequirementResolution {
   floorCovered: boolean;
   stopCovered: boolean;
@@ -149,6 +155,7 @@ export interface RequirementResolution {
   wheelchairAccessRequired: boolean;
   wheelchairAccessCovered: boolean;
   wheelchairAccessEvidenceComplete: boolean;
+  requirementCoverageStatus: RequirementCoverageStatus;
   evidenceComplete: boolean;
   resolvesRecordedRequirements: boolean;
   missingEvidenceReasons: string[];
@@ -161,7 +168,10 @@ export interface SelectionCandidate {
     | "PRIMARY"
     | "ALTERNATIVE"
     | "IMPROVEMENT"
-    | "OVER_BUDGET_COMPARISON";
+    | "OVER_BUDGET_COMPARISON"
+    | "UNMET_REQUIREMENT"
+    | "UNKNOWN_REQUIREMENT"
+    | "UNKNOWN_BUDGET";
   score: number;
   matchingReasons: string[];
   unmatchedConstraints: string[];
@@ -189,6 +199,9 @@ export interface SelectionResult {
   alternatives: SelectionCandidate[];
   improvementCandidates: SelectionCandidate[];
   overBudgetCandidates?: SelectionCandidate[];
+  unmetCandidates?: SelectionCandidate[];
+  unknownCandidates?: SelectionCandidate[];
+  budgetUnknownCandidates?: SelectionCandidate[];
   excludedCandidates?: SelectionExcludedCandidate[];
   missingInformation: string[];
   riskWarnings: string[];
@@ -335,21 +348,30 @@ function buildRequirementResolution(input: {
   estimatedBuildingHeightM?: number;
 }): RequirementResolution {
   const { requirement, product, estimatedBuildingHeightM } = input;
-  const floorCovered =
+  const floorStatus: RequirementCoverageStatus =
     requirement.floorCount === undefined
-      ? true
-      : product.specification.maxFloors !== undefined &&
-        product.specification.maxFloors >= requirement.floorCount;
-  const stopCovered =
+      ? "SATISFIED"
+      : product.specification.maxFloors === undefined
+        ? "UNKNOWN"
+        : product.specification.maxFloors >= requirement.floorCount
+          ? "SATISFIED"
+          : "NOT_MET";
+  const stopStatus: RequirementCoverageStatus =
     requirement.stopCount === undefined
-      ? true
-      : product.specification.maxStops !== undefined &&
-        product.specification.maxStops >= requirement.stopCount;
-  const travelCovered =
+      ? "SATISFIED"
+      : product.specification.maxStops === undefined
+        ? "UNKNOWN"
+        : product.specification.maxStops >= requirement.stopCount
+          ? "SATISFIED"
+          : "NOT_MET";
+  const travelStatus: RequirementCoverageStatus =
     estimatedBuildingHeightM === undefined
-      ? true
-      : product.specification.maxTravelM !== undefined &&
-        product.specification.maxTravelM >= estimatedBuildingHeightM;
+      ? "SATISFIED"
+      : product.specification.maxTravelM === undefined
+        ? "UNKNOWN"
+        : product.specification.maxTravelM >= estimatedBuildingHeightM
+          ? "SATISFIED"
+          : "NOT_MET";
   const wheelchairAccessRequired =
     requirement.wheelchairAccessRequired === true;
   const wheelchairAccessCovered =
@@ -358,20 +380,38 @@ function buildRequirementResolution(input: {
   const wheelchairAccessSource =
     product.specification.wheelchairAccessSourceReference?.trim() ||
     null;
+  const wheelchairStatus: RequirementCoverageStatus =
+    !wheelchairAccessRequired
+      ? "SATISFIED"
+      : product.specification.supportsWheelchairAccess === false
+        ? "NOT_MET"
+        : product.specification.supportsWheelchairAccess === true &&
+            wheelchairAccessSource
+          ? "SATISFIED"
+          : "UNKNOWN";
+  const coverageStatuses: RequirementCoverageStatus[] = [
+    floorStatus,
+    stopStatus,
+    travelStatus,
+    wheelchairStatus,
+  ];
+  const requirementCoverageStatus: RequirementCoverageStatus =
+    coverageStatuses.includes("NOT_MET")
+      ? "NOT_MET"
+      : coverageStatuses.includes("UNKNOWN")
+        ? "UNKNOWN"
+        : "SATISFIED";
+  const floorCovered = floorStatus === "SATISFIED";
+  const stopCovered = stopStatus === "SATISFIED";
+  const travelCovered = travelStatus === "SATISFIED";
   const wheelchairAccessEvidenceComplete =
     !wheelchairAccessRequired ||
     (wheelchairAccessCovered && Boolean(wheelchairAccessSource));
   const priceEvidenceReference =
     product.price?.sourceReference ?? product.priceSourceReference;
-  const genericSourceReference = product.sourceReferences.find(
-    (reference) => reference.trim().length > 0,
-  );
   const specificationEvidence =
-    product.specificationSourceReference?.trim() ||
-    genericSourceReference ||
-    null;
-  const priceEvidence =
-    priceEvidenceReference?.trim() || genericSourceReference || null;
+    product.specificationSourceReference?.trim() || null;
+  const priceEvidence = priceEvidenceReference?.trim() || null;
   const missingEvidenceReasons: string[] = [];
   if (!specificationEvidence) {
     missingEvidenceReasons.push("缺少候选规格来源依据");
@@ -395,12 +435,10 @@ function buildRequirementResolution(input: {
     wheelchairAccessRequired,
     wheelchairAccessCovered,
     wheelchairAccessEvidenceComplete,
+    requirementCoverageStatus,
     evidenceComplete,
     resolvesRecordedRequirements:
-      floorCovered &&
-      stopCovered &&
-      travelCovered &&
-      wheelchairAccessCovered,
+      requirementCoverageStatus === "SATISFIED",
     missingEvidenceReasons,
   };
 }
@@ -410,12 +448,14 @@ type TotalPriceAssessment =
       status: "DETERMINED";
       totalAmount: number;
       priceScope: PriceScope;
+      currency: string;
       priceEvidenceConflict: false;
     }
   | {
       status: "UNKNOWN";
       priceScope: PriceScope;
       reason: string;
+      currency?: string;
       priceEvidenceConflict: boolean;
       wholeItemPriceEvidenceAmounts?: number[];
     };
@@ -439,34 +479,8 @@ function assessTotalPrice(
       status: "UNKNOWN",
       priceScope,
       reason: "价格依据已过期",
+      currency: price.currency,
       priceEvidenceConflict: false,
-    };
-  }
-  const wholeItemPriceEvidenceAmounts = [
-    price.wholeItemPriceAmount,
-    price.conflictingWholeItemPriceAmount,
-  ].filter((value): value is number => value !== undefined);
-  const distinctWholeItemPriceEvidence = [
-    ...new Set(wholeItemPriceEvidenceAmounts),
-  ];
-  const sameScopeWholeItemConflict =
-    priceScope === "WHOLE_ITEM" &&
-    distinctWholeItemPriceEvidence.length > 1;
-  if (price.priceEvidenceConflict || sameScopeWholeItemConflict) {
-    return {
-      status: "UNKNOWN",
-      priceScope,
-      reason: sameScopeWholeItemConflict
-        ? `同口径整项报价证据相互冲突（${formatMoney(
-            wholeItemPriceEvidenceAmounts[0] ?? 0,
-          )} 与 ${formatMoney(
-            wholeItemPriceEvidenceAmounts[1] ?? 0,
-          )}），不自行取低价`
-        : "总价证据存在冲突，不采用单一价格",
-      priceEvidenceConflict: true,
-      ...(wholeItemPriceEvidenceAmounts.length > 0
-        ? { wholeItemPriceEvidenceAmounts }
-        : {}),
     };
   }
   if (priceScope !== "WHOLE_ITEM") {
@@ -480,6 +494,59 @@ function assessTotalPrice(
       reason: onlyEquipmentPrice
         ? "仅有设备价，无法判断整项总预算"
         : "价格口径或范围不明，无法判断整项总预算",
+      currency: price.currency,
+      priceEvidenceConflict: false,
+    };
+  }
+  const currency = price.currency?.trim() || "UNKNOWN";
+  if (currency.toUpperCase() !== "CNY") {
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason:
+        currency === "UNKNOWN"
+          ? "缺少人民币币种信息，不自行换汇判断总预算"
+          : `非人民币报价（${currency}），不自行换汇判断总预算`,
+      currency,
+      priceEvidenceConflict: false,
+    };
+  }
+  const wholeItemPriceEvidenceAmounts = [
+    price.wholeItemPriceAmount,
+    price.conflictingWholeItemPriceAmount,
+  ].filter((value): value is number => value !== undefined);
+  const distinctWholeItemPriceEvidence = [
+    ...new Set(wholeItemPriceEvidenceAmounts),
+  ];
+  const sameScopeWholeItemConflict =
+    distinctWholeItemPriceEvidence.length > 1;
+  if (price.priceEvidenceConflict || sameScopeWholeItemConflict) {
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason: sameScopeWholeItemConflict
+        ? `同口径整项报价证据相互冲突（${formatMoney(
+            wholeItemPriceEvidenceAmounts[0] ?? 0,
+          )} 与 ${formatMoney(
+            wholeItemPriceEvidenceAmounts[1] ?? 0,
+          )}），不自行取低价`
+        : "总价证据存在冲突，不采用单一价格",
+      currency,
+      priceEvidenceConflict: true,
+      ...(wholeItemPriceEvidenceAmounts.length > 0
+        ? { wholeItemPriceEvidenceAmounts }
+        : {}),
+    };
+  }
+  const explicitPriceSource =
+    (price.sourceReference ?? product.priceSourceReference)?.trim() ||
+    null;
+  if (!explicitPriceSource) {
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason: "缺少整项价格来源，不能判断总预算",
+      currency,
       priceEvidenceConflict: false,
     };
   }
@@ -488,6 +555,7 @@ function assessTotalPrice(
       status: "UNKNOWN",
       priceScope,
       reason: "缺少整项价格金额，无法判断总预算",
+      currency,
       priceEvidenceConflict: false,
     };
   }
@@ -501,6 +569,7 @@ function assessTotalPrice(
       status: "UNKNOWN",
       priceScope,
       reason: "设备价与安装费合计与整项价格不一致，总价证据冲突",
+      currency,
       priceEvidenceConflict: true,
     };
   }
@@ -509,6 +578,7 @@ function assessTotalPrice(
     status: "DETERMINED",
     totalAmount: price.wholeItemPriceAmount,
     priceScope,
+    currency,
     priceEvidenceConflict: false,
   };
 }
@@ -519,26 +589,31 @@ function buildPriceComparisonFields(
 ): Pick<
   BudgetComparison,
   | "priceScope"
+  | "currency"
   | "equipmentPriceAmount"
   | "installationFeeAmount"
   | "wholeItemPriceAmount"
   | "wholeItemPriceEvidenceAmounts"
   | "priceEvidenceConflict"
 > {
+  const priceEvidenceConflict =
+    totalPrice.priceEvidenceConflict;
   return {
     priceScope: totalPrice.priceScope,
+    currency: product.price?.currency?.trim() || "CNY",
     equipmentPriceAmount: product.price?.equipmentPriceAmount,
     installationFeeAmount: product.price?.installationFeeAmount,
     wholeItemPriceAmount:
-      totalPrice.status === "DETERMINED"
+      !priceEvidenceConflict &&
+      totalPrice.priceScope === "WHOLE_ITEM"
         ? product.price?.wholeItemPriceAmount
         : undefined,
     wholeItemPriceEvidenceAmounts:
       totalPrice.status === "UNKNOWN" &&
-      totalPrice.priceEvidenceConflict
+      priceEvidenceConflict
         ? totalPrice.wholeItemPriceEvidenceAmounts
         : undefined,
-    priceEvidenceConflict: totalPrice.priceEvidenceConflict,
+    priceEvidenceConflict,
   };
 }
 
@@ -574,6 +649,7 @@ export function evaluateSelection(
     "本结果仅为基于已记录需求的初步初筛与对比建议。",
     "结构、基础、井道、底坑和现场安装条件必须由专业勘察确认。",
     "初筛不根据楼层数推导最低载重或最低速度，载重与速度仅作为候选对比参数，不代表工程适配结论。",
+    "关键规格未知不视作满足已记录需求；首推仅来自已记录需求已满足且人民币整项价格口径明确的候选。",
   ];
 
   if (!requirementFloorCount) {
@@ -593,7 +669,12 @@ export function evaluateSelection(
   }
 
   const targets = derivePreliminaryTargets(requirement);
-  const accepted: SelectionCandidate[] = [];
+  const withinBudgetCandidates: SelectionCandidate[] = [];
+  const improvementCandidates: SelectionCandidate[] = [];
+  const overBudgetCandidates: SelectionCandidate[] = [];
+  const unmetCandidates: SelectionCandidate[] = [];
+  const unknownCandidates: SelectionCandidate[] = [];
+  const budgetUnknownCandidates: SelectionCandidate[] = [];
   const excludedCandidates: SelectionExcludedCandidate[] = [];
 
   for (const product of products) {
@@ -604,20 +685,6 @@ export function evaluateSelection(
       continue;
     }
     if (!product.applicableScenarios.includes(requirement.installationScenario)) {
-      continue;
-    }
-    if (
-      requirementFloorCount !== undefined &&
-      (product.specification.maxFloors === undefined ||
-        product.specification.maxFloors < requirementFloorCount)
-    ) {
-      continue;
-    }
-    if (
-      targets.estimatedBuildingHeightM !== undefined &&
-      product.specification.maxTravelM !== undefined &&
-      product.specification.maxTravelM < targets.estimatedBuildingHeightM
-    ) {
       continue;
     }
 
@@ -669,13 +736,22 @@ export function evaluateSelection(
     } else {
       warnings.push("候选载重或速度未提供，不能据此判断对比范围。");
     }
-    if (
-      requirementFloorCount !== undefined &&
-      product.specification.maxFloors !== undefined
-    ) {
-      matchingReasons.push(
-        `候选最大楼层 ${product.specification.maxFloors}，建筑楼层 ${requirementFloorCount} 层（初筛覆盖核对）。`,
-      );
+    if (requirementFloorCount !== undefined) {
+      if (product.specification.maxFloors === undefined) {
+        const message = `候选未提供最大楼层，无法证明覆盖已记录建筑楼层 ${requirementFloorCount} 层需求。`;
+        unmatchedConstraints.push(message);
+        warnings.push(message);
+      } else if (
+        product.specification.maxFloors < requirementFloorCount
+      ) {
+        const message = `候选最大楼层 ${product.specification.maxFloors} 层，低于已记录建筑楼层 ${requirementFloorCount} 层需求。`;
+        unmatchedConstraints.push(message);
+        warnings.push(message);
+      } else {
+        matchingReasons.push(
+          `候选最大楼层 ${product.specification.maxFloors}，建筑楼层 ${requirementFloorCount} 层（初筛覆盖核对）。`,
+        );
+      }
     }
     if (requirement.stopCount !== undefined) {
       if (product.specification.maxStops === undefined) {
@@ -694,13 +770,19 @@ export function evaluateSelection(
         );
       }
     }
-    if (
-      targets.estimatedBuildingHeightM !== undefined &&
-      product.specification.maxTravelM === undefined
-    ) {
-      const message = `候选未提供最大行程，无法证明覆盖已记录建筑高度 ${targets.estimatedBuildingHeightM} m 的初筛行程需求。`;
-      unmatchedConstraints.push(message);
-      warnings.push(message);
+    if (targets.estimatedBuildingHeightM !== undefined) {
+      if (product.specification.maxTravelM === undefined) {
+        const message = `候选未提供最大行程，无法证明覆盖已记录建筑高度 ${targets.estimatedBuildingHeightM} m 的初筛行程需求。`;
+        unmatchedConstraints.push(message);
+        warnings.push(message);
+      } else if (
+        product.specification.maxTravelM <
+        targets.estimatedBuildingHeightM
+      ) {
+        const message = `候选最大行程 ${product.specification.maxTravelM} m，低于已记录建筑高度 ${targets.estimatedBuildingHeightM} m 的初筛行程需求。`;
+        unmatchedConstraints.push(message);
+        warnings.push(message);
+      }
     }
     if (requirement.wheelchairAccessRequired === true) {
       if (
@@ -733,6 +815,8 @@ export function evaluateSelection(
     let budgetAssessment: BudgetAssessment;
     let budgetComparison: BudgetComparison;
     let worthComparing = false;
+    const coverageSatisfied =
+      requirementResolution.requirementCoverageStatus === "SATISFIED";
     const priceComparisonFields = buildPriceComparisonFields(
       product,
       totalPrice,
@@ -743,18 +827,21 @@ export function evaluateSelection(
       budgetComparison = {
         ...priceComparisonFields,
         totalPriceStatus: totalPrice.status,
+        worthComparing: false,
         totalPriceReason:
           totalPrice.status === "UNKNOWN"
             ? totalPrice.reason
             : "客户预算上限未确认",
       };
-      warnings.push(
-        `总预算暂不可判断：${
-          totalPrice.status === "UNKNOWN"
-            ? totalPrice.reason
-            : "客户预算上限未确认"
-        }。`,
-      );
+      if (coverageSatisfied) {
+        warnings.push(
+          `总预算暂不可判断：${
+            totalPrice.status === "UNKNOWN"
+              ? totalPrice.reason
+              : "客户预算上限未确认"
+          }。`,
+        );
+      }
     } else if (totalPrice.status === "UNKNOWN") {
       budgetAssessment = "UNKNOWN";
       budgetComparison = {
@@ -762,8 +849,11 @@ export function evaluateSelection(
         referenceBudgetMax: requirement.budgetMax,
         totalPriceStatus: "UNKNOWN",
         totalPriceReason: totalPrice.reason,
+        worthComparing: false,
       };
-      warnings.push(`总预算暂不可判断：${totalPrice.reason}。`);
+      if (coverageSatisfied) {
+        warnings.push(`总预算暂不可判断：${totalPrice.reason}。`);
+      }
     } else {
       const totalAmount = totalPrice.totalAmount;
       const overBudgetAmount = Math.max(
@@ -775,7 +865,7 @@ export function evaluateSelection(
           ? (overBudgetAmount / requirement.budgetMax) * 100
           : 0;
       const worthComparingConditionsMet =
-        requirementResolution.resolvesRecordedRequirements &&
+        coverageSatisfied &&
         requirementResolution.evidenceComplete &&
         overBudgetPercent <= COMPARISON_MARGIN_RATIO * 100;
       worthComparing =
@@ -793,9 +883,11 @@ export function evaluateSelection(
       };
       if (totalAmount <= requirement.budgetMax) {
         budgetAssessment = "WITHIN_BUDGET";
-        matchingReasons.push(
-          `整项价格 ${formatMoney(totalAmount)} 在客户参考预算上限 ${formatMoney(requirement.budgetMax)} 内（初筛预算对照）。`,
-        );
+        if (coverageSatisfied) {
+          matchingReasons.push(
+            `整项价格 ${formatMoney(totalAmount)} 在客户参考预算上限 ${formatMoney(requirement.budgetMax)} 内（初筛预算对照）。`,
+          );
+        }
       } else if (worthComparing) {
         budgetAssessment = "SLIGHTLY_OVER_BUDGET_IMPROVEMENT";
         matchingReasons.push(
@@ -803,27 +895,21 @@ export function evaluateSelection(
         );
       } else {
         budgetAssessment = "OVER_BUDGET";
-        const why =
-          !requirementResolution.resolvesRecordedRequirements
-            ? "未明确覆盖全部已记录需求"
-            : !requirementResolution.evidenceComplete
-              ? "缺少完整规格或价格依据"
-              : "超出初筛比较范围";
-        warnings.push(
-          `整项价格 ${formatMoney(totalAmount)}，超出参考预算 ${formatMoney(overBudgetAmount)}（${overBudgetPercent.toFixed(1)}%）；${why}，不标为「值得比较」或预算内。`,
-        );
+        if (coverageSatisfied) {
+          const why = !requirementResolution.evidenceComplete
+            ? "缺少完整规格或价格依据"
+            : "超出初筛比较范围";
+          warnings.push(
+            `整项价格 ${formatMoney(totalAmount)}，超出参考预算 ${formatMoney(overBudgetAmount)}（${overBudgetPercent.toFixed(1)}%）；${why}，不标为「值得比较」或预算内。`,
+          );
+        }
       }
     }
 
     const candidate: SelectionCandidate = {
       product,
       budgetAssessment,
-      recommendationType:
-        budgetAssessment === "SLIGHTLY_OVER_BUDGET_IMPROVEMENT"
-          ? "IMPROVEMENT"
-          : budgetAssessment === "OVER_BUDGET"
-            ? "OVER_BUDGET_COMPARISON"
-            : "PRIMARY",
+      recommendationType: "UNKNOWN_BUDGET",
       score: candidateScore({
         budgetAssessment,
         product,
@@ -839,47 +925,81 @@ export function evaluateSelection(
       requirementResolution,
     };
 
-    if (budgetAssessment === "OVER_BUDGET" && requirement.hardBudget) {
+    if (
+      requirementResolution.requirementCoverageStatus === "NOT_MET"
+    ) {
+      candidate.recommendationType = "UNMET_REQUIREMENT";
+      unmetCandidates.push(candidate);
       continue;
     }
-    accepted.push(candidate);
+    if (
+      requirementResolution.requirementCoverageStatus === "UNKNOWN"
+    ) {
+      candidate.recommendationType = "UNKNOWN_REQUIREMENT";
+      unknownCandidates.push(candidate);
+      continue;
+    }
+    if (budgetAssessment === "UNKNOWN") {
+      candidate.recommendationType = "UNKNOWN_BUDGET";
+      budgetUnknownCandidates.push(candidate);
+      continue;
+    }
+    if (budgetAssessment === "WITHIN_BUDGET") {
+      withinBudgetCandidates.push(candidate);
+      continue;
+    }
+    if (
+      budgetAssessment === "SLIGHTLY_OVER_BUDGET_IMPROVEMENT"
+    ) {
+      candidate.recommendationType = "IMPROVEMENT";
+      improvementCandidates.push(candidate);
+      continue;
+    }
+    if (budgetAssessment === "OVER_BUDGET") {
+      if (requirement.hardBudget) {
+        continue;
+      }
+      candidate.recommendationType = "OVER_BUDGET_COMPARISON";
+      overBudgetCandidates.push(candidate);
+      continue;
+    }
   }
 
-  accepted.sort((left, right) => right.score - left.score);
-  const primary = accepted.filter(
-    (candidate) =>
-      candidate.budgetAssessment === "WITHIN_BUDGET" ||
-      candidate.budgetAssessment === "UNKNOWN",
-  );
-  const improvementCandidates = accepted.filter(
-    (candidate) =>
-      candidate.budgetAssessment ===
-      "SLIGHTLY_OVER_BUDGET_IMPROVEMENT",
-  );
-  const overBudgetCandidates = accepted.filter(
-    (candidate) => candidate.budgetAssessment === "OVER_BUDGET",
-  );
-  const recommended = primary[0];
+  const byScoreDesc = (
+    left: SelectionCandidate,
+    right: SelectionCandidate,
+  ) => right.score - left.score;
+  withinBudgetCandidates.sort(byScoreDesc);
+  improvementCandidates.sort(byScoreDesc);
+  overBudgetCandidates.sort(byScoreDesc);
+  unmetCandidates.sort(byScoreDesc);
+  unknownCandidates.sort(byScoreDesc);
+  budgetUnknownCandidates.sort(byScoreDesc);
+
+  const recommended = withinBudgetCandidates[0];
   if (recommended) {
     recommended.recommendationType = "PRIMARY";
   }
-  for (const candidate of primary.slice(1)) {
+  for (const candidate of withinBudgetCandidates.slice(1)) {
     candidate.recommendationType = "ALTERNATIVE";
   }
-  for (const candidate of improvementCandidates) {
-    candidate.recommendationType = "IMPROVEMENT";
-  }
-  for (const candidate of overBudgetCandidates) {
-    candidate.recommendationType = "OVER_BUDGET_COMPARISON";
-  }
+
+  const completedCandidateCount =
+    withinBudgetCandidates.length +
+    improvementCandidates.length +
+    overBudgetCandidates.length +
+    budgetUnknownCandidates.length;
 
   return {
-    status: accepted.length > 0 ? "COMPLETED" : "NO_VALID_MATCH",
+    status: completedCandidateCount > 0 ? "COMPLETED" : "NO_VALID_MATCH",
     rulesVersion: SELECTION_ENGINE_VERSION,
     recommendations: recommended ? [recommended] : [],
-    alternatives: primary.slice(1),
+    alternatives: withinBudgetCandidates.slice(1),
     improvementCandidates,
     overBudgetCandidates,
+    unmetCandidates,
+    unknownCandidates,
+    budgetUnknownCandidates,
     excludedCandidates,
     missingInformation,
     riskWarnings,

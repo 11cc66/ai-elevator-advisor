@@ -426,7 +426,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
     );
     await expect(firstRunCard).toContainText("客户填写");
     await expect(firstRunCard).toContainText("24 m");
-    await expect(firstRunCard).toContainText("规则版本 v1.0.0");
+    await expect(firstRunCard).toContainText("规则版本 v1.1.0");
     await expect(firstRunCard).toContainText(
       "当前规则不根据楼层数推导最低载重或速度",
     );

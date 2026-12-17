@@ -124,7 +124,7 @@ describe("selection comparison card", () => {
       ],
     );
     const eligible = result.improvementCandidates[0];
-    const unsupported = result.overBudgetCandidates?.[0];
+    const unsupported = result.unmetCandidates?.[0];
     if (!eligible || !unsupported) {
       throw new Error("Expected two wheelchair comparison candidates.");
     }
@@ -147,18 +147,72 @@ describe("selection comparison card", () => {
     expect(eligibleHtml).toContain("超出参考预算 ¥30,000");
 
     expect(unsupportedHtml).toContain(
-      'data-wheelchair-coverage="UNSUPPORTED"',
+      'data-wheelchair-coverage="NOT_MET"',
     );
     expect(unsupportedHtml).toContain(
       'data-budget-assessment="OVER_BUDGET"',
     );
-    expect(unsupportedHtml).toContain("轮椅通行：未证明满足");
+    expect(unsupportedHtml).toContain("轮椅通行：明确不满足");
     expect(unsupportedHtml).toContain(
       "候选明确不支持已记录的轮椅通行需求",
     );
     expect(unsupportedHtml).not.toContain(
       "值得比较：整项价格超出参考预算",
     );
+  });
+
+  it("shows a 590,000 seven-stop quote and a 580,000 no-wheelchair quote as not meeting requirements rather than budget-in or worth comparing", () => {
+    const result = evaluateSelection(
+      { ...requirement, wheelchairAccessRequired: true },
+      [
+        product({
+          productId: "seven-stop-590",
+          specification: {
+            ...product().specification,
+            maxStops: 7,
+            supportsWheelchairAccess: true,
+            wheelchairAccessSourceReference:
+              "DEMO_MOCK 轮椅通行配置来源",
+          },
+          price: {
+            ...defaultPrice,
+            minimumAmount: 590_000,
+            maximumAmount: 590_000,
+            equipmentPriceAmount: 530_000,
+            wholeItemPriceAmount: 590_000,
+          },
+        }),
+        product({
+          productId: "no-wheelchair-580",
+          specification: {
+            ...product().specification,
+            maxStops: 8,
+            supportsWheelchairAccess: false,
+            wheelchairAccessSourceReference:
+              "DEMO_MOCK 无轮椅配置来源",
+          },
+          price: {
+            ...defaultPrice,
+            minimumAmount: 580_000,
+            maximumAmount: 580_000,
+            equipmentPriceAmount: 520_000,
+            wholeItemPriceAmount: 580_000,
+          },
+        }),
+      ],
+    );
+    expect(result.unmetCandidates).toHaveLength(2);
+    for (const candidate of result.unmetCandidates ?? []) {
+      const html = renderToStaticMarkup(
+        createElement(SelectionComparisonCard, { candidate }),
+      );
+      expect(html).toContain('data-requirement-status="NOT_MET"');
+      expect(html).toContain("不满足需求");
+      expect(html).not.toContain("参考预算内");
+      expect(html).not.toContain(
+        "值得比较：整项价格超出参考预算",
+      );
+    }
   });
 
   it("does not mark a 630,000 quote with insufficient stop coverage as worth comparing or within budget", () => {
@@ -174,21 +228,24 @@ describe("selection comparison card", () => {
         },
       }),
     ]);
-    const candidate = result.overBudgetCandidates?.[0];
+    const candidate = result.unmetCandidates?.[0];
     if (!candidate) {
-      throw new Error("Expected an over-budget comparison candidate.");
+      throw new Error("Expected an unmet requirement candidate.");
     }
 
     const html = renderToStaticMarkup(
       createElement(SelectionComparisonCard, { candidate }),
     );
 
-    expect(html).toContain('data-budget-assessment="OVER_BUDGET"');
+    expect(html).toContain('data-requirement-status="NOT_MET"');
     expect(html).toContain('data-worth-comparing="false"');
     expect(html).toContain("未证明满足：");
     expect(html).toContain("候选最大停靠站 7 站");
-    expect(html).toContain("不标为“值得比较”或预算内");
-    expect(html).not.toContain("data-budget-assessment=\"WITHIN_BUDGET\"");
+    expect(html).toContain("不满足需求");
+    expect(html).not.toContain("参考预算内");
+    expect(html).not.toContain("超出参考预算");
+    expect(html).not.toContain("值得比较：整项价格超出参考预算");
+    expect(html).not.toContain("不标为“值得比较”或预算内");
   });
 
   it("shows total budget as undetermined when only equipment price is available", () => {
@@ -203,7 +260,7 @@ describe("selection comparison card", () => {
         },
       }),
     ]);
-    const candidate = result.recommendations[0] ?? result.alternatives[0];
+    const candidate = result.budgetUnknownCandidates?.[0];
     if (!candidate) {
       throw new Error("Expected a candidate with unknown total price.");
     }
@@ -242,8 +299,7 @@ describe("selection comparison card", () => {
       const result = evaluateSelection(requirement, [
         product({ price }),
       ]);
-      const candidate =
-        result.recommendations[0] ?? result.alternatives[0];
+      const candidate = result.budgetUnknownCandidates?.[0];
       if (!candidate) {
         throw new Error(
           "Expected a candidate with an unknown total price.",
@@ -270,8 +326,7 @@ describe("selection comparison card", () => {
         },
       }),
     ]);
-    const candidate =
-      result.recommendations[0] ?? result.alternatives[0];
+    const candidate = result.budgetUnknownCandidates?.[0];
     if (!candidate) {
       throw new Error(
         "Expected a candidate with conflicting price evidence.",
