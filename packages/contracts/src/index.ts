@@ -901,6 +901,15 @@ export const quoteResponseSchema = z
   })
   .strict();
 
+export const quoteRevisionCreateSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    quoteResponseId: z.string().trim().min(1).max(128),
+    quotePublicationId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
 export const surveyAppointmentProposalSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
@@ -1064,6 +1073,9 @@ export type QuoteReviewInput = z.infer<typeof quoteReviewInputSchema>;
 export type QuotePublishInput = z.infer<typeof quotePublishSchema>;
 export type QuoteResponseType = z.infer<typeof quoteResponseTypeSchema>;
 export type QuoteResponseInput = z.infer<typeof quoteResponseSchema>;
+export type QuoteRevisionCreateInput = z.infer<
+  typeof quoteRevisionCreateSchema
+>;
 export type SurveyAppointmentProposalInput = z.infer<
   typeof surveyAppointmentProposalSchema
 >;

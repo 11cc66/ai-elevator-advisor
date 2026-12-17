@@ -193,6 +193,15 @@ export function QuoteDraftForm({
           当前版本已通过内部审核并锁定，不能再生成替代草稿。客户仍不可见。
         </p>
       ) : null}
+      {latest?.revision ? (
+        <p className="rounded-xl border border-cyan-200 bg-cyan-50 p-4 text-sm leading-6 text-cyan-950">
+          当前版本关联客户调整回应{" "}
+          <span className="break-all text-xs">
+            {latest.revision.sourceResponseId}
+          </span>
+          。在修订版本通过审核并由销售手动发布前，客户仍只看到上一已发布版本。
+        </p>
+      ) : null}
       {latest?.status === "INTERNAL_REVIEW_REJECTED" ? (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-950">
           <p className="font-medium">

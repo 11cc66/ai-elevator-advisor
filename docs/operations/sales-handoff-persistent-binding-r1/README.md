@@ -145,6 +145,19 @@ with the existing quote response write command installed. Bring up the Web
 version that supports the new response type after those database steps.
 The original customer response types and version bindings still apply.
 
+For the sales adjustment-revision workflow, keep SQL `38` installed and then:
+
+1. apply Prisma migration `20261218110000_quote_adjustment_revision`;
+2. run `39-sales-quote-adjustment-revision-candidate.sql`;
+3. run `40-sales-quote-adjustment-revision-verification.sql`.
+
+The candidate SQL installs the revision creation command, makes customer
+reads use the latest published quote, rejects responses and sales handling on
+superseded publications, and grants only the Web runtime execute permission
+while keeping direct revision-table access with `elevator_sales_definer`.
+Fresh environments run `prisma migrate deploy` to the latest migration first,
+then apply SQL `38`, `39`, and `40` in that order.
+
 SQL `20` and `22` contain the corrected response-list definition for fresh
 installs. Existing installs must apply forward fix `36` before verification
 `37`; the fix replaces only the read function and preserves ownership,

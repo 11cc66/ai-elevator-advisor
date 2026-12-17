@@ -3,6 +3,7 @@ import type {
   QuoteDraftSaveInput,
   QuoteReviewInput,
   QuoteResponseInput,
+  QuoteRevisionCreateInput,
 } from "@elevator/contracts";
 
 import { AppError } from "@/server/http/errors";
@@ -14,6 +15,7 @@ import {
   executeQuotePublishCommand,
   executeQuoteReviewCommand,
   executeQuoteReviewListCommand,
+  executeQuoteRevisionCreateCommand,
   executeCustomerQuotePublicationReadCommand,
   executeCreateQuoteResponseCommand,
   executeSalesQuoteResponseListCommand,
@@ -25,6 +27,7 @@ import {
   type QuoteDraftView,
   type PendingQuoteReview,
   type QuoteReviewCommandResult,
+  type QuoteRevisionCreateCommandResult,
   type QuoteResponseCommandResult,
   type SalesQuoteResponseRecord,
   type SalesCommandIdentity,
@@ -95,6 +98,14 @@ export async function publishSalesQuote(input: {
   config: SalesCommandSigningConfig;
 }) {
   return executeQuotePublishCommand(input);
+}
+
+export async function createSalesQuoteRevision(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteRevisionCreateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteRevisionCreateCommandResult> {
+  return executeQuoteRevisionCreateCommand(input);
 }
 
 export async function createCustomerQuoteResponse(input: {
