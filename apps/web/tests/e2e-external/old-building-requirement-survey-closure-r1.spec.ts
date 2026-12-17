@@ -270,6 +270,45 @@ test("390px old-building requirement to survey document closure stays bound", as
     .reduce((total, line) => total + line.amountMinor, 0);
   const quoteExpectedTotalMinor =
     quoteExpectedSubtotalMinor + quoteExpectedTaxMinor;
+  const quoteRejectionReason =
+    `DEMO_MOCK 请补齐本轮报价的井道土建与税费明确金额，并清除待确认占位 ${suffix}。`;
+  const revisedQuoteScope =
+    `DEMO_MOCK 补齐后的合成报价范围 ${suffix}：含设备、安装、井道土建配合及税费；不含电力增容、结构加固和额外装饰。`;
+  const revisedQuoteLines = [
+    {
+      category: "EQUIPMENT" as const,
+      description: `DEMO_MOCK 销售补齐设备费 ${suffix}`,
+      amountYuan: "426000.00",
+      amountMinor: 42_600_000,
+    },
+    {
+      category: "INSTALLATION" as const,
+      description: `DEMO_MOCK 销售补齐安装费 ${suffix}`,
+      amountYuan: "68000.00",
+      amountMinor: 6_800_000,
+    },
+    {
+      category: "CIVIL_SHAFT" as const,
+      description: `DEMO_MOCK 销售补齐井道土建配合费 ${suffix}`,
+      amountYuan: "30000.00",
+      amountMinor: 3_000_000,
+    },
+    {
+      category: "TAX" as const,
+      description: `DEMO_MOCK 销售补齐税费 ${suffix}`,
+      amountYuan: "12000.00",
+      amountMinor: 1_200_000,
+    },
+  ] as const;
+  const revisedQuoteExpectedTaxMinor = revisedQuoteLines
+    .filter((line) => line.category === "TAX")
+    .reduce((total, line) => total + line.amountMinor, 0);
+  const revisedQuoteExpectedSubtotalMinor = revisedQuoteLines
+    .filter((line) => line.category !== "TAX")
+    .reduce((total, line) => total + line.amountMinor, 0);
+  const revisedQuoteExpectedTotalMinor =
+    revisedQuoteExpectedSubtotalMinor +
+    revisedQuoteExpectedTaxMinor;
 
   const ownerPrisma = new PrismaClient({
     datasources: { db: { url: ownerDatabaseUrl } },
@@ -1899,6 +1938,7 @@ test("390px old-building requirement to survey document closure stays bound", as
     await customerPage.goto(`/projects/${projectId}`, {
       waitUntil: "networkidle",
     });
+    await customerPage.reload({ waitUntil: "networkidle" });
     await expect(customerPage.locator("#published-quote")).toHaveCount(0);
     await expect(getDocumentReviewPanel(customerPage)).toContainText(
       "资料齐全",
@@ -1923,6 +1963,804 @@ test("390px old-building requirement to survey document closure stays bound", as
         select: { status: true },
       }),
     ).toEqual({ status: "COMPLETE" });
+    expectBindingPreserved(
+      before,
+      await readBindingSnapshot(
+        ownerPrisma,
+        projectId,
+        handoffId,
+      ),
+      0,
+    );
+
+    const quotePageUrl =
+      `/admin/sales/${handoffId}/quote?projectId=${projectId}`;
+    const quoteReviewerAssignment =
+      await adminContext.request.post(
+        `/api/admin/projects/${projectId}/reviewers`,
+        {
+          data: {
+            reviewerRole: "QUOTE_REVIEWER",
+            userId: reviewerUserId,
+          },
+        },
+      );
+    expect(
+      quoteReviewerAssignment.status(),
+      await quoteReviewerAssignment.text(),
+    ).toBe(201);
+
+    const submitQuoteV1Promise = salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(
+            `/api/admin/sales/${handoffId}/quote/submit`,
+          ),
+    );
+    await salesPage
+      .getByRole("button", { name: "提交内部审核" })
+      .click();
+    const submitQuoteV1Response = await submitQuoteV1Promise;
+    expect(
+      submitQuoteV1Response.status(),
+      await submitQuoteV1Response.text(),
+    ).toBe(200);
+    expect(
+      (await submitQuoteV1Response.json()) as {
+        versionId: string;
+        version: number;
+        status: string;
+        customerVisible: boolean;
+      },
+    ).toMatchObject({
+      versionId: savedQuote.versionId,
+      version: 1,
+      status: "INTERNAL_REVIEW_PENDING",
+      customerVisible: false,
+    });
+    await expect(
+      salesPage.getByText(/报价草稿 v1 已提交内部审核/),
+    ).toBeVisible();
+
+    await reviewerPage.goto("/admin/quote-reviews", {
+      waitUntil: "networkidle",
+    });
+    await expect(reviewerPage.locator("body")).toContainText(
+      "审核通过不会自动向客户发布正式报价。",
+    );
+    const firstQuoteReviewCard = reviewerPage
+      .locator("article")
+      .filter({ hasText: projectName });
+    await expect(firstQuoteReviewCard).toContainText("报价 v1");
+    await expect(firstQuoteReviewCard).toContainText("未向客户发布");
+    await firstQuoteReviewCard
+      .getByRole("link", { name: "查看并发起审核" })
+      .click();
+    await expect(reviewerPage).toHaveURL(
+      new RegExp(
+        `/admin/quote-reviews/${savedQuote.versionId}\\?projectId=${projectId}$`,
+      ),
+    );
+    await expect(reviewerPage.locator("h1")).toContainText(
+      `${projectName} · 报价 v1`,
+    );
+    await reviewerPage
+      .locator('textarea[name="reason"]')
+      .fill(quoteRejectionReason);
+    const rejectQuoteResponsePromise =
+      reviewerPage.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response
+            .url()
+            .endsWith(
+              `/api/admin/quote-reviews/${savedQuote.versionId}`,
+            ),
+      );
+    await reviewerPage
+      .getByRole("button", { name: "填写原因并退回" })
+      .click();
+    const rejectQuoteResponse =
+      await rejectQuoteResponsePromise;
+    expect(
+      rejectQuoteResponse.status(),
+      await rejectQuoteResponse.text(),
+    ).toBe(200);
+    expect(
+      (await rejectQuoteResponse.json()) as {
+        versionId: string;
+        version: number;
+        status: string;
+        decision: string;
+        reason: string;
+      },
+    ).toMatchObject({
+      versionId: savedQuote.versionId,
+      version: 1,
+      status: "INTERNAL_REVIEW_REJECTED",
+      decision: "REJECTED",
+      reason: quoteRejectionReason,
+    });
+    await expect(reviewerPage).toHaveURL(
+      /\/admin\/quote-reviews\?result=rejected$/,
+    );
+    await expect(reviewerPage.locator("body")).toContainText(
+      "报价版本已退回销售，退回原因已保留在审核历史中。",
+    );
+
+    await salesPage.goto(quotePageUrl, {
+      waitUntil: "networkidle",
+    });
+    await expect(salesPage.locator("body")).toContainText(
+      "内部审核退回",
+    );
+    await expect(salesPage.locator("body")).toContainText(
+      `退回原因：${quoteRejectionReason}`,
+    );
+    await expect(
+      salesPage.getByRole("heading", { name: "发布给客户" }),
+    ).toHaveCount(0);
+    await expect(
+      salesPage.getByRole("button", {
+        name: "确认发布给客户",
+      }),
+    ).toHaveCount(0);
+    const rejectedPublishAttempt =
+      await salesContext.request.post(
+        `/api/admin/sales/${handoffId}/quote/publish`,
+        {
+          data: {
+            projectId,
+            handoffId,
+            versionId: savedQuote.versionId,
+            validUntil: new Date(
+              Date.now() + 7 * 24 * 60 * 60 * 1000,
+            ).toISOString(),
+          },
+        },
+      );
+    expect(
+      rejectedPublishAttempt.status(),
+      await rejectedPublishAttempt.text(),
+    ).toBe(409);
+    expect(
+      (await rejectedPublishAttempt.json()) as {
+        error: { code: string };
+      },
+    ).toMatchObject({
+      error: { code: "QUOTE_NOT_APPROVED" },
+    });
+    expect(
+      await ownerPrisma.quotationDraftPublication.count({
+        where: { projectId },
+      }),
+    ).toBe(0);
+
+    await customerPage.goto(
+      `/projects/${projectId}#published-quote`,
+      { waitUntil: "networkidle" },
+    );
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(
+      customerPage.locator("#published-quote"),
+    ).toHaveCount(0);
+    const customerAfterRejectedQuoteText =
+      await customerPage.locator("body").innerText();
+    for (const rejectedQuoteText of [
+      quoteScope,
+      ...quoteLines.map((line) => line.description),
+    ]) {
+      expect(customerAfterRejectedQuoteText).not.toContain(
+        rejectedQuoteText,
+      );
+    }
+    expect(customerAfterRejectedQuoteText).not.toContain("482,000.00");
+
+    await salesPage.goto(quotePageUrl, {
+      waitUntil: "networkidle",
+    });
+    await salesPage
+      .locator('textarea[name="scope"]')
+      .fill(revisedQuoteScope);
+    for (const line of revisedQuoteLines) {
+      await salesPage
+        .locator(
+          `input[name="${line.category}Description"]`,
+        )
+        .fill(line.description);
+      await salesPage
+        .locator(`input[name="${line.category}Amount"]`)
+        .fill(line.amountYuan);
+    }
+    for (const line of revisedQuoteLines) {
+      expect(line.description).not.toContain("待确认");
+      expect(line.description).not.toContain("占位");
+      expect(line.amountMinor).toBeGreaterThan(0);
+    }
+    const saveRevisedQuotePromise = salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/api/admin/sales/${handoffId}/quote`),
+    );
+    await salesPage
+      .getByRole("button", {
+        name: "基于退回版本创建新草稿",
+      })
+      .click();
+    const saveRevisedQuoteResponse =
+      await saveRevisedQuotePromise;
+    expect(
+      saveRevisedQuoteResponse.status(),
+      await saveRevisedQuoteResponse.text(),
+    ).toBe(201);
+    const savedRevisedQuote =
+      (await saveRevisedQuoteResponse.json()) as {
+        draftId: string;
+        versionId: string;
+        version: number;
+        status: string;
+        replayed: boolean;
+        customerVisible: boolean;
+      };
+    expect(savedRevisedQuote).toMatchObject({
+      draftId: savedQuote.draftId,
+      version: 2,
+      status: "DRAFT",
+      replayed: false,
+      customerVisible: false,
+    });
+    await salesPage.reload({ waitUntil: "networkidle" });
+    await expect(salesPage.locator("body")).toContainText(
+      "内部审核退回",
+    );
+    await expect(
+      salesPage.locator('textarea[name="scope"]'),
+    ).toHaveValue(revisedQuoteScope);
+    for (const line of revisedQuoteLines) {
+      await expect(
+        salesPage.locator(
+          `input[name="${line.category}Description"]`,
+        ),
+      ).toHaveValue(line.description);
+      await expect(
+        salesPage.locator(
+          `input[name="${line.category}Amount"]`,
+        ),
+      ).toHaveValue(line.amountYuan);
+    }
+    await expect(
+      salesPage.getByText("服务端核算总额").locator(".."),
+    ).toContainText("¥536,000.00");
+
+    const submitQuoteV2Promise = salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(
+            `/api/admin/sales/${handoffId}/quote/submit`,
+          ),
+    );
+    await salesPage
+      .getByRole("button", { name: "提交内部审核" })
+      .click();
+    const submitQuoteV2Response = await submitQuoteV2Promise;
+    expect(
+      submitQuoteV2Response.status(),
+      await submitQuoteV2Response.text(),
+    ).toBe(200);
+    expect(
+      (await submitQuoteV2Response.json()) as {
+        versionId: string;
+        version: number;
+        status: string;
+        customerVisible: boolean;
+      },
+    ).toMatchObject({
+      versionId: savedRevisedQuote.versionId,
+      version: 2,
+      status: "INTERNAL_REVIEW_PENDING",
+      customerVisible: false,
+    });
+
+    await reviewerPage.goto("/admin/quote-reviews", {
+      waitUntil: "networkidle",
+    });
+    const revisedQuoteReviewCard = reviewerPage
+      .locator("article")
+      .filter({ hasText: projectName });
+    await expect(revisedQuoteReviewCard).toContainText("报价 v2");
+    await revisedQuoteReviewCard
+      .getByRole("link", { name: "查看并发起审核" })
+      .click();
+    await expect(reviewerPage).toHaveURL(
+      new RegExp(
+        `/admin/quote-reviews/${savedRevisedQuote.versionId}\\?projectId=${projectId}$`,
+      ),
+    );
+    await expect(reviewerPage.locator("h1")).toContainText(
+      `${projectName} · 报价 v2`,
+    );
+    const approveQuoteResponsePromise =
+      reviewerPage.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response
+            .url()
+            .endsWith(
+              `/api/admin/quote-reviews/${savedRevisedQuote.versionId}`,
+            ),
+      );
+    await reviewerPage
+      .getByRole("button", { name: "审核通过" })
+      .click();
+    const approveQuoteResponse =
+      await approveQuoteResponsePromise;
+    expect(
+      approveQuoteResponse.status(),
+      await approveQuoteResponse.text(),
+    ).toBe(200);
+    expect(
+      (await approveQuoteResponse.json()) as {
+        versionId: string;
+        version: number;
+        status: string;
+        decision: string;
+      },
+    ).toMatchObject({
+      versionId: savedRevisedQuote.versionId,
+      version: 2,
+      status: "INTERNAL_REVIEW_APPROVED",
+      decision: "APPROVED",
+    });
+    await expect(reviewerPage).toHaveURL(
+      /\/admin\/quote-reviews\?result=approved$/,
+    );
+    await expect(reviewerPage.locator("body")).toContainText(
+      "报价版本已通过内部审核并锁定。",
+    );
+    expect(
+      await ownerPrisma.quotationDraftPublication.count({
+        where: { projectId },
+      }),
+    ).toBe(0);
+
+    await customerPage.goto(
+      `/projects/${projectId}#published-quote`,
+      { waitUntil: "networkidle" },
+    );
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(
+      customerPage.locator("#published-quote"),
+    ).toHaveCount(0);
+    const customerAfterApprovalText =
+      await customerPage.locator("body").innerText();
+    for (const approvedUnpublishedText of [
+      revisedQuoteScope,
+      ...revisedQuoteLines.map((line) => line.description),
+    ]) {
+      expect(customerAfterApprovalText).not.toContain(
+        approvedUnpublishedText,
+      );
+    }
+    expect(customerAfterApprovalText).not.toContain("536,000.00");
+
+    await salesPage.goto(quotePageUrl, {
+      waitUntil: "networkidle",
+    });
+    await expect(salesPage.locator("body")).toContainText(
+      "当前版本已通过内部审核并锁定，不能再生成替代草稿。客户仍不可见。",
+    );
+    await expect(
+      salesPage.getByRole("heading", { name: "发布给客户" }),
+    ).toBeVisible();
+    await expect(
+      salesPage.getByRole("button", {
+        name: "确认发布给客户",
+      }),
+    ).toBeEnabled();
+    const quoteValidUntilDate = new Date(
+      Date.now() + 7 * 24 * 60 * 60 * 1000,
+    )
+      .toISOString()
+      .slice(0, 10);
+    await salesPage
+      .locator('input[name="validUntil"]')
+      .fill(quoteValidUntilDate);
+    const publishQuoteResponsePromise = salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(
+            `/api/admin/sales/${handoffId}/quote/publish`,
+          ),
+    );
+    await salesPage
+      .getByRole("button", { name: "确认发布给客户" })
+      .click();
+    const publishQuoteResponse =
+      await publishQuoteResponsePromise;
+    expect(
+      publishQuoteResponse.status(),
+      await publishQuoteResponse.text(),
+    ).toBe(200);
+    const publishedQuote =
+      (await publishQuoteResponse.json()) as {
+        publicationId: string;
+        versionId: string;
+        version: number;
+        replayed: boolean;
+      };
+    expect(publishedQuote).toMatchObject({
+      versionId: savedRevisedQuote.versionId,
+      version: 2,
+      replayed: false,
+    });
+    await salesPage.reload({ waitUntil: "networkidle" });
+    await expect(
+      salesPage.getByRole("heading", { name: "报价已发布" }),
+    ).toBeVisible();
+
+    const quoteDraftsAfterPublish =
+      await ownerPrisma.quotationDraft.findMany({
+        where: { projectId, handoffId },
+        select: {
+          id: true,
+          projectId: true,
+          handoffId: true,
+          createdById: true,
+          requirementId: true,
+          selectionRunId: true,
+          selectionRunRequirementId: true,
+          versions: {
+            orderBy: { version: "asc" },
+            select: {
+              id: true,
+              version: true,
+              status: true,
+              scope: true,
+              subtotalAmountMinor: true,
+              taxAmountMinor: true,
+              totalAmountMinor: true,
+              lines: {
+                orderBy: { sortOrder: "asc" },
+                select: {
+                  category: true,
+                  description: true,
+                  amountMinor: true,
+                  sortOrder: true,
+                },
+              },
+              review: {
+                select: {
+                  decision: true,
+                  reason: true,
+                  reviewerUserId: true,
+                },
+              },
+              publication: {
+                select: {
+                  id: true,
+                  projectId: true,
+                  handoffId: true,
+                  requirementId: true,
+                  selectionRunId: true,
+                  selectionRunRequirementId: true,
+                  publishedById: true,
+                },
+              },
+            },
+          },
+        },
+      });
+    expect(quoteDraftsAfterPublish).toHaveLength(1);
+    const quoteDraftAfterPublish =
+      quoteDraftsAfterPublish[0];
+    expect(quoteDraftAfterPublish).toMatchObject({
+      id: savedQuote.draftId,
+      projectId,
+      handoffId,
+      createdById: salesUserId,
+      requirementId: confirmedRequirement.id,
+      selectionRunId: selectionRun.id,
+      selectionRunRequirementId: confirmedRequirement.id,
+    });
+    expect(quoteDraftAfterPublish?.versions).toHaveLength(2);
+    const rejectedQuoteVersion =
+      quoteDraftAfterPublish?.versions[0];
+    const approvedQuoteVersion =
+      quoteDraftAfterPublish?.versions[1];
+    expect(rejectedQuoteVersion).toMatchObject({
+      id: savedQuote.versionId,
+      version: 1,
+      status: "INTERNAL_REVIEW_REJECTED",
+      scope: quoteScope,
+      subtotalAmountMinor: quoteExpectedSubtotalMinor,
+      taxAmountMinor: quoteExpectedTaxMinor,
+      totalAmountMinor: quoteExpectedTotalMinor,
+      review: {
+        decision: "REJECTED",
+        reason: quoteRejectionReason,
+        reviewerUserId,
+      },
+      publication: null,
+    });
+    expect(approvedQuoteVersion).toMatchObject({
+      id: savedRevisedQuote.versionId,
+      version: 2,
+      status: "INTERNAL_REVIEW_APPROVED",
+      scope: revisedQuoteScope,
+      subtotalAmountMinor: revisedQuoteExpectedSubtotalMinor,
+      taxAmountMinor: revisedQuoteExpectedTaxMinor,
+      totalAmountMinor: revisedQuoteExpectedTotalMinor,
+      review: {
+        decision: "APPROVED",
+        reviewerUserId,
+      },
+      publication: {
+        id: publishedQuote.publicationId,
+        projectId,
+        handoffId,
+        requirementId: confirmedRequirement.id,
+        selectionRunId: selectionRun.id,
+        selectionRunRequirementId:
+          confirmedRequirement.id,
+        publishedById: salesUserId,
+      },
+    });
+    expect(rejectedQuoteVersion?.lines).toEqual(
+      quoteLines.map((line, index) => ({
+        category: line.category,
+        description: line.description,
+        amountMinor: line.amountMinor,
+        sortOrder: index + 1,
+      })),
+    );
+    expect(approvedQuoteVersion?.lines).toEqual(
+      revisedQuoteLines.map((line, index) => ({
+        category: line.category,
+        description: line.description,
+        amountMinor: line.amountMinor,
+        sortOrder: index + 1,
+      })),
+    );
+    expect(
+      await ownerPrisma.quotationDraftPublication.count({
+        where: { projectId, handoffId },
+      }),
+    ).toBe(1);
+    expect(
+      await ownerPrisma.quotationDraftPublicationResponse.count({
+        where: { projectId },
+      }),
+    ).toBe(0);
+
+    await customerPage.goto(
+      `/projects/${projectId}#published-quote`,
+      { waitUntil: "networkidle" },
+    );
+    await customerPage.reload({ waitUntil: "networkidle" });
+    const customerPublishedQuote =
+      customerPage.locator("#published-quote");
+    await expect(customerPublishedQuote).toBeVisible();
+    await expect(customerPublishedQuote).toContainText(
+      "报价版本 v2 · DEMO_MOCK",
+    );
+    await expect(customerPublishedQuote).toContainText(
+      revisedQuoteScope,
+    );
+    for (const line of revisedQuoteLines) {
+      await expect(customerPublishedQuote).toContainText(
+        line.description,
+      );
+    }
+    for (const expectedAmount of [
+      "426,000.00",
+      "68,000.00",
+      "30,000.00",
+      "12,000.00",
+      "536,000.00",
+    ]) {
+      await expect(customerPublishedQuote).toContainText(
+        expectedAmount,
+      );
+    }
+    await expect(customerPublishedQuote).not.toContainText(
+      quoteScope,
+    );
+    for (const rejectedLine of quoteLines) {
+      await expect(customerPublishedQuote).not.toContainText(
+        rejectedLine.description,
+      );
+    }
+    await expect(customerPublishedQuote).not.toContainText(
+      "482,000.00",
+    );
+    await expect(customerPublishedQuote).not.toContainText(
+      "0.00 元占位",
+    );
+    await expect(
+      customerPublishedQuote.getByRole("link", {
+        name: "打印报价单",
+      }),
+    ).toHaveAttribute(
+      "href",
+      `/projects/${projectId}/quotes/${publishedQuote.publicationId}/print`,
+    );
+    await expect(
+      customerPublishedQuote.getByLabel("有意向"),
+    ).toBeVisible();
+    await expect(
+      customerPublishedQuote.getByLabel("请销售联系"),
+    ).toBeVisible();
+    // 本轮范围限定为现有 CONTACT_REQUESTED（请销售联系）反馈。
+    // 「需要调整」缺失仍保留为上一轮原始失败证据，不在本轮改判。
+    await customerPublishedQuote.getByLabel("请销售联系").check();
+    const quoteResponsePromise = customerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/projects/${projectId}/quote-responses`),
+    );
+    await customerPublishedQuote
+      .getByRole("button", { name: "提交当前回应" })
+      .click();
+    const quoteResponseApiResponse = await quoteResponsePromise;
+    expect(
+      quoteResponseApiResponse.status(),
+      await quoteResponseApiResponse.text(),
+    ).toBe(201);
+    const quoteResponse = (await quoteResponseApiResponse.json()) as {
+      responseId: string;
+      publicationId: string;
+      version: number;
+      responseType: string;
+      replayed: boolean;
+    };
+    expect(quoteResponse).toMatchObject({
+      publicationId: publishedQuote.publicationId,
+      version: 2,
+      responseType: "CONTACT_REQUESTED",
+      replayed: false,
+    });
+    await expect(
+      customerPublishedQuote.getByText("已记录：请销售联系"),
+    ).toBeVisible();
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(customerPublishedQuote).toBeVisible();
+    await expect(customerPublishedQuote).toContainText(
+      "报价版本 v2 · DEMO_MOCK",
+    );
+    await expect(customerPublishedQuote).toContainText(
+      "已记录：请销售联系",
+    );
+    await customerPublishedQuote.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "acceptance-customer-published-quote-contact-request-390.png",
+      ),
+    });
+
+    const quoteResponses =
+      await ownerPrisma.quotationDraftPublicationResponse.findMany({
+        where: { projectId },
+        select: {
+          id: true,
+          publicationId: true,
+          projectId: true,
+          requirementId: true,
+          selectionRunId: true,
+          customerUserId: true,
+          responseType: true,
+          publication: {
+            select: {
+              id: true,
+              projectId: true,
+              handoffId: true,
+              requirementId: true,
+              selectionRunId: true,
+              selectionRunRequirementId: true,
+              versionId: true,
+            },
+          },
+        },
+      });
+    expect(quoteResponses).toHaveLength(1);
+    expect(quoteResponses[0]).toMatchObject({
+      id: quoteResponse.responseId,
+      publicationId: publishedQuote.publicationId,
+      projectId,
+      requirementId: confirmedRequirement.id,
+      selectionRunId: selectionRun.id,
+      customerUserId,
+      responseType: "CONTACT_REQUESTED",
+      publication: {
+        id: publishedQuote.publicationId,
+        projectId,
+        handoffId,
+        requirementId: confirmedRequirement.id,
+        selectionRunId: selectionRun.id,
+        selectionRunRequirementId: confirmedRequirement.id,
+        versionId: savedRevisedQuote.versionId,
+      },
+    });
+
+    await salesPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    const quoteResponseTodo = salesPage.locator(
+      `[data-sales-workbench-todo="QUOTE_RESPONSE"]` +
+        `[data-sales-workbench-todo-handoff="${handoffId}"]`,
+    );
+    await expect(quoteResponseTodo).toBeVisible();
+    await expect(quoteResponseTodo).toContainText(projectName);
+    await expect(quoteResponseTodo).toContainText(
+      "客户请求销售联系",
+    );
+    await expect(quoteResponseTodo).toContainText("报价 v2");
+    await expect(
+      quoteResponseTodo.getByRole("link", {
+        name: "处理报价回应",
+      }),
+    ).toHaveAttribute(
+      "href",
+      new RegExp(
+        `/admin/sales/${handoffId}/quote\\?projectId=${projectId}` +
+          `&quoteResponseId=${quoteResponse.responseId}#customer-quote-response$`,
+      ),
+    );
+    const salesQuoteResponsesSection = salesPage
+      .locator("section")
+      .filter({ hasText: "已回应的当前及历史报价" })
+      .first();
+    await expect(salesQuoteResponsesSection).toBeVisible();
+    await expect(
+      salesQuoteResponsesSection.locator("ul > li"),
+    ).toHaveCount(1);
+    await expect(salesQuoteResponsesSection).toContainText(
+      projectName,
+    );
+    await expect(salesQuoteResponsesSection).toContainText(
+      "客户请求销售联系 · 报价版本 v2",
+    );
+    await expect(salesQuoteResponsesSection).toContainText(
+      "待联系",
+    );
+    await expect(salesQuoteResponsesSection).toContainText(
+      "当前上下文",
+    );
+    await expect(
+      salesQuoteResponsesSection.getByRole("link", {
+        name: "打开对应报价",
+      }),
+    ).toHaveAttribute(
+      "href",
+      `/admin/sales/${handoffId}/quote?projectId=${projectId}` +
+        `&quoteResponseId=${quoteResponse.responseId}#customer-quote-response`,
+    );
+    await salesQuoteResponsesSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "acceptance-sales-contact-request-workbench-390.png",
+      ),
+    });
+
+    expect(
+      await ownerPrisma.surveyDocumentSubmission.findMany({
+        where: { attendanceId },
+        orderBy: { version: "asc" },
+        select: { version: true, status: true },
+      }),
+    ).toEqual([
+      { version: 1, status: "RETURNED" },
+      { version: 2, status: "COMPLETE" },
+    ]);
     expectBindingPreserved(
       before,
       await readBindingSnapshot(
@@ -1973,6 +2811,15 @@ test("390px old-building requirement to survey document closure stays bound", as
     );
     console.log(
       `SURVEY_CLOSURE_QUOTE_VERSION_ID=${savedQuote.versionId}`,
+    );
+    console.log(
+      `SURVEY_CLOSURE_QUOTE_REVISED_VERSION_ID=${savedRevisedQuote.versionId}`,
+    );
+    console.log(
+      `SURVEY_CLOSURE_QUOTE_PUBLICATION_ID=${publishedQuote.publicationId}`,
+    );
+    console.log(
+      `SURVEY_CLOSURE_QUOTE_RESPONSE_ID=${quoteResponse.responseId}`,
     );
   } finally {
     await ownerPrisma.$disconnect();
