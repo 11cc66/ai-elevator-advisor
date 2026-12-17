@@ -232,6 +232,44 @@ test("390px old-building requirement to survey document closure stays bound", as
     `DEMO_MOCK 首次勘察电源容量资料 ${suffix}`;
   const publicSupplementRequirement =
     `请补充 DEMO_MOCK 电源容量资料，并确认最终版本 ${suffix}。`;
+  const quoteScope =
+    `DEMO_MOCK 销售手工报价草稿 ${suffix}：设备与安装金额由销售填写；土建或井道及税费待确认，暂按 0.00 元占位，不构成正式报价或工程审批。`;
+  const quoteLines = [
+    {
+      category: "EQUIPMENT" as const,
+      description: `DEMO_MOCK 销售手工填写设备费 ${suffix}`,
+      amountYuan: "418000.00",
+      amountMinor: 41_800_000,
+    },
+    {
+      category: "INSTALLATION" as const,
+      description: `DEMO_MOCK 销售手工填写安装费 ${suffix}`,
+      amountYuan: "64000.00",
+      amountMinor: 6_400_000,
+    },
+    {
+      category: "CIVIL_SHAFT" as const,
+      description:
+        `DEMO_MOCK 土建或井道费用待现场确认 ${suffix}，暂按 0.00 元占位`,
+      amountYuan: "0.00",
+      amountMinor: 0,
+    },
+    {
+      category: "TAX" as const,
+      description:
+        `DEMO_MOCK 税费待财务确认 ${suffix}，暂按 0.00 元占位`,
+      amountYuan: "0.00",
+      amountMinor: 0,
+    },
+  ] as const;
+  const quoteExpectedTaxMinor = quoteLines
+    .filter((line) => line.category === "TAX")
+    .reduce((total, line) => total + line.amountMinor, 0);
+  const quoteExpectedSubtotalMinor = quoteLines
+    .filter((line) => line.category !== "TAX")
+    .reduce((total, line) => total + line.amountMinor, 0);
+  const quoteExpectedTotalMinor =
+    quoteExpectedSubtotalMinor + quoteExpectedTaxMinor;
 
   const ownerPrisma = new PrismaClient({
     datasources: { db: { url: ownerDatabaseUrl } },
@@ -1651,6 +1689,250 @@ test("390px old-building requirement to survey document closure stays bound", as
       0,
     );
 
+    await salesPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    const quoteHandoffSection = salesPage.locator(
+      `#sales-handoff-${handoffId}`,
+    );
+    await expect(quoteHandoffSection).toBeVisible();
+    const openQuoteDraftLink = quoteHandoffSection.getByRole("link", {
+      name: "打开报价草稿",
+    });
+    await expect(openQuoteDraftLink).toBeVisible();
+    await openQuoteDraftLink.click();
+    await expect(salesPage).toHaveURL(
+      new RegExp(
+        `/admin/sales/${handoffId}/quote\\?projectId=${projectId}$`,
+      ),
+    );
+    await expect(
+      salesPage.getByRole("heading", { name: "报价草稿" }),
+    ).toBeVisible();
+    await expect(salesPage.locator("body")).toContainText(
+      "客户不可见",
+    );
+    await expect(salesPage.locator("body")).toContainText(
+      "不构成正式报价、审核结论或采购依据",
+    );
+    await expect(
+      salesPage.locator('textarea[name="scope"]'),
+    ).toHaveValue("");
+    for (const line of quoteLines) {
+      await expect(
+        salesPage.locator(
+          `input[name="${line.category}Description"]`,
+        ),
+      ).toHaveValue("");
+      await expect(
+        salesPage.locator(
+          `input[name="${line.category}Amount"]`,
+        ),
+      ).toHaveValue("0.00");
+    }
+    await salesPage
+      .locator('textarea[name="scope"]')
+      .fill(quoteScope);
+    for (const line of quoteLines) {
+      await salesPage
+        .locator(
+          `input[name="${line.category}Description"]`,
+        )
+        .fill(line.description);
+      await salesPage
+        .locator(`input[name="${line.category}Amount"]`)
+        .fill(line.amountYuan);
+    }
+    const saveQuoteResponsePromise = salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response
+          .url()
+          .endsWith(`/api/admin/sales/${handoffId}/quote`),
+    );
+    await salesPage
+      .getByRole("button", { name: "保存为新版本" })
+      .click();
+    const saveQuoteResponse = await saveQuoteResponsePromise;
+    expect(
+      saveQuoteResponse.status(),
+      await saveQuoteResponse.text(),
+    ).toBe(201);
+    const savedQuote = (await saveQuoteResponse.json()) as {
+      draftId: string;
+      versionId: string;
+      version: number;
+      status: string;
+      replayed: boolean;
+      customerVisible: boolean;
+    };
+    expect(savedQuote).toMatchObject({
+      version: 1,
+      status: "DRAFT",
+      replayed: false,
+      customerVisible: false,
+    });
+    await expect(
+      salesPage.getByText(/服务端已核算并保存报价草稿 v1/),
+    ).toBeVisible();
+    await salesPage.reload({ waitUntil: "networkidle" });
+    await expect(salesPage.locator("body")).toContainText("草稿");
+    await expect(
+      salesPage
+        .locator("section")
+        .filter({ hasText: "绑定需求版本" })
+        .first(),
+    ).toContainText(`v${before.requirementVersion}`);
+    await expect(
+      salesPage
+        .locator("section")
+        .filter({ hasText: "绑定选型运行" })
+        .first(),
+    ).toContainText(before.selectionRunId);
+    await expect(
+      salesPage.locator('textarea[name="scope"]'),
+    ).toHaveValue(quoteScope);
+    for (const line of quoteLines) {
+      await expect(
+        salesPage.locator(
+          `input[name="${line.category}Description"]`,
+        ),
+      ).toHaveValue(line.description);
+      await expect(
+        salesPage.locator(
+          `input[name="${line.category}Amount"]`,
+        ),
+      ).toHaveValue(line.amountYuan);
+    }
+    await expect(
+      salesPage.getByText("服务端核算总额").locator(".."),
+    ).toContainText("¥482,000.00");
+    await salesPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "acceptance-sales-quote-draft-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const quoteDrafts = await ownerPrisma.quotationDraft.findMany({
+      where: { projectId, handoffId },
+      select: {
+        id: true,
+        projectId: true,
+        handoffId: true,
+        createdById: true,
+        requirementId: true,
+        selectionRunId: true,
+        selectionRunRequirementId: true,
+        versions: {
+          orderBy: { version: "asc" },
+          select: {
+            id: true,
+            version: true,
+            status: true,
+            scope: true,
+            currency: true,
+            dataClassification: true,
+            subtotalAmountMinor: true,
+            taxAmountMinor: true,
+            totalAmountMinor: true,
+            lines: {
+              orderBy: { sortOrder: "asc" },
+              select: {
+                category: true,
+                description: true,
+                amountMinor: true,
+                sortOrder: true,
+              },
+            },
+            review: {
+              select: { decision: true },
+            },
+            publication: {
+              select: { id: true },
+            },
+          },
+        },
+      },
+    });
+    expect(quoteDrafts).toHaveLength(1);
+    const quoteDraft = quoteDrafts[0];
+    expect(quoteDraft).toMatchObject({
+      id: savedQuote.draftId,
+      projectId,
+      handoffId,
+      createdById: salesUserId,
+      requirementId: confirmedRequirement.id,
+      selectionRunId: selectionRun.id,
+      selectionRunRequirementId: confirmedRequirement.id,
+    });
+    expect(quoteDraft?.versions).toHaveLength(1);
+    const quoteDraftVersion = quoteDraft?.versions[0];
+    expect(quoteDraftVersion).toMatchObject({
+      id: savedQuote.versionId,
+      version: 1,
+      status: "DRAFT",
+      scope: quoteScope,
+      currency: "CNY",
+      dataClassification: "DEMO_MOCK",
+      subtotalAmountMinor: quoteExpectedSubtotalMinor,
+      taxAmountMinor: quoteExpectedTaxMinor,
+      totalAmountMinor: quoteExpectedTotalMinor,
+      review: null,
+      publication: null,
+    });
+    expect(quoteDraftVersion?.lines).toEqual(
+      quoteLines.map((line, index) => ({
+        category: line.category,
+        description: line.description,
+        amountMinor: line.amountMinor,
+        sortOrder: index + 1,
+      })),
+    );
+    expect(
+      await ownerPrisma.quotationDraftPublication.count({
+        where: { projectId },
+      }),
+    ).toBe(0);
+
+    await customerPage.goto(`/projects/${projectId}`, {
+      waitUntil: "networkidle",
+    });
+    await expect(customerPage.locator("#published-quote")).toHaveCount(0);
+    await expect(getDocumentReviewPanel(customerPage)).toContainText(
+      "资料齐全",
+    );
+    const customerAfterQuoteDraftText =
+      await customerPage.locator("body").innerText();
+    const customerAfterQuoteDraftHtml = await customerPage.content();
+    for (const privateQuoteText of [
+      quoteScope,
+      ...quoteLines.map((line) => line.description),
+    ]) {
+      expect(customerAfterQuoteDraftText).not.toContain(
+        privateQuoteText,
+      );
+      expect(customerAfterQuoteDraftHtml).not.toContain(
+        privateQuoteText,
+      );
+    }
+    expect(
+      await ownerPrisma.surveyDocumentSubmission.findUniqueOrThrow({
+        where: { id: secondSubmission.submissionId },
+        select: { status: true },
+      }),
+    ).toEqual({ status: "COMPLETE" });
+    expectBindingPreserved(
+      before,
+      await readBindingSnapshot(
+        ownerPrisma,
+        projectId,
+        handoffId,
+      ),
+      0,
+    );
+
     console.log(`SURVEY_CLOSURE_PROJECT_ID=${projectId}`);
     console.log(`SURVEY_CLOSURE_HANDOFF_ID=${handoffId}`);
     console.log(
@@ -1685,6 +1967,12 @@ test("390px old-building requirement to survey document closure stays bound", as
     );
     console.log(
       `SURVEY_CLOSURE_REVIEW_V2_ID=${secondSubmission.submissionId}`,
+    );
+    console.log(
+      `SURVEY_CLOSURE_QUOTE_DRAFT_ID=${quoteDraft?.id}`,
+    );
+    console.log(
+      `SURVEY_CLOSURE_QUOTE_VERSION_ID=${savedQuote.versionId}`,
     );
   } finally {
     await ownerPrisma.$disconnect();
