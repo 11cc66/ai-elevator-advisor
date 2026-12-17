@@ -263,4 +263,36 @@ describe("sales workbench todos", () => {
       },
     ]);
   });
+
+  it("keeps only the current published version's adjustment response in the todo queue", () => {
+    const result = build({
+      handoffs: [handoff("quote")],
+      responses: [
+        quoteResponse("old-v1-adjustment", "quote", {
+          publicationId: "publication-v1",
+          version: 1,
+          responseType: "ADJUSTMENT_REQUESTED",
+          contextState: "HISTORICAL",
+          handlingState: "PENDING",
+        }),
+        quoteResponse("current-v2-adjustment", "quote", {
+          publicationId: "publication-v2",
+          version: 2,
+          responseType: "ADJUSTMENT_REQUESTED",
+          contextState: "CURRENT",
+          handlingState: "PENDING",
+        }),
+      ],
+    });
+
+    expect(result.todos).toHaveLength(1);
+    expect(result.todos[0]).toMatchObject({
+      type: "QUOTE_RESPONSE",
+      handoffId: "quote",
+      description: "项目 quote · 客户请求调整报价 · 报价 v2",
+      href:
+        "/admin/sales/quote/quote?projectId=project-quote" +
+        "&quoteResponseId=current-v2-adjustment#customer-quote-response",
+    });
+  });
 });
