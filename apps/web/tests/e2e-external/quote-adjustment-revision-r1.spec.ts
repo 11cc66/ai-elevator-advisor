@@ -469,6 +469,15 @@ test("customer adjustment request drives one traceable revision through independ
       path: path.join(screenshotRoot, "01-customer-v1-quote.png"),
     });
 
+    const staleCustomerPage = await customerContext.newPage();
+    await staleCustomerPage.goto(
+      `/projects/${fixture.projectId}#published-quote`,
+      { waitUntil: "networkidle" },
+    );
+    const staleQuote = staleCustomerPage.locator("#published-quote");
+    await expect(staleQuote).toContainText("报价版本 v1");
+    await staleQuote.getByLabel("需要调整").check();
+
     await customerPage.getByLabel("需要调整").check();
     const adjustmentResponsePromise = customerPage.waitForResponse(
       (response) =>
@@ -916,6 +925,36 @@ test("customer adjustment request drives one traceable revision through independ
       publishedById: salesUserId,
     });
 
+    const quoteResponsesPath = `/api/projects/${fixture.projectId}/quote-responses`;
+    const staleResponsePromise = staleCustomerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === quoteResponsesPath,
+    );
+    const staleSubmit = staleQuote.getByRole("button", { name: "提交当前回应" });
+    await staleSubmit.click();
+    const staleResponseHttp = await staleResponsePromise;
+    expect(staleResponseHttp.status()).toBe(409);
+    expect(await staleResponseHttp.json()).toMatchObject({
+      error: { code: "QUOTE_RESPONSE_CONTEXT_STALE" },
+    });
+    await expect(staleSubmit).toBeDisabled();
+
+    await staleQuote.getByRole("button", { name: "刷新报价" }).click();
+    await expect(staleQuote).toContainText("报价版本 v4");
+    await expect(staleQuote).toContainText(v4Scope);
+    await expect(staleSubmit).toBeDisabled();
+    await expect(
+      staleQuote.locator('input[name="responseType"]:checked'),
+    ).toHaveCount(0);
+    await expect(
+      staleQuote.getByRole("button", { name: "刷新报价" }),
+    ).toHaveCount(0);
+    expect(
+      await ownerPrisma.quotationDraftPublicationResponse.count({
+        where: { publicationId: finalPublication.publicationId },
+      }),
+    ).toBe(0);
     await customerPage.goto("/projects", { waitUntil: "networkidle" });
     await customerPage
       .locator(`[data-project-id="${fixture.projectId}"]`)
@@ -1031,21 +1070,15 @@ test("customer adjustment request drives one traceable revision through independ
       path: path.join(screenshotRoot, "11-sales-historical-response.png"),
     });
 
-    await customerPage.goto(
-      `/projects/${fixture.projectId}#published-quote`,
-      { waitUntil: "networkidle" },
-    );
-    const v4Quote = customerPage.locator("#published-quote");
-    await v4Quote.getByLabel("需要调整").check();
-    const secondResponsePromise = customerPage.waitForResponse(
+    await staleQuote.getByLabel("需要调整").check();
+    await expect(staleSubmit).toBeEnabled();
+    const secondResponsePromise = staleCustomerPage.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
         new URL(response.url()).pathname ===
           `/api/projects/${fixture.projectId}/quote-responses`,
     );
-    await v4Quote
-      .getByRole("button", { name: "提交当前回应" })
-      .click();
+    await staleSubmit.click();
     const secondResponseHttp = await secondResponsePromise;
     expect(
       secondResponseHttp.status(),
@@ -1060,6 +1093,8 @@ test("customer adjustment request drives one traceable revision through independ
       publicationId: finalPublication.publicationId,
       version: 4,
     });
+    await expect(staleQuote.getByText("已记录：需要调整")).toBeVisible();
+    await staleCustomerPage.close();
 
     await salesPage.goto("/admin/sales", { waitUntil: "networkidle" });
     const v4Todo = salesPage.locator(
