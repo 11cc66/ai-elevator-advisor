@@ -173,6 +173,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\docs\operations\old-buildi
 
 自定义实例目录时，在 `Status` / `Stop` / `Cleanup` 命令中传入相同的 `-InstanceRoot`。
 
+### 生命周期身份校验与失败保护
+
+`Start`、`Stop`、`Status` 和 `Cleanup` 在修改进程、数据库或文件前执行同一组身份校验：
+
+- 规范化实例根路径，拒绝驱动器根目录、非法目录名、UNC/设备路径，以及根目录或任一父路径上的重解析点（junction、symlink、mount point）。
+- 校验 `.old-building-mvp-preview-instance`、`instance.local.json`、实例 ID、隔离 marker、数据库名、host、端口、四条数据库 URL 对应的登录角色、Worker 队列和私有存储路径；受保护端口始终拒绝。
+- Web/Worker 通过日志契约、PID、进程启动时间、命令指纹、父子进程树和 Web 监听归属核验；PostgreSQL 通过 `postmaster.pid`、实际数据目录、端口监听归属和进程命令行核验。
+- 旧的纯文本 marker 和陈旧进程记录只允许在 `Start` 时升级/归档；若旧进程记录中的 PID 仍在运行或端口被占用，立即拒绝，不终止未知进程。
+- 进程记录缺失但实例日志与当前进程树可完整核验时，`Stop` 可基于日志、启动时间、命令指纹和监听归属恢复停止；否则保留现场并报错。
+
+失败时命令返回非零退出码并保留实例目录、数据库、marker、进程记录和日志：
+
+- 缺少或篡改 marker、错误目录、父路径或实例树中的重解析点、陈旧或复用 PID、端口被其他进程占用时，不停止进程、不停止数据库、不删除文件。
+- `taskkill` 非零退出或仍检测到本实例进程时，立即报 `PREVIEW_PROCESS_STOP_FAILED`，不继续停止 PostgreSQL。
+- `pg_ctl stop` 非零退出或端口/进程仍在时，报 `POSTGRESQL_STOP_FAILED`，保留数据目录和进程记录。
+- 失败详情写入实例 `logs\lifecycle-failures.log`、`logs\process-stop.log` 或 `logs\postgres-stop.log`（如日志目录仍完整）。
+
+`Stop` 成功后归档并移除 `preview-process.local.json`，保留 PostgreSQL 数据目录、marker、实例记录和私有存储；再次执行同一实例的 `Start` 会复用原数据目录。`Cleanup` 在端口全部释放、进程记录已归档、整棵实例树无重解析点后，才删除实例内容，并把 marker 留到最后删除。
+
 ## 常见问题
 
 - 端口被占用：改用未占用的隔离端口，脚本不会复用或清理既有演示端口。
