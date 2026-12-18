@@ -11,6 +11,7 @@ import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 export type ProjectTimelineEventKind =
   | "QUOTE_PUBLISHED"
   | "QUOTE_RESPONDED"
+  | "QUOTE_RESPONSE_HANDLED"
   | "APPOINTMENT_PROPOSED"
   | "APPOINTMENT_RESPONDED"
   | "SURVEY_ATTENDANCE"
@@ -60,21 +61,41 @@ function quoteEvent(quote: CustomerPublishedQuote): ProjectTimelineEvent | null 
   };
 }
 
-function quoteResponseEvent(
+function appendQuoteResponseEvents(
+  events: ProjectTimelineEvent[],
   quote: CustomerPublishedQuote,
-): ProjectTimelineEvent | null {
+): void {
   const response = quote.response;
-  if (!response || !isReliableDate(response.createdAt)) {
-    return null;
+  if (
+    !response ||
+    response.publicationId !== quote.publicationId ||
+    !isReliableDate(response.createdAt)
+  ) {
+    return;
   }
-  return {
+  events.push({
     id: `quote-responded:${response.id}`,
     kind: "QUOTE_RESPONDED",
     eventAt: response.createdAt,
     title: quoteResponseLabels[response.responseType].summary,
     description: `报价版本 v${quote.version}`,
     href: "#published-quote",
-  };
+  });
+
+  if (
+    response.handlingState === "HANDLED" &&
+    isReliableDate(response.handledAt) &&
+    response.handledAt.getTime() >= response.createdAt.getTime()
+  ) {
+    events.push({
+      id: `quote-response-handled:${response.id}`,
+      kind: "QUOTE_RESPONSE_HANDLED",
+      eventAt: response.handledAt,
+      title: "销售已登记报价跟进",
+      description: `报价版本 v${quote.version}`,
+      href: "#published-quote",
+    });
+  }
 }
 
 function appendAppointmentEvents(
@@ -183,10 +204,7 @@ export function buildCustomerProjectTimeline(
     if (published) {
       events.push(published);
     }
-    const responded = quoteResponseEvent(input.quoteState.quote);
-    if (responded) {
-      events.push(responded);
-    }
+    appendQuoteResponseEvents(events, input.quoteState.quote);
   }
 
   if (

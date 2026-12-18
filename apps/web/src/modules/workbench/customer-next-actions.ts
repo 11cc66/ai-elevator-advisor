@@ -1,3 +1,5 @@
+import type { CustomerQuoteResponse } from "@/modules/mvp/sales-command-claim";
+
 import {
   getCustomerSalesProgressPresentation,
   type WorkbenchNextAction,
@@ -22,7 +24,7 @@ type CustomerQuoteState =
       state: "PUBLISHED";
       quote: {
         validUntil: Date;
-        response: { id: string } | null;
+        response: Pick<CustomerQuoteResponse, "handlingState"> | null;
       };
     }
   | {
@@ -274,6 +276,24 @@ export function resolveCustomerProjectNextAction(input: {
       target: "project",
       actionLabel: "查看待补资料",
       href: "#survey-checklist",
+    };
+  }
+
+  const quoteResponse =
+    input.quote.state === "PUBLISHED" ? input.quote.quote.response : null;
+  if (quoteResponse && input.currentHandoff?.progressState !== "CLOSED") {
+    const handled = quoteResponse.handlingState === "HANDLED";
+    return {
+      id: handled
+        ? "customer-quote-response-handled"
+        : "customer-quote-response-pending",
+      label: handled ? "销售已登记报价跟进" : "报价回应已提交",
+      description: handled
+        ? "销售已登记本次报价回应的跟进结果。"
+        : "已收到您对当前报价的回应，正在等待销售跟进。",
+      target: "project",
+      actionLabel: "查看当前报价",
+      href: "#published-quote",
     };
   }
 

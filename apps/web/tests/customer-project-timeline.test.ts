@@ -142,6 +142,55 @@ describe("customer project timeline", () => {
     expect(timeline.events[6]?.href).toBe("#survey-attendance");
   });
 
+  it.each([
+    ["recorded follow-up", "publication-1", "HANDLED", "2026-12-01T16:00:00Z", true],
+    ["pending follow-up", "publication-1", "PENDING", null, false],
+    ["missing follow-up time", "publication-1", "HANDLED", null, false],
+    ["invalid follow-up time", "publication-1", "HANDLED", "invalid", false],
+    ["follow-up predates response", "publication-1", "HANDLED", "2026-12-01T14:00:00Z", false],
+    ["historical publication", "publication-old", "HANDLED", "2026-12-01T16:00:00Z", false],
+  ] as const)(
+    "shows only a recorded current quote follow-up with reliable timing (%s)",
+    (_case, publicationId, handlingState, handledAt, visible) => {
+      const quote = quoteWithResponse(
+        at("2026-12-01T14:00:00Z"),
+        at("2026-12-01T15:00:00Z"),
+      );
+      const timeline = buildCustomerProjectTimeline({
+        quoteState: {
+          state: "PUBLISHED",
+          quote: {
+            ...quote,
+            response: {
+              ...quote.response!,
+              publicationId,
+              handlingState,
+              handledAt: handledAt ? at(handledAt) : null,
+            },
+          },
+        },
+        appointmentState: { state: "AVAILABLE", appointments: [] },
+        attendanceState: null,
+        checklistState: null,
+      });
+
+      const followUp = timeline.events.find(
+        (event) => event.kind === "QUOTE_RESPONSE_HANDLED",
+      );
+      if (visible) {
+        expect(timeline.events[0]).toBe(followUp);
+        expect(followUp).toMatchObject({
+          title: "销售已登记报价跟进",
+          eventAt: at("2026-12-01T16:00:00Z"),
+          description: "报价版本 v3",
+          href: "#published-quote",
+        });
+      } else {
+        expect(followUp).toBeUndefined();
+      }
+    },
+  );
+
   it("formats the same UTC instant in Asia/Shanghai", () => {
     const instant = at("2026-12-08T19:05:20.000Z");
 
