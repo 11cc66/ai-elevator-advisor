@@ -1349,9 +1349,14 @@ function Test-ProcessRecordObject {
   $logs = Test-InstanceLogContract -Identity $Identity -ProcessRecord $record
 
   $liveWeb = @()
+  $reusedPids = @()
   foreach ($entry in $webEntries) {
     $snapshot = Get-ProcessSnapshot -ProcessId ([int]$entry.pid)
     if ($null -eq $snapshot) { continue }
+    if ([int64]$snapshot.startFileTimeUtc -ne [int64]$entry.startFileTimeUtc) {
+      $reusedPids += ("web:$($entry.pid)")
+      continue
+    }
     Assert-ProcessSnapshotMatchesRecord -Snapshot $snapshot -Entry $entry -Group "web"
     $liveWeb += [pscustomobject]@{ Entry = $entry; Snapshot = $snapshot }
   }
@@ -1359,11 +1364,18 @@ function Test-ProcessRecordObject {
   foreach ($entry in $workerEntries) {
     $snapshot = Get-ProcessSnapshot -ProcessId ([int]$entry.pid)
     if ($null -eq $snapshot) { continue }
+    if ([int64]$snapshot.startFileTimeUtc -ne [int64]$entry.startFileTimeUtc) {
+      $reusedPids += ("worker:$($entry.pid)")
+      continue
+    }
     Assert-ProcessSnapshotMatchesRecord -Snapshot $snapshot -Entry $entry -Group "worker"
     $liveWorker += [pscustomobject]@{ Entry = $entry; Snapshot = $snapshot }
   }
 
   $liveCount = $liveWeb.Count + $liveWorker.Count
+  if ($liveCount -gt 0 -and $reusedPids.Count -gt 0) {
+    throw ("PROCESS_PID_REUSED_OR_START_TIME_MISMATCH:active-instance:" + ($reusedPids -join ","))
+  }
   if ($liveCount -gt 0) {
     $liveClassifiedPids = @($liveWeb + $liveWorker | ForEach-Object { [int]$_.Entry.pid })
     $requiredWebPids = @($webLauncherPid, $webListenerPid)

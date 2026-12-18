@@ -180,6 +180,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\docs\operations\old-buildi
 - 规范化实例根路径，拒绝驱动器根目录、非法目录名、UNC/设备路径，以及根目录或任一父路径上的重解析点（junction、symlink、mount point）。
 - 校验 `.old-building-mvp-preview-instance`、`instance.local.json`、实例 ID、隔离 marker、数据库名、host、端口、四条数据库 URL 对应的登录角色、Worker 队列和私有存储路径；受保护端口始终拒绝。
 - Web/Worker 的进程身份只以启动时持久化的 `preview-process.local.json` 为准，校验实例 ID、marker、PID、进程启动时间、命令指纹、父子进程树和 Web 监听归属；实例日志只用于契约诊断，不用于重建或猜测 PID。PostgreSQL 通过 `postmaster.pid`、实际数据目录、端口监听归属和进程命令行核验。
+- 活动实例中，若记录 PID 已被启动时间不同的进程复用，立即拒绝并保留现场；已停止记录中启动时间不同的同号进程视为无关进程，不触碰，也不阻止在全部原记录进程退出且端口空闲后的 Stop/Start/Cleanup。
 - 旧的纯文本 marker 和陈旧进程记录只允许在 `Start` 时升级/归档；若旧进程记录中的 PID 仍在运行或端口被占用，立即拒绝，不终止未知进程。
 - `Stop`、`Cleanup` 和启动失败回滚都要求持久化进程身份记录存在且完整。记录缺失或损坏时，旧日志只保留作诊断；无法证明实例进程已全部退出时立即拒绝，不停止数据库、不删除目录。
 
