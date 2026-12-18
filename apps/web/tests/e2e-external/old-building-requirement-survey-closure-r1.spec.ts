@@ -336,8 +336,10 @@ test("390px old-building requirement to survey document closure stays bound", as
     const productId = await createScreeningProduct(ownerPrisma, {
       brandId: brand.id,
       modelCode: `R630-108-${suffix}`,
-      name: `DEMO 590,000 十层八站轮椅候选 ${suffix}`,
-      wholeItemPriceAmount: 590_000,
+      // Budget 550,000 keeps the 590,000 survey fixture outside this project's
+      // within-budget candidates while preserving real engine score ordering.
+      name: `DEMO 540,000 十层八站轮椅候选 ${suffix}`,
+      wholeItemPriceAmount: 540_000,
     });
 
     const customerUserId = await createSyntheticUser(ownerPrisma, {
@@ -456,7 +458,7 @@ test("390px old-building requirement to survey document closure stays bound", as
     await customerPage
       .getByPlaceholder(/住宅旧楼加装/)
       .fill(
-        "住宅旧楼加装，10层，实际停靠8站，层高3米，预算60万，外装不允许，有图纸，需要轮椅通行。",
+        "住宅旧楼加装，10层，实际停靠8站，层高3米，预算55万，外装不允许，有图纸，需要轮椅通行。",
       );
     await customerPage
       .getByRole("button", { name: "发送", exact: true })

@@ -100,6 +100,19 @@ async function main(): Promise<void> {
     name: required("DEMO_SALES_OTHER_NAME"),
     password: required("DEMO_SALES_OTHER_PASSWORD"),
   });
+  const quoteReviewerUsername =
+    process.env.DEMO_QUOTE_REVIEWER_USERNAME?.trim();
+  const quoteReviewerName = process.env.DEMO_QUOTE_REVIEWER_NAME?.trim();
+  const quoteReviewerPassword =
+    process.env.DEMO_QUOTE_REVIEWER_PASSWORD?.trim();
+  const quoteReviewerUserId =
+    quoteReviewerUsername && quoteReviewerName && quoteReviewerPassword
+      ? await upsertCredentialUser({
+          username: quoteReviewerUsername,
+          name: quoteReviewerName,
+          password: quoteReviewerPassword,
+        })
+      : null;
 
   const customerAccountRole = await prisma.role.findUnique({
     where: { code: "CUSTOMER_ACCOUNT" },
@@ -131,6 +144,7 @@ async function main(): Promise<void> {
       customerUserId,
       salesUserId,
       otherSalesUserId,
+      quoteReviewerUserId,
     }),
   );
 }

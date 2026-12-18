@@ -79,7 +79,9 @@ async function createScreeningProduct(
           version: 1,
           capacityKg: 630,
           speedMps: 1,
-          maxFloors: 18,
+          // Keep this synthetic primary candidate deterministic when other
+          // isolated specs leave same-scenario products in the shared test DB.
+          maxFloors: 20,
           maxStops: input.maxStops,
           maxTravelM: 51,
           shaftWidthMm: 1500,
