@@ -1156,8 +1156,43 @@ function Test-InstanceLogContract {
     [Parameter(Mandatory = $true)][object]$Identity,
     [Parameter(Mandatory = $true)][object]$ProcessRecord
   )
-  $webLogPath = Join-Path $Identity.Root "web\web-instance.log"
-  $workerLogPath = Join-Path $Identity.Root "worker\worker-instance.log"
+  $schemaVersion = 0
+  if (-not [int]::TryParse([string]$ProcessRecord.schemaVersion, [ref]$schemaVersion)) {
+    throw "PROCESS_RECORD_SCHEMA_INVALID"
+  }
+  $webLogPath = $null
+  $workerLogPath = $null
+  if ($schemaVersion -eq 2) {
+    $webLogPath = Join-Path $Identity.Root "web\web-instance.log"
+    $workerLogPath = Join-Path $Identity.Root "worker\worker-instance.log"
+  } elseif ($schemaVersion -eq 3) {
+    $startupId = [string]$ProcessRecord.startupId
+    if ($startupId -notmatch "^[a-f0-9]{32}$") {
+      throw "PROCESS_RECORD_STARTUP_ID_INVALID"
+    }
+    $expectedWebLogDir = Join-Path ([string]$Identity.InstanceData.webLogDir) $startupId
+    $expectedWorkerLogDir = Join-Path ([string]$Identity.InstanceData.workerLogDir) $startupId
+    if (-not (Test-NormalizedPathEqual ([string]$ProcessRecord.webLogDir) $expectedWebLogDir)) {
+      throw "PROCESS_RECORD_WEB_LOG_DIR_MISMATCH"
+    }
+    if (-not (Test-NormalizedPathEqual ([string]$ProcessRecord.workerLogDir) $expectedWorkerLogDir)) {
+      throw "PROCESS_RECORD_WORKER_LOG_DIR_MISMATCH"
+    }
+    $webLogDirNorm = Assert-PathWithin `
+      -Candidate $expectedWebLogDir `
+      -Root $Identity.Root `
+      -Label "startup-web-log-dir"
+    $workerLogDirNorm = Assert-PathWithin `
+      -Candidate $expectedWorkerLogDir `
+      -Root $Identity.Root `
+      -Label "startup-worker-log-dir"
+    Assert-NoReparsePoints -Path $webLogDirNorm -MustExist | Out-Null
+    Assert-NoReparsePoints -Path $workerLogDirNorm -MustExist | Out-Null
+    $webLogPath = Join-Path $webLogDirNorm "web-instance.log"
+    $workerLogPath = Join-Path $workerLogDirNorm "worker-instance.log"
+  } else {
+    throw "PROCESS_RECORD_SCHEMA_INVALID"
+  }
   $webLog = Read-KeyValueLog -Path $webLogPath -Label "web-instance-log"
   $workerLog = Read-KeyValueLog -Path $workerLogPath -Label "worker-instance-log"
   $null = Assert-WebLogContract `
@@ -1263,8 +1298,23 @@ function Test-ProcessRecordObject {
   )
   $record = $Record
   $data = $Identity.InstanceData
-  if ([int]$record.schemaVersion -ne 2) {
+  $schemaVersion = 0
+  if (-not [int]::TryParse([string]$record.schemaVersion, [ref]$schemaVersion)) {
     throw "PROCESS_RECORD_SCHEMA_INVALID"
+  }
+  if ($schemaVersion -notin @(2, 3)) {
+    throw "PROCESS_RECORD_SCHEMA_INVALID"
+  }
+  if ($schemaVersion -eq 3) {
+    if ([string]$record.startupId -notmatch "^[a-f0-9]{32}$") {
+      throw "PROCESS_RECORD_STARTUP_ID_INVALID"
+    }
+    if (
+      [string]::IsNullOrWhiteSpace([string]$record.webLogDir) -or
+      [string]::IsNullOrWhiteSpace([string]$record.workerLogDir)
+    ) {
+      throw "PROCESS_RECORD_LOG_DIR_MISSING"
+    }
   }
   if ([string]$record.instanceId -ne [string]$data.instanceId) {
     throw "PROCESS_RECORD_INSTANCE_MISMATCH:instanceId"
@@ -2096,10 +2146,34 @@ function Get-ProcessRecordDataFromLogs {
     [Parameter(Mandatory = $true)][object]$InstanceData,
     [Parameter(Mandatory = $true)][object]$Identity,
     [Parameter(Mandatory = $true)][bool]$RunAcceptance,
-    [Parameter(Mandatory = $true)][string]$RunnerLog
+    [Parameter(Mandatory = $true)][string]$RunnerLog,
+    [Parameter(Mandatory = $true)][string]$StartupId,
+    [Parameter(Mandatory = $true)][string]$WebLogDir,
+    [Parameter(Mandatory = $true)][string]$WorkerLogDir
   )
-  $webInstanceLog = Join-Path $Identity.Root "web\web-instance.log"
-  $workerInstanceLog = Join-Path $Identity.Root "worker\worker-instance.log"
+  if ($StartupId -notmatch "^[a-f0-9]{32}$") {
+    throw "STARTUP_ID_INVALID"
+  }
+  $expectedWebLogDir = Join-Path ([string]$InstanceData.webLogDir) $StartupId
+  $expectedWorkerLogDir = Join-Path ([string]$InstanceData.workerLogDir) $StartupId
+  if (-not (Test-NormalizedPathEqual $WebLogDir $expectedWebLogDir)) {
+    throw "STARTUP_WEB_LOG_DIR_MISMATCH"
+  }
+  if (-not (Test-NormalizedPathEqual $WorkerLogDir $expectedWorkerLogDir)) {
+    throw "STARTUP_WORKER_LOG_DIR_MISMATCH"
+  }
+  $webLogDirNorm = Assert-PathWithin `
+    -Candidate $WebLogDir `
+    -Root $Identity.Root `
+    -Label "startup-web-log-dir"
+  $workerLogDirNorm = Assert-PathWithin `
+    -Candidate $WorkerLogDir `
+    -Root $Identity.Root `
+    -Label "startup-worker-log-dir"
+  Assert-NoReparsePoints -Path $webLogDirNorm -MustExist | Out-Null
+  Assert-NoReparsePoints -Path $workerLogDirNorm -MustExist | Out-Null
+  $webInstanceLog = Join-Path $webLogDirNorm "web-instance.log"
+  $workerInstanceLog = Join-Path $workerLogDirNorm "worker-instance.log"
   $webLog = Read-KeyValueLog -Path $webInstanceLog -Label "web-instance-log"
   $workerLog = Read-KeyValueLog -Path $workerInstanceLog -Label "worker-instance-log"
   if (-not $webLog.ContainsKey("launcherPid")) {
@@ -2124,6 +2198,10 @@ function Get-ProcessRecordDataFromLogs {
     throw "WORKER_LAUNCHER_PID_INVALID"
   }
   $preliminaryRecord = [pscustomobject]@{
+    schemaVersion = 3
+    startupId = $StartupId
+    webLogDir = $webLogDirNorm
+    workerLogDir = $workerLogDirNorm
     webLauncherPid = $webLauncherPid
     webListenerPid = $webListenerPid
     workerLauncherPid = $workerLauncherPid
@@ -2213,7 +2291,10 @@ function Get-ProcessRecordDataFromLogs {
     }
   }
   return [ordered]@{
-    schemaVersion = 2
+    schemaVersion = 3
+    startupId = $StartupId
+    webLogDir = $webLogDirNorm
+    workerLogDir = $workerLogDirNorm
     instanceId = [string]$InstanceData.instanceId
     marker = [string]$InstanceData.marker
     instanceRoot = $Identity.Root
@@ -2240,10 +2321,21 @@ function Start-PreviewRunner {
     [object]$Identity,
     [bool]$RunAcceptance
   )
-  $webLogDir = [string]$InstanceData.webLogDir
-  $workerLogDir = [string]$InstanceData.workerLogDir
-  New-Item -ItemType Directory -Path $webLogDir -Force | Out-Null
-  New-Item -ItemType Directory -Path $workerLogDir -Force | Out-Null
+  $webLogBase = [string]$InstanceData.webLogDir
+  $workerLogBase = [string]$InstanceData.workerLogDir
+  New-Item -ItemType Directory -Path $webLogBase -Force | Out-Null
+  New-Item -ItemType Directory -Path $workerLogBase -Force | Out-Null
+  $startupId = [guid]::NewGuid().ToString("N")
+  $attemptWebLogDir = Join-Path $webLogBase $startupId
+  $attemptWorkerLogDir = Join-Path $workerLogBase $startupId
+  if (
+    (Test-Path -LiteralPath $attemptWebLogDir) -or
+    (Test-Path -LiteralPath $attemptWorkerLogDir)
+  ) {
+    throw "STARTUP_LOG_DIR_COLLISION:$startupId"
+  }
+  New-Item -ItemType Directory -Path $attemptWebLogDir -Force | Out-Null
+  New-Item -ItemType Directory -Path $attemptWorkerLogDir -Force | Out-Null
 
   $testFiles = if ($RunAcceptance) {
     @(Get-AcceptanceTestFiles)
@@ -2274,8 +2366,8 @@ function Start-PreviewRunner {
     ("  -BaseUrl " + (Quote-PsLiteral ([string]$InstanceData.baseUrl)) + " ``"),
     ("  -PrivateStorageRoot " + (Quote-PsLiteral ([string]$InstanceData.privateStorageRoot)) + " ``"),
     ("  -ScreenshotDir " + (Quote-PsLiteral ([string]$InstanceData.screenshotDir)) + " ``"),
-    ("  -WebLogDir " + (Quote-PsLiteral $webLogDir) + " ``"),
-    ("  -WorkerLogDir " + (Quote-PsLiteral $workerLogDir) + " ``"),
+    ("  -WebLogDir " + (Quote-PsLiteral $attemptWebLogDir) + " ``"),
+    ("  -WorkerLogDir " + (Quote-PsLiteral $attemptWorkerLogDir) + " ``"),
     ("  -ReleaseOutputDir " + (Quote-PsLiteral (".p13-releases/old-building-mvp-preview-" + [string]$InstanceData.webPort + "-" + $runStamp)) + " ``"),
     ("  -PlaywrightOutputDir " + (Quote-PsLiteral (Join-Path $Identity.Root ("playwright-" + $runStamp))) + " ``"),
     ("  -TestFile " + $testArrayExpression + " ``"),
@@ -2285,7 +2377,7 @@ function Start-PreviewRunner {
   $launchScript = Join-Path $Identity.Root "launch-runner.local.ps1"
   $launchLines | Set-Content -LiteralPath $launchScript -Encoding utf8
 
-  $runnerLog = Join-Path $Identity.LogsDir ("runner-" + $runStamp + ".log")
+  $runnerLog = Join-Path $Identity.LogsDir ("runner-" + $runStamp + "-" + $startupId.Substring(0, 8) + ".log")
   $savedEnv = @{}
   $envKeys = @(
     "MALWARE_SCANNER_ENGINE",
@@ -2321,6 +2413,7 @@ function Start-PreviewRunner {
 
   $exitCode = 1
   $currentAttemptRecordPersisted = $false
+  $currentAttemptStartupId = $null
   try {
     Write-Step ("RUNNER_START acceptance=" + $RunAcceptance + " tests=" + $testFiles.Count)
     $pwshCommand = Get-Command pwsh.exe -ErrorAction SilentlyContinue
@@ -2342,7 +2435,7 @@ function Start-PreviewRunner {
     $childProcess = [System.Diagnostics.Process]::Start($processStart)
     $childProcess.WaitForExit()
     $exitCode = $childProcess.ExitCode
-    $sourcePlaywrightLog = Join-Path $webLogDir "playwright.log"
+    $sourcePlaywrightLog = Join-Path $attemptWebLogDir "playwright.log"
     if (Test-Path -LiteralPath $sourcePlaywrightLog) {
       Copy-Item -LiteralPath $sourcePlaywrightLog -Destination $runnerLog -Force
     }
@@ -2367,12 +2460,23 @@ function Start-PreviewRunner {
       -InstanceData $InstanceData `
       -Identity $Identity `
       -RunAcceptance $RunAcceptance `
-      -RunnerLog $runnerLog
+      -RunnerLog $runnerLog `
+      -StartupId $startupId `
+      -WebLogDir $attemptWebLogDir `
+      -WorkerLogDir $attemptWorkerLogDir
     $processData |
       ConvertTo-Json -Depth 8 |
       Set-Content -LiteralPath $Identity.ProcessFile -Encoding utf8
     $currentAttemptRecordPersisted = $true
-    $null = Get-ValidatedProcessRecord -Identity $Identity
+    $currentAttemptStartupId = $startupId
+    $validatedAttemptRecord = Get-ValidatedProcessRecord -Identity $Identity
+    if (
+      $null -eq $validatedAttemptRecord -or
+      [int]$validatedAttemptRecord.Record.schemaVersion -ne 3 -or
+      [string]$validatedAttemptRecord.Record.startupId -ne $currentAttemptStartupId
+    ) {
+      throw "PROCESS_RECORD_STARTUP_MISMATCH"
+    }
   } catch {
     $captureFailure = $_.Exception.Message
   }
@@ -2389,6 +2493,13 @@ function Start-PreviewRunner {
       throw "PROCESS_RECORD_MISSING"
     }
     $rollbackValidation = Get-RequiredProcessIdentityRecord -Identity $Identity
+    if (
+      $null -eq $rollbackValidation.Record -or
+      [int]$rollbackValidation.Record.schemaVersion -ne 3 -or
+      [string]$rollbackValidation.Record.startupId -ne [string]$currentAttemptStartupId
+    ) {
+      throw "PROCESS_RECORD_STARTUP_MISMATCH"
+    }
     Stop-VerifiedPreviewProcesses -Plan ([pscustomobject]@{
       Identity = $Identity
       Process = $rollbackValidation

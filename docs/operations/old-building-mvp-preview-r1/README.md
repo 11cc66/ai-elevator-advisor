@@ -179,10 +179,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\docs\operations\old-buildi
 
 - 规范化实例根路径，拒绝驱动器根目录、非法目录名、UNC/设备路径，以及根目录或任一父路径上的重解析点（junction、symlink、mount point）。
 - 校验 `.old-building-mvp-preview-instance`、`instance.local.json`、实例 ID、隔离 marker、数据库名、host、端口、四条数据库 URL 对应的登录角色、Worker 队列和私有存储路径；受保护端口始终拒绝。
-- Web/Worker 的进程身份只以启动时持久化的 `preview-process.local.json` 为准，校验实例 ID、marker、PID、进程启动时间、命令指纹、父子进程树和 Web 监听归属；实例日志只用于契约诊断，不用于重建或猜测 PID。PostgreSQL 通过 `postmaster.pid`、实际数据目录、端口监听归属和进程命令行核验。
+- Web/Worker 的进程身份只以启动时持久化的 `preview-process.local.json` 为准，校验实例 ID、marker、PID、进程启动时间、命令指纹、父子进程树和 Web 监听归属；实例日志只用于契约诊断，不用于重建或猜测 PID。每次 Start 生成独立 `startupId` 和 `web\<startupId>` / `worker\<startupId>` 日志目录，新进程记录（schema 3）绑定该启动标识；旧 schema 2 记录继续按原固定日志路径只读兼容。PostgreSQL 通过 `postmaster.pid`、实际数据目录、端口监听归属和进程命令行核验。
 - 活动实例中，若记录 PID 已被启动时间不同的进程复用，立即拒绝并保留现场；已停止记录中启动时间不同的同号进程视为无关进程，不触碰，也不阻止在全部原记录进程退出且端口空闲后的 Stop/Start/Cleanup。
 - 旧的纯文本 marker 和陈旧进程记录只允许在 `Start` 时升级/归档；若旧进程记录中的 PID 仍在运行或端口被占用，立即拒绝，不终止未知进程。
 - `Stop`、`Cleanup` 和启动失败回滚都要求持久化进程身份记录存在且完整。记录缺失或损坏时，旧日志只保留作诊断；无法证明实例进程已全部退出时立即拒绝，不停止数据库、不删除目录。
+- 启动失败回滚只接受本次 `startupId` 对应且已经落盘的进程身份；上一轮成功日志即使保留，也不会授权本轮回滚。证据不足时保留现场并报错。
 
 失败时命令返回非零退出码并保留实例目录、数据库、marker、进程记录和日志：
 
@@ -198,7 +199,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\docs\operations\old-buildi
 - 端口被占用：改用未占用的隔离端口，脚本不会复用或清理既有演示端口。
 - 上传返回扫描器未配置：必须通过本脚本启动的隔离 runner，脚本会注入测试专用扫描器；不要修改生产配置来绕过。
 - `-Acceptance` 报要求全新实例：先执行 `-Action Cleanup`，或为验收指定新的 `-InstanceRoot`。
-- 预览退出后日志位置：`$InstanceRoot\logs`、`$InstanceRoot\web\playwright.log`、`$InstanceRoot\web\web-instance.log`、`$InstanceRoot\worker\worker-instance.log`。
+- 预览退出后日志位置：`$InstanceRoot\logs`（脚本与 runner 日志）、`$InstanceRoot\web\<startupId>\`（Web 实例日志、stdout/stderr 与 Playwright 日志）、`$InstanceRoot\worker\<startupId>\`（Worker 实例日志与 stdout/stderr）；旧 schema 2 实例仍使用 `web\` / `worker\` 根目录。
 
 ## 已复用的升级证据
 
