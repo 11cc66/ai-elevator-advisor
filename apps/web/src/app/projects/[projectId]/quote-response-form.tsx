@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import { quoteResponseTypeSchema, type QuoteResponseType } from "@elevator/contracts";
@@ -9,6 +9,13 @@ import { FormFeedback } from "@/components/form-feedback";
 import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import type { CustomerQuoteResponse } from "@/modules/mvp/sales-command-claim";
 import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
+
+const refreshRequiredCodes = new Set([
+  "QUOTE_RESPONSE_ALREADY_RECORDED",
+  "QUOTE_RESPONSE_CONTEXT_STALE",
+  "QUOTE_RESPONSE_PUBLICATION_NOT_FOUND",
+  "QUOTE_RESPONSE_QUOTE_EXPIRED",
+]);
 
 export function QuoteResponseForm({
   projectId,
@@ -22,15 +29,19 @@ export function QuoteResponseForm({
   expired: boolean;
 }) {
   const router = useRouter();
-  const [response, setResponse] = useState(currentResponse);
+  const [optimisticResponse, setOptimisticResponse] =
+    useState<CustomerQuoteResponse | null>(null);
+  const response = currentResponse ?? optimisticResponse;
   const [selected, setSelected] =
     useState<QuoteResponseType>("INTERESTED");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [kind, setKind] = useState<"success" | "error" | "info">("info");
+  const [refreshRequired, setRefreshRequired] = useState(false);
+  const [refreshing, startRefresh] = useTransition();
+  const responseDisabled = pending || expired || refreshRequired;
 
   async function submit() {
-    if (pending || response || expired) {
+    if (responseDisabled || response) {
       return;
     }
     setPending(true);
@@ -54,44 +65,42 @@ export function QuoteResponseForm({
             publicationId?: string;
             responseType?: QuoteResponseType;
             createdAt?: string;
-            replayed?: boolean;
-            error?: { message?: string };
+            error?: { code?: string; message?: string };
           }
         | null;
-      if (
-        !result.ok ||
-        !body?.responseId ||
-        !body.publicationId ||
-        !body.responseType ||
-        !body.createdAt
-      ) {
-        setKind("error");
-        setMessage(
-          body?.error?.message ??
-            "回应暂未记录，请刷新报价后重试。",
-        );
+      if (!result.ok) {
+        if (body?.error?.code && refreshRequiredCodes.has(body.error.code)) {
+          setRefreshRequired(true);
+          setMessage("当前报价或回应状态已变化。请刷新报价，查看最新状态。");
+        } else {
+          setMessage(body?.error?.message ?? "回应提交失败，请重试。");
+        }
         return;
       }
-      setResponse({
+
+      const responseType = quoteResponseTypeSchema.safeParse(body?.responseType);
+      const createdAt = new Date(body?.createdAt ?? "");
+      if (
+        !body?.responseId ||
+        body.publicationId !== publicationId ||
+        !responseType.success ||
+        !Number.isFinite(createdAt.getTime())
+      ) {
+        setRefreshRequired(true);
+        setMessage("暂时无法确认回应是否已记录。请刷新报价，查看最新状态。");
+        return;
+      }
+      setOptimisticResponse({
         id: body.responseId,
-        publicationId: body.publicationId,
-        responseType: body.responseType,
-        createdAt: new Date(body.createdAt),
+        publicationId,
+        responseType: responseType.data,
+        createdAt,
         handlingState: "PENDING",
         handledAt: null,
       });
-      setKind("success");
-      setMessage(
-        body.replayed
-          ? "系统返回了此前记录的回应。"
-          : "回应已记录，销售负责人可以在工作台查看。",
-      );
       router.refresh();
-    } catch (error) {
-      setKind("error");
-      setMessage(
-        error instanceof Error ? error.message : "回应提交失败。",
-      );
+    } catch {
+      setMessage("回应提交失败，请重试。");
     } finally {
       setPending(false);
     }
@@ -148,7 +157,7 @@ export function QuoteResponseForm({
             >
               <input
                 checked={selected === value}
-                disabled={pending || expired}
+                disabled={responseDisabled}
                 name="responseType"
                 onChange={() => setSelected(value)}
                 type="radio"
@@ -164,7 +173,7 @@ export function QuoteResponseForm({
       </div>
       <button
         className="admin-button mt-3"
-        disabled={pending || expired}
+        disabled={responseDisabled}
         onClick={() => void submit()}
         type="button"
       >
@@ -174,7 +183,17 @@ export function QuoteResponseForm({
             ? "正在记录…"
             : "提交当前回应"}
       </button>
-      <FormFeedback kind={kind} message={message} />
+      <FormFeedback kind="error" message={expired ? null : message} />
+      {refreshRequired && !expired ? (
+        <button
+          className="admin-button-secondary mt-3"
+          disabled={refreshing}
+          onClick={() => startRefresh(() => router.refresh())}
+          type="button"
+        >
+          {refreshing ? "正在刷新报价…" : "刷新报价"}
+        </button>
+      ) : null}
     </div>
   );
 }

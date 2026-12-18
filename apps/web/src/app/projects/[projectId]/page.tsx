@@ -930,6 +930,7 @@ export default async function CustomerProjectPage({
                     customerPublishedQuote.validUntil.getTime() <
                     Date.now()
                   }
+                  key={customerPublishedQuote.publicationId}
                   projectId={projectId}
                   publicationId={
                     customerPublishedQuote.publicationId
