@@ -199,18 +199,34 @@ describe("customer project next action", () => {
       id: "customer-waiting",
       href: null,
     });
+  });
 
+  it.each([
+    ["PENDING", "customer-quote-response-pending", "报价回应已提交"],
+    ["HANDLED", "customer-quote-response-handled", "销售已登记报价跟进"],
+  ] as const)("links to the recorded quote when follow-up is %s", (handlingState, id, label) => {
+    const quote = {
+      state: "PUBLISHED",
+      quote: {
+        validUntil: new Date("2026-12-20T00:00:00.000Z"),
+        response: { handlingState },
+      },
+    } as const;
+
+    expect(resolve({ quote })).toMatchObject({
+      id,
+      label,
+      actionLabel: "查看当前报价",
+      href: "#published-quote",
+    });
     expect(
       resolve({
-        quote: {
-          state: "PUBLISHED",
-          quote: {
-            validUntil: new Date("2026-12-20T00:00:00.000Z"),
-            response: { id: "response-current" },
-          },
-        },
-      }).href,
-    ).toBeNull();
+        quote,
+        checklist: { state: "AVAILABLE", items: [{ status: "PENDING" }] },
+      }).id,
+    ).toBe("customer-review-checklist");
+    expect(resolve({ quote, currentHandoff: { progressState: "CLOSED" } }).id)
+      .toBe("customer-waiting");
   });
 
   it("keeps confirmed actions available when another command is unavailable", () => {

@@ -517,6 +517,12 @@ test("customer adjustment request drives one traceable revision through independ
       path: path.join(screenshotRoot, "02-customer-adjustment-recorded.png"),
     });
 
+    await expect(
+      customerPage.locator(
+        '[data-customer-next-action="customer-quote-response-pending"]',
+      ),
+    ).toContainText("报价回应已提交");
+
     const duplicateResponse = await customerContext.request.post(
       `/api/projects/${fixture.projectId}/quote-responses`,
       {
@@ -597,6 +603,20 @@ test("customer adjustment request drives one traceable revision through independ
     await responseSection.screenshot({
       path: path.join(screenshotRoot, "04-sales-handling-recorded.png"),
     });
+
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(
+      customerPage.locator(
+        '[data-customer-next-action="customer-quote-response-handled"]',
+      ),
+    ).toContainText("销售已登记报价跟进");
+    const followUpEvent = customerPage.locator(
+      '[data-project-timeline-event][data-event-kind="QUOTE_RESPONSE_HANDLED"]',
+    );
+    await expect(followUpEvent).toContainText("报价版本 v1");
+    await expect(
+      customerPage.getByText(v1InternalNote, { exact: true }),
+    ).toHaveCount(0);
 
     const revisionCreatePromise = salesPage.waitForResponse(
       (response) =>
@@ -943,6 +963,9 @@ test("customer adjustment request drives one traceable revision through independ
     await staleQuote.getByRole("button", { name: "刷新报价" }).click();
     await expect(staleQuote).toContainText("报价版本 v4");
     await expect(staleQuote).toContainText(v4Scope);
+    await expect(
+      staleCustomerPage.locator('[data-event-kind="QUOTE_RESPONSE_HANDLED"]'),
+    ).toHaveCount(0);
     await expect(staleSubmit).toBeDisabled();
     await expect(
       staleQuote.locator('input[name="responseType"]:checked'),
