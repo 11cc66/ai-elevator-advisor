@@ -5,6 +5,7 @@ import {
   randomUUID,
 } from "node:crypto";
 
+import { quoteResponseTypeSchema } from "@elevator/contracts";
 import type {
   QuotePublishInput,
   ProjectReviewerRole,
@@ -12,6 +13,7 @@ import type {
   QuoteReviewInput,
   QuoteResponseInput,
   QuoteResponseType,
+  QuoteRevisionCreateInput,
   SalesFollowUpInput,
   SalesHandoffReviewShareMode,
   SurveyChecklistAddInput,
@@ -42,6 +44,9 @@ const SESSION_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 const QUOTE_PUBLICATION_COMMAND_NAMES = [
   "app_sales_publish_quote_v1",
   "app_get_customer_quote_publication_v1",
+] as const;
+const QUOTE_REVISION_COMMAND_NAMES = [
+  "app_sales_create_quote_revision_v1",
 ] as const;
 const QUOTE_RESPONSE_COMMAND_NAMES = [
   "app_create_customer_quote_response_v1",
@@ -243,6 +248,23 @@ export interface QuotePublishCommandResult {
   version: number;
   validUntil: Date;
   replayed: boolean;
+}
+
+export interface QuoteRevisionCreateCommandResult {
+  outcome: "OK";
+  revisionId: string;
+  draftId: string;
+  versionId: string;
+  version: number;
+  status: QuoteVersionStatus;
+  replayed: boolean;
+}
+
+export interface QuoteRevisionRecord {
+  id: string;
+  sourcePublicationId: string;
+  sourceVersionId: string;
+  sourceResponseId: string;
 }
 
 export interface CustomerQuoteResponse {
@@ -538,6 +560,7 @@ export interface QuoteDraftView {
     submittedAt: Date | null;
     review: QuoteReviewRecord | null;
     publication: QuotePublicationRecord | null;
+    revision: QuoteRevisionRecord | null;
     lines: Array<{
       category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
       description: string;
@@ -559,6 +582,7 @@ export interface QuoteDraftView {
     submittedAt: Date | null;
     review: QuoteReviewRecord | null;
     publication: QuotePublicationRecord | null;
+    revision: QuoteRevisionRecord | null;
   }>;
 }
 
@@ -724,6 +748,16 @@ interface QuotePublishCommandRow {
   replayed: boolean;
 }
 
+interface QuoteRevisionCreateCommandRow {
+  outcome: string;
+  revisionId: string | null;
+  draftId: string | null;
+  versionId: string | null;
+  version: number | null;
+  status: string | null;
+  replayed: boolean;
+}
+
 interface QuoteResponseCommandRow {
   outcome: string;
   responseId: string | null;
@@ -852,6 +886,16 @@ export function isQuotePublicationCommandUnavailable(
   );
 }
 
+export function isQuoteRevisionCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    QUOTE_REVISION_COMMAND_NAMES,
+    "QUOTE_REVISION_COMMAND_UNAVAILABLE",
+  );
+}
+
 export function isQuoteResponseCommandUnavailable(
   error: unknown,
 ): boolean {
@@ -912,6 +956,14 @@ function quotePublicationCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_PUBLICATION_COMMAND_UNAVAILABLE",
     "报价发布命令尚未就绪。其他项目数据仍可查看，请稍后重试报价功能。",
+    503,
+  );
+}
+
+function quoteRevisionCommandUnavailable(): never {
+  throw new AppError(
+    "QUOTE_REVISION_COMMAND_UNAVAILABLE",
+    "报价修订命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -1340,6 +1392,18 @@ export function buildQuoteResponsePayload(input: {
   ].join("|");
 }
 
+export function buildQuoteRevisionCreatePayload(
+  input: QuoteRevisionCreateInput,
+): string {
+  return [
+    canonicalFieldV2("QUOTE_REVISION_CREATE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.quoteResponseId),
+    canonicalFieldV2(input.quotePublicationId),
+  ].join("|");
+}
+
 export function buildSurveyAppointmentProposalPayload(
   input: SurveyAppointmentProposalInput,
 ): string {
@@ -1384,6 +1448,7 @@ export function signSalesActorClaim(input: {
     | "QUOTE_REVIEW"
     | "QUOTE_REVIEW_LIST"
     | "QUOTE_PUBLISH"
+    | "QUOTE_REVISION_CREATE"
     | "CUSTOMER_QUOTE_READ"
     | "QUOTE_RESPONSE_CREATE"
     | "SALES_QUOTE_RESPONSE_LIST"
@@ -1690,7 +1755,23 @@ function mapRejectedCommand(
   if (outcome === "QUOTE_NOT_APPROVED") {
     throw new AppError(
       "QUOTE_NOT_APPROVED",
-      "只有已通过内部审核的报价版本可以发布。",
+      "只有已通过内部审核的报价版本可以发布或创建修订草稿。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "RESPONSE_TYPE_INVALID") {
+    throw new AppError(
+      "QUOTE_REVISION_NOT_ADJUSTMENT",
+      "只有客户请求调整报价的回应可以创建修订草稿。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_REVISION_EXISTS") {
+    throw new AppError(
+      "QUOTE_REVISION_ALREADY_EXISTS",
+      "该已发布报价已经创建过修订草稿，不能重复生成。",
       409,
       receipt,
     );
@@ -2429,6 +2510,72 @@ export function mapQuotePublishRow(
     versionId: row.versionId,
     version: row.version,
     validUntil: row.validUntil,
+    replayed: row.replayed,
+  };
+}
+
+const QUOTE_VERSION_STATUS_VALUES = new Set<QuoteVersionStatus>([
+  "DRAFT",
+  "INTERNAL_REVIEW_PENDING",
+  "INTERNAL_REVIEW_REJECTED",
+  "INTERNAL_REVIEW_APPROVED",
+  "SUPERSEDED",
+]);
+
+function parseQuoteVersionStatus(input: unknown): QuoteVersionStatus {
+  if (
+    typeof input !== "string" ||
+    !QUOTE_VERSION_STATUS_VALUES.has(input as QuoteVersionStatus)
+  ) {
+    throw new AppError(
+      "QUOTE_COMMAND_RECEIPT_INVALID",
+      "报价草稿状态无效。",
+      503,
+    );
+  }
+  return input as QuoteVersionStatus;
+}
+
+export function mapQuoteRevisionCreateRow(
+  row: QuoteRevisionCreateCommandRow | undefined,
+): QuoteRevisionCreateCommandResult {
+  if (!row) {
+    throw new AppError(
+      "QUOTE_REVISION_RESULT_UNKNOWN",
+      "报价修订命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      revisionId: row.revisionId,
+      draftId: row.draftId,
+      versionId: row.versionId,
+      version: row.version,
+      status: row.status,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    !row.revisionId ||
+    !row.draftId ||
+    !row.versionId ||
+    !row.version
+  ) {
+    throw new AppError(
+      "QUOTE_REVISION_RECEIPT_INVALID",
+      "报价修订成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    revisionId: row.revisionId,
+    draftId: row.draftId,
+    versionId: row.versionId,
+    version: row.version,
+    status: parseQuoteVersionStatus(row.status),
     replayed: row.replayed,
   };
 }
@@ -3293,6 +3440,49 @@ export async function executeQuotePublishCommand(input: {
   return mapQuotePublishRow(rows[0]);
 }
 
+export async function executeQuoteRevisionCreateCommand(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteRevisionCreateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteRevisionCreateCommandResult> {
+  const payloadCanonical = buildQuoteRevisionCreatePayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "QUOTE_REVISION_CREATE",
+    projectId: input.data.projectId,
+    objectId: input.data.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: QuoteRevisionCreateCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<QuoteRevisionCreateCommandRow[]>`
+      SELECT outcome,
+             revision_id AS "revisionId",
+             draft_id AS "draftId",
+             version_id AS "versionId",
+             version,
+             status,
+             replayed
+      FROM sales_command.app_sales_create_quote_revision_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.quoteResponseId},
+        ${input.data.quotePublicationId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuoteRevisionCommandUnavailable(error)) {
+      quoteRevisionCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapQuoteRevisionCreateRow(rows[0]);
+}
+
 export function mapQuoteResponseRow(
   row: QuoteResponseCommandRow | undefined,
 ): QuoteResponseCommandResult {
@@ -3309,12 +3499,12 @@ export function mapQuoteResponseRow(
       replayed: false,
     });
   }
+  const responseType = quoteResponseTypeSchema.safeParse(row.responseType);
   if (
     typeof row.responseId !== "string" ||
     typeof row.publicationId !== "string" ||
     typeof row.version !== "number" ||
-    (row.responseType !== "INTERESTED" &&
-      row.responseType !== "CONTACT_REQUESTED") ||
+    !responseType.success ||
     !(row.createdAt instanceof Date)
   ) {
     throw new AppError(
@@ -3328,7 +3518,7 @@ export function mapQuoteResponseRow(
     responseId: row.responseId,
     publicationId: row.publicationId,
     version: row.version,
-    responseType: row.responseType,
+    responseType: responseType.data,
     createdAt: row.createdAt,
     replayed: row.replayed,
   };
@@ -3387,6 +3577,7 @@ function parseSalesQuoteResponse(
     );
   }
   const response = value as Record<string, unknown>;
+  const responseType = quoteResponseTypeSchema.safeParse(response.responseType);
   if (
     typeof response.responseId !== "string" ||
     typeof response.projectId !== "string" ||
@@ -3395,8 +3586,7 @@ function parseSalesQuoteResponse(
     typeof response.publicationId !== "string" ||
     typeof response.versionId !== "string" ||
     typeof response.version !== "number" ||
-    (response.responseType !== "INTERESTED" &&
-      response.responseType !== "CONTACT_REQUESTED") ||
+    !responseType.success ||
     typeof response.createdAt !== "string" ||
     typeof response.contextState !== "string"
   ) {
@@ -3447,7 +3637,7 @@ function parseSalesQuoteResponse(
     publicationId: response.publicationId,
     versionId: response.versionId,
     version: response.version,
-    responseType: response.responseType,
+    responseType: responseType.data,
     createdAt: new Date(response.createdAt),
     contextState: response.contextState,
     handlingState,
@@ -4988,11 +5178,11 @@ function parseCustomerQuoteResponse(
     );
   }
   const response = value as Record<string, unknown>;
+  const responseType = quoteResponseTypeSchema.safeParse(response.responseType);
   if (
     typeof response.id !== "string" ||
     response.publicationId !== publicationId ||
-    (response.responseType !== "INTERESTED" &&
-      response.responseType !== "CONTACT_REQUESTED") ||
+    !responseType.success ||
     typeof response.createdAt !== "string"
   ) {
     throw new AppError(
@@ -5026,7 +5216,7 @@ function parseCustomerQuoteResponse(
   return {
     id: response.id,
     publicationId: response.publicationId,
-    responseType: response.responseType,
+    responseType: responseType.data,
     createdAt: new Date(response.createdAt),
     handlingState,
     handledAt:
@@ -5206,13 +5396,6 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
     );
   }
   const value = payload as Record<string, unknown>;
-  const validStatus = new Set([
-    "DRAFT",
-    "INTERNAL_REVIEW_PENDING",
-    "INTERNAL_REVIEW_REJECTED",
-    "INTERNAL_REVIEW_APPROVED",
-    "SUPERSEDED",
-  ]);
   if (
     typeof value.id !== "string" ||
     typeof value.projectId !== "string" ||
@@ -5229,17 +5412,6 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
       "报价草稿读取回执字段不完整。",
       503,
     );
-  }
-
-  function parseVersionStatus(input: unknown): QuoteVersionStatus {
-    if (typeof input !== "string" || !validStatus.has(input)) {
-      throw new AppError(
-        "QUOTE_COMMAND_RECEIPT_INVALID",
-        "报价草稿状态无效。",
-        503,
-      );
-    }
-    return input as QuoteVersionStatus;
   }
 
   function parseReview(
@@ -5313,6 +5485,38 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
     };
   }
 
+  function parseRevision(input: unknown): QuoteRevisionRecord | null {
+    if (input === null || input === undefined) {
+      return null;
+    }
+    if (typeof input !== "object") {
+      throw new AppError(
+        "QUOTE_COMMAND_RECEIPT_INVALID",
+        "报价修订依据回执结构无效。",
+        503,
+      );
+    }
+    const revision = input as Record<string, unknown>;
+    if (
+      typeof revision.id !== "string" ||
+      typeof revision.sourcePublicationId !== "string" ||
+      typeof revision.sourceVersionId !== "string" ||
+      typeof revision.sourceResponseId !== "string"
+    ) {
+      throw new AppError(
+        "QUOTE_COMMAND_RECEIPT_INVALID",
+        "报价修订依据回执字段不完整。",
+        503,
+      );
+    }
+    return {
+      id: revision.id,
+      sourcePublicationId: revision.sourcePublicationId,
+      sourceVersionId: revision.sourceVersionId,
+      sourceResponseId: revision.sourceResponseId,
+    };
+  }
+
   const currentVersion =
     value.currentVersion && typeof value.currentVersion === "object"
       ? (() => {
@@ -5337,7 +5541,7 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
           return {
             id: current.id,
             version: current.version,
-            status: parseVersionStatus(current.status),
+            status: parseQuoteVersionStatus(current.status),
             scope: current.scope,
             currency: current.currency,
             subtotalAmountMinor: current.subtotalAmountMinor,
@@ -5350,6 +5554,7 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
                 : null,
             review: parseReview(current.review),
             publication: parsePublication(current.publication),
+            revision: parseRevision(current.revision),
             lines: current.lines.map((entry) => {
               const line = entry as Record<string, unknown>;
               if (
@@ -5413,7 +5618,7 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
       return {
         id: version.id,
         version: version.version,
-        status: parseVersionStatus(version.status),
+        status: parseQuoteVersionStatus(version.status),
         totalAmountMinor: version.totalAmountMinor,
         createdAt: new Date(version.createdAt),
         submittedAt:
@@ -5422,6 +5627,7 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
             : null,
         review: parseReview(version.review),
         publication: parsePublication(version.publication),
+        revision: parseRevision(version.revision),
       };
     }),
   };

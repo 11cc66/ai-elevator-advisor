@@ -49,11 +49,17 @@ const REQUIREMENT_FIELD_KEYS = new Set([
   "buildingUse",
   "buildingType",
   "floorCount",
+  "stopCount",
   "floorHeight",
   "buildingHeight",
+  "shaftWidthMm",
+  "shaftDepthMm",
+  "pitDepthMm",
+  "overheadMm",
   "budgetMin",
   "budgetMax",
   "externalInstallationAllowed",
+  "wheelchairAccessRequired",
   "buildingDescription",
   "siteConditions",
   "drawingStatus",
@@ -122,7 +128,7 @@ function applyRequirementFieldChangeSources(input: {
   fields.fieldSources = fieldSources;
   fields.fieldProvenance = fieldProvenance;
   return {
-    fields,
+    fields: requirementDraftSchema.parse(fields),
     fieldSources,
     fieldProvenance,
     changedFields,
@@ -343,6 +349,33 @@ export function applyManualRequirementFieldSources(input: {
     ...result,
     manualFields: result.changedFields,
   };
+}
+
+export function clearRequirementFields(input: {
+  current: RequirementDraft;
+  fieldsToClear: readonly string[];
+}): RequirementDraft {
+  const fields: Record<string, unknown> = {
+    ...input.current,
+  };
+  const fieldSources = {
+    ...(input.current.fieldSources ?? {}),
+  };
+  const fieldProvenance = {
+    ...(input.current.fieldProvenance ?? {}),
+  };
+
+  for (const fieldKey of input.fieldsToClear) {
+    if (!REQUIREMENT_FIELD_KEYS.has(fieldKey)) {
+      continue;
+    }
+    delete fields[fieldKey];
+    delete fieldSources[fieldKey];
+    delete fieldProvenance[fieldKey];
+  }
+  fields.fieldSources = fieldSources;
+  fields.fieldProvenance = fieldProvenance;
+  return requirementDraftSchema.parse(fields);
 }
 
 export function applyAdvisorRequirementFieldSources(input: {

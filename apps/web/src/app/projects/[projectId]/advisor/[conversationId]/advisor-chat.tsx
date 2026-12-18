@@ -6,12 +6,22 @@ import { useRouter } from "next/navigation";
 import { FormFeedback } from "@/components/form-feedback";
 import { StatusBadge } from "@/components/status-badge";
 import {
+  applyServerRequirementToDraft,
+  collectRequirementClearFields,
+  createRequirementFormValues,
+  hasUnsavedRequirementEdits,
+  type AdvisorRequirementSnapshot,
+  type RequirementFormFieldKey,
+  type RequirementFormValues,
+} from "@/modules/advisor/form-state";
+import {
   validateRequirementForm,
   type RequirementNumericField,
 } from "@/modules/advisor/form-validation";
 import {
   getAdvisorProviderPresentation,
   getMissingFieldLabels,
+  getRequirementFieldLabel,
   getRequirementStatusPresentation,
   getScenarioPresentation,
 } from "@/modules/workbench/presentation";
@@ -24,32 +34,6 @@ interface Message {
   createdAt: string;
 }
 
-interface Requirement {
-  id: string;
-  installationScenario:
-    | "OLD_BUILDING_ADDITION"
-    | "EXISTING_ELEVATOR_RENOVATION"
-    | "NEW_BUILDING_INSTALLATION";
-  version: number;
-  status: "DRAFT" | "CUSTOMER_CONFIRMED";
-  missingFields: string[];
-  fields: {
-    buildingUse?: string;
-    buildingType?: string;
-    floorCount?: number;
-    floorHeight?: number;
-    buildingHeight?: number;
-    budgetMin?: number;
-    budgetMax?: number;
-    externalInstallationAllowed?: boolean;
-    buildingDescription?: string;
-    siteConditions?: string;
-    drawingStatus?: "NONE" | "AVAILABLE_NOT_ANALYZED" | "ANALYSIS_UNAVAILABLE";
-    existingElevatorDescription?: string;
-    renovationGoal?: string;
-  };
-}
-
 export function AdvisorChat({
   projectId,
   conversationId,
@@ -59,11 +43,22 @@ export function AdvisorChat({
   projectId: string;
   conversationId: string;
   initialMessages: Message[];
-  initialRequirement: Requirement | null;
+  initialRequirement: AdvisorRequirementSnapshot | null;
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
-  const [requirement, setRequirement] = useState(initialRequirement);
+  const [requirement, setRequirement] =
+    useState<AdvisorRequirementSnapshot | null>(initialRequirement);
+  const [formValues, setFormValues] =
+    useState<RequirementFormValues>(() =>
+      createRequirementFormValues(initialRequirement),
+    );
+  const [dirtyFields, setDirtyFields] = useState<
+    Set<RequirementFormFieldKey>
+  >(new Set());
+  const [conflictFields, setConflictFields] = useState<
+    RequirementFormFieldKey[]
+  >([]);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [errorScope, setErrorScope] = useState<"chat" | "form" | null>(
@@ -77,9 +72,96 @@ export function AdvisorChat({
     "idle" | "sending" | "saving" | "confirming" | "selecting"
   >("idle");
   const pending = operation !== "idle";
+  const hasUnsavedChanges = hasUnsavedRequirementEdits(dirtyFields);
   const scenario = requirement
     ? getScenarioPresentation(requirement.installationScenario)
     : null;
+
+  function updateField(
+    field: RequirementFormFieldKey,
+    value: string,
+  ) {
+    setFormValues((current) => ({
+      ...current,
+      [field]: value,
+    }));
+    setDirtyFields((current) => {
+      const next = new Set(current);
+      next.add(field);
+      return next;
+    });
+  }
+
+  function acceptServerRequirement(
+    next: AdvisorRequirementSnapshot,
+    options: {
+      preserveDirty: boolean;
+    },
+  ): {
+    conflictFields: RequirementFormFieldKey[];
+    reviewFields: RequirementFormFieldKey[];
+  } {
+    if (!requirement || !options.preserveDirty) {
+      setFormValues(createRequirementFormValues(next));
+      setDirtyFields(new Set());
+      setConflictFields([]);
+      setRequirement(next);
+      return {
+        conflictFields: [],
+        reviewFields: [],
+      };
+    }
+    const merged = applyServerRequirementToDraft({
+      currentValues: formValues,
+      dirtyFields,
+      previousRequirement: requirement,
+      nextRequirement: next,
+    });
+    setFormValues(merged.values);
+    setConflictFields(merged.conflictFields);
+    setRequirement(next);
+    return {
+      conflictFields: merged.conflictFields,
+      reviewFields: merged.reviewFields,
+    };
+  }
+
+  async function synchroniseLatestRequirementAfterConflict(): Promise<void> {
+    const response = await fetch(
+      `/api/projects/${projectId}/requirements`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+    const body = (await response.json().catch(() => null)) as
+      | {
+          requirement?: AdvisorRequirementSnapshot | null;
+          error?: { message?: string };
+        }
+      | null;
+    if (!response.ok || !body?.requirement) {
+      throw new Error(
+        body?.error?.message ??
+          "最新版需求同步失败，请保留当前输入后手动重试。",
+      );
+    }
+    const merged = acceptServerRequirement(body.requirement, {
+      preserveDirty: true,
+    });
+    setConflictFields(merged.reviewFields);
+    setErrorScope("chat");
+    setSuccess(null);
+    setError(
+      "需求已在其他页面更新，已同步到最新需求版本" +
+        ` v${body.requirement.version}。` +
+        (merged.reviewFields.length > 0
+          ? `请核对以下字段后再次发送：${merged.reviewFields
+              .map((field) => getRequirementFieldLabel(field))
+              .join("、")}。`
+          : "请核对后再次发送。"),
+    );
+  }
 
   async function send() {
     if (pending || !text.trim()) return;
@@ -98,18 +180,27 @@ export function AdvisorChat({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: text.trim() }),
+          body: JSON.stringify({
+            content: text.trim(),
+            expectedRequirementVersion: requirement?.version,
+          }),
         },
       );
       const body = (await response.json().catch(() => null)) as
         | {
             assistantMessage?: Message;
-            requirement?: Requirement;
-            error?: { message?: string };
+            requirement?: AdvisorRequirementSnapshot;
+            error?: { code?: string; message?: string };
           }
         | null;
       if (!response.ok || !body?.assistantMessage || !body.requirement) {
-        throw new Error(body?.error?.message ?? "发送失败。");
+        throw Object.assign(
+          new Error(body?.error?.message ?? "发送失败。"),
+          {
+            responseStatus: response.status,
+            responseCode: body?.error?.code,
+          },
+        );
       }
       setMessages((current) => [
         ...current,
@@ -122,10 +213,37 @@ export function AdvisorChat({
         },
         body.assistantMessage as Message,
       ]);
-      setRequirement(body.requirement);
+      const synchronised = acceptServerRequirement(body.requirement, {
+        preserveDirty: true,
+      });
+      setConflictFields(synchronised.reviewFields);
       setText("");
-      setSuccess("Mock AI 已更新结构化需求。");
+      setSuccess(
+        synchronised.reviewFields.length > 0
+          ? null
+          : "Mock AI 已更新结构化需求。",
+      );
     } catch (sendError) {
+      if (
+        sendError instanceof Error &&
+        "responseStatus" in sendError &&
+        sendError.responseStatus === 409 &&
+        "responseCode" in sendError &&
+        sendError.responseCode === "REQUIREMENT_VERSION_CONFLICT"
+      ) {
+        try {
+          await synchroniseLatestRequirementAfterConflict();
+          return;
+        } catch (syncError) {
+          setErrorScope("chat");
+          setError(
+            syncError instanceof Error
+              ? syncError.message
+              : "最新版需求同步失败。",
+          );
+          return;
+        }
+      }
       setErrorScope("chat");
       setError(sendError instanceof Error ? sendError.message : "发送失败。");
     } finally {
@@ -133,16 +251,21 @@ export function AdvisorChat({
     }
   }
 
-  async function saveRequirement(form: FormData) {
-    if (pending) {
+  async function saveRequirement() {
+    if (pending || !requirement) {
       return;
     }
     const validation = validateRequirementForm({
-      floorCount: String(form.get("floorCount") ?? ""),
-      floorHeight: String(form.get("floorHeight") ?? ""),
-      buildingHeight: String(form.get("buildingHeight") ?? ""),
-      budgetMin: String(form.get("budgetMin") ?? ""),
-      budgetMax: String(form.get("budgetMax") ?? ""),
+      floorCount: formValues.floorCount,
+      stopCount: formValues.stopCount,
+      floorHeight: formValues.floorHeight,
+      buildingHeight: formValues.buildingHeight,
+      shaftWidthMm: formValues.shaftWidthMm,
+      shaftDepthMm: formValues.shaftDepthMm,
+      pitDepthMm: formValues.pitDepthMm,
+      overheadMm: formValues.overheadMm,
+      budgetMin: formValues.budgetMin,
+      budgetMax: formValues.budgetMax,
     });
     setFieldErrors(validation.errors);
     if (!validation.valid) {
@@ -152,25 +275,34 @@ export function AdvisorChat({
       return;
     }
 
+    const clearFields = collectRequirementClearFields({
+      currentValues: formValues,
+      requirement,
+    });
     const payload = {
-      buildingUse: String(form.get("buildingUse") ?? "").trim() || undefined,
-      buildingType: String(form.get("buildingType") ?? "").trim() || undefined,
+      expectedVersion: requirement.version,
+      clearFields,
+      buildingUse: formValues.buildingUse.trim() || undefined,
+      buildingType: formValues.buildingType.trim() || undefined,
       ...validation.values,
       externalInstallationAllowed:
-        form.get("externalInstallationAllowed") === ""
+        formValues.externalInstallationAllowed === ""
           ? undefined
-          : form.get("externalInstallationAllowed") === "true",
+          : formValues.externalInstallationAllowed === "true",
+      wheelchairAccessRequired:
+        formValues.wheelchairAccessRequired === ""
+          ? undefined
+          : formValues.wheelchairAccessRequired === "true",
       buildingDescription:
-        String(form.get("buildingDescription") ?? "").trim() || undefined,
+        formValues.buildingDescription.trim() || undefined,
       siteConditions:
-        String(form.get("siteConditions") ?? "").trim() || undefined,
+        formValues.siteConditions.trim() || undefined,
       drawingStatus:
-        String(form.get("drawingStatus") ?? "") || undefined,
+        formValues.drawingStatus || undefined,
       existingElevatorDescription:
-        String(form.get("existingElevatorDescription") ?? "").trim() ||
-        undefined,
+        formValues.existingElevatorDescription.trim() || undefined,
       renovationGoal:
-        String(form.get("renovationGoal") ?? "").trim() || undefined,
+        formValues.renovationGoal.trim() || undefined,
     };
     setOperation("saving");
     setError(null);
@@ -183,14 +315,27 @@ export function AdvisorChat({
         body: JSON.stringify(payload),
       });
       const body = (await response.json().catch(() => null)) as
-        | { requirement?: Requirement; error?: { message?: string } }
+        | {
+            requirement?: AdvisorRequirementSnapshot;
+            error?: { message?: string };
+          }
         | null;
       if (!response.ok || !body?.requirement) {
         throw new Error(body?.error?.message ?? "需求保存失败。");
       }
-      setRequirement(body.requirement);
+      acceptServerRequirement(body.requirement, {
+        preserveDirty: false,
+      });
       setSuccess("需求修改已保存。");
       router.refresh();
+    } catch (saveError) {
+      setErrorScope("form");
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : "需求保存失败。",
+      );
+      setSuccess(null);
     } finally {
       setOperation("idle");
     }
@@ -198,6 +343,12 @@ export function AdvisorChat({
 
   async function confirmRequirement() {
     if (!requirement || pending) return;
+    if (hasUnsavedChanges) {
+      setErrorScope("form");
+      setError("有未保存的表单修改，请先保存后再确认需求。");
+      setSuccess(null);
+      return;
+    }
     setOperation("confirming");
     setError(null);
     setErrorScope(null);
@@ -212,12 +363,17 @@ export function AdvisorChat({
         },
       );
       const body = (await response.json().catch(() => null)) as
-        | { requirement?: Requirement; error?: { message?: string } }
+        | {
+            requirement?: AdvisorRequirementSnapshot;
+            error?: { message?: string };
+          }
         | null;
       if (!response.ok || !body?.requirement) {
         throw new Error(body?.error?.message ?? "需求确认失败。");
       }
-      setRequirement(body.requirement);
+      acceptServerRequirement(body.requirement, {
+        preserveDirty: false,
+      });
       setSuccess("需求已由客户确认。工程条件仍需专业审核。");
       router.refresh();
     } finally {
@@ -227,6 +383,12 @@ export function AdvisorChat({
 
   async function runSelection() {
     if (!requirement || pending) return;
+    if (hasUnsavedChanges) {
+      setErrorScope("form");
+      setError("有未保存的表单修改，请先保存后再生成初步方案。");
+      setSuccess(null);
+      return;
+    }
     setOperation("selecting");
     setError(null);
     setErrorScope(null);
@@ -321,34 +483,51 @@ export function AdvisorChat({
               版本 {requirement.version} · 客户确认不替代工程专业审核
             </p>
           ) : null}
+          {hasUnsavedChanges ? (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+              有未保存的表单修改。请先保存，再确认需求或生成初步方案。
+            </p>
+          ) : null}
+          {conflictFields.length > 0 ? (
+            <p className="mt-3 rounded-lg border border-amber-300 bg-amber-100 p-3 text-sm text-amber-950">
+              以下字段需要你核对：
+              {conflictFields
+                .map((field) => getRequirementFieldLabel(field))
+                .join("、")}
+              。页面已保留你的本地输入，请核对后保存或再次发送。
+            </p>
+          ) : null}
           <form
             className="mt-4 space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
-              void saveRequirement(new FormData(event.currentTarget)).catch((saveError: unknown) => {
-                setErrorScope("form");
-                setError(saveError instanceof Error ? saveError.message : "需求保存失败。");
-              });
+              void saveRequirement();
             }}
           >
             <label className="block text-sm font-medium">
               建筑用途
               <input
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.buildingUse ?? ""}
                 disabled={pending}
                 maxLength={80}
                 name="buildingUse"
+                onChange={(event) =>
+                  updateField("buildingUse", event.target.value)
+                }
+                value={formValues.buildingUse}
               />
             </label>
             <label className="block text-sm font-medium">
               建筑类型
               <input
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.buildingType ?? ""}
                 disabled={pending}
                 maxLength={80}
                 name="buildingType"
+                onChange={(event) =>
+                  updateField("buildingType", event.target.value)
+                }
+                value={formValues.buildingType}
               />
             </label>
             <label className="block text-sm font-medium">
@@ -359,13 +538,16 @@ export function AdvisorChat({
                 }
                 aria-invalid={Boolean(fieldErrors.floorCount)}
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.floorCount ?? ""}
                 disabled={pending}
                 max="200"
                 min="1"
                 name="floorCount"
+                onChange={(event) =>
+                  updateField("floorCount", event.target.value)
+                }
                 step="1"
                 type="number"
+                value={formValues.floorCount}
               />
               {fieldErrors.floorCount ? (
                 <span
@@ -377,6 +559,34 @@ export function AdvisorChat({
               ) : null}
             </label>
             <label className="block text-sm font-medium">
+              实际停靠站数（可选）
+              <input
+                aria-describedby={
+                  fieldErrors.stopCount ? "stop-count-error" : undefined
+                }
+                aria-invalid={Boolean(fieldErrors.stopCount)}
+                className="admin-input mt-1"
+                disabled={pending}
+                max="200"
+                min="1"
+                name="stopCount"
+                onChange={(event) =>
+                  updateField("stopCount", event.target.value)
+                }
+                step="1"
+                type="number"
+                value={formValues.stopCount}
+              />
+              {fieldErrors.stopCount ? (
+                <span
+                  className="mt-1 block text-xs text-red-700"
+                  id="stop-count-error"
+                >
+                  {fieldErrors.stopCount}
+                </span>
+              ) : null}
+            </label>
+            <label className="block text-sm font-medium">
               层高（米）
               <input
                 aria-describedby={
@@ -384,13 +594,16 @@ export function AdvisorChat({
                 }
                 aria-invalid={Boolean(fieldErrors.floorHeight)}
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.floorHeight ?? ""}
                 disabled={pending}
                 max="20"
                 min="0.1"
                 name="floorHeight"
+                onChange={(event) =>
+                  updateField("floorHeight", event.target.value)
+                }
                 step="0.1"
                 type="number"
+                value={formValues.floorHeight}
               />
               {fieldErrors.floorHeight ? (
                 <span
@@ -411,13 +624,16 @@ export function AdvisorChat({
                 }
                 aria-invalid={Boolean(fieldErrors.buildingHeight)}
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.buildingHeight ?? ""}
                 disabled={pending}
                 max="1000"
                 min="0.1"
                 name="buildingHeight"
+                onChange={(event) =>
+                  updateField("buildingHeight", event.target.value)
+                }
                 step="0.1"
                 type="number"
+                value={formValues.buildingHeight}
               />
               {fieldErrors.buildingHeight ? (
                 <span
@@ -428,6 +644,53 @@ export function AdvisorChat({
                 </span>
               ) : null}
             </label>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p className="text-sm font-medium text-slate-800">
+                现场测量记录（可选）
+              </p>
+              <p className="mt-1 text-xs leading-5 text-slate-500">
+                仅用于初筛核对候选尺寸冲突，不构成工程适配结论；仍需现场与专业复核。
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {(
+                  [
+                    ["shaftWidthMm", "井道净宽（mm）"],
+                    ["shaftDepthMm", "井道净深（mm）"],
+                    ["pitDepthMm", "底坑深度（mm）"],
+                    ["overheadMm", "顶层高度（mm）"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label className="block text-sm font-medium" key={key}>
+                    {label}
+                    <input
+                      aria-describedby={
+                        fieldErrors[key] ? `${key}-error` : undefined
+                      }
+                      aria-invalid={Boolean(fieldErrors[key])}
+                      className="admin-input mt-1"
+                      disabled={pending}
+                      max="20000"
+                      min="1"
+                      name={key}
+                      onChange={(event) =>
+                        updateField(key, event.target.value)
+                      }
+                      step="1"
+                      type="number"
+                      value={formValues[key]}
+                    />
+                    {fieldErrors[key] ? (
+                      <span
+                        className="mt-1 block text-xs text-red-700"
+                        id={`${key}-error`}
+                      >
+                        {fieldErrors[key]}
+                      </span>
+                    ) : null}
+                  </label>
+                ))}
+              </div>
+            </div>
             <label className="block text-sm font-medium">
               参考预算下限（元，可选）
               <input
@@ -436,13 +699,16 @@ export function AdvisorChat({
                 }
                 aria-invalid={Boolean(fieldErrors.budgetMin)}
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.budgetMin ?? ""}
                 disabled={pending}
                 max="1000000000"
                 min="0"
                 name="budgetMin"
+                onChange={(event) =>
+                  updateField("budgetMin", event.target.value)
+                }
                 step="1"
                 type="number"
+                value={formValues.budgetMin}
               />
               {fieldErrors.budgetMin ? (
                 <span
@@ -461,13 +727,16 @@ export function AdvisorChat({
                 }
                 aria-invalid={Boolean(fieldErrors.budgetMax)}
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.budgetMax ?? ""}
                 disabled={pending}
                 max="1000000000"
                 min="1"
                 name="budgetMax"
+                onChange={(event) =>
+                  updateField("budgetMax", event.target.value)
+                }
                 step="1"
                 type="number"
+                value={formValues.budgetMax}
               />
               {fieldErrors.budgetMax ? (
                 <span
@@ -482,13 +751,15 @@ export function AdvisorChat({
               是否允许外装
               <select
                 className="admin-input mt-1"
-                defaultValue={
-                  requirement?.fields.externalInstallationAllowed === undefined
-                    ? ""
-                    : String(requirement.fields.externalInstallationAllowed)
-                }
                 disabled={pending}
                 name="externalInstallationAllowed"
+                onChange={(event) =>
+                  updateField(
+                    "externalInstallationAllowed",
+                    event.target.value,
+                  )
+                }
+                value={formValues.externalInstallationAllowed}
               >
                 <option value="">待确认</option>
                 <option value="true">可以</option>
@@ -496,12 +767,34 @@ export function AdvisorChat({
               </select>
             </label>
             <label className="block text-sm font-medium">
+              是否需要轮椅通行
+              <select
+                className="admin-input mt-1"
+                disabled={pending}
+                name="wheelchairAccessRequired"
+                onChange={(event) =>
+                  updateField(
+                    "wheelchairAccessRequired",
+                    event.target.value,
+                  )
+                }
+                value={formValues.wheelchairAccessRequired}
+              >
+                <option value="">待确认</option>
+                <option value="true">需要</option>
+                <option value="false">不需要</option>
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
               图纸状态
               <select
                 className="admin-input mt-1"
-                defaultValue={requirement?.fields.drawingStatus ?? ""}
                 disabled={pending}
                 name="drawingStatus"
+                onChange={(event) =>
+                  updateField("drawingStatus", event.target.value)
+                }
+                value={formValues.drawingStatus}
               >
                 <option value="">未填写</option>
                 <option value="NONE">暂无图纸</option>
@@ -513,42 +806,58 @@ export function AdvisorChat({
               建筑情况说明
               <textarea
                 className="admin-input mt-1 min-h-20"
-                defaultValue={requirement?.fields.buildingDescription ?? ""}
                 disabled={pending}
                 maxLength={4_000}
                 name="buildingDescription"
+                onChange={(event) =>
+                  updateField(
+                    "buildingDescription",
+                    event.target.value,
+                  )
+                }
+                value={formValues.buildingDescription}
               />
             </label>
             <label className="block text-sm font-medium">
               现场条件
               <textarea
                 className="admin-input mt-1 min-h-20"
-                defaultValue={requirement?.fields.siteConditions ?? ""}
                 disabled={pending}
                 maxLength={4_000}
                 name="siteConditions"
+                onChange={(event) =>
+                  updateField("siteConditions", event.target.value)
+                }
+                value={formValues.siteConditions}
               />
             </label>
             <label className="block text-sm font-medium">
               原有电梯情况（旧电梯更新）
               <textarea
                 className="admin-input mt-1 min-h-20"
-                defaultValue={
-                  requirement?.fields.existingElevatorDescription ?? ""
-                }
                 disabled={pending}
                 maxLength={4_000}
                 name="existingElevatorDescription"
+                onChange={(event) =>
+                  updateField(
+                    "existingElevatorDescription",
+                    event.target.value,
+                  )
+                }
+                value={formValues.existingElevatorDescription}
               />
             </label>
             <label className="block text-sm font-medium">
               改造目标（旧电梯更新）
               <textarea
                 className="admin-input mt-1 min-h-20"
-                defaultValue={requirement?.fields.renovationGoal ?? ""}
                 disabled={pending}
                 maxLength={2_000}
                 name="renovationGoal"
+                onChange={(event) =>
+                  updateField("renovationGoal", event.target.value)
+                }
+                value={formValues.renovationGoal}
               />
             </label>
             <button
@@ -578,6 +887,7 @@ export function AdvisorChat({
               className="admin-button-secondary"
               disabled={
                 pending ||
+                hasUnsavedChanges ||
                 !requirement ||
                 requirement.missingFields.length > 0 ||
                 requirement.status === "CUSTOMER_CONFIRMED"
@@ -603,7 +913,9 @@ export function AdvisorChat({
             <button
               className="admin-button"
               disabled={
-                pending || requirement?.status !== "CUSTOMER_CONFIRMED"
+                pending ||
+                hasUnsavedChanges ||
+                requirement?.status !== "CUSTOMER_CONFIRMED"
               }
               onClick={() =>
                 void runSelection().catch((selectionError: unknown) => {

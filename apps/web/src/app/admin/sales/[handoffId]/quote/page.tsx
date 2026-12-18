@@ -1,3 +1,4 @@
+import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
@@ -25,6 +26,7 @@ import {
 
 import { QuoteDraftForm } from "./quote-draft-form";
 import { QuotePublishForm } from "./quote-publish-form";
+import { QuoteRevisionCreateForm } from "./quote-revision-create-form";
 import { FollowUpForm } from "../../follow-up-form";
 
 export const dynamic = "force-dynamic";
@@ -104,6 +106,29 @@ export default async function QuoteDraftPage({
     publicationState.state === "PUBLISHED"
       ? publicationState.quote
       : null;
+  const versionNumberById = new Map(
+    (draft?.versions ?? []).map(
+      (version) => [version.id, version.version] as const,
+    ),
+  );
+  const selectedRevision =
+    selectedQuoteResponse?.responseType === "ADJUSTMENT_REQUESTED"
+      ? draft?.versions.find(
+          (version) =>
+            version.revision?.sourceResponseId ===
+            selectedQuoteResponse.responseId,
+        ) ?? null
+      : null;
+  const selectedResponseMatchesCurrentPublication = Boolean(
+    selectedQuoteResponse &&
+      publishedQuote &&
+      selectedQuoteResponse.contextState === "CURRENT" &&
+      selectedQuoteResponse.publicationId === publishedQuote.publicationId &&
+      selectedQuoteResponse.version === publishedQuote.version,
+  );
+  const currentRevisionSourceVersion = current?.revision
+    ? versionNumberById.get(current.revision.sourceVersionId) ?? null
+    : null;
   const currentPublication =
     current &&
     publishedQuote &&
@@ -147,7 +172,10 @@ export default async function QuoteDraftPage({
         )}
       </header>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-6">
+      <section
+        className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-6"
+        id="quote-draft-form"
+      >
         {draft?.currentVersion ? (
           <div className="mb-5 grid gap-4 rounded-xl bg-slate-50 p-4 text-sm md:grid-cols-3">
             <p>
@@ -166,11 +194,30 @@ export default async function QuoteDraftPage({
               </span>
               <strong className="break-all">{draft.selectionRunId}</strong>
             </p>
+            {current?.revision ? (
+              <p className="md:col-span-3">
+                <span className="block text-xs text-slate-500">
+                  修订依据
+                </span>
+                <strong>
+                  已发布报价
+                  {currentRevisionSourceVersion
+                    ? ` v${currentRevisionSourceVersion}`
+                    : ""}
+                  {" · "}
+                  客户调整回应{" "}
+                </strong>
+                <span className="break-all text-xs text-slate-600">
+                  {current.revision.sourceResponseId}
+                </span>
+              </p>
+            ) : null}
           </div>
         ) : null}
         <QuoteDraftForm
           draft={draft}
           handoffId={handoffId}
+          key={draft?.currentVersion?.id ?? "new-quote"}
           projectId={projectId}
         />
       </section>
@@ -204,10 +251,7 @@ export default async function QuoteDraftPage({
                 label={
                   selectedQuoteResponse.handlingState === "HANDLED"
                     ? "已处理"
-                    : selectedQuoteResponse.responseType ===
-                        "CONTACT_REQUESTED"
-                      ? "待联系"
-                      : "待处理"
+                    : quoteResponseLabels[selectedQuoteResponse.responseType].pending
                 }
                 tone={
                   selectedQuoteResponse.handlingState === "HANDLED"
@@ -222,14 +266,17 @@ export default async function QuoteDraftPage({
               <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm">
                 <p className="font-medium">
                   客户原回应：
-                  {selectedQuoteResponse.responseType === "INTERESTED"
-                    ? "有意向"
-                    : "请销售联系"}
+                  {quoteResponseLabels[selectedQuoteResponse.responseType].label}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   报价版本 v{selectedQuoteResponse.version} · 回应时间{" "}
                   {selectedQuoteResponse.createdAt.toLocaleString("zh-CN")}
                 </p>
+                {selectedQuoteResponse.contextState !== "CURRENT" ? (
+                  <p className="mt-2 text-xs font-medium text-amber-900">
+                    该回应属于旧报价版本，仅保留历史绑定，不能继续登记处理。
+                  </p>
+                ) : null}
                 {selectedQuoteResponse.handledAt ? (
                   <p className="mt-2 text-xs text-emerald-800">
                     已于{" "}
@@ -242,8 +289,8 @@ export default async function QuoteDraftPage({
                 disabledReason={
                   selectedQuoteResponse.handlingState === "HANDLED"
                     ? "该客户回应已经处理，原跟进记录和回应内容保持只读。"
-                    : selectedQuoteResponse.contextState !== "CURRENT"
-                      ? "当前需求或选型已经变化，旧回应不能继续登记联系结果。"
+                    : !selectedResponseMatchesCurrentPublication
+                      ? "当前需求、选型或报价版本已经变化，旧回应不能继续登记处理结果。"
                       : null
                 }
                 handoffId={handoffId}
@@ -253,6 +300,43 @@ export default async function QuoteDraftPage({
                 }
                 quoteResponseId={selectedQuoteResponse.responseId}
               />
+              {selectedQuoteResponse.responseType ===
+                "ADJUSTMENT_REQUESTED" &&
+              selectedResponseMatchesCurrentPublication ? (
+                selectedRevision ? (
+                  <div
+                    className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm"
+                    data-quote-revision-existing
+                  >
+                    <p className="font-medium text-emerald-950">
+                      已创建修订草稿 v{selectedRevision.version}
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-emerald-900">
+                      该草稿已绑定原报价 v
+                      {selectedQuoteResponse.version} 与本次客户调整请求。
+                      重复点击不会生成第二份草稿。
+                    </p>
+                    <Link
+                      className="mt-2 inline-block text-cyan-800 underline underline-offset-4"
+                      href="#quote-draft-form"
+                    >
+                      前往修订草稿
+                    </Link>
+                  </div>
+                ) : (
+                  <QuoteRevisionCreateForm
+                    handoffId={handoffId}
+                    projectId={projectId}
+                    quotePublicationId={
+                      selectedQuoteResponse.publicationId
+                    }
+                    quoteResponseId={
+                      selectedQuoteResponse.responseId
+                    }
+                    sourceVersion={selectedQuoteResponse.version}
+                  />
+                )
+              ) : null}
             </>
           ) : (
             <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
@@ -278,8 +362,25 @@ export default async function QuoteDraftPage({
                   <span>
                     v{version.version} ·{" "}
                     {getQuoteDraftStatusPresentation(version.status).label}
+                    {version.publication ? " · 已发布" : ""}
                     {version.id === current?.id ? " · 当前" : " · 历史"}
                   </span>
+                  {version.revision ? (
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      修订自报价
+                      {versionNumberById.has(
+                        version.revision.sourceVersionId,
+                      )
+                        ? ` v${versionNumberById.get(
+                            version.revision.sourceVersionId,
+                          )}`
+                        : ""}
+                      {" · "}客户调整回应{" "}
+                      <span className="break-all">
+                        {version.revision.sourceResponseId}
+                      </span>
+                    </p>
+                  ) : null}
                   {version.review ? (
                     <p className="mt-1 text-xs leading-5 text-slate-500">
                       审核人：{version.review.reviewerName} ·{" "}

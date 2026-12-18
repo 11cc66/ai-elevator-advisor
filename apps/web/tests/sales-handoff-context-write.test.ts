@@ -148,6 +148,26 @@ describe("SalesHandoff application write context", () => {
     expect(salesHandoffWriteQueryCount()).toBe(0);
   });
 
+  it("does not bypass the handoff gate when no completed selection exists", async () => {
+    configureDatabase({
+      requirement: currentRequirement,
+      selectionRuns: [],
+      existingHandoff: false,
+    });
+
+    await expect(
+      createSalesHandoff({
+        projectId: "DEMO-project-1",
+        createdById: "DEMO-user-admin",
+        summary: "DEMO_MOCK no-selection handoff attempt",
+      }),
+    ).rejects.toMatchObject({
+      code: "SALES_HANDOFF_SELECTION_REQUIRED",
+      status: 409,
+    });
+    expect(salesHandoffWriteQueryCount()).toBe(0);
+  });
+
   it("allows first handoff creation after a selection matches the current requirement", async () => {
     configureDatabase({
       requirement: currentRequirement,

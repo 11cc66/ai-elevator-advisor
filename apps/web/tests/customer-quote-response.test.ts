@@ -62,7 +62,7 @@ function missingResponseCommandError(
   );
 }
 
-function publishedPayload() {
+function publishedPayload(responseType = "CONTACT_REQUESTED") {
   return {
     projectId,
     publication: {
@@ -79,7 +79,7 @@ function publishedPayload() {
       response: {
         id: "DEMO-response",
         publicationId,
-        responseType: "CONTACT_REQUESTED",
+        responseType,
         createdAt: "2026-12-01T02:00:00.000Z",
         handlingState: "PENDING",
         handledAt: null,
@@ -101,22 +101,25 @@ describe("customer quote response contracts and receipts", () => {
     mocks.queryRaw.mockReset();
   });
 
-  it("accepts only the two reviewed customer response types", () => {
-    expect(
-      quoteResponseSchema.parse({
-        projectId,
-        publicationId,
-        responseType: "INTERESTED",
-      }),
-    ).toMatchObject({ responseType: "INTERESTED" });
-    expect(
-      quoteResponseSchema.safeParse({
-        projectId,
-        publicationId,
-        responseType: "ACCEPTED",
-      }).success,
-    ).toBe(false);
-  });
+  it.each(["INTERESTED", "CONTACT_REQUESTED", "ADJUSTMENT_REQUESTED"] as const)(
+    "accepts %s and rejects a quote acceptance",
+    (responseType) => {
+      expect(
+        quoteResponseSchema.parse({
+          projectId,
+          publicationId,
+          responseType,
+        }),
+      ).toMatchObject({ responseType });
+      expect(
+        quoteResponseSchema.safeParse({
+          projectId,
+          publicationId,
+          responseType: "ACCEPTED",
+        }).success,
+      ).toBe(false);
+    },
+  );
 
   it("binds the canonical payload to publication and response type", () => {
     expect(
@@ -143,7 +146,7 @@ describe("customer quote response contracts and receipts", () => {
         responseId: "DEMO-response",
         publicationId,
         version: 2,
-        responseType: "INTERESTED",
+        responseType: "ADJUSTMENT_REQUESTED",
         createdAt,
         replayed: true,
       },
@@ -155,7 +158,7 @@ describe("customer quote response contracts and receipts", () => {
         data: {
           projectId,
           publicationId,
-          responseType: "INTERESTED",
+          responseType: "ADJUSTMENT_REQUESTED",
         },
         config,
       }),
@@ -164,7 +167,7 @@ describe("customer quote response contracts and receipts", () => {
       responseId: "DEMO-response",
       publicationId,
       version: 2,
-      responseType: "INTERESTED",
+      responseType: "ADJUSTMENT_REQUESTED",
       createdAt,
       replayed: true,
     });
@@ -172,7 +175,7 @@ describe("customer quote response contracts and receipts", () => {
 
   it("shows the recorded response on the current customer publication", async () => {
     mocks.queryRaw.mockResolvedValue([
-      { outcome: "OK", payload: publishedPayload() },
+      { outcome: "OK", payload: publishedPayload("ADJUSTMENT_REQUESTED") },
     ]);
 
     const quote = await loadCustomerPublishedQuote({
@@ -184,7 +187,7 @@ describe("customer quote response contracts and receipts", () => {
     expect(quote?.response).toEqual({
       id: "DEMO-response",
       publicationId,
-      responseType: "CONTACT_REQUESTED",
+      responseType: "ADJUSTMENT_REQUESTED",
       createdAt: new Date("2026-12-01T02:00:00.000Z"),
       handlingState: "PENDING",
       handledAt: null,
@@ -205,7 +208,7 @@ describe("customer quote response contracts and receipts", () => {
               publicationId,
               versionId: "DEMO-version",
               version: 2,
-              responseType: "CONTACT_REQUESTED",
+              responseType: "ADJUSTMENT_REQUESTED",
               createdAt: "2026-12-01T02:00:00.000Z",
               contextState: "CURRENT",
               handlingState: "PENDING",
@@ -231,7 +234,7 @@ describe("customer quote response contracts and receipts", () => {
         publicationId,
         versionId: "DEMO-version",
         version: 2,
-        responseType: "CONTACT_REQUESTED",
+        responseType: "ADJUSTMENT_REQUESTED",
         createdAt: new Date("2026-12-01T02:00:00.000Z"),
         contextState: "CURRENT",
         handlingState: "PENDING",

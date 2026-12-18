@@ -146,6 +146,28 @@ describe("sales workbench todos", () => {
     ).toHaveLength(1);
   });
 
+  it("links an adjustment request to the assigned salesperson's quote version", () => {
+    const result = build({
+      handoffs: [handoff("quote"), handoff("other", { assignedToId: "sales-other" })],
+      responses: [
+        quoteResponse("adjustment", "quote", {
+          version: 2,
+          responseType: "ADJUSTMENT_REQUESTED",
+        }),
+        quoteResponse("other-adjustment", "other", {
+          responseType: "ADJUSTMENT_REQUESTED",
+        }),
+      ],
+    });
+
+    expect(result.todos).toHaveLength(1);
+    expect(result.todos[0]).toMatchObject({
+      type: "QUOTE_RESPONSE",
+      description: "项目 quote · 客户请求调整报价 · 报价 v2",
+      href: "/admin/sales/quote/quote?projectId=project-quote&quoteResponseId=adjustment#customer-quote-response",
+    });
+  });
+
   it("excludes handled, stale, closed, non-actionable and other-sales items", () => {
     const result = build({
       handoffs: [
@@ -240,5 +262,37 @@ describe("sales workbench todos", () => {
         href: "#sales-handoff-new",
       },
     ]);
+  });
+
+  it("keeps only the current published version's adjustment response in the todo queue", () => {
+    const result = build({
+      handoffs: [handoff("quote")],
+      responses: [
+        quoteResponse("old-v1-adjustment", "quote", {
+          publicationId: "publication-v1",
+          version: 1,
+          responseType: "ADJUSTMENT_REQUESTED",
+          contextState: "HISTORICAL",
+          handlingState: "PENDING",
+        }),
+        quoteResponse("current-v2-adjustment", "quote", {
+          publicationId: "publication-v2",
+          version: 2,
+          responseType: "ADJUSTMENT_REQUESTED",
+          contextState: "CURRENT",
+          handlingState: "PENDING",
+        }),
+      ],
+    });
+
+    expect(result.todos).toHaveLength(1);
+    expect(result.todos[0]).toMatchObject({
+      type: "QUOTE_RESPONSE",
+      handoffId: "quote",
+      description: "项目 quote · 客户请求调整报价 · 报价 v2",
+      href:
+        "/admin/sales/quote/quote?projectId=project-quote" +
+        "&quoteResponseId=current-v2-adjustment#customer-quote-response",
+    });
   });
 });

@@ -54,8 +54,21 @@ export interface SelectionRunRecord {
   status: "COMPLETED" | "NO_VALID_MATCH";
   rulesVersion: string;
   result: SelectionResult;
+  inputSnapshot?: unknown;
+  requirement?: RequirementRecord | null;
   createdAt: Date;
 }
+
+export type SelectionRunPublicDto = Pick<
+  SelectionRunRecord,
+  | "id"
+  | "projectId"
+  | "requirementId"
+  | "status"
+  | "rulesVersion"
+  | "result"
+  | "createdAt"
+>;
 
 export interface SalesHandoffRecord {
   id: string;
@@ -87,7 +100,10 @@ export interface SalesHandoffRecord {
       | "rulesVersion"
       | "result"
       | "createdAt"
-    >
+    > & {
+      projectId?: string;
+      inputSnapshot?: unknown;
+    }
   >;
   selectionRun: Pick<
     SelectionRunRecord,

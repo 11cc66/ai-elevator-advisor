@@ -1,0 +1,257 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  appendMessage: vi.fn(),
+  conversationBelongsToProject: vi.fn(),
+  createConversation: vi.fn(),
+  createRequirementVersion: vi.fn(),
+  finishAdvisorRequirementTurn: vi.fn(),
+  getLatestRequirement: vi.fn(),
+  listConversations: vi.fn(),
+  listMessages: vi.fn(),
+}));
+
+vi.mock("../src/modules/mvp/store", () => mocks);
+
+import {
+  sendAdvisorMessage,
+  startAdvisorConversation,
+} from "../src/modules/advisor/service";
+import { MockAIProvider } from "../src/modules/advisor/mock-provider";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("startAdvisorConversation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getLatestRequirement.mockResolvedValue(null);
+    mocks.createConversation.mockResolvedValue({
+      id: "conversation-1",
+    });
+    mocks.createRequirementVersion.mockImplementation(
+      async (input: unknown) => input,
+    );
+    mocks.appendMessage.mockImplementation(
+      async (input: unknown) => input,
+    );
+  });
+
+  it.each([
+    {
+      scenario: "OLD_BUILDING_ADDITION" as const,
+      specificField: null,
+    },
+    {
+      scenario: "EXISTING_ELEVATOR_RENOVATION" as const,
+      specificField: "existingElevatorDescription",
+    },
+    {
+      scenario: "NEW_BUILDING_INSTALLATION" as const,
+      specificField: "drawingStatus",
+    },
+  ])(
+    "uses the shared missing-field rules for $scenario",
+    async ({ scenario, specificField }) => {
+      await startAdvisorConversation({
+        projectId: "project-1",
+        userId: "customer-1",
+        installationScenario: scenario,
+      });
+
+      const creation = mocks.createRequirementVersion.mock.calls[0]?.[0] as {
+        fields: { missingFields: string[] };
+        missingFields: string[];
+      };
+      expect(creation.fields.missingFields).toEqual([
+        "buildingUse",
+        "floorCount",
+        "buildingHeightOrFloorHeight",
+        "budgetMax",
+        "externalInstallationAllowed",
+        ...(specificField ? [specificField] : []),
+      ]);
+      expect(creation.missingFields).toEqual(
+        creation.fields.missingFields,
+      );
+      if (specificField) {
+        const questionFragment =
+          specificField === "drawingStatus"
+            ? "图纸"
+            : "现有电梯";
+        expect(mocks.appendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: expect.stringContaining(questionFragment),
+          }),
+        );
+      }
+    },
+  );
+});
+
+describe("sendAdvisorMessage version barrier", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.conversationBelongsToProject.mockResolvedValue(true);
+    mocks.finishAdvisorRequirementTurn.mockRejectedValue(
+      Object.assign(new Error("REQUIREMENT_VERSION_CONFLICT"), {
+        code: "REQUIREMENT_VERSION_CONFLICT",
+      }),
+    );
+  });
+
+  it("rejects an interleaved stale turn without persisting duplicate messages", async () => {
+    let releaseBarrier: (() => void) | undefined;
+    const barrier = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    let markEntered: (() => void) | undefined;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const current = {
+      id: "requirement-v4",
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      status: "CUSTOMER_CONFIRMED" as const,
+      version: 4,
+      fields: {
+        installationScenario: "OLD_BUILDING_ADDITION" as const,
+        buildingUse: "住宅",
+        floorCount: 8,
+        floorHeight: 3,
+        buildingHeight: 24,
+        budgetMax: 500_000,
+        externalInstallationAllowed: false,
+        missingFields: [],
+        professionalReviewRequired: true,
+      },
+      missingFields: [],
+      professionalReviewRequired: true,
+      updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+    };
+    mocks.getLatestRequirement.mockResolvedValue(current);
+    vi.spyOn(MockAIProvider.prototype, "reply").mockImplementation(
+      async () => {
+        markEntered?.();
+        await barrier;
+        return {
+          answerText: "已记录。",
+          requirementPatch: {
+            installationScenario: "OLD_BUILDING_ADDITION",
+            floorCount: 9,
+          },
+          requirementClears: [],
+          clarificationFields: [],
+          missingFields: [],
+          nextQuestions: [],
+          provider: "MOCK",
+          requiresProfessionalReview: true,
+        };
+      },
+    );
+
+    const pending = sendAdvisorMessage({
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      userId: "customer-1",
+      content: "共9层。",
+    });
+    await entered;
+
+    mocks.getLatestRequirement.mockResolvedValue({
+      ...current,
+      id: "requirement-v5",
+      version: 5,
+      fields: {
+        ...current.fields,
+        buildingHeight: undefined,
+      },
+    });
+    releaseBarrier?.();
+
+    await expect(pending).rejects.toMatchObject({
+      code: "REQUIREMENT_VERSION_CONFLICT",
+    });
+    expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRequirementId: "requirement-v4",
+        expectedRequirementVersion: 4,
+        userMessage: expect.objectContaining({
+          content: "共9层。",
+        }),
+      }),
+    );
+    expect(mocks.appendMessage).not.toHaveBeenCalled();
+    expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the installation scenario from the same requirement record as its fields and version", async () => {
+    const current = {
+      id: "requirement-v6",
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      installationScenario: "NEW_BUILDING_INSTALLATION" as const,
+      status: "DRAFT" as const,
+      version: 6,
+      fields: {
+        installationScenario: "NEW_BUILDING_INSTALLATION" as const,
+        buildingUse: "办公",
+        missingFields: ["drawingStatus"],
+        professionalReviewRequired: true,
+      },
+      missingFields: ["drawingStatus"],
+      professionalReviewRequired: true,
+      updatedAt: new Date("2026-12-14T00:00:00.000Z"),
+    };
+    mocks.getLatestRequirement.mockResolvedValue(current);
+    mocks.finishAdvisorRequirementTurn.mockResolvedValue({
+      assistantMessage: { id: "assistant-1" },
+      requirement: current,
+    });
+    const replySpy = vi
+      .spyOn(MockAIProvider.prototype, "reply")
+      .mockResolvedValue({
+        answerText: "已记录。",
+        requirementPatch: {
+          installationScenario: "NEW_BUILDING_INSTALLATION",
+        },
+        requirementClears: [],
+        clarificationFields: [],
+        missingFields: ["drawingStatus"],
+        nextQuestions: [],
+        provider: "MOCK",
+        requiresProfessionalReview: true,
+      });
+
+    await sendAdvisorMessage({
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      userId: "customer-1",
+      content: "补充一条无关说明。",
+    });
+
+    expect(replySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        installationScenario: "NEW_BUILDING_INSTALLATION",
+        currentRequirement: current.fields,
+      }),
+    );
+    expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRequirementId: "requirement-v6",
+        expectedRequirementVersion: 6,
+        installationScenario: "NEW_BUILDING_INSTALLATION",
+      }),
+    );
+  });
+});
