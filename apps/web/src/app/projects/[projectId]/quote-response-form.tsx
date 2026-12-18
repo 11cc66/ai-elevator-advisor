@@ -33,7 +33,7 @@ export function QuoteResponseForm({
     useState<CustomerQuoteResponse | null>(null);
   const response = currentResponse ?? optimisticResponse;
   const [selected, setSelected] =
-    useState<QuoteResponseType>("INTERESTED");
+    useState<QuoteResponseType | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [refreshRequired, setRefreshRequired] = useState(false);
@@ -41,7 +41,7 @@ export function QuoteResponseForm({
   const responseDisabled = pending || expired || refreshRequired;
 
   async function submit() {
-    if (responseDisabled || response) {
+    if (responseDisabled || response || selected === null) {
       return;
     }
     setPending(true);
@@ -141,9 +141,13 @@ export function QuoteResponseForm({
     <div className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-4">
       <h3 className="font-semibold">对当前报价回应</h3>
       <p className="mt-1 text-xs leading-5 text-slate-600">
-        回应只记录在当前不可变报价版本上；不会视为下单、合同或技术确认。
+        请选择一项后提交。回应仅对应当前报价版本，不代表下单或确认合同及技术方案。
       </p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+      <fieldset
+        className="mt-3 grid gap-2 sm:grid-cols-2"
+        disabled={responseDisabled}
+      >
+        <legend className="sr-only">选择报价回应</legend>
         {quoteResponseTypeSchema.options.map((value) => {
           const { label, description } = quoteResponseLabels[value];
           return (
@@ -157,7 +161,6 @@ export function QuoteResponseForm({
             >
               <input
                 checked={selected === value}
-                disabled={responseDisabled}
                 name="responseType"
                 onChange={() => setSelected(value)}
                 type="radio"
@@ -170,10 +173,10 @@ export function QuoteResponseForm({
             </label>
           );
         })}
-      </div>
+      </fieldset>
       <button
         className="admin-button mt-3"
-        disabled={responseDisabled}
+        disabled={responseDisabled || selected === null}
         onClick={() => void submit()}
         type="button"
       >
