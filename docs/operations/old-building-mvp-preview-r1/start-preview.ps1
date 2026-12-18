@@ -1454,222 +1454,26 @@ function Get-ValidatedProcessRecord {
   return Test-ProcessRecordObject -Identity $Identity -Record $record
 }
 
-function Get-ProcessValidationFromLogs {
+function Get-RequiredProcessIdentityRecord {
   param([Parameter(Mandatory = $true)][object]$Identity)
-  $webLogPath = Join-Path $Identity.Root "web\web-instance.log"
-  $workerLogPath = Join-Path $Identity.Root "worker\worker-instance.log"
-  $hasWebLog = Test-Path -LiteralPath $webLogPath -PathType Leaf
-  $hasWorkerLog = Test-Path -LiteralPath $workerLogPath -PathType Leaf
-  $webPortListenerIds = @(Get-ListeningProcessIds -Port ([int]$Identity.WebPort))
-
-  if (-not $hasWebLog -and -not $hasWorkerLog) {
-    if ($webPortListenerIds.Count -gt 0) {
-      throw "WEB_PORT_OWNED_BY_OTHER_PROCESS:port=$($Identity.WebPort)"
-    }
-    return $null
+  if (-not (Test-Path -LiteralPath $Identity.ProcessFile -PathType Leaf)) {
+    throw "PROCESS_RECORD_MISSING"
   }
-
-  $webLog = $null
-  $workerLog = $null
-  $webLauncherPid = 0
-  $webListenerPid = 0
-  $workerLauncherPid = 0
-  if ($hasWebLog) {
-    $webLog = Read-KeyValueLog -Path $webLogPath -Label "web-instance-log"
-    if (
-      -not [int]::TryParse([string]$webLog["launcherPid"], [ref]$webLauncherPid) -or
-      -not [int]::TryParse([string]$webLog["listenerPid"], [ref]$webListenerPid)
-    ) {
-      throw "WEB_LOG_PID_INVALID"
-    }
-    $null = Assert-WebLogContract `
-      -Identity $Identity `
-      -WebLog $webLog `
-      -ExpectedLauncherPid $webLauncherPid `
-      -ExpectedListenerPid $webListenerPid
+  $record = $null
+  try {
+    $record = Read-JsonFileStrict -Path $Identity.ProcessFile -Label "preview-process-record"
+  } catch {
+    throw "PROCESS_RECORD_INVALID"
   }
-  if ($hasWorkerLog) {
-    $workerLog = Read-KeyValueLog -Path $workerLogPath -Label "worker-instance-log"
-    if (-not [int]::TryParse([string]$workerLog["launcherPid"], [ref]$workerLauncherPid)) {
-      throw "WORKER_LOG_PID_INVALID"
-    }
-    $null = Assert-WorkerLogContract `
-      -Identity $Identity `
-      -WorkerLog $workerLog `
-      -ExpectedLauncherPid $workerLauncherPid
+  if ($null -eq $record) {
+    throw "PROCESS_RECORD_INVALID"
   }
-
-  if ($hasWebLog -xor $hasWorkerLog) {
-    $knownLauncherLive = $false
-    if ($webLauncherPid -gt 0 -and $null -ne (Get-ProcessSnapshot -ProcessId $webLauncherPid)) {
-      $knownLauncherLive = $true
-    }
-    if ($workerLauncherPid -gt 0 -and $null -ne (Get-ProcessSnapshot -ProcessId $workerLauncherPid)) {
-      $knownLauncherLive = $true
-    }
-    if ($knownLauncherLive -or $webPortListenerIds.Count -gt 0) {
-      throw "PROCESS_RECORD_MISSING_AND_LOG_INCOMPLETE"
-    }
-    return $null
-  }
-
-  $webLauncherSnapshot = if ($webLauncherPid -gt 0) {
-    Get-ProcessSnapshot -ProcessId $webLauncherPid
-  } else {
-    $null
-  }
-  $workerLauncherSnapshot = if ($workerLauncherPid -gt 0) {
-    Get-ProcessSnapshot -ProcessId $workerLauncherPid
-  } else {
-    $null
-  }
-  if (
-    $null -eq $webLauncherSnapshot -and
-    $null -eq $workerLauncherSnapshot -and
-    $webPortListenerIds.Count -eq 0
-  ) {
-    return $null
-  }
-
-  $webEntries = @()
-  $liveWeb = @()
-  $workerEntries = @()
-  $liveWorker = @()
-  $workerEntryPids = @()
-  $webListenerRunning = $false
-
-  if ($null -ne $webLauncherSnapshot) {
-    if (
-      $webLauncherSnapshot.commandLine -notmatch "(?i)@elevator/web" -or
-      $webLauncherSnapshot.commandLine -notmatch "(?i)next" -or
-      $webLauncherSnapshot.commandLine -notmatch ("(?i)(?:^|\s)-p\s+`"?$($Identity.WebPort)`"?(?:\s|$)")
-    ) {
-      throw "WEB_LAUNCHER_COMMAND_IDENTITY_MISMATCH"
-    }
-    $webTree = @(Get-ProcessTreeSnapshots -RootProcessId $webLauncherPid)
-    $webListenerSnapshot = @($webTree | Where-Object { [int]$_.pid -eq $webListenerPid }) | Select-Object -First 1
-    if ($null -eq $webListenerSnapshot -or $webListenerPid -eq $webLauncherPid) {
-      throw "WEB_LISTENER_NOT_OWNED_BY_LAUNCHER"
-    }
-    if ($webListenerSnapshot.commandLine -notmatch "(?i)next") {
-      throw "WEB_LISTENER_COMMAND_IDENTITY_MISMATCH"
-    }
-    $currentListeners = @(Get-ListeningProcessIds -Port ([int]$Identity.WebPort))
-    if (
-      $currentListeners.Count -ne 1 -or
-      [int]$currentListeners[0] -ne $webListenerPid
-    ) {
-      throw "WEB_PORT_OWNED_BY_OTHER_PROCESS:port=$($Identity.WebPort)"
-    }
-    foreach ($snapshot in $webTree) {
-      $role = if ([int]$snapshot.pid -eq $webLauncherPid) {
-        "web-launcher"
-      } elseif ([int]$snapshot.pid -eq $webListenerPid) {
-        "web-listener"
-      } else {
-        "web-descendant"
-      }
-      $webEntries += [pscustomobject]@{
-        role = $role
-        pid = [int]$snapshot.pid
-        parentPid = [int]$snapshot.parentPid
-        name = [string]$snapshot.name
-        startFileTimeUtc = [string]$snapshot.startFileTimeUtc
-        commandFingerprint = [string]$snapshot.commandFingerprint
-      }
-    }
-    foreach ($entry in $webEntries) {
-      $snapshot = Get-ProcessSnapshot -ProcessId ([int]$entry.pid)
-      if ($null -eq $snapshot) { continue }
-      Assert-ProcessSnapshotMatchesRecord -Snapshot $snapshot -Entry $entry -Group "web"
-      $liveWeb += [pscustomobject]@{ Entry = $entry; Snapshot = $snapshot }
-    }
-    $webListenerRunning = $true
-  } elseif ($webPortListenerIds.Count -gt 0) {
-    throw "WEB_LISTENER_IDENTITY_UNVERIFIED:port=$($Identity.WebPort)"
-  } elseif ($webListenerPid -gt 0) {
-    $listenerSnapshot = Get-ProcessSnapshot -ProcessId $webListenerPid
-    if ($null -ne $listenerSnapshot) {
-      throw "WEB_LISTENER_REQUIRES_PROCESS_RECORD:pid=$webListenerPid"
-    }
-  }
-
-  if ($null -ne $workerLauncherSnapshot) {
-    if (
-      $workerLauncherSnapshot.commandLine -notmatch "(?i)@elevator/worker" -or
-      $workerLauncherSnapshot.commandLine -notmatch "(?i)test-worker-entry\.ts"
-    ) {
-      throw "WORKER_LAUNCHER_COMMAND_IDENTITY_MISMATCH"
-    }
-    $workerTree = @(Get-ProcessTreeSnapshots -RootProcessId $workerLauncherPid)
-    $workerEntrySnapshots = @(
-      $workerTree | Where-Object {
-        $_.commandLine -match "(?i)tests[\\/]test-worker-entry\.ts"
-      }
-    )
-    if ($workerEntrySnapshots.Count -eq 0) {
-      throw "WORKER_PROCESS_IDENTITY_MISMATCH"
-    }
-    foreach ($snapshot in $workerTree) {
-      $role = if ([int]$snapshot.pid -eq $workerLauncherPid) {
-        "worker-launcher"
-      } else {
-        "worker-descendant"
-      }
-      $workerEntries += [pscustomobject]@{
-        role = $role
-        pid = [int]$snapshot.pid
-        parentPid = [int]$snapshot.parentPid
-        name = [string]$snapshot.name
-        startFileTimeUtc = [string]$snapshot.startFileTimeUtc
-        commandFingerprint = [string]$snapshot.commandFingerprint
-      }
-    }
-    $workerEntryPids = @($workerEntrySnapshots | ForEach-Object { [int]$_.pid })
-    foreach ($entry in $workerEntries) {
-      $snapshot = Get-ProcessSnapshot -ProcessId ([int]$entry.pid)
-      if ($null -eq $snapshot) { continue }
-      Assert-ProcessSnapshotMatchesRecord -Snapshot $snapshot -Entry $entry -Group "worker"
-      $liveWorker += [pscustomobject]@{ Entry = $entry; Snapshot = $snapshot }
-    }
-  }
-
-  if (($liveWeb.Count + $liveWorker.Count) -eq 0) {
-    $remainingPorts = @(Get-ListeningProcessIds -Port ([int]$Identity.WebPort))
-    if ($remainingPorts.Count -gt 0) {
-      throw "WEB_PORT_OWNED_BY_OTHER_PROCESS:port=$($Identity.WebPort)"
-    }
-    return $null
-  }
-
-  $syntheticRecord = [pscustomobject]@{
-    webLauncherPid = $webLauncherPid
-    webListenerPid = $webListenerPid
-    workerLauncherPid = $workerLauncherPid
-    workerEntryPids = $workerEntryPids
-  }
-  return [pscustomobject]@{
-    Record = $syntheticRecord
-    WebEntries = $webEntries
-    WorkerEntries = $workerEntries
-    LiveWeb = $liveWeb
-    LiveWorker = $liveWorker
-    LiveCount = ($liveWeb.Count + $liveWorker.Count)
-    WebListenerRunning = $webListenerRunning
-    WebPortListenerIds = @(Get-ListeningProcessIds -Port ([int]$Identity.WebPort))
-    Logs = [pscustomobject]@{ Web = $webLog; Worker = $workerLog }
-    FromLogs = $true
-  }
+  return Test-ProcessRecordObject -Identity $Identity -Record $record
 }
 
 function Get-ValidatedLifecyclePlan {
   param([Parameter(Mandatory = $true)][object]$Identity)
-  $processValidation = $null
-  if (Test-Path -LiteralPath $Identity.ProcessFile -PathType Leaf) {
-    $processValidation = Get-ValidatedProcessRecord -Identity $Identity
-  } else {
-    $processValidation = Get-ProcessValidationFromLogs -Identity $Identity
-  }
+  $processValidation = Get-RequiredProcessIdentityRecord -Identity $Identity
   $pgState = Get-PostgresRuntimeState `
     -Root $Identity.Root `
     -DataDir $Identity.PgDataDir `
@@ -1687,11 +1491,7 @@ function Stop-VerifiedPreviewProcesses {
   )
   $processValidation = $Plan.Process
   if ($null -eq $processValidation) {
-    $remainingPorts = @(Get-ListeningProcessIds -Port $Plan.Identity.WebPort)
-    if ($remainingPorts.Count -gt 0) {
-      throw "WEB_PORT_OWNED_BY_OTHER_PROCESS:port=$($Plan.Identity.WebPort)"
-    }
-    return
+    throw "PROCESS_RECORD_MISSING"
   }
   $liveEntries = @($processValidation.LiveWeb) + @($processValidation.LiveWorker)
   if ($liveEntries.Count -eq 0) {
@@ -1781,11 +1581,6 @@ function Stop-VerifiedPreviewProcesses {
   if ($remainingPorts.Count -gt 0) {
     throw ("WEB_PORT_STILL_IN_USE:" + ($remainingPorts -join ","))
   }
-}
-
-function Archive-ProcessRecord {
-  param([Parameter(Mandatory = $true)][object]$Identity)
-  Archive-ProcessFile -Identity $Identity -Prefix "preview-process-stopped"
 }
 
 function Record-LifecycleFailure {
@@ -2504,7 +2299,16 @@ function Start-PreviewRunner {
   Remove-Item Env:FORCE_COLOR -ErrorAction SilentlyContinue
   Remove-Item Env:NO_COLOR -ErrorAction SilentlyContinue
 
+  if (Test-Path -LiteralPath $Identity.ProcessFile -PathType Leaf) {
+    $previousRecord = Get-ValidatedProcessRecord -Identity $Identity
+    if ($null -eq $previousRecord -or $previousRecord.LiveCount -ne 0) {
+      throw "PREVIOUS_PROCESS_RECORD_NOT_STOPPED"
+    }
+    Archive-ProcessFile -Identity $Identity -Prefix "preview-process-previous"
+  }
+
   $exitCode = 1
+  $currentAttemptRecordPersisted = $false
   try {
     Write-Step ("RUNNER_START acceptance=" + $RunAcceptance + " tests=" + $testFiles.Count)
     $pwshCommand = Get-Command pwsh.exe -ErrorAction SilentlyContinue
@@ -2555,6 +2359,7 @@ function Start-PreviewRunner {
     $processData |
       ConvertTo-Json -Depth 8 |
       Set-Content -LiteralPath $Identity.ProcessFile -Encoding utf8
+    $currentAttemptRecordPersisted = $true
     $null = Get-ValidatedProcessRecord -Identity $Identity
   } catch {
     $captureFailure = $_.Exception.Message
@@ -2568,22 +2373,15 @@ function Start-PreviewRunner {
 
   $rollbackFailure = $null
   try {
-    $rollbackValidation = $null
-    if (Test-Path -LiteralPath $Identity.ProcessFile -PathType Leaf) {
-      $rollbackValidation = Get-ValidatedProcessRecord -Identity $Identity
-    } else {
-      $rollbackValidation = Get-ProcessValidationFromLogs -Identity $Identity
+    if (-not $currentAttemptRecordPersisted) {
+      throw "PROCESS_RECORD_MISSING"
     }
-    if ($null -ne $rollbackValidation) {
-      Stop-VerifiedPreviewProcesses -Plan ([pscustomobject]@{
-        Identity = $Identity
-        Process = $rollbackValidation
-        Postgres = $null
-      })
-    }
-    if (Test-Path -LiteralPath $Identity.ProcessFile -PathType Leaf) {
-      Archive-ProcessRecord -Identity $Identity
-    }
+    $rollbackValidation = Get-RequiredProcessIdentityRecord -Identity $Identity
+    Stop-VerifiedPreviewProcesses -Plan ([pscustomobject]@{
+      Identity = $Identity
+      Process = $rollbackValidation
+      Postgres = $null
+    })
   } catch {
     $rollbackFailure = $_.Exception.Message
     Record-LifecycleFailure -Identity $Identity -Message ("START_ROLLBACK_FAILED:" + $rollbackFailure)
@@ -2639,7 +2437,11 @@ function Show-Status {
       $processValidation = Get-ValidatedProcessRecord -Identity $identity
     }
   } else {
-    $processValidation = Get-ProcessValidationFromLogs -Identity $identity
+    $processValidation = $null
+    $webListeners = @(Get-ListeningProcessIds -Port $identity.WebPort)
+    if ($webListeners.Count -gt 0) {
+      throw "PROCESS_RECORD_MISSING:web_port=$($identity.WebPort)"
+    }
   }
   $pgState = Get-PostgresRuntimeState `
     -Root $identity.Root `
@@ -2663,11 +2465,14 @@ function Show-Status {
   Write-Output ("WEB_READY=" + $webReady)
   Write-Output ("MARKER_FORMAT=" + $(if ($identity.LegacyMarker) { "LEGACY" } else { "STRUCTURED" }))
   Write-Output ("ACCOUNTS_FILE=" + $identity.InstanceFile)
+  Write-Output ("PROCESS_RECORD_PRESENT=" + (Test-Path -LiteralPath $identity.ProcessFile -PathType Leaf))
   if ($null -ne $processValidation) {
     Write-Output ("WEB_LAUNCHER_PID=" + [string]$processValidation.Record.webLauncherPid)
     Write-Output ("WEB_LISTENER_PID=" + [string]$processValidation.Record.webListenerPid)
     Write-Output ("WORKER_LAUNCHER_PID=" + [string]$processValidation.Record.workerLauncherPid)
     Write-Output ("INSTANCE_PROCESSES_LIVE=" + [string]$processValidation.LiveCount)
+  } else {
+    Write-Output "INSTANCE_PROCESSES_LIVE=UNKNOWN"
   }
 }
 
@@ -2793,6 +2598,10 @@ if ($Action -eq "Stop" -or $Action -eq "Cleanup") {
     # All identity, listener, process and PostgreSQL checks complete before any stop/delete mutation.
     $plan = Get-ValidatedLifecyclePlan -Identity $identity
     Stop-VerifiedPreviewProcesses -Plan $plan
+    $postProcessStop = Get-RequiredProcessIdentityRecord -Identity $identity
+    if ($postProcessStop.LiveCount -ne 0) {
+      throw "PREVIEW_PROCESSES_NOT_EXITED"
+    }
 
     $pgBeforeStop = Get-PostgresRuntimeState `
       -Root $identity.Root `
@@ -2817,7 +2626,6 @@ if ($Action -eq "Stop" -or $Action -eq "Cleanup") {
         -Port $identity.DatabasePort `
         -ExpectedState $pgBeforeStop
     }
-    Archive-ProcessRecord -Identity $identity
 
     if ($Action -eq "Stop") {
       Write-Output "PREVIEW_STOPPED=true"
@@ -2834,8 +2642,9 @@ if ($Action -eq "Stop" -or $Action -eq "Cleanup") {
     if ($remainingDbPorts.Count -gt 0) {
       throw ("DATABASE_PORT_STILL_IN_USE:" + ($remainingDbPorts -join ","))
     }
-    if (Test-Path -LiteralPath $cleanupIdentity.ProcessFile) {
-      throw "PROCESS_RECORD_STILL_EXISTS_BEFORE_CLEANUP"
+    $cleanupProcess = Get-RequiredProcessIdentityRecord -Identity $cleanupIdentity
+    if ($cleanupProcess.LiveCount -ne 0) {
+      throw "PREVIEW_PROCESSES_NOT_EXITED"
     }
     $resolvedRoot = Assert-InstanceRootPath -Path $cleanupIdentity.Root -MustExist
     if (-not (Test-Path -LiteralPath $cleanupIdentity.MarkerFile -PathType Leaf)) {
