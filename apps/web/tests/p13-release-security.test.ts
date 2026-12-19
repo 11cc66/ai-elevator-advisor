@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   generateKeyPairSync,
   randomUUID,
@@ -5,6 +6,7 @@ import {
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import {
   BuildIntegrityError,
@@ -1076,5 +1078,94 @@ describe("minimal worker bootstrap", () => {
     expect(globalSetup).toContain("tests/test-worker-entry.ts");
     expect(globalSetup).not.toContain('"src/index.ts"');
     expect(testEntry).toContain('from "../src/worker-entry.js"');
+  });
+});
+
+describe("web secure startup bind host", () => {
+  it("defaults to loopback and rejects non-loopback host values", () => {
+    const scriptPath = path.resolve(
+      import.meta.dirname,
+      "../scripts/start-secure.mjs",
+    );
+    const moduleUrl = pathToFileURL(scriptPath).href;
+    const evaluation = `
+      const module = await import(${JSON.stringify(moduleUrl)});
+      delete process.env.P13_WEB_BIND_HOST;
+      const run = (value) => {
+        try {
+          return { ok: true, value: module.resolveWebBindHost(value) };
+        } catch (error) {
+          return {
+            ok: false,
+            code:
+              error &&
+              typeof error === "object" &&
+              "code" in error
+                ? String(error.code)
+                : "UNKNOWN",
+          };
+        }
+      };
+      process.stdout.write(
+        JSON.stringify({
+          unset: run(undefined),
+          blank: run("   "),
+          ipv4: run("127.0.0.1"),
+          ipv6: run("::1"),
+          localhost: run(" LOCALHOST "),
+          wildcardIpv4: run("0.0.0.0"),
+          wildcardIpv6: run("::"),
+          lan: run("172.20.10.6"),
+        }),
+      );
+    `;
+    const output = execFileSync(
+      process.execPath,
+      ["--input-type=module", "--eval", evaluation],
+      {
+        cwd: path.dirname(scriptPath),
+        encoding: "utf8",
+      },
+    );
+
+    expect(JSON.parse(output)).toEqual({
+      unset: { ok: true, value: "127.0.0.1" },
+      blank: { ok: true, value: "127.0.0.1" },
+      ipv4: { ok: true, value: "127.0.0.1" },
+      ipv6: { ok: true, value: "::1" },
+      localhost: { ok: true, value: "localhost" },
+      wildcardIpv4: {
+        ok: false,
+        code: "STARTUP_BIND_HOST_INVALID",
+      },
+      wildcardIpv6: {
+        ok: false,
+        code: "STARTUP_BIND_HOST_INVALID",
+      },
+      lan: {
+        ok: false,
+        code: "STARTUP_BIND_HOST_INVALID",
+      },
+    });
+  });
+
+  it("passes the validated loopback host to Next after startup verification", async () => {
+    const source = await fs.readFile(
+      path.resolve(
+        import.meta.dirname,
+        "../scripts/start-secure.mjs",
+      ),
+      "utf8",
+    );
+
+    expect(source).toContain(
+      "const bindHost = resolveWebBindHost();",
+    );
+    expect(source).toContain(
+      '[nextCli, "start", "-H", bindHost]',
+    );
+    expect(source.indexOf("await verifyStartupRelease")).toBeLessThan(
+      source.indexOf("const child = spawn"),
+    );
   });
 });
