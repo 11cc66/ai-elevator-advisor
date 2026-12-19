@@ -8,11 +8,18 @@ import {
   type TosSandboxClient,
   type TosSandboxClientRole,
   type TosSandboxClientTarget,
-  type TosSandboxClients,
   type TosSandboxResponse,
   type TosSandboxVerifiedTarget,
   type TosServerOperationAssociation,
 } from "../../scripts/provider-qualification/tos-sandbox-acceptance";
+import {
+  type TosReadonlyBucketAclResult,
+  type TosReadonlyBucketInfoResult,
+  type TosReadonlyBucketPolicyResult,
+  type TosReadonlyPublicAccessBlockResult,
+  type TosReadonlySandboxClient,
+  type TosReadonlySandboxClients,
+} from "../../scripts/provider-qualification/tos-readonly-preflight";
 
 const PROTOCOL_VERSION = 1;
 const DEFAULT_MAX_BODY_BYTES = 20 * 1024 * 1024;
@@ -61,6 +68,26 @@ type WireListResult = {
     versionId: string;
     isDeleteMarker: boolean;
   }>;
+  errorCode?: string;
+};
+
+type WireBucketInfoResult = {
+  statusCode: number;
+  type: TosReadonlyBucketInfoResult["type"];
+  location: string | null;
+  errorCode?: string;
+};
+
+type WireBucketAclResult = {
+  statusCode: number;
+  isPrivate: boolean;
+  grants: NonNullable<TosReadonlyBucketAclResult["grants"]>;
+  errorCode?: string;
+};
+
+type WireBucketPolicyResult = {
+  statusCode: number;
+  policy: string | null;
   errorCode?: string;
 };
 
@@ -509,6 +536,29 @@ function validateOperationResult(
     case "headBucket":
       requireFiniteInteger(result, "statusCode");
       return result;
+    case "getBucketInfo": {
+      requireFiniteInteger(result, "statusCode");
+      if (
+        result.type !== null &&
+        result.type !== "fns" &&
+        result.type !== "hns"
+      ) {
+        throw resultError("Bucket info type is invalid");
+      }
+      if (
+        result.location !== null &&
+        typeof result.location !== "string"
+      ) {
+        throw resultError("Bucket info location is invalid");
+      }
+      if (
+        result.errorCode !== undefined &&
+        typeof result.errorCode !== "string"
+      ) {
+        throw resultError("Bucket info errorCode must be a string");
+      }
+      return result;
+    }
     case "getBucketVersioning": {
       const status = requireString(result, "status", {
         nonEmpty: true,
@@ -518,9 +568,77 @@ function validateOperationResult(
       }
       return result;
     }
-    case "getBucketAcl":
+    case "getBucketAcl": {
+      requireFiniteInteger(result, "statusCode");
       requireBoolean(result, "isPrivate");
+      if (!Array.isArray(result.grants)) {
+        throw resultError("ACL grants must be an array");
+      }
+      const permissions = new Set([
+        "READ",
+        "READ_NON_LIST",
+        "WRITE",
+        "READ_ACP",
+        "WRITE_ACP",
+        "FULL_CONTROL",
+      ]);
+      result.grants.forEach((grant, index) => {
+        if (!isRecord(grant)) {
+          throw resultError(
+            `ACL grant ${index} must be an object`,
+          );
+        }
+        if (
+          grant.granteeType !== "CanonicalUser" &&
+          grant.granteeType !== "Group" &&
+          grant.granteeType !== "Unknown"
+        ) {
+          throw resultError(
+            `ACL grant ${index} granteeType is invalid`,
+          );
+        }
+        if (
+          grant.canned !== null &&
+          grant.canned !== "AllUsers" &&
+          grant.canned !== "AuthenticatedUsers"
+        ) {
+          throw resultError(
+            `ACL grant ${index} canned value is invalid`,
+          );
+        }
+        if (
+          typeof grant.permission !== "string" ||
+          !permissions.has(grant.permission)
+        ) {
+          throw resultError(
+            `ACL grant ${index} permission is invalid`,
+          );
+        }
+      });
+      if (
+        result.errorCode !== undefined &&
+        typeof result.errorCode !== "string"
+      ) {
+        throw resultError("ACL errorCode must be a string");
+      }
       return result;
+    }
+    case "getBucketPolicy": {
+      requireFiniteInteger(result, "statusCode");
+      if (
+        result.policy !== null &&
+        typeof result.policy !== "string"
+      ) {
+        throw resultError("Bucket policy must be a string or null");
+      }
+      if (
+        result.errorCode !== undefined &&
+        typeof result.errorCode !== "string"
+      ) {
+        throw resultError("Bucket policy errorCode must be a string");
+      }
+      return result;
+    }
     case "putObject":
     case "putObjectFault":
     case "probeDestructivePermissionDenied":
@@ -1290,14 +1408,45 @@ export class TosGoSandboxClient implements TosSandboxClient {
     return { status: result.status };
   }
 
+  async getBucketInfo(input: {
+    bucket: string;
+  }): Promise<WireBucketInfoResult> {
+    this.assertBucket(input.bucket);
+    return (await this.request(
+      "getBucketInfo",
+      () => ({ bucket: input.bucket }),
+    )) as WireBucketInfoResult;
+  }
+
   async getBucketAcl(input: {
     bucket: string;
-  }): Promise<{ isPrivate: boolean }> {
+  }): Promise<WireBucketAclResult> {
     this.assertBucket(input.bucket);
     return (await this.request(
       "getBucketAcl",
       () => ({ bucket: input.bucket }),
-    )) as { isPrivate: boolean };
+    )) as WireBucketAclResult;
+  }
+
+  async getBucketPolicy(input: {
+    bucket: string;
+  }): Promise<WireBucketPolicyResult> {
+    this.assertBucket(input.bucket);
+    return (await this.request(
+      "getBucketPolicy",
+      () => ({ bucket: input.bucket }),
+    )) as WireBucketPolicyResult;
+  }
+
+  async getPublicAccessBlock(input: {
+    bucket: string;
+  }): Promise<TosReadonlyPublicAccessBlockResult> {
+    this.assertBucket(input.bucket);
+    return {
+      status: "UNKNOWN",
+      httpStatus: null,
+      errorCode: "NO_DISCLOSED_OFFICIAL_READ_API",
+    };
   }
 
   async putObject(input: {
@@ -1605,9 +1754,83 @@ export class TosGoSandboxClient implements TosSandboxClient {
   }
 }
 
+export class TosGoReadonlySandboxClient
+  implements TosReadonlySandboxClient
+{
+  constructor(private readonly client: TosGoSandboxClient) {}
+
+  async getTarget(): Promise<TosSandboxClientTarget> {
+    return this.client.getTarget();
+  }
+
+  async headBucket(input: {
+    bucket: string;
+  }): Promise<{ statusCode: number }> {
+    return this.client.headBucket(input);
+  }
+
+  async getBucketInfo(input: {
+    bucket: string;
+  }): Promise<TosReadonlyBucketInfoResult> {
+    return this.client.getBucketInfo(input);
+  }
+
+  async getBucketVersioning(input: {
+    bucket: string;
+  }): Promise<{
+    status: "Enabled" | "Suspended" | "Unversioned";
+  }> {
+    return this.client.getBucketVersioning(input);
+  }
+
+  async getBucketAcl(input: {
+    bucket: string;
+  }): Promise<TosReadonlyBucketAclResult> {
+    return this.client.getBucketAcl(input);
+  }
+
+  async getBucketPolicy(input: {
+    bucket: string;
+  }): Promise<TosReadonlyBucketPolicyResult> {
+    return this.client.getBucketPolicy(input);
+  }
+
+  async getPublicAccessBlock(input: {
+    bucket: string;
+  }): Promise<TosReadonlyPublicAccessBlockResult> {
+    return this.client.getPublicAccessBlock(input);
+  }
+
+  async listObjectVersions(input: {
+    prefix: string;
+  }): Promise<{
+    statusCode: number;
+    isComplete: boolean;
+    versions: Array<{
+      key: string;
+      versionId: string;
+      isDeleteMarker: boolean;
+    }>;
+    errorCode?: string;
+  }> {
+    return this.client.listObjectVersions(input);
+  }
+}
+
+export interface TosGoSandboxClients {
+  qualification: TosGoSandboxClient;
+  web: TosGoSandboxClient;
+  worker: TosGoSandboxClient;
+}
+
 export interface TosGoSandboxClientsHandle {
   process: TosGoSandboxProcess;
-  clients: TosSandboxClients;
+  clients: TosGoSandboxClients;
+}
+
+export interface TosGoReadonlySandboxClientsHandle {
+  process: TosGoSandboxProcess;
+  clients: TosReadonlySandboxClients;
 }
 
 export async function createTosGoSandboxClients(
@@ -1635,6 +1858,26 @@ export async function createTosGoSandboxClients(
       ),
       web: new TosGoSandboxClient(process, options, "web"),
       worker: new TosGoSandboxClient(process, options, "worker"),
+    },
+  };
+}
+
+export async function createTosGoReadonlySandboxClients(
+  rawOptions: TosGoSandboxProcessOptions,
+): Promise<TosGoReadonlySandboxClientsHandle> {
+  const handle = await createTosGoSandboxClients(rawOptions);
+  return {
+    process: handle.process,
+    clients: {
+      qualification: new TosGoReadonlySandboxClient(
+        handle.clients.qualification,
+      ),
+      web: new TosGoReadonlySandboxClient(
+        handle.clients.web,
+      ),
+      worker: new TosGoReadonlySandboxClient(
+        handle.clients.worker,
+      ),
     },
   };
 }

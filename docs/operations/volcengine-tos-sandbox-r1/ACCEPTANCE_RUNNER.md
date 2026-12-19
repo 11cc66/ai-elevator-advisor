@@ -90,6 +90,10 @@ pnpm --filter @elevator/web exec tsx scripts/provider-qualification/tos-readonly
 默认和未注入授权客户端的在线入口均返回 `NOT_RUN`、`networkCalls=0`，且
 不读取真实凭据。目标绑定、版本控制、私有配置、专用前缀和证据边界见
 `docs/architecture/tos-real-sandbox-readonly-preflight-r1.md`。
+未来获准在线执行时的目标、最小权限、本机凭据注入和控制台补充取证清单见
+`docs/operations/volcengine-tos-sandbox-r1/READONLY_PREFLIGHT_ONLINE_CHECKLIST.md`。
+仓库内 Go 桥通过 `createTosGoReadonlySandboxClients` 提供
+`OFFLINE_REPLICA` 只读预检适配；它不加载凭据，继续拒绝 `SANDBOX`。
 
 `runTosSandboxAcceptance` 在写任何对象前必须确认：
 

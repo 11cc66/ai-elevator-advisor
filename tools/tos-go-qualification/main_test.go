@@ -9,6 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/volcengine/ve-tos-golang-sdk/v2/tos"
+	"github.com/volcengine/ve-tos-golang-sdk/v2/tos/enum"
 )
 
 func TestReadBoundedLineRejectsOversizeFrame(t *testing.T) {
@@ -139,5 +142,93 @@ func TestBoundaryTransportRejectsProtectedHeaderConflict(t *testing.T) {
 	}
 	if _, err := transport.RoundTrip(request); !errors.Is(err, errHeaderConflict) {
 		t.Fatalf("expected HEADER_CONFLICT, got %v", err)
+	}
+}
+
+func TestBucketInfoResultMapsRecognizedTypeAndLocation(t *testing.T) {
+	out := &tos.GetBucketInfoOutput{
+		RequestInfo: tos.RequestInfo{StatusCode: 200},
+		Bucket: tos.BucketInfo{
+			Type:     enum.BucketTypeFNS,
+			Location: "cn-beijing",
+		},
+	}
+	result := bucketInfoResultFor(out)
+	if result.StatusCode != 200 {
+		t.Fatalf("expected status 200, got %d", result.StatusCode)
+	}
+	if result.Type == nil || *result.Type != "fns" {
+		t.Fatalf("expected normalized fns type, got %#v", result.Type)
+	}
+	if result.Location == nil || *result.Location != "cn-beijing" {
+		t.Fatalf("expected location to be preserved, got %#v", result.Location)
+	}
+
+	unknown := &tos.GetBucketInfoOutput{
+		RequestInfo: tos.RequestInfo{StatusCode: 200},
+		Bucket: tos.BucketInfo{
+			Type: "unexpected",
+		},
+	}
+	unknownResult := bucketInfoResultFor(unknown)
+	if unknownResult.Type != nil || unknownResult.Location != nil {
+		t.Fatalf("expected unrecognized bucket info to stay null, got %#v", unknownResult)
+	}
+}
+
+func TestBucketAclResultPreservesGrantsAndPrivateState(t *testing.T) {
+	private := bucketAclResultFor(&tos.GetBucketACLOutput{
+		RequestInfo: tos.RequestInfo{StatusCode: 200},
+		Grants: []tos.GrantV2{
+			{
+				GranteeV2:  tos.GranteeV2{Type: enum.GranteeUser},
+				Permission: enum.PermissionFullControl,
+			},
+		},
+	})
+	if !private.IsPrivate || len(private.Grants) != 1 {
+		t.Fatalf("expected private canonical grant, got %#v", private)
+	}
+	if private.Grants[0].GranteeType != "CanonicalUser" ||
+		private.Grants[0].Canned != nil ||
+		private.Grants[0].Permission != "FULL_CONTROL" {
+		t.Fatalf("unexpected canonical grant mapping: %#v", private.Grants[0])
+	}
+
+	mixed := bucketAclResultFor(&tos.GetBucketACLOutput{
+		RequestInfo: tos.RequestInfo{StatusCode: 200},
+		Grants: []tos.GrantV2{
+			{
+				GranteeV2: tos.GranteeV2{
+					Type:   enum.GranteeGroup,
+					Canned: enum.CannedAllUsers,
+				},
+				Permission: enum.PermissionRead,
+			},
+			{
+				GranteeV2: tos.GranteeV2{
+					Type:   "unexpected",
+					Canned: "unexpected",
+				},
+				Permission: "CUSTOM",
+			},
+		},
+	})
+	if mixed.IsPrivate {
+		t.Fatal("expected public group grant to make ACL non-private")
+	}
+	if len(mixed.Grants) != 2 {
+		t.Fatalf("expected both grants to be preserved, got %#v", mixed.Grants)
+	}
+	if mixed.Grants[0].GranteeType != "Group" ||
+		mixed.Grants[0].Canned == nil ||
+		*mixed.Grants[0].Canned != "AllUsers" ||
+		mixed.Grants[0].Permission != "READ" {
+		t.Fatalf("unexpected public group mapping: %#v", mixed.Grants[0])
+	}
+	if mixed.Grants[1].GranteeType != "Unknown" ||
+		mixed.Grants[1].Canned != nil ||
+		mixed.Grants[1].Permission != "CUSTOM" {
+		t.Fatalf("expected unknown grantee to remain unknown, got %#v", mixed.Grants[1])
 	}
 }
