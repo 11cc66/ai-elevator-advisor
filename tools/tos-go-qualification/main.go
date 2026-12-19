@@ -84,6 +84,32 @@ type putResult struct {
 	RequestID  string            `json:"requestId,omitempty"`
 }
 
+type bucketInfoResult struct {
+	StatusCode int     `json:"statusCode"`
+	Type       *string `json:"type"`
+	Location   *string `json:"location"`
+	ErrorCode  string  `json:"errorCode,omitempty"`
+}
+
+type aclGrantResult struct {
+	GranteeType string  `json:"granteeType"`
+	Canned      *string `json:"canned"`
+	Permission  string  `json:"permission"`
+}
+
+type bucketAclResult struct {
+	StatusCode int              `json:"statusCode"`
+	IsPrivate  bool             `json:"isPrivate"`
+	Grants     []aclGrantResult `json:"grants"`
+	ErrorCode  string           `json:"errorCode,omitempty"`
+}
+
+type bucketPolicyResult struct {
+	StatusCode int     `json:"statusCode"`
+	Policy     *string `json:"policy"`
+	ErrorCode  string  `json:"errorCode,omitempty"`
+}
+
 type responseLossResult struct {
 	RequestDispatched    bool    `json:"requestDispatched"`
 	Outcome              string  `json:"outcome"`
@@ -554,6 +580,77 @@ func errResponse(requestID, code string, err error) protocolResponse {
 	}
 }
 
+func normalizeBucketType(value enum.BucketType) *string {
+	switch value {
+	case enum.BucketTypeFNS:
+		normalized := "fns"
+		return &normalized
+	case enum.BucketTypeHNS:
+		normalized := "hns"
+		return &normalized
+	default:
+		return nil
+	}
+}
+
+func bucketInfoResultFor(out *tos.GetBucketInfoOutput) bucketInfoResult {
+	var location *string
+	if out.Bucket.Location != "" {
+		value := out.Bucket.Location
+		location = &value
+	}
+	return bucketInfoResult{
+		StatusCode: out.StatusCode,
+		Type:       normalizeBucketType(out.Bucket.Type),
+		Location:   location,
+	}
+}
+
+func aclGrantResultFor(grant tos.GrantV2) aclGrantResult {
+	granteeType := "Unknown"
+	var canned *string
+	switch grant.GranteeV2.Type {
+	case enum.GranteeUser:
+		if grant.GranteeV2.Canned == "" {
+			granteeType = "CanonicalUser"
+		}
+	case enum.GranteeGroup:
+		switch grant.GranteeV2.Canned {
+		case enum.CannedAllUsers:
+			value := "AllUsers"
+			canned = &value
+			granteeType = "Group"
+		case enum.CannedAuthenticatedUsers:
+			value := "AuthenticatedUsers"
+			canned = &value
+			granteeType = "Group"
+		}
+	}
+	return aclGrantResult{
+		GranteeType: granteeType,
+		Canned:      canned,
+		Permission:  string(grant.Permission),
+	}
+}
+
+func bucketAclResultFor(out *tos.GetBucketACLOutput) bucketAclResult {
+	private := true
+	grants := make([]aclGrantResult, 0, len(out.Grants))
+	for _, grant := range out.Grants {
+		if grant.GranteeV2.Type == enum.GranteeGroup ||
+			grant.GranteeV2.Canned == enum.CannedAllUsers ||
+			grant.GranteeV2.Canned == enum.CannedAuthenticatedUsers {
+			private = false
+		}
+		grants = append(grants, aclGrantResultFor(grant))
+	}
+	return bucketAclResult{
+		StatusCode: out.StatusCode,
+		IsPrivate:  private,
+		Grants:     grants,
+	}
+}
+
 func executeRequest(req protocolRequest) protocolResponse {
 	profile, err := roleProfileFor(req.Role)
 	if err != nil {
@@ -606,6 +703,25 @@ func executeRequest(req protocolRequest) protocolResponse {
 			return errResponse(req.RequestID, "HEADER_CONFLICT", err)
 		}
 		return okResponse(req.RequestID, putResult{StatusCode: out.StatusCode, Headers: headers, RequestID: out.RequestID})
+	case "getBucketInfo":
+		input := struct {
+			Bucket string `json:"bucket"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if input.Bucket != req.Target.Bucket {
+			return errResponse(req.RequestID, "BUCKET_REJECTED", errors.New("bucket must match target"))
+		}
+		out, err := client.GetBucketInfo(ctx, &tos.GetBucketInfoInput{Bucket: input.Bucket})
+		if err != nil {
+			status, _, code, classifiedErr := requestInfoResult(err)
+			if classifiedErr != nil {
+				return errResponse(req.RequestID, code, classifiedErr)
+			}
+			return okResponse(req.RequestID, bucketInfoResult{StatusCode: status, ErrorCode: code})
+		}
+		return okResponse(req.RequestID, bucketInfoResultFor(out))
 	case "getBucketVersioning":
 		input := struct {
 			Bucket string `json:"bucket"`
@@ -644,19 +760,39 @@ func executeRequest(req protocolRequest) protocolResponse {
 			if classifiedErr != nil {
 				return errResponse(req.RequestID, code, classifiedErr)
 			}
-			return okResponse(req.RequestID, putResult{StatusCode: status, Headers: map[string]string{}, ErrorCode: code})
+			return okResponse(req.RequestID, bucketAclResult{
+				StatusCode: status,
+				IsPrivate:  false,
+				Grants:     []aclGrantResult{},
+				ErrorCode:  code,
+			})
 		}
-		private := true
-		for _, grant := range out.Grants {
-			if grant.GranteeV2.Type == enum.GranteeGroup ||
-				grant.GranteeV2.Canned == enum.CannedAllUsers ||
-				grant.GranteeV2.Canned == enum.CannedAuthenticatedUsers {
-				private = false
+		return okResponse(req.RequestID, bucketAclResultFor(out))
+	case "getBucketPolicy":
+		input := struct {
+			Bucket string `json:"bucket"`
+		}{}
+		if err := decodeStrict(req.Input, &input); err != nil {
+			return errResponse(req.RequestID, "INPUT_INVALID", err)
+		}
+		if input.Bucket != req.Target.Bucket {
+			return errResponse(req.RequestID, "BUCKET_REJECTED", errors.New("bucket must match target"))
+		}
+		out, err := client.GetBucketPolicyV2(ctx, &tos.GetBucketPolicyV2Input{Bucket: input.Bucket})
+		if err != nil {
+			status, _, code, classifiedErr := requestInfoResult(err)
+			if classifiedErr != nil {
+				return errResponse(req.RequestID, code, classifiedErr)
 			}
+			return okResponse(req.RequestID, bucketPolicyResult{
+				StatusCode: status,
+				ErrorCode:  code,
+			})
 		}
-		return okResponse(req.RequestID, map[string]any{
-			"statusCode": out.StatusCode,
-			"isPrivate":  private,
+		policy := out.Policy
+		return okResponse(req.RequestID, bucketPolicyResult{
+			StatusCode: out.StatusCode,
+			Policy:     &policy,
 		})
 	case "putObject", "putObjectWithResponseLoss", "putObjectFault":
 		input := struct {

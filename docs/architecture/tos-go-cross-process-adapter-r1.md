@@ -160,6 +160,29 @@ Request ID、VersionId、响应丢弃标记及同一版本响应头时，Node �
 
 即使离线模拟证据完整，归属状态仍保持 `UNKNOWN / NOT_VERIFIED`。
 
+## 只读预检适配
+
+`createTosGoReadonlySandboxClients` 在现有 Go 进程和三个角色客户端之上
+提供只读外观 `TosGoReadonlySandboxClient`，实现
+`TosReadonlySandboxClient` 接口，供
+`runTosReadonlyPreflight` 直接消费。新增或扩展的只读操作如下：
+
+- `getBucketInfo`：映射 SDK 的 `Bucket.Type`（仅 `fns`/`hns`）和
+  `Bucket.Location`；未知值保持 `null`，由预检 Fail Closed。
+- `getBucketAcl`：保留旧验收使用的 `isPrivate`，同时返回完整 `grants`
+  映射，供预检核对公开组授权和未知授权。
+- `getBucketPolicy`：读取原始策略文本；仅由预检按
+  `HTTP 404 + NoSuchBucketPolicy + policy=null` 判定无策略。
+- `getPublicAccessBlock`：当前 Go SDK 未提供公开访问阻断的官方只读 API，
+  因此不向回环 mock 或云发起请求，固定返回
+  `UNKNOWN / NO_DISCLOSED_OFFICIAL_READ_API`；不得伪造 `OFFICIAL_READ_API`。
+
+该适配继续只支持 `OFFLINE_REPLICA`。Node 和 Go 两端都在连接前拒绝
+`SANDBOX`，所以它只用于离线跨进程回归和接口复用核对，不是在线凭据加载
+器。真实沙箱只读预检、最小权限、本机凭据注入和控制台补充取证清单见
+`docs/operations/volcengine-tos-sandbox-r1/READONLY_PREFLIGHT_ONLINE_CHECKLIST.md`。
+真实 TOS 状态保持 `NOT RUN`，生产继续返回 `OBJECT_STORAGE_REQUIRED`。
+
 ## 响应头完整性
 
 传输层在调用实际操作前对响应头按大小写不敏感名称聚合。相同名称的

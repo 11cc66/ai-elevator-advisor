@@ -65,6 +65,7 @@ export class TosGoMockServer {
   private overlap = false;
   private headBucketVersionConflict = false;
   private headBucketConflictServed = false;
+  private bucketPolicyValue: string | null = null;
 
   async start(): Promise<string> {
     await new Promise<void>((resolve, reject) => {
@@ -105,6 +106,10 @@ export class TosGoMockServer {
 
   get headBucketVersionConflictServed(): boolean {
     return this.headBucketConflictServed;
+  }
+
+  setBucketPolicy(policy: string | null): void {
+    this.bucketPolicyValue = policy;
   }
 
   seedVersion(input: {
@@ -378,6 +383,28 @@ export class TosGoMockServer {
     if (
       request.method === "GET" &&
       key === "" &&
+      parsed.searchParams.has("bucketInfo")
+    ) {
+      const body = Buffer.from(
+        JSON.stringify({
+          Bucket: {
+            Name: bucket,
+            Type: "fns",
+            Location: "cn-beijing",
+          },
+        }),
+      );
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "content-length": String(body.byteLength),
+        "x-tos-request-id": `go-mock-bucket-info-${++this.sequence}`,
+      });
+      response.end(body);
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      key === "" &&
       parsed.searchParams.has("versioning")
     ) {
       const body = Buffer.from(
@@ -402,13 +429,43 @@ export class TosGoMockServer {
             ID: "mock-owner",
             DisplayName: "mock-owner",
           },
-          Grants: [],
+          Grants: [
+            {
+              Grantee: {
+                ID: "mock-owner",
+                DisplayName: "mock-owner",
+                Type: "CanonicalUser",
+              },
+              Permission: "FULL_CONTROL",
+            },
+          ],
         }),
       );
       response.writeHead(200, {
         "content-type": "application/json",
         "content-length": String(body.byteLength),
         "x-tos-request-id": `go-mock-acl-${++this.sequence}`,
+      });
+      response.end(body);
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      key === "" &&
+      parsed.searchParams.has("policy")
+    ) {
+      if (this.bucketPolicyValue === null) {
+        this.error(response, 404, "NoSuchBucketPolicy");
+        return;
+      }
+      const body = Buffer.from(
+        this.bucketPolicyValue,
+        "utf8",
+      );
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "content-length": String(body.byteLength),
+        "x-tos-request-id": `go-mock-policy-${++this.sequence}`,
       });
       response.end(body);
       return;

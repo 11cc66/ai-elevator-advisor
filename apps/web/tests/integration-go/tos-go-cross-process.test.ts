@@ -20,6 +20,7 @@ import {
 
 import {
   computeTosGoSandboxBinarySha256,
+  createTosGoReadonlySandboxClients,
   createTosGoSandboxClients,
   TosGoSandboxClient,
   TosGoProtocolError,
@@ -31,6 +32,10 @@ import {
   runTosSandboxAcceptance,
   type TosSandboxClientTarget,
 } from "../../scripts/provider-qualification/tos-sandbox-acceptance";
+import {
+  runTosReadonlyPreflight,
+  type TosReadonlyPreflightConfig,
+} from "../../scripts/provider-qualification/tos-readonly-preflight";
 import {
   classifyTosConditionalWriteResponse,
   mapTosGetObjectResponse,
@@ -159,6 +164,45 @@ async function createSession(
 async function closeSession(session: Session): Promise<void> {
   await session.handle.process.close();
   await session.mock.close();
+}
+
+function readonlyConfig(): TosReadonlyPreflightConfig {
+  return {
+    authorizationRef,
+    authorizationTargetDigest: computeTosSandboxTargetDigest({
+      accountId,
+      region,
+      bucket,
+      prefix,
+    }),
+    accountId,
+    region,
+    bucket,
+    prefix,
+    mode: "OFFLINE",
+  };
+}
+
+async function runGoReadonlyPreflight(policy: string | null) {
+  const mock = new TosGoMockServer();
+  mock.setBucketPolicy(policy);
+  const endpoint = await mock.start();
+  const handle = await createTosGoReadonlySandboxClients(
+    processOptions(endpoint),
+  );
+  try {
+    const result = await runTosReadonlyPreflight({
+      config: readonlyConfig(),
+      clients: handle.clients,
+    });
+    return {
+      result,
+      requests: [...mock.requests],
+    };
+  } finally {
+    await handle.process.close();
+    await mock.close();
+  }
 }
 
 function versionIdFrom(
@@ -1748,6 +1792,163 @@ describe("TOS Go SDK controlled cross-process qualification", () => {
       } finally {
         await mock.close();
       }
+    },
+    30_000,
+  );
+
+  it(
+    "runs read-only preflight through the real Go SDK and fails closed on public access block",
+    async () => {
+      const { result, requests } =
+        await runGoReadonlyPreflight(null);
+
+      expect(result.mode).toBe("OFFLINE");
+      expect(result.status).toBe("FAIL");
+      expect(result.targetBindings.status).toBe("PASS");
+      expect(result.readonlyChecks).toMatchObject({
+        status: "FAIL",
+        cloudOperationCount: 7,
+        mutationCalls: 0,
+        headBucket: {
+          status: "PASS",
+          httpStatus: 200,
+        },
+        bucketType: {
+          status: "PASS",
+          httpStatus: 200,
+          observed: "fns",
+          ordinary: true,
+          regionMatches: true,
+        },
+        versioning: {
+          status: "PASS",
+          observed: "Enabled",
+        },
+        bucketAcl: {
+          status: "PASS",
+          httpStatus: 200,
+          isPrivate: true,
+          publicGrantCount: 0,
+          unknownGrantCount: 0,
+        },
+        bucketPolicy: {
+          status: "PASS",
+          httpStatus: 404,
+          policyPresent: false,
+          statementCount: 0,
+          publicAccess: "NONE",
+        },
+        publicAccessBlock: {
+          status: "FAIL",
+          source: null,
+          allBlocked: null,
+        },
+        publicAccess: {
+          status: "PASS",
+          observed: "PRIVATE",
+        },
+        dedicatedPrefix: {
+          status: "PASS",
+          httpStatus: 200,
+          inventoryComplete: true,
+          objectVersionCount: 0,
+          deleteMarkerCount: 0,
+          empty: true,
+        },
+      });
+      expect(result.readonlyChecks.reasons).toEqual([
+        "PUBLIC_ACCESS_STATE_UNKNOWN",
+      ]);
+      expect(result.sandboxState).toEqual({
+        realSandbox: "NOT_RUN",
+        realProviderQualification: "NOT_VERIFIED",
+        productionAdmission: "OBJECT_STORAGE_REQUIRED",
+      });
+      expect(result.secretPolicy).toEqual({
+        credentialsLoaded: false,
+        credentialsStored: false,
+        rawIdentifiersStored: false,
+      });
+
+      expect(requests).toHaveLength(6);
+      expect(
+        requests.every(
+          (request) => request.role === "qualification",
+        ),
+      ).toBe(true);
+      expect(
+        requests.every(
+          (request) =>
+            request.method === "GET" ||
+            request.method === "HEAD",
+        ),
+      ).toBe(true);
+      const urls = requests.map(
+        (request) =>
+          new URL(request.url, "http://127.0.0.1"),
+      );
+      expect(requests[0]!.method).toBe("HEAD");
+      expect(urls[0]!.pathname).toBe(`/${bucket}`);
+      expect(urls[1]!.searchParams.has("bucketInfo")).toBe(
+        true,
+      );
+      expect(
+        urls[2]!.searchParams.has("versioning"),
+      ).toBe(true);
+      expect(urls[3]!.searchParams.has("acl")).toBe(true);
+      expect(urls[4]!.searchParams.has("policy")).toBe(true);
+      expect(urls[5]!.searchParams.has("versions")).toBe(
+        true,
+      );
+
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(bucket);
+      expect(serialized).not.toContain(prefix);
+      expect(serialized).not.toContain(
+        "FAKE_QUALIFICATION_ACCESS_KEY",
+      );
+    },
+    30_000,
+  );
+
+  it(
+    "maps a present private bucket policy through the Go read-only adapter",
+    async () => {
+      const policy = JSON.stringify({
+        Version: "1.0",
+        Statement: [
+          {
+            Effect: "Allow",
+            Principal: ["210004000001/testuser"],
+            Action: ["tos:GetObject"],
+            Resource: [`trn:tos:::${bucket}/*`],
+          },
+        ],
+      });
+      const { result, requests } =
+        await runGoReadonlyPreflight(policy);
+
+      expect(result.status).toBe("FAIL");
+      expect(result.readonlyChecks.bucketPolicy).toMatchObject(
+        {
+          status: "PASS",
+          httpStatus: 200,
+          policyPresent: true,
+          statementCount: 1,
+          publicAccess: "NONE",
+        },
+      );
+      expect(result.readonlyChecks.reasons).toEqual([
+        "PUBLIC_ACCESS_STATE_UNKNOWN",
+      ]);
+      expect(requests).toHaveLength(6);
+      expect(
+        requests.every(
+          (request) =>
+            request.method === "GET" ||
+            request.method === "HEAD",
+        ),
+      ).toBe(true);
     },
     30_000,
   );
