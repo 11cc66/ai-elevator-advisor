@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import {
   PERMISSION_DESCRIPTIONS,
+  PERMISSIONS,
   SYSTEM_ADMIN_ROLE,
 } from "../src/modules/access/permissions";
 
@@ -84,6 +85,9 @@ async function seed(): Promise<void> {
     });
 
     for (const code of Object.keys(PERMISSION_DESCRIPTIONS)) {
+      if (code === PERMISSIONS.QUOTE_REVIEW) {
+        continue;
+      }
       await tx.rolePermission.upsert({
         where: {
           roleId_permissionCode: {
@@ -98,6 +102,12 @@ async function seed(): Promise<void> {
         update: {},
       });
     }
+    await tx.rolePermission.deleteMany({
+      where: {
+        roleId: role.id,
+        permissionCode: PERMISSIONS.QUOTE_REVIEW,
+      },
+    });
 
     const existingUser = await tx.user.findFirst({
       where: {

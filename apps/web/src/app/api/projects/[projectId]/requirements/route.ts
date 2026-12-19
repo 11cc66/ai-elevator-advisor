@@ -12,6 +12,10 @@ import {
   createRequirementVersion,
   getLatestRequirement,
 } from "@/modules/mvp/store";
+import {
+  applyManualRequirementFieldSources,
+  clearRequirementFields,
+} from "@/modules/files/document-requirement-fields";
 import { parseJsonBody } from "@/server/http/body";
 import { AppError, errorResponse } from "@/server/http/errors";
 import { getRequestId } from "@/server/http/request-id";
@@ -50,9 +54,33 @@ export async function PATCH(
       throw new AppError("REQUIREMENT_NOT_FOUND", "需求草稿不存在。", 404);
     }
     const input = await parseJsonBody(request, requirementUpdateSchema);
+    const {
+      clearFields = [],
+      expectedVersion: requestedExpectedVersion,
+      ...fieldUpdates
+    } = input;
+    const expectedVersion =
+      requestedExpectedVersion ?? current.version;
+    if (expectedVersion !== current.version) {
+      throw new AppError(
+        "REQUIREMENT_VERSION_CONFLICT",
+        "需求已在其他页面更新，请刷新后重新保存本次修改。",
+        409,
+      );
+    }
+    const sourceAdjusted = applyManualRequirementFieldSources({
+      current: current.fields,
+      fieldUpdates,
+      requestId,
+      actorUserId: actor.userId,
+      updatedAt: new Date(),
+    });
+    const clearedFields = clearRequirementFields({
+      current: sourceAdjusted.fields,
+      fieldsToClear: clearFields,
+    });
     const mergedFields = {
-      ...current.fields,
-      ...input,
+      ...clearedFields,
       installationScenario:
         input.installationScenario ?? current.installationScenario,
       professionalReviewRequired: true,
@@ -73,6 +101,7 @@ export async function PATCH(
       missingFields,
       createdById: actor.userId,
       source: "USER_EDIT",
+      expectedVersion,
     });
     return NextResponse.json(
       { requirement: updated },

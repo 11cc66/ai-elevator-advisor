@@ -1,0 +1,18 @@
+            id             | recognitionStatus
+---------------------------+-------------------
+ cmxi037rs0003tm2gwskc7eli | COMPLETED
+ cmxi03o25000ltm2glnjv086o | COMPLETED
+(2 rows)
+
+            id             |  status
+---------------------------+-----------
+ cmxi037rv0005tm2gb10ik0k9 | COMPLETED
+ cmxi03o2a000ntm2guyg4ko67 | COMPLETED
+(2 rows)
+
+   state   | count
+-----------+-------
+ completed |     4
+(1 row)
+
+

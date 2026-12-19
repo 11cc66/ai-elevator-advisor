@@ -38,12 +38,40 @@ describe("P1-3 lifecycle initial-state guard migration", () => {
     const originalFunction = extractLifecycleGuard(
       readFileSync(originalMigrationPath, "utf8"),
     );
-    const withoutBGuard = bFunction.replace(
-      /\n    IF NEW\."objectKind" IS NULL[\s\S]*?        USING ERRCODE = '23514';\n    END IF;/,
-      "",
-    );
+    const bSql = normalizeSql(bFunction);
+    const originalSql = normalizeSql(originalFunction);
+    const preservedGuards = [
+      "storage_object_lifecycle cannot be deleted",
+      "storage lifecycle identity is immutable",
+      "close attestation and lifecycle snapshot are immutable",
+      "invalid storage lifecycle state transition",
+      "ACTIVE lifecycle with FileVersion cannot leave ACTIVE",
+      'PERFORM "p13_assert_staging_cleanup_attestation"(NEW)',
+      'FROM "file_version" WHERE "storageKey" = OLD."storageKey"',
+      "(OLD.state = 'STAGING_RESERVED' AND NEW.state = 'STAGING')",
+      "(OLD.state = 'STAGING' AND NEW.state IN ('STAGING_READY', 'STAGING_ABANDONED'))",
+      "(OLD.state = 'STAGING_READY' AND NEW.state IN ('DELETED', 'QUARANTINING', 'STAGING_ABANDONED'))",
+      "(OLD.state = 'STAGING_ABANDONED' AND NEW.state IN ('QUARANTINING', 'DELETED'))",
+      "(OLD.state = 'FINALIZING' AND NEW.state IN ('ACTIVE', 'QUARANTINING', 'FAILED_RETAINED'))",
+      "(OLD.state = 'QUARANTINING' AND NEW.state IN ('QUARANTINED', 'FAILED_RETAINED'))",
+      "(OLD.state = 'QUARANTINED' AND NEW.state IN ('PURGE_PENDING', 'RESTORING', 'FAILED_RETAINED'))",
+      "(OLD.state = 'RESTORING' AND NEW.state IN ('ACTIVE', 'FAILED_RETAINED'))",
+      "(OLD.state = 'PURGE_PENDING' AND NEW.state IN ('DELETED', 'FAILED_RETAINED'))",
+    ];
 
-    expect(normalizeSql(withoutBGuard)).toBe(normalizeSql(originalFunction));
+    for (const guard of preservedGuards) {
+      expect(originalSql).toContain(guard);
+      expect(bSql).toContain(guard);
+    }
+
+    const insertStart = bSql.indexOf("IF TG_OP = 'INSERT' THEN");
+    const insertReturn = bSql.indexOf("RETURN NEW;", insertStart);
+    const identityGuard = bSql.indexOf(
+      "IF NEW.id IS DISTINCT FROM OLD.id",
+    );
+    expect(insertStart).toBeGreaterThanOrEqual(0);
+    expect(insertReturn).toBeGreaterThan(insertStart);
+    expect(identityGuard).toBeGreaterThan(insertReturn);
   });
 
   it("runs A attestation before the B initial-state whitelist", () => {

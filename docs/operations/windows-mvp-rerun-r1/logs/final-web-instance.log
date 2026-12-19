@@ -1,0 +1,10 @@
+baseUrl=http://127.0.0.1:3467
+bindHost=127.0.0.1
+launcherPid=59928
+listenerPid=51536
+listenerOwnedByLauncher=true
+databaseRole=elevator_web_runtime_v2
+workerQueueName=windows-mvp-rerun-r1-final-system-jobs
+privateStorageRoot=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage-final
+nextDistDir=.p13-releases/windows-mvp-rerun-r1-final
+loginReady=true

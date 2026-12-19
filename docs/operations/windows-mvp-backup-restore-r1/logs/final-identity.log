@@ -1,0 +1,18 @@
+                 database_name                  |     cluster_id      | database_oid
+------------------------------------------------+---------------------+--------------
+ elevator_windows_mvp_restore_gates_r1_20261211 | 7717771505784300280 |        16392
+(1 row)
+
+              rolname               | rolcanlogin
+------------------------------------+-------------
+ elevator_migration_login_v2        | f
+ elevator_pgboss_installer_login_v2 | f
+ postgres                           | f
+(3 rows)
+
+ public_tables
+---------------
+            55
+(1 row)
+
+

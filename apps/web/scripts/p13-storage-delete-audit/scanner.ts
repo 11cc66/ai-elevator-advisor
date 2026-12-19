@@ -60,7 +60,11 @@ const DEFAULT_ENTRY_POINTS = [
 export interface DeleteAllowlistEntry {
   relativePath: string;
   marker: DeleteMarker;
-  classification: "BUILD_TEMP" | "TEST_ROOT" | "TEST_ONLY";
+  classification:
+    | "BUILD_TEMP"
+    | "SCANNER_TEMP"
+    | "TEST_ROOT"
+    | "TEST_ONLY";
 }
 
 export const DEFAULT_DELETE_ALLOWLIST: readonly DeleteAllowlistEntry[] = [
@@ -73,6 +77,11 @@ export const DEFAULT_DELETE_ALLOWLIST: readonly DeleteAllowlistEntry[] = [
     relativePath: "apps/web/scripts/test-db/cli.ts",
     marker: "fs-rm",
     classification: "TEST_ROOT",
+  },
+  {
+    relativePath: "apps/web/src/modules/files/malware-scanner.ts",
+    marker: "fs-rm",
+    classification: "SCANNER_TEMP",
   },
 ];
 
@@ -95,6 +104,7 @@ export interface StorageDeleteFinding {
   classification:
     | "PRODUCTION_BLOCKED"
     | "BUILD_TEMP"
+    | "SCANNER_TEMP"
     | "TEST_ROOT"
     | "TEST_ONLY";
 }

@@ -1,0 +1,72 @@
+             current_database             | version |     cluster_id
+------------------------------------------+---------+---------------------
+ elevator_windows_mvp_restore_r1_20261211 | 18.7    | 7717758156090674940
+(1 row)
+
+         owner          |    nspname
+------------------------+----------------
+ elevator_pgboss_owner  | pgboss
+ elevator_owner         | public
+ elevator_sales_definer | sales_command
+ elevator_sales_definer | sales_security
+(4 rows)
+
+         owner         |       relname        | relkind
+-----------------------+----------------------+---------
+ elevator_pgboss_owner | bam                  | r
+ elevator_pgboss_owner | instance             | r
+ elevator_pgboss_owner | job                  | p
+ elevator_pgboss_owner | job_common           | r
+ elevator_pgboss_owner | job_dependency       | r
+ elevator_pgboss_owner | queue                | r
+ elevator_pgboss_owner | queue_stats          | p
+ elevator_pgboss_owner | queue_stats_20261210 | r
+ elevator_pgboss_owner | queue_stats_20261211 | r
+ elevator_pgboss_owner | schedule             | r
+ elevator_pgboss_owner | subscription         | r
+ elevator_pgboss_owner | version              | r
+ elevator_pgboss_owner | warning              | r
+(13 rows)
+
+               name
+----------------------------------
+ __pgboss__send-it
+ file-maintenance
+ file-recognition
+ windows-mvp-merged55-system-jobs
+(4 rows)
+
+       name       |     cron
+------------------+--------------
+ file-maintenance | */15 * * * *
+(1 row)
+
+              rolname               | rolcanlogin
+------------------------------------+-------------
+ elevator_migration_login_v2        | f
+ elevator_pgboss_installer_login_v2 | f
+(2 rows)
+
+                  id                  |              name               |    projectCode    | status
+--------------------------------------+---------------------------------+-------------------+--------
+ 6b980620-3477-4ec3-9020-85ec55d84878 | DEMO_MOCK 换版报价回应 MXHXUSPA | DEMO-MVP-1AE5D829 | DRAFT
+(1 row)
+
+                  id                  | version |  status
+--------------------------------------+---------+----------
+ 56f14f12-c324-49fd-8ab3-662efa60d99a |       2 | COMPLETE
+(1 row)
+
+                  id                  |          label           |  status  |          receivedAt
+--------------------------------------+--------------------------+----------+-------------------------------
+ 5512bde8-8cff-4571-8e45-d3584fa26aad | DEMO_MOCK 补充井道尺寸图 | RECEIVED | 2026-12-11 03:18:16.947816+08
+ 64275126-53e1-4933-835e-d1fb0ab48c18 | DEMO_MOCK 电源容量资料   | RECEIVED | 2026-12-11 03:18:34.152958+08
+(2 rows)
+
+            id             |                  storageKey                  |                          checksumSha256                          | recognitionStatus
+---------------------------+----------------------------------------------+------------------------------------------------------------------+-------------------
+ cmxhxwecn0003tmkoyb7qpl95 | objects/09283eb6-13ad-4330-9b48-f6f9e2ae89a2 | 18b24debceddba26346c28f75824fedec1b4bbd48ed726135530679eb89d6bdb | COMPLETED
+ cmxhxwsw3000htmkoyy2y8f44 | objects/c3b38298-528e-4ac4-aa11-a44456e6857a | 58361789ffd8a865698be79bb0535c1d95e7c4b55f99897c77e53919c7dc6f2e | COMPLETED
+(2 rows)
+
+

@@ -1,0 +1,32 @@
+
+Running 1 test using 1 worker
+
+(node:55584) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+CHECKLIST_BEFORE_RECEIVE={"status":"PENDING","receivedAt":null}
+CHECKLIST_AFTER_RECEIVE={"handoffId":"cc34f01b-a7ae-4768-b19e-b73d149ad556","attendanceId":"cd398c5b-4aac-40b7-a218-a25f699a68da","requirementId":"05793f7c-602b-4e0b-8d67-4ac56662c126","selectionRunId":"72b7861d-ef98-4c0a-a4a2-394c5e0acd8c","label":"DEMO_MOCK 补充井道尺寸图","status":"RECEIVED","receivedAt":"2026-12-10T20:19:36.040Z"}
+QUOTE_RESPONSE_PROJECT_ID=dcf50039-bb1f-4927-84e2-10128e9d83d5
+QUOTE_RESPONSE_PROJECT_CODE=DEMO-MVP-07AF9A57
+OLD_PUBLICATION_ID=6e2dfa9f-1e5f-4ed8-ac13-b41b2a36337c
+NEW_PUBLICATION_ID=c4b8a40e-9b0e-45ee-a979-7bf6d0c51ac6
+OLD_RESPONSE_ID=ee9487d8-43ef-43f6-89dd-3d36cef047f9
+NEW_RESPONSE_ID=76420a95-62df-403e-8464-d3877c9d4c91
+NEW_HANDOFF_ID=cc34f01b-a7ae-4768-b19e-b73d149ad556
+OLD_APPOINTMENT_ID=89451e8b-6829-425d-91b3-28b68f98bc4a
+RESCHEDULE_REQUEST_ID=44f4446f-f724-482f-8d56-c379f081fec2
+REVISED_APPOINTMENT_ID=7a170955-1912-44ee-8264-fe5634c8bd22
+ATTENDANCE_ID=cd398c5b-4aac-40b7-a218-a25f699a68da
+CHECKLIST_ITEM_ID=f01e2526-541a-43ba-8e64-f942edb93529
+FILE_VERSION_ID=cmxi037rs0003tm2gwskc7eli
+EXTRACTION_ID=cmxi037rv0005tm2gb10ik0k9
+PDF_SHA256=66bed7d750bd79a3d660e9a08d4e875e418f312afe6a7aed2c480f6d3508d22c
+FOLLOW_UP_CHECKLIST_ITEM_ID=4f59f7fe-3e01-42e2-915e-3f3ddd85402e
+FOLLOW_UP_FILE_VERSION_ID=cmxi03o25000ltm2glnjv086o
+FOLLOW_UP_EXTRACTION_ID=cmxi03o2a000ntm2guyg4ko67
+FOLLOW_UP_PDF_SHA256=58361789ffd8a865698be79bb0535c1d95e7c4b55f99897c77e53919c7dc6f2e
+DOCUMENT_REVIEW_V1_ID=1fffbd4d-fd94-475b-91ba-f6b2032d98f1
+DOCUMENT_REVIEW_V2_ID=229fdb37-857c-4463-a01c-3b59d8d55e7d
+  ok 1 tests\e2e\quote-response-revision.spec.ts:277:1 › revised quote response, reschedule, attendance, checklist and document review stay bound (1.8m)
+
+  1 passed (1.9m)
+

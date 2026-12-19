@@ -9,7 +9,11 @@ import { requireApiActor } from "@/modules/auth/api-session";
 import { completeUpload } from "@/modules/files/upload-service";
 import { AppError, errorResponse } from "@/server/http/errors";
 import { getRequestId } from "@/server/http/request-id";
-import { getPrivateStorage } from "@/server/files/storage";
+import {
+  getObjectStorageAdapter,
+  getPrivateStorage,
+} from "@/server/files/storage";
+import { getMalwareScanner } from "@/server/files/malware-scanner";
 import { assertSameOrigin } from "@/server/http/origin";
 
 export const dynamic = "force-dynamic";
@@ -68,12 +72,15 @@ export async function PUT(
       ),
       requestId,
       storage: getPrivateStorage(),
+      objectStorage: getObjectStorageAdapter(),
+      malwareScanner: getMalwareScanner(),
     });
     const { version } = completed;
 
     return NextResponse.json(
       {
         extractionId: completed.extractionId,
+        recognitionQueue: completed.recognitionQueue,
         fileVersion: {
           id: version.id,
           fileId: version.fileId,

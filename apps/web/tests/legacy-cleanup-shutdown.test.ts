@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 
 import {
   LegacyStorageCleanupDisabledError,
-  type StorageUploadWriteCapability,
+  type ObjectStorageAdapter,
+  type StorageRuntimeCapability,
 } from "@elevator/file-storage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,10 +18,16 @@ const mocks = vi.hoisted(() => ({
       create: vi.fn(),
       updateMany: vi.fn(),
     },
+    fileVersion: {
+      findUniqueOrThrow: vi.fn(),
+    },
+    fileExtraction: {
+      findFirstOrThrow: vi.fn(),
+    },
     $transaction: vi.fn(),
   },
   appendAuditLog: vi.fn(async () => undefined),
-  enqueueFileRecognition: vi.fn(async () => undefined),
+  enqueueFileRecognition: vi.fn(async () => "recognition-job-1"),
   logger: {
     warn: vi.fn(),
     error: vi.fn(),
@@ -84,6 +91,7 @@ function uploadIntent(overrides: Record<string, unknown> = {}) {
     buildingId: null,
     installationUnitId: null,
     existingFileId: "file-1",
+    expectedCurrentFileVersionId: null,
     displayName: "demo.pdf",
     originalFilename: "demo.pdf",
     sanitizedFilename: "demo.pdf",
@@ -108,6 +116,20 @@ function uploadIntent(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function runExpiredLocalUpload() {
+  return completeUpload({
+    actor,
+    projectId: "project-1",
+    intentId: "intent-1",
+    requestContentLength: pdfBytes.byteLength,
+    requestMimeType: "application/pdf",
+    source: Readable.from([pdfBytes]),
+    requestId: "request-1",
+    storage: storageDouble(),
+    nodeEnvironment: "test",
+  });
+}
+
 function storageDouble() {
   return {
     writeToStaging: vi.fn(async () => ({
@@ -115,16 +137,31 @@ function storageDouble() {
       sizeBytes: BigInt(pdfBytes.byteLength),
       checksumSha256: "b".repeat(64),
       headerBytes: pdfBytes.subarray(0, 16),
+      writerClosedAt: new Date(),
+      closedIdentity: {
+        dev: "1",
+        ino: "2",
+      },
     })),
     finalize: vi.fn(async () => undefined),
-  } as StorageUploadWriteCapability & {
+    verifyObjectChecksum: vi.fn(async () => ({
+      valid: true,
+      actualChecksumSha256: "b".repeat(64),
+    })),
+    readVerifiedObject: vi.fn(async () => ({
+      bytes: pdfBytes,
+      sizeBytes: BigInt(pdfBytes.byteLength),
+      checksumSha256: "b".repeat(64),
+    })),
+    openReadStream: vi.fn(() => Readable.from([pdfBytes])),
+  } as StorageRuntimeCapability & {
     writeToStaging: ReturnType<typeof vi.fn>;
     finalize: ReturnType<typeof vi.fn>;
   };
 }
 
 function expectNoDeleteCapability(
-  storage: StorageUploadWriteCapability,
+  storage: StorageRuntimeCapability,
 ): void {
   expect("removeStaging" in storage).toBe(false);
   expect("removeObject" in storage).toBe(false);
@@ -133,7 +170,15 @@ function expectNoDeleteCapability(
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  mocks.appendAuditLog.mockResolvedValue(undefined);
+  mocks.enqueueFileRecognition.mockResolvedValue(
+    "recognition-job-1",
+  );
+  mocks.detectAllowedFileType.mockResolvedValue({
+    mimeType: "application/pdf",
+    extension: "pdf",
+  });
 });
 
 describe("legacy Web cleanup shutdown", () => {
@@ -178,6 +223,299 @@ describe("legacy Web cleanup shutdown", () => {
 });
 
 describe("complete upload cleanup shutdown", () => {
+  it("replays completed state from the second Intent read without expiry work", async () => {
+    const version = {
+      id: "version-second-read-complete",
+      fileId: "file-second-read-complete",
+    };
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(uploadIntent())
+      .mockResolvedValueOnce(
+        uploadIntent({
+          status: "COMPLETED",
+          completedFileVersionId: version.id,
+        }),
+      );
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-second-read-complete",
+    });
+
+    await expect(runExpiredLocalUpload()).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-second-read-complete",
+      completionDisposition: "REPLAY",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
+    });
+    expect(mocks.prisma.fileUploadIntent.findUnique).toHaveBeenCalledTimes(2);
+    expect(mocks.prisma.fileUploadIntent.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+  });
+
+  it("returns the completed result when completion wins between expired CAS reads", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const version = {
+      id: "version-raced-complete",
+      fileId: "file-raced-complete",
+    };
+    const completed = uploadIntent({
+      status: "COMPLETED",
+      completedFileVersionId: version.id,
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(completed);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-raced-complete",
+    });
+
+    await expect(runExpiredLocalUpload()).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-raced-complete",
+      completionDisposition: "REPLAY",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.findUnique).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the original Intent when expiry CAS loses to processing", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const processing = uploadIntent({
+      status: "UPLOADING",
+      currentAttemptId: "attempt-1",
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(processing);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+
+    await expect(runExpiredLocalUpload()).rejects.toMatchObject({
+      code: "UPLOAD_INTENT_IN_PROGRESS",
+      status: 409,
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+  });
+
+  it("allows restart only when the re-read Intent is terminated and incomplete", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const terminated = uploadIntent({
+      status: "EXPIRED",
+      failureCode: "UPLOAD_INTENT_EXPIRED",
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(terminated);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+
+    await expect(runExpiredLocalUpload()).rejects.toMatchObject({
+      code: "UPLOAD_INTENT_RESTART_REQUIRED",
+      status: 410,
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+  });
+
+  it("replays when a terminated-looking second read still has a completed version", async () => {
+    const expired = uploadIntent({
+      expiresAt: new Date(Date.now() - 1_000),
+    });
+    const version = {
+      id: "version-terminal-with-completion",
+      fileId: "file-terminal-with-completion",
+    };
+    const terminalWithCompletion = uploadIntent({
+      status: "FAILED",
+      completedFileVersionId: version.id,
+      expiresAt: expired.expiresAt,
+    });
+    mocks.prisma.fileUploadIntent.findUnique
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce(terminalWithCompletion);
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 0,
+    });
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-terminal-with-completion",
+    });
+
+    await expect(runExpiredLocalUpload()).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-terminal-with-completion",
+      completionDisposition: "REPLAY",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(mocks.prisma.fileUploadIntent.create).not.toHaveBeenCalled();
+  });
+
+  it("returns an explicit restart signal for an expired incomplete Intent", async () => {
+    const storage = storageDouble();
+    mocks.prisma.fileUploadIntent.findUnique.mockResolvedValue(
+      uploadIntent({
+        expiresAt: new Date(Date.now() - 1_000),
+      }),
+    );
+    mocks.prisma.fileUploadIntent.updateMany.mockResolvedValue({
+      count: 1,
+    });
+
+    await expect(
+      completeUpload({
+        actor,
+        projectId: "project-1",
+        intentId: "intent-1",
+        requestContentLength: pdfBytes.byteLength,
+        requestMimeType: "application/pdf",
+        source: Readable.from([pdfBytes]),
+        requestId: "request-1",
+        storage,
+        nodeEnvironment: "test",
+      }),
+    ).rejects.toMatchObject({
+      code: "UPLOAD_INTENT_RESTART_REQUIRED",
+      status: 410,
+    });
+    expect(
+      mocks.prisma.fileUploadIntent.updateMany,
+    ).toHaveBeenCalledWith({
+      where: {
+        id: "intent-1",
+        status: "PENDING",
+      },
+      data: {
+        status: "EXPIRED",
+        failureCode: "UPLOAD_INTENT_EXPIRED",
+      },
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+  });
+
+  it("replays a completed object-storage Intent without re-enqueueing", async () => {
+    const version = {
+      id: "version-completed",
+      fileId: "file-completed",
+    };
+    mocks.prisma.fileUploadIntent.findUnique.mockResolvedValue(
+      uploadIntent({
+        status: "COMPLETED",
+        completedFileVersionId: version.id,
+      }),
+    );
+    mocks.prisma.fileVersion.findUniqueOrThrow.mockResolvedValue(version);
+    mocks.prisma.fileExtraction.findFirstOrThrow.mockResolvedValue({
+      id: "extraction-completed",
+    });
+    const readExact = vi.fn();
+    const discoverExact = vi.fn();
+    const writeImmutable = vi.fn();
+    const objectStorage = {
+      provider: {
+        providerKind: "TEST_OBJECT_STORAGE",
+        accountScopeRef: "test-account",
+        region: "test-region",
+        bucketOrContainer: "test-container",
+      },
+      capabilities: {
+        immutableWrite: "SUPPORTED",
+        exactVersionRead: "SUPPORTED",
+        exactVersionIdentity: "SUPPORTED",
+        checksumReadback: "SUPPORTED",
+        exactWriteDiscovery: "SUPPORTED",
+      },
+      readExact,
+      discoverExact,
+      writeImmutable,
+    } satisfies ObjectStorageAdapter;
+
+    await expect(
+      completeUpload({
+        actor,
+        projectId: "project-1",
+        intentId: "intent-1",
+        requestContentLength: pdfBytes.byteLength,
+        requestMimeType: "application/pdf",
+        source: Readable.from([pdfBytes]),
+        requestId: "request-1",
+        storage: storageDouble(),
+        objectStorage,
+        nodeEnvironment: "test",
+      }),
+    ).resolves.toMatchObject({
+      version,
+      extractionId: "extraction-completed",
+      recognitionQueue: {
+        status: "NOT_ATTEMPTED",
+        reason: "INTENT_ALREADY_COMPLETED",
+      },
+    });
+    expect(mocks.enqueueFileRecognition).not.toHaveBeenCalled();
+    expect(readExact).not.toHaveBeenCalled();
+    expect(discoverExact).not.toHaveBeenCalled();
+    expect(writeImmutable).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "staging", "production", "unknown", "test "])(
+    "fails closed without an exact adapter in NODE_ENV=%s",
+    async (nodeEnvironment) => {
+      const storage = storageDouble();
+      vi.stubEnv("NODE_ENV", nodeEnvironment);
+
+      try {
+        await expect(
+          completeUpload({
+            actor,
+            projectId: "project-1",
+            intentId: "intent-1",
+            requestContentLength: pdfBytes.byteLength,
+            requestMimeType: "application/pdf",
+            source: Readable.from([pdfBytes]),
+            requestId: "request-1",
+            storage,
+          }),
+        ).rejects.toMatchObject({ code: "OBJECT_STORAGE_REQUIRED" });
+        expect(storage.writeToStaging).not.toHaveBeenCalled();
+        expect(storage.finalize).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it.each([
     ["explicit commit failure", new Error("COMMIT_FAILED")],
     [
@@ -232,8 +570,12 @@ describe("complete upload cleanup shutdown", () => {
     const extraction = { id: "extraction-1" };
     const tx = {
       $executeRaw: vi.fn(async () => 1),
+      $queryRaw: vi.fn(async () => [
+        { currentVersionId: null },
+      ]),
       file: {
         update: vi.fn(async () => ({})),
+        updateMany: vi.fn(async () => ({ count: 1 })),
       },
       fileVersion: {
         aggregate: vi.fn(async () => ({ _max: { versionNumber: 0 } })),
@@ -275,6 +617,11 @@ describe("complete upload cleanup shutdown", () => {
     ).resolves.toMatchObject({
       version,
       extractionId: extraction.id,
+      completionDisposition: "FIRST_COMMIT",
+      recognitionQueue: {
+        status: "DEFERRED",
+        reason: "SEND_FAILED",
+      },
     });
 
     expect(storage.finalize).toHaveBeenCalledTimes(1);

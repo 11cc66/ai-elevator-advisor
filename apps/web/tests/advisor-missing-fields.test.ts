@@ -35,4 +35,29 @@ describe("deriveMissingRequirementFields", () => {
       }),
     ).toEqual(["drawingStatus"]);
   });
+
+  it("accepts a customer-stated building height without a floor height", () => {
+    expect(
+      deriveMissingRequirementFields("OLD_BUILDING_ADDITION", {
+        buildingUse: "住宅",
+        buildingHeight: 24,
+      }),
+    ).toEqual([
+      "floorCount",
+      "budgetMax",
+      "externalInstallationAllowed",
+    ]);
+  });
+
+  it("treats an explicit false external-installation answer as complete", () => {
+    expect(
+      deriveMissingRequirementFields("OLD_BUILDING_ADDITION", {
+        buildingUse: "住宅",
+        floorCount: 8,
+        buildingHeight: 24,
+        budgetMax: 500_000,
+        externalInstallationAllowed: false,
+      }),
+    ).toEqual([]);
+  });
 });

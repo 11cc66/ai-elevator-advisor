@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
-export function LoginForm({ nextPath }: { nextPath: string }) {
+export function LoginForm({ nextPath }: { nextPath: string | null }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -36,7 +36,21 @@ export function LoginForm({ nextPath }: { nextPath: string }) {
         return;
       }
 
-      router.replace(nextPath);
+      const landingSearch = nextPath
+        ? `?next=${encodeURIComponent(nextPath)}`
+        : "";
+      const landingResponse = await fetch(
+        `/api/auth/login-landing${landingSearch}`,
+        { cache: "no-store" },
+      );
+      const landing = (await landingResponse.json().catch(() => null)) as
+        | { destination?: string }
+        | null;
+      if (!landingResponse.ok || !landing?.destination) {
+        setError("登录成功，但无法确定返回页面，请重新登录。");
+        return;
+      }
+      router.replace(landing.destination);
       router.refresh();
     } catch {
       setError("无法连接登录服务，请检查本地服务后重试。");

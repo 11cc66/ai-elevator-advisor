@@ -1,0 +1,10 @@
+{
+  "targetDatabase": "elevator_windows_mvp_restore_r1_20261211",
+  "restoredFileCount": 2,
+  "restoreStorage": "D:\\thinkbook\\Desktop\\项目归档\\ai-elevator-advisor-backup-restore-r1-20261211-evidence\\restored-private-storage",
+  "storageManifestSha256": "acf71d629d3608c027a9752349a64be917a0ef5aac3426b78b879d19406bf5f8",
+  "restoreDurationSeconds": 2.436,
+  "restoreStartedAt": "2026-12-11T03:24:00.8304544+08:00",
+  "restoreFinishedAt": "2026-12-11T03:24:03.2668733+08:00"
+}
+

@@ -1,0 +1,5 @@
+launcherPid=59588
+databaseRole=elevator_worker_runtime_v2
+workerQueueName=windows-mvp-rerun-r1-final-system-jobs
+privateStorageRoot=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage-final
+workerReady=true

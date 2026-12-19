@@ -1,0 +1,441 @@
+ALTER SCHEMA
+ALTER ROLE
+ALTER ROLE
+REVOKE ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:33: WARNING:  role "elevator_web_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:33: WARNING:  role "elevator_worker_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:33: WARNING:  role "elevator_maintenance_runtime_v2" has not been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:36: NOTICE:  role "elevator_web_login_v2" has already been granted membership in role "elevator_web_runtime_v2" by role "temp_superuser"
+GRANT ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:38: NOTICE:  role "elevator_worker_login_v2" has already been granted membership in role "elevator_worker_runtime_v2" by role "temp_superuser"
+GRANT ROLE
+GRANT ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:40: NOTICE:  role "elevator_migration_login_v2" has already been granted membership in role "elevator_owner" by role "temp_superuser"
+GRANT ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:42: NOTICE:  role "elevator_maintenance_login_v2" has already been granted membership in role "elevator_maintenance_runtime_v2" by role "temp_superuser"
+GRANT ROLE
+psql:D:/thinkbook/Desktop/��Ŀ�鵵/ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211/docs/operations/sales-handoff-persistent-binding-r1/03-login-role-bindings.sql:44: NOTICE:  role "elevator_pgboss_installer_login_v2" has already been granted membership in role "elevator_pgboss_owner" by role "temp_superuser"
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+ALTER ROLE
+DO
+DO
+ALTER ROLE
+                current_database                |        session_user         |  current_user
+------------------------------------------------+-----------------------------+----------------
+ elevator_windows_mvp_docsfix3_f65309d_20261211 | elevator_migration_login_v2 | elevator_owner
+(1 row)
+
+Prisma schema loaded from prisma\schema.prisma
+Datasource "db": PostgreSQL database "elevator_windows_mvp_docsfix3_f65309d_20261211", schema "public" at "127.0.0.1:55442"
+
+32 migrations found in prisma/migrations
+
+Applying migration `20261115120000_phase1_baseline`
+Applying migration `20261115193000_phase2_auth_rbac_projects`
+Applying migration `20261115213000_phase31_file_data_model`
+Applying migration `20261115233000_phase32_upload_intents`
+Applying migration `20261115234500_phase32_upload_recovery_key`
+Applying migration `20261116001000_phase34_processing_metadata`
+Applying migration `20261116002000_phase34_extraction_terminal_guard`
+Applying migration `20261116090000_phase35_processing_reliability`
+Applying migration `20261116110000_phase37_field_review_invariants`
+Applying migration `20261116110500_phase37_validate_field_review_invariants`
+Applying migration `20261117120000_phase37_p13_storage_lifecycle_schema`
+Applying migration `20261117130000_phase37_p13_lifecycle_insert_guard`
+Applying migration `20261117140000_phase37_p13_lifecycle_initial_state_guard`
+Applying migration `20261123130000_full_mvp_domain`
+Applying migration `20261126120000_phase38_route_c_minimal_object_binding`
+Applying migration `20261126130000_phase38_route_c_minimal_recovery_hardening`
+Applying migration `20261126140000_phase39_append_intent_relational_integrity`
+Applying migration `20261126150000_phase40_append_intent_finalization_hardening`
+Applying migration `20261126160000_phase41_append_scope_precheck`
+Applying migration `20261129180000_sales_handoff_persistent_binding_expand`
+Applying migration `20261201110000_sales_quote_draft_demo`
+Applying migration `20261201130000_quote_internal_review_status_values`
+Applying migration `20261201131000_quote_internal_review_schema`
+Applying migration `20261201140000_customer_quote_publication`
+Applying migration `20261201160000_customer_quote_response`
+Applying migration `20261202110000_sales_quote_response_followup`
+Applying migration `20261202130000_survey_appointment`
+Applying migration `20261202160000_survey_attendance`
+Applying migration `20261202170000_survey_attendance_checklist`
+Applying migration `20261202190000_survey_document_review`
+Applying migration `20261207193000_document_diff_manual_review`
+Applying migration `20261208120000_sales_handoff_review_snapshot`
+
+The following migration(s) have been applied:
+
+migrations/
+  └─ 20261115120000_phase1_baseline/
+    └─ migration.sql
+  └─ 20261115193000_phase2_auth_rbac_projects/
+    └─ migration.sql
+  └─ 20261115213000_phase31_file_data_model/
+    └─ migration.sql
+  └─ 20261115233000_phase32_upload_intents/
+    └─ migration.sql
+  └─ 20261115234500_phase32_upload_recovery_key/
+    └─ migration.sql
+  └─ 20261116001000_phase34_processing_metadata/
+    └─ migration.sql
+  └─ 20261116002000_phase34_extraction_terminal_guard/
+    └─ migration.sql
+  └─ 20261116090000_phase35_processing_reliability/
+    └─ migration.sql
+  └─ 20261116110000_phase37_field_review_invariants/
+    └─ migration.sql
+  └─ 20261116110500_phase37_validate_field_review_invariants/
+    └─ migration.sql
+  └─ 20261117120000_phase37_p13_storage_lifecycle_schema/
+    └─ migration.sql
+  └─ 20261117130000_phase37_p13_lifecycle_insert_guard/
+    └─ migration.sql
+  └─ 20261117140000_phase37_p13_lifecycle_initial_state_guard/
+    └─ migration.sql
+  └─ 20261123130000_full_mvp_domain/
+    └─ migration.sql
+  └─ 20261126120000_phase38_route_c_minimal_object_binding/
+    └─ migration.sql
+  └─ 20261126130000_phase38_route_c_minimal_recovery_hardening/
+    └─ migration.sql
+  └─ 20261126140000_phase39_append_intent_relational_integrity/
+    └─ migration.sql
+  └─ 20261126150000_phase40_append_intent_finalization_hardening/
+    └─ migration.sql
+  └─ 20261126160000_phase41_append_scope_precheck/
+    └─ migration.sql
+  └─ 20261129180000_sales_handoff_persistent_binding_expand/
+    └─ migration.sql
+  └─ 20261201110000_sales_quote_draft_demo/
+    └─ migration.sql
+  └─ 20261201130000_quote_internal_review_status_values/
+    └─ migration.sql
+  └─ 20261201131000_quote_internal_review_schema/
+    └─ migration.sql
+  └─ 20261201140000_customer_quote_publication/
+    └─ migration.sql
+  └─ 20261201160000_customer_quote_response/
+    └─ migration.sql
+  └─ 20261202110000_sales_quote_response_followup/
+    └─ migration.sql
+  └─ 20261202130000_survey_appointment/
+    └─ migration.sql
+  └─ 20261202160000_survey_attendance/
+    └─ migration.sql
+  └─ 20261202170000_survey_attendance_checklist/
+    └─ migration.sql
+  └─ 20261202190000_survey_document_review/
+    └─ migration.sql
+  └─ 20261207193000_document_diff_manual_review/
+    └─ migration.sql
+  └─ 20261208120000_sales_handoff_review_snapshot/
+    └─ migration.sql
+
+All migrations have been successfully applied.
+                   set_config
+------------------------------------------------
+ elevator_windows_mvp_docsfix3_f65309d_20261211
+(1 row)
+
+ set_config
+------------
+ 32
+(1 row)
+
+DO
+                 database_name                  | database_owner | finished_migrations
+------------------------------------------------+----------------+---------------------
+ elevator_windows_mvp_docsfix3_f65309d_20261211 | elevator_owner |                  32
+(1 row)
+
+                current_database                |        session_user         |  current_user
+------------------------------------------------+-----------------------------+----------------
+ elevator_windows_mvp_docsfix3_f65309d_20261211 | elevator_migration_login_v2 | elevator_owner
+(1 row)
+
+$ tsx scripts/seed.ts
+◇ injected env (0) from ..\..\.env
+Development administrator seeded: username=r21_admin, role=SYSTEM_ADMIN
+$ tsx scripts/seed-mvp-roles.ts
+◇ injected env (0) from ..\..\.env
+{"event":"mvp_roles_seeded","roles":["CUSTOMER_ACCOUNT","CUSTOMER","SALES","SALES_QUALIFIED","QUOTE_REVIEWER","SURVEY_REVIEWER","PRODUCT_ADMIN"]}
+$ tsx scripts/seed-permissions.ts
+◇ injected env (0) from ..\..\.env
+Permission catalog synced: count=21, role=SYSTEM_ADMIN
+◇ injected env (0) from ..\..\.env
+◇ injected env (0) from ..\..\.env.demo.local
+{"event":"sales_handoff_review_demo_users_seeded","customerUserId":"5f4e6143-861b-426e-af6b-a9d67e101b71","salesUserId":"e5ffa9a8-efbe-43d5-b5d8-c3c24da3509c","otherSalesUserId":"ab63e4c7-393e-4083-990d-03e64387f21d"}
+INSERT 0 1
+BEGIN
+CREATE SCHEMA
+CREATE SCHEMA
+REVOKE
+REVOKE
+CREATE EXTENSION
+DO
+CREATE TABLE
+REVOKE
+REVOKE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+REVOKE
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+COMMIT
+BEGIN
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+COMMIT
+BEGIN
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+COMMIT
+BEGIN
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+COMMIT
+BEGIN
+SET
+DO
+ALTER SCHEMA
+ALTER SCHEMA
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+REVOKE
+REVOKE
+REVOKE
+REVOKE
+GRANT
+REVOKE
+REVOKE
+REVOKE
+REVOKE
+REVOKE
+REVOKE
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+COMMIT
+BEGIN
+SET
+SET
+DO
+DO
+CREATE SCHEMA
+DO
+REVOKE
+GRANT
+REVOKE
+GRANT
+REVOKE
+REVOKE
+REVOKE
+REVOKE
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+GRANT
+REVOKE
+GRANT
+GRANT
+GRANT
+GRANT
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+DO
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+ALTER DEFAULT PRIVILEGES
+DO
+COMMIT
+BEGIN
+SET
+SET
+DO
+GRANT
+DO
+COMMIT
+BEGIN
+SET
+SET
+DO
+GRANT
+DO
+COMMIT
+DO
+                 database_name                  | web_select | web_insert | web_update | worker_select | maintenance_select
+------------------------------------------------+------------+------------+------------+---------------+--------------------
+ elevator_windows_mvp_docsfix3_f65309d_20261211 | t          | t          | f          | f             | f
+(1 row)
+
+INSERT 0 1
+ set_config
+------------
+ pre
+(1 row)
+
+ verification_phase | pgboss_state |                 database_name                  | session_role | runtime_role
+--------------------+--------------+------------------------------------------------+--------------+--------------
+ pre                | EMPTY        | elevator_windows_mvp_docsfix3_f65309d_20261211 | postgres     | postgres
+(1 row)
+
+DO
+ table_count | sequence_count | function_count
+-------------+----------------+----------------
+           0 |              0 |              0
+(1 row)
+
+ALTER ROLE
+$ tsx scripts/bootstrap-pgboss.ts
+             set_config
+------------------------------------
+ elevator_pgboss_installer_login_v2
+(1 row)
+
+      set_config
+-----------------------
+ elevator_pgboss_owner
+(1 row)
+
+                 database_name                  |            session_role            |     runtime_role      |       expected_session_role        | expected_runtime_role
+------------------------------------------------+------------------------------------+-----------------------+------------------------------------+-----------------------
+ elevator_windows_mvp_docsfix3_f65309d_20261211 | elevator_pgboss_installer_login_v2 | elevator_pgboss_owner | elevator_pgboss_installer_login_v2 | elevator_pgboss_owner
+(1 row)
+
+DO
+ web_file_update_columns | web_file_version_update_columns | customer_column_update | sales_handoff_select | sales_handoff_insert | sales_handoff_update | sales_handoff_delete | sales_security_usage
+-------------------------+---------------------------------+------------------------+----------------------+----------------------+----------------------+----------------------+----------------------
+ {}                      | {}                              | f                      | f                    | f                    | f                    | f                    | f
+(1 row)
+
+ file_extraction_select | file_extraction_update | audit_log_insert | pgboss_usage
+------------------------+------------------------+------------------+--------------
+ f                      | f                      | f                | t
+(1 row)
+
+ALTER ROLE
+ERROR:  syntax error at or near ":"
+LINE 3:   v_role text := :'expected_role';
+                         ^
+ALTER ROLE
+NativeCommandExitException: D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\RUN_REVISED_DOCS.ps1:74
+Line |
+  74 |    & $psql -h 127.0.0.1 -p $PgPort -U postgres -d postgres `
+     |    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | Program "psql.exe" ended with non-zero exit code: 1 (0x00000001).

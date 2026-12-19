@@ -30,6 +30,11 @@ const roles = [
       PERMISSIONS.CATALOG_READ,
       PERMISSIONS.SELECTION_RUN,
       PERMISSIONS.SALES_HANDOFF_CREATE,
+      PERMISSIONS.QUOTE_RESPOND,
+      PERMISSIONS.SURVEY_APPOINTMENT_RESPOND,
+      PERMISSIONS.FILE_READ,
+      PERMISSIONS.FILE_UPLOAD,
+      PERMISSIONS.FILE_CONFIRM,
     ],
   },
   {
@@ -40,6 +45,27 @@ const roles = [
       PERMISSIONS.CATALOG_READ,
       PERMISSIONS.SELECTION_RUN,
       PERMISSIONS.SALES_MANAGE,
+    ],
+  },
+  {
+    code: "SALES_QUALIFIED",
+    name: "销售资格",
+    permissions: [],
+  },
+  {
+    code: "QUOTE_REVIEWER",
+    name: "报价审核人员",
+    permissions: [
+      PERMISSIONS.PROJECT_READ,
+      PERMISSIONS.QUOTE_REVIEW,
+    ],
+  },
+  {
+    code: "SURVEY_REVIEWER",
+    name: "勘察资料审核人员",
+    permissions: [
+      PERMISSIONS.PROJECT_READ,
+      PERMISSIONS.SURVEY_REVIEW,
     ],
   },
   {
@@ -61,6 +87,19 @@ async function main(): Promise<void> {
         update: { description },
       });
     }
+    await tx.rolePermission.deleteMany({
+      where: {
+        permissionCode: {
+          in: [
+            PERMISSIONS.QUOTE_REVIEW,
+            PERMISSIONS.SURVEY_REVIEW,
+          ],
+        },
+        role: {
+          code: "SYSTEM_ADMIN",
+        },
+      },
+    });
     for (const definition of roles) {
       const role = await tx.role.upsert({
         where: { code: definition.code },

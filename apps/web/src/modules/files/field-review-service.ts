@@ -35,7 +35,7 @@ function isRetryableReviewTransactionError(error: unknown): boolean {
   );
 }
 
-interface LockedFieldRow {
+interface FieldChainRow {
   fieldId: string;
   extractionStatus: string;
 }
@@ -133,7 +133,13 @@ export async function submitCustomerFieldReview(input: {
             input.projectId,
           );
 
-          const lockedRows = await tx.$queryRaw<LockedFieldRow[]>`
+          await tx.$executeRaw`
+            SELECT pg_advisory_xact_lock(
+              hashtextextended(${input.fieldId}, 0)
+            )
+          `;
+
+          const fieldChainRows = await tx.$queryRaw<FieldChainRow[]>`
             SELECT
               ef."id" AS "fieldId",
               fe."status"::text AS "extractionStatus"
@@ -152,11 +158,10 @@ export async function submitCustomerFieldReview(input: {
               AND fv."fileId" = ${input.fileId}
               AND f."id" = ${input.fileId}
               AND f."projectId" = ${input.projectId}
-            FOR UPDATE OF ef
           `;
-          const locked = lockedRows[0];
+          const fieldChain = fieldChainRows[0];
 
-          if (!locked) {
+          if (!fieldChain) {
             throw new AppError(
               "EXTRACTION_FIELD_NOT_FOUND",
               "识别字段不存在或不属于当前文件。",
@@ -164,7 +169,7 @@ export async function submitCustomerFieldReview(input: {
             );
           }
 
-          if (locked.extractionStatus !== "COMPLETED") {
+          if (fieldChain.extractionStatus !== "COMPLETED") {
             throw new AppError(
               "EXTRACTION_NOT_COMPLETED",
               "识别任务尚未完成，当前不能确认字段。",

@@ -1,0 +1,6 @@
+tri_role_preflight_targets=owner:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_final_f65309d_20261211;web:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_final_f65309d_20261211;worker:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_final_f65309d_20261211
+worker_queue=windows-mvp-rerun-r1-final-system-jobs
+private_storage_root=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage-final
+next_dist_dir=.p13-releases/windows-mvp-rerun-r1-final
+playwright_output_dir=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\playwright-output-final
+{"event":"tri_role_database_target_verified","databaseName":"elevator_windows_mvp_rerun_r1_final_f65309d_20261211","ownerRole":"postgres","webRole":"elevator_web_runtime_v2","workerRole":"elevator_worker_runtime_v2","markerVerified":true,"webRuntimeRoleVerified":true,"workerRuntimeRoleVerified":true,"targetKey":"elevator_windows_mvp_rerun_r1_final_f65309d_20261211|127.0.0.1|55442|elevator_windows_mvp_rerun_r1_final_f65309d_20261211"}
