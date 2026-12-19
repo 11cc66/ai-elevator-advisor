@@ -11,6 +11,12 @@ import {
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const appDirectory = path.resolve(scriptDirectory, "..");
 const require = createRequire(import.meta.url);
+const DEFAULT_WEB_BIND_HOST = "127.0.0.1";
+const LOOPBACK_BIND_HOSTS = new Map([
+  ["127.0.0.1", "127.0.0.1"],
+  ["::1", "::1"],
+  ["localhost", "127.0.0.1"],
+]);
 
 function required(name) {
   const value = process.env[name];
@@ -23,10 +29,29 @@ function required(name) {
   return value;
 }
 
+export function resolveWebBindHost(
+  value = process.env.P13_WEB_BIND_HOST,
+) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return DEFAULT_WEB_BIND_HOST;
+  }
+  const normalized = trimmed.toLowerCase();
+  const bindHost = LOOPBACK_BIND_HOSTS.get(normalized);
+  if (!bindHost) {
+    throw new BuildIntegrityError(
+      "STARTUP_BIND_HOST_INVALID",
+      "P13_WEB_BIND_HOST must be a loopback host.",
+    );
+  }
+  return bindHost;
+}
+
 async function main() {
   const releaseRoot = path.resolve(
     required("P13_WEB_RELEASE_ROOT"),
   );
+  const bindHost = resolveWebBindHost();
   const relativeDistDir = path
     .relative(appDirectory, releaseRoot)
     .replaceAll("\\", "/");
@@ -56,7 +81,7 @@ async function main() {
     require.resolve("next/package.json"),
   );
   const nextCli = path.join(nextRoot, "dist", "bin", "next");
-  const child = spawn(process.execPath, [nextCli, "start"], {
+  const child = spawn(process.execPath, [nextCli, "start", "-H", bindHost], {
     cwd: appDirectory,
     env: {
       ...process.env,
@@ -76,17 +101,23 @@ async function main() {
   });
 }
 
-main().catch((error) => {
-  console.error(
-    JSON.stringify({
-      event: "web.startup_rejected",
-      errorCode:
-        error instanceof BuildIntegrityError
-          ? error.code
-          : error instanceof Error
-            ? error.name
-            : "UNKNOWN_ERROR",
-    }),
-  );
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url))
+) {
+  main().catch((error) => {
+    console.error(
+      JSON.stringify({
+        event: "web.startup_rejected",
+        errorCode:
+          error instanceof BuildIntegrityError
+            ? error.code
+            : error instanceof Error
+              ? error.name
+              : "UNKNOWN_ERROR",
+      }),
+    );
+    process.exitCode = 1;
+  });
+}
