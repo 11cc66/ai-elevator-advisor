@@ -1082,7 +1082,7 @@ describe("minimal worker bootstrap", () => {
 });
 
 describe("web secure startup bind host", () => {
-  it("defaults to loopback and rejects non-loopback host values", () => {
+  it("defaults to IPv4 loopback, normalizes localhost, and rejects other hosts", () => {
     const scriptPath = path.resolve(
       import.meta.dirname,
       "../scripts/start-secure.mjs",
@@ -1091,9 +1091,9 @@ describe("web secure startup bind host", () => {
     const evaluation = `
       const module = await import(${JSON.stringify(moduleUrl)});
       delete process.env.P13_WEB_BIND_HOST;
-      const run = (value) => {
+      const capture = (callback) => {
         try {
-          return { ok: true, value: module.resolveWebBindHost(value) };
+          return { ok: true, value: callback() };
         } catch (error) {
           return {
             ok: false,
@@ -1106,6 +1106,13 @@ describe("web secure startup bind host", () => {
           };
         }
       };
+      const run = (value) =>
+        capture(() => module.resolveWebBindHost(value));
+      process.env.P13_WEB_BIND_HOST = "localhost";
+      const localhostFromEnv = capture(() =>
+        module.resolveWebBindHost(),
+      );
+      delete process.env.P13_WEB_BIND_HOST;
       process.stdout.write(
         JSON.stringify({
           unset: run(undefined),
@@ -1113,6 +1120,7 @@ describe("web secure startup bind host", () => {
           ipv4: run("127.0.0.1"),
           ipv6: run("::1"),
           localhost: run(" LOCALHOST "),
+          localhostFromEnv,
           wildcardIpv4: run("0.0.0.0"),
           wildcardIpv6: run("::"),
           lan: run("172.20.10.6"),
@@ -1133,7 +1141,8 @@ describe("web secure startup bind host", () => {
       blank: { ok: true, value: "127.0.0.1" },
       ipv4: { ok: true, value: "127.0.0.1" },
       ipv6: { ok: true, value: "::1" },
-      localhost: { ok: true, value: "localhost" },
+      localhost: { ok: true, value: "127.0.0.1" },
+      localhostFromEnv: { ok: true, value: "127.0.0.1" },
       wildcardIpv4: {
         ok: false,
         code: "STARTUP_BIND_HOST_INVALID",
@@ -1149,7 +1158,7 @@ describe("web secure startup bind host", () => {
     });
   });
 
-  it("passes the validated loopback host to Next after startup verification", async () => {
+  it("passes the normalized literal host to Next after startup verification", async () => {
     const source = await fs.readFile(
       path.resolve(
         import.meta.dirname,

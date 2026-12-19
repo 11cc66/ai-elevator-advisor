@@ -12,10 +12,10 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const appDirectory = path.resolve(scriptDirectory, "..");
 const require = createRequire(import.meta.url);
 const DEFAULT_WEB_BIND_HOST = "127.0.0.1";
-const LOOPBACK_BIND_HOSTS = new Set([
-  "127.0.0.1",
-  "::1",
-  "localhost",
+const LOOPBACK_BIND_HOSTS = new Map([
+  ["127.0.0.1", "127.0.0.1"],
+  ["::1", "::1"],
+  ["localhost", "127.0.0.1"],
 ]);
 
 function required(name) {
@@ -37,13 +37,14 @@ export function resolveWebBindHost(
     return DEFAULT_WEB_BIND_HOST;
   }
   const normalized = trimmed.toLowerCase();
-  if (!LOOPBACK_BIND_HOSTS.has(normalized)) {
+  const bindHost = LOOPBACK_BIND_HOSTS.get(normalized);
+  if (!bindHost) {
     throw new BuildIntegrityError(
       "STARTUP_BIND_HOST_INVALID",
       "P13_WEB_BIND_HOST must be a loopback host.",
     );
   }
-  return normalized;
+  return bindHost;
 }
 
 async function main() {
