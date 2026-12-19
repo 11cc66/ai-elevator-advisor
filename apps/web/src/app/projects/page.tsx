@@ -36,6 +36,7 @@ export default async function CustomerProjectsPage({
   searchParams?: Promise<{
     q?: string | string[];
     status?: string | string[];
+    quote?: string | string[];
   }>;
 }) {
   const session = await requirePageSession("/projects");
@@ -43,17 +44,13 @@ export default async function CustomerProjectsPage({
   const query = searchParams ? await searchParams : {};
   const filters = normalizeProjectListFilters(query);
   const allProjects = await listProjects(actor);
-  const projects = filterProjectList(allProjects, filters);
-  const emptyState = getProjectListEmptyState({
-    allProjectCount: allProjects.length,
-    filteredProjectCount: projects.length,
-  });
+  const matchingProjects = filterProjectList(allProjects, filters);
   const canRespondToQuoteAnywhere = hasPermissionInAnyScope(
     actor,
     PERMISSIONS.QUOTE_RESPOND,
   );
   const quotePendingState =
-    canRespondToQuoteAnywhere && projects.length > 0
+    canRespondToQuoteAnywhere && matchingProjects.length > 0
       ? await loadCustomerQuotePendingListState({
           identity: {
             actorUserId: session.user.id,
@@ -62,8 +59,30 @@ export default async function CustomerProjectsPage({
           },
           config: readOptionalQuotePendingSigningConfig(),
         })
-      : { state: "UNAVAILABLE" as const, projectIds: [] as const };
+      : { state: "AVAILABLE" as const, projectIds: [] as const };
   const pendingQuoteProjectIds = new Set(quotePendingState.projectIds);
+
+  const quoteFilterUnavailable =
+    filters.quotePendingOnly && quotePendingState.state === "UNAVAILABLE";
+  const pendingProjects = new Set(
+    matchingProjects
+      .filter((project) =>
+        isQuotePendingBadgeVisible({
+          actor,
+          project,
+          pendingProjectIds: pendingQuoteProjectIds,
+        }),
+      )
+      .map((project) => project.id),
+  );
+  const projects =
+    filters.quotePendingOnly && !quoteFilterUnavailable
+      ? matchingProjects.filter((project) => pendingProjects.has(project.id))
+      : matchingProjects;
+  const emptyState = getProjectListEmptyState({
+    allProjectCount: allProjects.length,
+    filteredProjectCount: projects.length,
+  });
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
@@ -117,12 +136,23 @@ export default async function CustomerProjectsPage({
               ))}
             </select>
           </label>
-          <button className="admin-button" type="submit">
+          {canRespondToQuoteAnywhere || filters.quotePendingOnly ? (
+            <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-700 md:col-start-1 md:row-start-2">
+              <input
+                defaultChecked={filters.quotePendingOnly}
+                name="quote"
+                type="checkbox"
+                value="pending"
+              />
+              仅看报价待回应
+            </label>
+          ) : null}
+          <button className="admin-button md:col-start-3 md:row-start-1" type="submit">
             应用筛选
           </button>
           {filters.active ? (
             <Link
-              className="admin-button-secondary text-center"
+              className="admin-button-secondary text-center md:col-start-4 md:row-start-1"
               href="/projects"
             >
               清除筛选
@@ -130,6 +160,16 @@ export default async function CustomerProjectsPage({
           ) : null}
         </form>
       </section>
+
+      {quoteFilterUnavailable ? (
+        <p
+          className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"
+          data-quote-filter-unavailable
+          role="status"
+        >
+          暂时无法筛选待回应报价，以下显示符合其他筛选条件的项目。
+        </p>
+      ) : null}
 
       <section className="mt-8 grid gap-4 md:grid-cols-2">
         {emptyState === "NO_PROJECTS" ? (
@@ -144,7 +184,11 @@ export default async function CustomerProjectsPage({
             className="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-8 text-amber-950"
             data-project-list-empty="NO_MATCHES"
           >
-            <p className="font-medium">没有符合筛选的项目。</p>
+            <p className="font-medium">
+              {filters.quotePendingOnly && matchingProjects.length > 0
+                ? "没有符合筛选的待回应报价。"
+                : "没有符合筛选的项目。"}
+            </p>
             <Link
               className="mt-3 inline-block text-sm text-cyan-800 underline underline-offset-4"
               href="/projects"
@@ -159,11 +203,7 @@ export default async function CustomerProjectsPage({
             const classification = getDataClassificationPresentation(
               project.dataClassification,
             );
-            const showQuotePending = isQuotePendingBadgeVisible({
-              actor,
-              project,
-              pendingProjectIds: pendingQuoteProjectIds,
-            });
+            const showQuotePending = pendingProjects.has(project.id);
 
             return (
               <article

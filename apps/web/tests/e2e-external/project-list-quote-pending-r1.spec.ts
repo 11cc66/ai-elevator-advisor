@@ -1109,14 +1109,17 @@ test("project list shows quote pending only for eligible current customer public
       .getByLabel("搜索项目名称或编号")
       .fill(prefix);
     await mainPage.getByLabel("项目状态").selectOption("DRAFT");
+    const pendingOnly = mainPage.getByRole("checkbox", { name: "仅看报价待回应" });
+    await pendingOnly.check();
     await Promise.all([
       mainPage.waitForURL(/\/projects\?/),
       mainPage.getByRole("button", { name: "应用筛选" }).click(),
     ]);
     await mainPage.waitForLoadState("networkidle");
     const filteredUrl = mainPage.url();
-    expect(filteredUrl).toContain("status=DRAFT");
-    await expect(mainPage.locator("[data-project-card]")).toHaveCount(7);
+    expect(new URL(filteredUrl).searchParams.get("status")).toBe("DRAFT");
+    expect(new URL(filteredUrl).searchParams.get("quote")).toBe("pending");
+    await expect(mainPage.locator("[data-project-card]")).toHaveCount(2);
     await expect(mainPage.locator("[data-quote-pending-link]")).toHaveCount(2);
     const filteredBadge = mainPage.locator(
       `[data-quote-pending-link="${pendingProject.projectId}"]`,
@@ -1154,11 +1157,19 @@ test("project list shows quote pending only for eligible current customer public
       mainPage.getByLabel("搜索项目名称或编号"),
     ).toHaveValue(prefix);
     await expect(mainPage.getByLabel("项目状态")).toHaveValue("DRAFT");
-    await expect(mainPage.locator("[data-project-card]")).toHaveCount(7);
+    await expect(pendingOnly).toBeChecked();
+    await expect(mainPage.locator("[data-project-card]")).toHaveCount(2);
     await mainPage.screenshot({
       path: path.join(screenshotRoot, "04-return-filter-restored-390.png"),
       fullPage: true,
     });
+
+    await pendingOnly.uncheck();
+    await mainPage.getByRole("button", { name: "应用筛选" }).click();
+    const unfilteredQuoteUrl = new URL(filteredUrl);
+    unfilteredQuoteUrl.searchParams.delete("quote");
+    await expect(mainPage).toHaveURL(unfilteredQuoteUrl.toString());
+    await expect(mainPage.locator("[data-project-card]")).toHaveCount(7);
 
     await mainPage
       .locator(`[data-project-id="${answeredProject.projectId}"]`)
@@ -1167,7 +1178,7 @@ test("project list shows quote pending only for eligible current customer public
       new RegExp(`/projects/${answeredProject.projectId}\\?returnTo=`),
     );
     await mainPage.getByRole("link", { name: "← 返回项目列表" }).click();
-    await expect(mainPage).toHaveURL(filteredUrl);
+    await expect(mainPage).toHaveURL(unfilteredQuoteUrl.toString());
 
     const readOnlyPage = await readOnlyContext.newPage();
     readOnlyPage.setDefaultTimeout(45_000);

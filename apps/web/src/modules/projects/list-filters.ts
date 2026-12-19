@@ -10,6 +10,7 @@ export type ProjectListStatus =
 export interface ProjectListFilters {
   query: string;
   status: ProjectListStatus | null;
+  quotePendingOnly: boolean;
   active: boolean;
 }
 
@@ -20,16 +21,19 @@ function firstValue(value: string | string[] | undefined): string {
 export function normalizeProjectListFilters(input: {
   q?: string | string[];
   status?: string | string[];
+  quote?: string | string[];
 }): ProjectListFilters {
   const query = firstValue(input.q).slice(0, 120);
   const statusValue = firstValue(input.status);
   const status = PROJECT_LIST_STATUS_CODES.find(
     (candidate) => candidate === statusValue,
   ) ?? null;
+  const quotePendingOnly = firstValue(input.quote) === "pending";
   return {
     query,
     status,
-    active: query.length > 0 || status !== null,
+    quotePendingOnly,
+    active: query.length > 0 || status !== null || quotePendingOnly,
   };
 }
 
@@ -42,6 +46,9 @@ export function buildProjectListHref(
   }
   if (filters.status) {
     params.set("status", filters.status);
+  }
+  if (filters.quotePendingOnly) {
+    params.set("quote", "pending");
   }
   const search = params.toString();
   return search ? `/projects?${search}` : "/projects";
@@ -115,6 +122,7 @@ export function resolveProjectListReturnHref(
       normalizeProjectListFilters({
         q: parsed.searchParams.get("q") ?? "",
         status: parsed.searchParams.get("status") ?? "",
+        quote: parsed.searchParams.get("quote") ?? "",
       }),
     );
   } catch {

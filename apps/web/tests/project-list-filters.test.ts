@@ -41,6 +41,7 @@ describe("project list filters", () => {
     ).toEqual({
       query: "guangzhou",
       status: "ACTIVE",
+      quotePendingOnly: false,
       active: true,
     });
     expect(
@@ -51,6 +52,7 @@ describe("project list filters", () => {
     ).toEqual({
       query: "",
       status: null,
+      quotePendingOnly: false,
       active: false,
     });
   });
@@ -100,6 +102,23 @@ describe("project list filters", () => {
     expect(resolveProjectListReturnHref(listHref)).toBe(
       "/projects?q=%E5%B9%BF%E5%B7%9E+%E6%97%A7%E6%A5%BC&status=ACTIVE",
     );
+  });
+
+  it("preserves the pending quote filter in safe return links", () => {
+    const filters = normalizeProjectListFilters({
+      q: "DEMO",
+      status: "ACTIVE",
+      quote: "pending",
+    });
+    const returnTo = "/projects?q=DEMO&status=ACTIVE&quote=pending";
+
+    expect(filters.quotePendingOnly).toBe(true);
+    expect(normalizeProjectListFilters({ quote: "pending" }).active).toBe(true);
+    expect(buildProjectQuotePendingHref("project-new", filters)).toBe(
+      `/projects/project-new?returnTo=${encodeURIComponent(returnTo)}#published-quote`,
+    );
+    expect(resolveProjectListReturnHref(returnTo)).toBe(returnTo);
+    expect(resolveProjectListReturnHref("/projects?quote=invalid")).toBe("/projects");
   });
 
   it("distinguishes no projects from no matching projects", () => {

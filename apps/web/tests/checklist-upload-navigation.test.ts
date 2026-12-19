@@ -56,6 +56,22 @@ describe("checklist upload navigation", () => {
     );
   });
 
+  it("preserves the quote filter through checklist upload navigation", () => {
+    const filteredProjects = "/projects?q=DEMO-001&status=DRAFT&quote=pending";
+    const upload = uploadHref({ projectListReturnTo: filteredProjects });
+    const params = new URL(upload ?? "", "http://internal.invalid").searchParams;
+    expect(params.get("projectListReturnTo")).toBe(filteredProjects);
+    expect(
+      getChecklistReturnHref({
+        projectId: "project-current",
+        returnTo: params.get("returnTo") ?? "",
+        projectListReturnTo: params.get("projectListReturnTo") ?? "",
+      }),
+    ).toBe(
+      `/projects/project-current?returnTo=${encodeURIComponent(filteredProjects)}#survey-checklist`,
+    );
+  });
+
   it("requires both file.read and file.upload", () => {
     expect(uploadHref({ canReadFiles: false })).toBeNull();
     expect(uploadHref({ canUploadFiles: false })).toBeNull();

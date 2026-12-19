@@ -34,6 +34,7 @@ function projectListFiltersFromReturnHref(
   return normalizeProjectListFilters({
     q: url.searchParams.get("q") ?? "",
     status: url.searchParams.get("status") ?? "",
+    quote: url.searchParams.get("quote") ?? "",
   });
 }
 
@@ -76,6 +77,10 @@ function appendChecklistContext(
   context: ChecklistNavigationContext,
 ): string {
   const params = new URLSearchParams({ returnTo: "checklist" });
+  if (context.projectListFilters.quotePendingOnly) {
+    params.set("projectListReturnTo", context.projectListHref);
+    return `${path}?${params.toString()}`;
+  }
   if (context.projectListFilters.query) {
     params.set("returnQ", context.projectListFilters.query);
   }
