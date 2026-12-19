@@ -48,6 +48,9 @@ const QUOTE_PUBLICATION_COMMAND_NAMES = [
 const QUOTE_REVISION_COMMAND_NAMES = [
   "app_sales_create_quote_revision_v1",
 ] as const;
+const CUSTOMER_QUOTE_PENDING_LIST_COMMAND_NAMES = [
+  "app_list_customer_quote_pending_v1",
+] as const;
 const QUOTE_RESPONSE_COMMAND_NAMES = [
   "app_create_customer_quote_response_v1",
   "app_list_sales_quote_responses_v1",
@@ -896,6 +899,16 @@ export function isQuoteRevisionCommandUnavailable(
   );
 }
 
+export function isCustomerQuotePendingListCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    CUSTOMER_QUOTE_PENDING_LIST_COMMAND_NAMES,
+    "CUSTOMER_QUOTE_PENDING_LIST_COMMAND_UNAVAILABLE",
+  );
+}
+
 export function isQuoteResponseCommandUnavailable(
   error: unknown,
 ): boolean {
@@ -964,6 +977,14 @@ function quoteRevisionCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_REVISION_COMMAND_UNAVAILABLE",
     "报价修订命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function customerQuotePendingListCommandUnavailable(): never {
+  throw new AppError(
+    "CUSTOMER_QUOTE_PENDING_LIST_COMMAND_UNAVAILABLE",
+    "项目列表报价提示命令尚未就绪，项目列表仍可正常查看。",
     503,
   );
 }
@@ -1392,6 +1413,14 @@ export function buildQuoteResponsePayload(input: {
   ].join("|");
 }
 
+export function buildCustomerQuotePendingListPayload(): string {
+  return [
+    canonicalFieldV2("CUSTOMER_QUOTE_PENDING_LIST"),
+    canonicalFieldV2(null),
+    canonicalFieldV2("CUSTOMER_QUOTE_PENDING_LIST"),
+  ].join("|");
+}
+
 export function buildQuoteRevisionCreatePayload(
   input: QuoteRevisionCreateInput,
 ): string {
@@ -1449,6 +1478,7 @@ export function signSalesActorClaim(input: {
     | "QUOTE_REVIEW_LIST"
     | "QUOTE_PUBLISH"
     | "QUOTE_REVISION_CREATE"
+    | "CUSTOMER_QUOTE_PENDING_LIST"
     | "CUSTOMER_QUOTE_READ"
     | "QUOTE_RESPONSE_CREATE"
     | "SALES_QUOTE_RESPONSE_LIST"
@@ -3396,6 +3426,89 @@ export async function executeQuoteReviewListCommand(input: {
     );
   }
   return payload.pending.map(parsePendingQuoteReview);
+}
+
+export async function executeCustomerQuotePendingListCommand(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<string[]> {
+  const payloadCanonical = buildCustomerQuotePendingListPayload();
+  const signed = signSalesActorClaim({
+    operation: "CUSTOMER_QUOTE_PENDING_LIST",
+    projectId: null,
+    objectId: "CUSTOMER_QUOTE_PENDING_LIST",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_list_customer_quote_pending_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isCustomerQuotePendingListCommandUnavailable(error)) {
+      customerQuotePendingListCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "CUSTOMER_QUOTE_PENDING_LIST_RESULT_UNKNOWN",
+      "项目列表报价提示读取没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  if (!row.payload || typeof row.payload !== "object") {
+    throw new AppError(
+      "CUSTOMER_QUOTE_PENDING_LIST_RECEIPT_INVALID",
+      "项目列表报价提示回执不完整。",
+      503,
+    );
+  }
+  const payload = row.payload as { projectIds?: unknown };
+  if (!Array.isArray(payload.projectIds)) {
+    throw new AppError(
+      "CUSTOMER_QUOTE_PENDING_LIST_RECEIPT_INVALID",
+      "项目列表报价提示回执不完整。",
+      503,
+    );
+  }
+  const projectIds = new Set<string>();
+  for (const projectId of payload.projectIds) {
+    if (
+      typeof projectId !== "string" ||
+      !IDENTIFIER_PATTERN.test(projectId)
+    ) {
+      throw new AppError(
+        "CUSTOMER_QUOTE_PENDING_LIST_RECEIPT_INVALID",
+        "项目列表报价提示回执包含无效项目编号。",
+        503,
+      );
+    }
+    projectIds.add(projectId);
+  }
+  return [...projectIds].sort();
 }
 
 export async function executeQuotePublishCommand(input: {

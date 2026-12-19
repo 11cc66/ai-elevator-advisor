@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildProjectDetailHref,
   buildProjectListHref,
+  buildProjectQuotePendingHref,
   filterProjectList,
   getProjectListEmptyState,
   normalizeProjectListFilters,
@@ -85,6 +86,17 @@ describe("project list filters", () => {
     expect(buildProjectDetailHref("project-new", filters)).toBe(
       `/projects/project-new?returnTo=${encodeURIComponent(listHref)}`,
     );
+    expect(buildProjectQuotePendingHref("project-new", filters)).toBe(
+      `/projects/project-new?returnTo=${encodeURIComponent(
+        listHref,
+      )}#published-quote`,
+    );
+    expect(
+      buildProjectQuotePendingHref(
+        "project-new",
+        normalizeProjectListFilters({}),
+      ),
+    ).toBe("/projects/project-new#published-quote");
     expect(resolveProjectListReturnHref(listHref)).toBe(
       "/projects?q=%E5%B9%BF%E5%B7%9E+%E6%97%A7%E6%A5%BC&status=ACTIVE",
     );

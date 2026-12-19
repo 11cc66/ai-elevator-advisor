@@ -124,6 +124,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\docs\operations\old-buildi
     - `38-customer-quote-adjustment-response-candidate.sql`
     - `39-sales-quote-adjustment-revision-candidate.sql`
     - `40-sales-quote-adjustment-revision-verification.sql`
+    - `41-customer-quote-pending-list-candidate.sql`
+    - `42-customer-quote-pending-list-verification.sql`
 13. 写入隔离 `sales_security.actor_hmac_key`。
 14. 通过现有 `run-tri-role-external-e2e.ps1` 执行三角色目标预检，启动专用 Worker 和 Web，运行选定的 390px 用例。
 

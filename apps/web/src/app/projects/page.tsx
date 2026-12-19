@@ -1,14 +1,23 @@
 import Link from "next/link";
 
 import { loadActor } from "@/modules/access/actor";
+import { PERMISSIONS } from "@/modules/access/permissions";
+import { hasPermissionInAnyScope } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
+import { newSalesCommandRequestId } from "@/modules/mvp/sales-command-claim";
 import {
   PROJECT_LIST_STATUS_CODES,
   buildProjectDetailHref,
+  buildProjectQuotePendingHref,
   filterProjectList,
   getProjectListEmptyState,
   normalizeProjectListFilters,
 } from "@/modules/projects/list-filters";
+import {
+  isQuotePendingBadgeVisible,
+  loadCustomerQuotePendingListState,
+  readOptionalQuotePendingSigningConfig,
+} from "@/modules/projects/quote-pending";
 import { listProjects } from "@/modules/projects/service";
 import {
   getDataClassificationPresentation,
@@ -39,6 +48,22 @@ export default async function CustomerProjectsPage({
     allProjectCount: allProjects.length,
     filteredProjectCount: projects.length,
   });
+  const canRespondToQuoteAnywhere = hasPermissionInAnyScope(
+    actor,
+    PERMISSIONS.QUOTE_RESPOND,
+  );
+  const quotePendingState =
+    canRespondToQuoteAnywhere && projects.length > 0
+      ? await loadCustomerQuotePendingListState({
+          identity: {
+            actorUserId: session.user.id,
+            authSessionId: session.session.id,
+            requestId: newSalesCommandRequestId(),
+          },
+          config: readOptionalQuotePendingSigningConfig(),
+        })
+      : { state: "UNAVAILABLE" as const, projectIds: [] as const };
+  const pendingQuoteProjectIds = new Set(quotePendingState.projectIds);
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
@@ -134,38 +159,60 @@ export default async function CustomerProjectsPage({
             const classification = getDataClassificationPresentation(
               project.dataClassification,
             );
+            const showQuotePending = isQuotePendingBadgeVisible({
+              actor,
+              project,
+              pendingProjectIds: pendingQuoteProjectIds,
+            });
 
             return (
-              <Link
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-cyan-300"
-                data-project-id={project.id}
-                href={buildProjectDetailHref(project.id, filters)}
+              <article
+                className="rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:border-cyan-300"
+                data-project-card={project.id}
                 key={project.id}
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <h2 className="text-lg font-semibold">{project.name}</h2>
-                  <StatusBadge label={status} tone="neutral" />
-                </div>
-                <p className="mt-2 text-sm text-slate-500">
-                  {project.projectCode}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <StatusBadge label={scenario.label} tone={scenario.tone} />
-                  <StatusBadge
-                    label={classification.label}
-                    tone={classification.tone}
-                  />
-                </div>
-                <p className="mt-3 text-sm leading-6 text-slate-600">
-                  {scenario.description}
-                </p>
-                <p className="mt-2 text-sm text-slate-500">
-                  {project.address}
-                </p>
-                <p className="mt-4 text-sm font-medium text-cyan-800">
-                  进入项目查看需求、方案和销售进展
-                </p>
-              </Link>
+                <Link
+                  className="block p-6"
+                  data-project-id={project.id}
+                  href={buildProjectDetailHref(project.id, filters)}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <h2 className="text-lg font-semibold">{project.name}</h2>
+                    <StatusBadge label={status} tone="neutral" />
+                  </div>
+                  <p className="mt-2 text-sm text-slate-500">
+                    {project.projectCode}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <StatusBadge label={scenario.label} tone={scenario.tone} />
+                    <StatusBadge
+                      label={classification.label}
+                      tone={classification.tone}
+                    />
+                  </div>
+                  <p className="mt-3 text-sm leading-6 text-slate-600">
+                    {scenario.description}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-500">
+                    {project.address}
+                  </p>
+                  <p className="mt-4 text-sm font-medium text-cyan-800">
+                    进入项目查看需求、方案和销售进展
+                  </p>
+                </Link>
+                {showQuotePending ? (
+                  <div className="border-t border-slate-100 px-6 py-4">
+                    <Link
+                      aria-label={`报价待回应：查看 ${project.name} 的当前报价`}
+                      className="inline-flex min-h-11 items-center rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      data-quote-pending-link={project.id}
+                      href={buildProjectQuotePendingHref(project.id, filters)}
+                    >
+                      报价待回应
+                    </Link>
+                  </div>
+                ) : null}
+              </article>
             );
           })
         )}
