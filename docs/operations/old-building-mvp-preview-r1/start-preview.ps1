@@ -2011,7 +2011,9 @@ SET sales_handoff.contract_evidence_sha256 = '$contractEvidenceHash';
     "36-sales-quote-response-context-identity-fix.sql",
     "38-customer-quote-adjustment-response-candidate.sql",
     "39-sales-quote-adjustment-revision-candidate.sql",
-    "40-sales-quote-adjustment-revision-verification.sql"
+    "40-sales-quote-adjustment-revision-verification.sql",
+    "41-customer-quote-pending-list-candidate.sql",
+    "42-customer-quote-pending-list-verification.sql"
   )
   $candidateCounter = 31
   foreach ($file in $candidateFiles) {
@@ -2137,6 +2139,7 @@ function Get-AcceptanceTestFiles {
     "tests/e2e-external/admin-first-sales-assignment.spec.ts",
     "tests/e2e-external/quote-adjustment-revision-r1.spec.ts",
     "tests/e2e-external/quote-adjustment-stale-response-r1.spec.ts",
+    "tests/e2e-external/project-list-quote-pending-r1.spec.ts",
     "tests/e2e-external/old-building-mvp-preview-smoke.spec.ts"
   )
 }
@@ -2387,6 +2390,7 @@ function Start-PreviewRunner {
     "MALWARE_SCANNER_TIMEOUT_MS",
     "E2E_QUOTE_REVIEWER_USERNAME",
     "E2E_QUOTE_REVIEWER_PASSWORD",
+    "E2E_POSTGRES_BIN",
     "FORCE_COLOR",
     "NO_COLOR"
   )
@@ -2400,6 +2404,7 @@ function Start-PreviewRunner {
   $env:MALWARE_SCANNER_TIMEOUT_MS = "15000"
   $env:E2E_QUOTE_REVIEWER_USERNAME = [string]$InstanceData.accounts.reviewer.username
   $env:E2E_QUOTE_REVIEWER_PASSWORD = [string]$InstanceData.accounts.reviewer.password
+  $env:E2E_POSTGRES_BIN = $pgBin
   Remove-Item Env:FORCE_COLOR -ErrorAction SilentlyContinue
   Remove-Item Env:NO_COLOR -ErrorAction SilentlyContinue
 

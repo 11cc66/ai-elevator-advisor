@@ -89,6 +89,13 @@ export function buildProjectDetailHref(
   )}`;
 }
 
+export function buildProjectQuotePendingHref(
+  projectId: string,
+  filters: ProjectListFilters,
+): string {
+  return `${buildProjectDetailHref(projectId, filters)}#published-quote`;
+}
+
 export function resolveProjectListReturnHref(
   returnTo: string | string[] | undefined,
 ): string {
