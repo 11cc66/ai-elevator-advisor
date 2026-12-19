@@ -154,6 +154,34 @@ function countClaims(
   return Number(output.split(/\r?\n/)[0] ?? "0");
 }
 
+function claimReceiptsForRequest(
+  ownerDatabaseUrl: string,
+  requestId: string,
+): { total: number; successful: number } {
+  const output = queryIsolatedAsPostgres(
+    ownerDatabaseUrl,
+    `
+    SELECT count(*)::text || '|' ||
+      count(*) FILTER (
+        WHERE state = 'COMPLETED'
+          AND response_payload->>'outcome' = 'OK'
+      )::text
+    FROM sales_security.actor_claim_consumption
+    WHERE request_id = :'requestId'
+    `,
+    { requestId },
+  );
+  const [total, successful] = (
+    output.split(/\r?\n/)[0] ?? "0|0"
+  )
+    .split("|")
+    .map(Number);
+  return {
+    total: total ?? 0,
+    successful: successful ?? 0,
+  };
+}
+
 async function latestSessionId(
   ownerPrisma: PrismaClient,
   userId: string,
@@ -893,6 +921,94 @@ test("project list shows quote pending only for eligible current customer public
       },
     );
     expect(Number(replayClaimCount.split(/\r?\n/)[0] ?? "0")).toBe(1);
+
+    const invalidSignatureIdentity = await identityFor(
+      ownerPrisma,
+      mainUserId,
+    );
+    const invalidSignatureClaim = signSalesActorClaim({
+      operation: "CUSTOMER_QUOTE_PENDING_LIST",
+      projectId: null,
+      objectId: "CUSTOMER_QUOTE_PENDING_LIST",
+      identity: invalidSignatureIdentity,
+      payloadCanonical: canonicalPayload,
+      config,
+    });
+    const corruptedSignature = Buffer.from(
+      invalidSignatureClaim.signature,
+    );
+    corruptedSignature.writeUInt8(
+      corruptedSignature.readUInt8(0) ^ 0xff,
+      0,
+    );
+    const invalidSignatureRows = await webPrisma.$queryRaw<
+      Array<{ outcome: string; payload: unknown }>
+    >`
+      SELECT outcome,payload
+      FROM sales_command.app_list_customer_quote_pending_v1(
+        ${JSON.stringify(invalidSignatureClaim.claim)}::jsonb,
+        ${corruptedSignature}::bytea,
+        ${canonicalPayload}
+      )
+    `;
+    expect(invalidSignatureRows[0]).toMatchObject({
+      outcome: "INVALID_CLAIM",
+      payload: null,
+    });
+    expect(
+      JSON.stringify(invalidSignatureRows[0]?.payload ?? null),
+    ).not.toContain(pendingProject.projectId);
+    expect(
+      claimReceiptsForRequest(
+        ownerDatabaseUrl,
+        invalidSignatureIdentity.requestId,
+      ),
+    ).toEqual({ total: 0, successful: 0 });
+
+    const expiredSession = await ownerPrisma.session.create({
+      data: {
+        id: randomUUID(),
+        expiresAt: new Date(Date.now() - 60_000),
+        token: `DEMO_MOCK_EXPIRED_${randomUUID()}`,
+        userId: mainUserId,
+      },
+    });
+    const expiredSessionIdentity: SalesCommandIdentity = {
+      actorUserId: mainUserId,
+      authSessionId: expiredSession.id,
+      requestId: randomUUID(),
+    };
+    const expiredSessionClaim = signSalesActorClaim({
+      operation: "CUSTOMER_QUOTE_PENDING_LIST",
+      projectId: null,
+      objectId: "CUSTOMER_QUOTE_PENDING_LIST",
+      identity: expiredSessionIdentity,
+      payloadCanonical: canonicalPayload,
+      config,
+    });
+    const expiredSessionRows = await webPrisma.$queryRaw<
+      Array<{ outcome: string; payload: unknown }>
+    >`
+      SELECT outcome,payload
+      FROM sales_command.app_list_customer_quote_pending_v1(
+        ${JSON.stringify(expiredSessionClaim.claim)}::jsonb,
+        ${expiredSessionClaim.signature}::bytea,
+        ${canonicalPayload}
+      )
+    `;
+    expect(expiredSessionRows[0]).toMatchObject({
+      outcome: "INVALID_CLAIM",
+      payload: null,
+    });
+    expect(
+      JSON.stringify(expiredSessionRows[0]?.payload ?? null),
+    ).not.toContain(pendingProject.projectId);
+    expect(
+      claimReceiptsForRequest(
+        ownerDatabaseUrl,
+        expiredSessionIdentity.requestId,
+      ),
+    ).toEqual({ total: 0, successful: 0 });
 
     const mainPage = await mainContext.newPage();
     mainPage.setDefaultTimeout(45_000);

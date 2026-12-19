@@ -246,31 +246,18 @@ describe("project list quote pending badge", () => {
 
 describe("customer quote pending list SQL and page wiring", () => {
   const root = path.resolve(import.meta.dirname, "../../..");
-  const candidate = readFileSync(
-    path.join(
-      root,
-      "docs/operations/sales-handoff-persistent-binding-r1/41-customer-quote-pending-list-candidate.sql",
-    ),
-    "utf8",
+  const readSource = (relativePath: string): string =>
+    readFileSync(path.join(root, relativePath), "utf8").replace(/\r\n/g, "\n");
+  const candidate = readSource(
+    "docs/operations/sales-handoff-persistent-binding-r1/41-customer-quote-pending-list-candidate.sql",
   );
-  const verification = readFileSync(
-    path.join(
-      root,
-      "docs/operations/sales-handoff-persistent-binding-r1/42-customer-quote-pending-list-verification.sql",
-    ),
-    "utf8",
+  const verification = readSource(
+    "docs/operations/sales-handoff-persistent-binding-r1/42-customer-quote-pending-list-verification.sql",
   );
-  const previewScript = readFileSync(
-    path.join(
-      root,
-      "docs/operations/old-building-mvp-preview-r1/start-preview.ps1",
-    ),
-    "utf8",
+  const previewScript = readSource(
+    "docs/operations/old-building-mvp-preview-r1/start-preview.ps1",
   );
-  const page = readFileSync(
-    path.join(root, "apps/web/src/app/projects/page.tsx"),
-    "utf8",
-  );
+  const page = readSource("apps/web/src/app/projects/page.tsx");
 
   it("registers the independent global Claim scope without widening table access", () => {
     expect(candidate).toContain("CUSTOMER_QUOTE_PENDING_LIST");
