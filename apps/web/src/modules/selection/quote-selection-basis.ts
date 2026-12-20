@@ -175,12 +175,11 @@ function readText(value: unknown): string | null {
     : null;
 }
 
-function collectSourceTexts(input: {
+function collectPriceSourceTexts(input: {
   product: Record<string, unknown>;
   snapshotProduct: Record<string, unknown> | undefined;
   productPrice: Record<string, unknown> | null;
   snapshotPrice: Record<string, unknown> | null;
-  candidate: Record<string, unknown>;
 }): string[] {
   const texts: string[] = [];
   const add = (value: unknown) => {
@@ -193,20 +192,6 @@ function collectSourceTexts(input: {
   add(input.snapshotPrice?.sourceReference);
   add(input.product.priceSourceReference);
   add(input.snapshotProduct?.priceSourceReference);
-  add(input.product.sourceReference);
-  add(input.snapshotProduct?.sourceReference);
-  for (const list of [
-    input.product.sourceReferences,
-    input.snapshotProduct?.sourceReferences,
-    input.candidate.sourceReferences,
-  ]) {
-    if (!Array.isArray(list)) {
-      continue;
-    }
-    for (const item of list) {
-      add(item);
-    }
-  }
   return texts;
 }
 
@@ -310,12 +295,11 @@ function buildCandidate(input: {
     isHistoricalProjectPriceScope(priceScope);
   const historicalSourceUrl = historicalProjectPrice
     ? extractSafeHttpSourceUrl(
-        collectSourceTexts({
+        collectPriceSourceTexts({
           product,
           snapshotProduct,
           productPrice,
           snapshotPrice,
-          candidate,
         }),
       )
     : null;

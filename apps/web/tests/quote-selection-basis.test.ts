@@ -39,9 +39,13 @@ const defaultPrice: NonNullable<SelectionProduct["price"]> = {
   sourceReference: "DEMO_MOCK 整项报价来源",
 };
 
+type TestSelectionProduct = SelectionProduct & {
+  sourceReference?: string;
+};
+
 function product(
-  overrides: Partial<SelectionProduct> = {},
-): SelectionProduct {
+  overrides: Partial<TestSelectionProduct> = {},
+): TestSelectionProduct {
   return {
     productId: "product-config-a",
     manufacturer: "虚构厂家",
@@ -73,7 +77,7 @@ function product(
   };
 }
 
-function inputSnapshot(products: SelectionProduct[]) {
+function inputSnapshot(products: readonly SelectionProduct[]) {
   return {
     products: products.map((item) => ({
       productId: item.productId,
@@ -87,7 +91,10 @@ function inputSnapshot(products: SelectionProduct[]) {
   };
 }
 
-function runFor(products: SelectionProduct[], id = "selection-run-quote") {
+function runFor(
+  products: readonly TestSelectionProduct[],
+  id = "selection-run-quote",
+) {
   const result = evaluateSelection(requirement, products);
   return {
     id,
@@ -363,6 +370,52 @@ describe("quote selection basis", () => {
     expect(html).not.toContain("7,980,000");
     expect(html).not.toContain("javascript:");
     expect(html).not.toContain("user:secret");
+  });
+
+  it("does not fall back to product website or general sources when the price source has no link", () => {
+    const priceSourceWithoutLink =
+      "历史项目公开价：设备费510,000元，安装费60,000元，投标总额7,980,000元；未记录价格原件链接";
+    const productWebsiteUrl =
+      "https://www.xiolift.com/products/productsinfo1/1/1.html";
+    const historicalProduct = product({
+      productId: "product-historical-website-only",
+      configurationCode: "HIST-WEBSITE-ONLY",
+      name: "DEMO_MOCK 价格来源无链接但产品官网有链接",
+      sourceReference: `产品官网：${productWebsiteUrl}`,
+      specificationSourceReference: productWebsiteUrl,
+      sourceReferences: [
+        `产品官网：${productWebsiteUrl}`,
+        "DEMO_MOCK 通用资料",
+      ],
+      price: {
+        ...defaultPrice,
+        wholeItemPriceAmount: 570_000,
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        sourceReference: priceSourceWithoutLink,
+      },
+      priceSourceReference: priceSourceWithoutLink,
+    });
+    const run = runFor([historicalProduct]);
+    const basis = buildQuoteSelectionBasis({
+      run,
+      selectionRunId: run.id,
+      requirementId: run.requirementId,
+    });
+    const candidate = basis.candidates.find(
+      (item) => item.productId === historicalProduct.productId,
+    );
+    expect(candidate?.historicalProjectPrice).toBe(true);
+    expect(candidate?.historicalSourceUrl).toBeNull();
+    expect(JSON.stringify(basis)).not.toContain(productWebsiteUrl);
+    expect(JSON.stringify(basis)).not.toContain("510,000");
+
+    const html = renderToStaticMarkup(
+      createElement(QuoteSelectionBasisPanel, { basis }),
+    );
+    expect(html).toContain(QUOTE_HISTORICAL_SOURCE_MISSING_LABEL);
+    expect(html).not.toContain(QUOTE_HISTORICAL_SOURCE_LINK_LABEL);
+    expect(html).not.toContain(productWebsiteUrl);
+    expect(html).not.toContain("510,000");
   });
 
   it("reports an unavailable state when the bound selection run is missing or mismatched", () => {
