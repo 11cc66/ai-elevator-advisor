@@ -2,6 +2,7 @@ import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { QuoteSelectionBasisPanel } from "@/components/quote-selection-basis-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { loadActor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
@@ -19,10 +20,12 @@ import {
   loadSalesQuoteDraft,
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
+import { listSelectionRuns } from "@/modules/mvp/store";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
+import { buildQuoteSelectionBasis } from "@/modules/selection/quote-selection-basis";
 
 import { QuoteDraftForm } from "./quote-draft-form";
 import { QuotePublishForm } from "./quote-publish-form";
@@ -79,6 +82,22 @@ export default async function QuoteDraftPage({
     config,
   });
   const current = draft?.currentVersion ?? null;
+  let selectionBasis: ReturnType<
+    typeof buildQuoteSelectionBasis
+  > | null = null;
+  if (draft) {
+    const projectSelectionRuns = await listSelectionRuns(projectId);
+    const boundSelectionRun =
+      projectSelectionRuns.find(
+        (run) => run.id === draft.selectionRunId,
+      ) ?? null;
+    selectionBasis = buildQuoteSelectionBasis({
+      run: boundSelectionRun,
+      selectionRunId: draft.selectionRunId,
+      requirementId: draft.requirementId,
+      requirementVersion: draft.requirementVersion,
+    });
+  }
   const publicationState = await loadCustomerPublishedQuoteState({
     identity: {
       ...identity,
@@ -171,6 +190,10 @@ export default async function QuoteDraftPage({
           <StatusBadge label="尚未创建" tone="neutral" />
         )}
       </header>
+
+      {selectionBasis ? (
+        <QuoteSelectionBasisPanel basis={selectionBasis} />
+      ) : null}
 
       <section
         className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-6"

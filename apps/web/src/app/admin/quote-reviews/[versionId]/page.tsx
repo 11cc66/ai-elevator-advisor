@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { QuoteSelectionBasisPanel } from "@/components/quote-selection-basis-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { loadActor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
@@ -8,10 +9,12 @@ import { canAccessProject } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import { loadPendingQuoteReviews } from "@/modules/mvp/quote-draft-service";
+import { listSelectionRuns } from "@/modules/mvp/store";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
+import { buildQuoteSelectionBasis } from "@/modules/selection/quote-selection-basis";
 
 import { QuoteReviewForm } from "../quote-review-form";
 
@@ -87,6 +90,20 @@ export default async function QuoteReviewDetailPage({
     );
   }
 
+  const projectSelectionRuns = await listSelectionRuns(
+    review.projectId,
+  );
+  const boundSelectionRun =
+    projectSelectionRuns.find(
+      (run) => run.id === review.selectionRunId,
+    ) ?? null;
+  const selectionBasis = buildQuoteSelectionBasis({
+    run: boundSelectionRun,
+    selectionRunId: review.selectionRunId,
+    requirementId: review.requirementId,
+    requirementVersion: review.requirementVersion,
+  });
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -127,6 +144,8 @@ export default async function QuoteReviewDetailPage({
           <strong className="break-all">{review.selectionRunId}</strong>
         </p>
       </section>
+
+      <QuoteSelectionBasisPanel basis={selectionBasis} />
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <h2 className="text-lg font-semibold">报价范围</h2>
