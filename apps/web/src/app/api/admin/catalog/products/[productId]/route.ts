@@ -46,12 +46,16 @@ export async function PATCH(
     requireGlobalPermission(actor, PERMISSIONS.CATALOG_MANAGE);
     const { productId } = await context.params;
     const input = await parseJsonBody(request, productUpdateSchema);
-    await updateCatalogProduct(productId, input, {
+    const result = await updateCatalogProduct(productId, input, {
       actorUserId: actor.userId,
       requestId,
     });
     return NextResponse.json(
-      { saved: true },
+      {
+        saved: true,
+        verificationStatus: result.verificationStatus,
+        reviewInvalidated: result.reviewInvalidated,
+      },
       { headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } },
     );
   } catch (error) {

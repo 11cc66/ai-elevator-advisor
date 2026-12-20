@@ -17,9 +17,18 @@ function toSelectionProduct(
   index: number,
 ): SelectionProduct {
   const fixture = PUBLIC_SOURCE_CATALOG_R1[index]!;
-  const create = fixture.create;
+  return selectionProductFromCreate(
+    fixture.key,
+    fixture.create,
+  );
+}
+
+function selectionProductFromCreate(
+  productId: string,
+  create: (typeof PUBLIC_SOURCE_CATALOG_R1)[number]["create"],
+): SelectionProduct {
   return {
-    productId: fixture.key,
+    productId,
     manufacturer: create.manufacturerName,
     brand: create.brandName,
     modelCode: create.modelCode,
@@ -77,7 +86,7 @@ describe("public source catalog R1 fixtures", () => {
       equipmentPriceAmount: 510_000,
       installationFeeAmount: 60_000,
       wholeItemPriceAmount: 570_000,
-      priceScope: "WHOLE_ITEM",
+      priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
       currency: "CNY",
       region: "浙江省衢州市",
     });
@@ -91,8 +100,36 @@ describe("public source catalog R1 fixtures", () => {
       "2024年度衢州市本级保障性住房加装电梯采购项目",
     );
     expect(xio.price?.sourceReference).toContain(
-      "不直接作为通用报价",
+      "报价文件第3页",
     );
+    expect(xio.price?.sourceReference).toContain(
+      "设备费第1项510,000元/台",
+    );
+    expect(xio.price?.sourceReference).toContain(
+      "安装费第1项60,000元/台",
+    );
+    expect(xio.price?.sourceReference).toContain(
+      "招标文件第三章",
+    );
+    expect(xio.description).toContain("交钥匙工程");
+  });
+
+  it("keeps KONE series limits distinct from a single configuration", () => {
+    const kone = PUBLIC_SOURCE_CATALOG_R1[1]!.create;
+    expect(kone.applicableScenarios).toEqual(
+      expect.arrayContaining([
+        "OLD_BUILDING_ADDITION",
+        "NEW_BUILDING_INSTALLATION",
+      ]),
+    );
+    expect(kone.specification.capacityKg).toBeUndefined();
+    expect(kone.specification.speedMps).toBeUndefined();
+    expect(kone.specification.maxFloors).toBeUndefined();
+    expect(kone.specification.maxStops).toBeUndefined();
+    expect(kone.specification.maxTravelM).toBeUndefined();
+    expect(kone.description).toContain("系列/型号上限");
+    expect(kone.description).toContain("不是某一单一配置");
+    expect(kone.sourceReference).toContain("非单一配置规格");
   });
 
   it("keeps unpublished parameters and prices explicitly missing for incomplete public records", () => {
@@ -119,8 +156,11 @@ describe("public source catalog R1 fixtures", () => {
     expect(catalogPriceScopeLabel("WHOLE_ITEM")).toContain(
       "整项价格",
     );
+    expect(
+      catalogPriceScopeLabel("HISTORICAL_PROJECT_WHOLE_ITEM"),
+    ).toContain("不参与当前预算对照");
     expect(catalogPriceSummary(PUBLIC_SOURCE_CATALOG_R1[0]!.create.price))
-      .toBe("整项 ¥570,000（浙江省衢州市）");
+      .toBe("历史项目整项 ¥570,000（浙江省衢州市）");
   });
 
   it("distinguishes sourced wheelchair support from unsupported or unknown data", () => {
@@ -197,12 +237,14 @@ describe("public source catalog R1 fixtures", () => {
     });
     expect(xio?.budgetAssessment).toBe("UNKNOWN");
     expect(xio?.budgetComparison).toMatchObject({
-      priceScope: "WHOLE_ITEM",
+      priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
       currency: "CNY",
       priceRegion: "浙江省衢州市",
-      totalAmount: 570_000,
+      wholeItemPriceAmount: 570_000,
+      totalPriceStatus: "UNKNOWN",
       referenceBudgetMax: 600_000,
     });
+    expect(xio?.budgetComparison?.totalAmount).toBeUndefined();
     expect(xio?.unmatchedConstraints.join(" ")).toContain(
       "最大行程",
     );
@@ -214,5 +256,117 @@ describe("public source catalog R1 fixtures", () => {
       requirementCoverageStatus: "UNKNOWN",
       resolvesRecordedRequirements: false,
     });
+  });
+
+  it("does not use a complete-spec historical project price for current budget matching while preserving current and demo comparisons", () => {
+    const xio = PUBLIC_SOURCE_CATALOG_R1[0]!;
+    const completeHistorical = selectionProductFromCreate(
+      "complete-historical-project-price",
+      {
+        ...xio.create,
+        modelCode: "SYNTHETIC-HISTORICAL-COMPLETE",
+        specification: {
+          capacityKg: 630,
+          speedMps: 1,
+          maxFloors: 10,
+          maxStops: 8,
+          maxTravelM: 30,
+          shaftWidthMm: 1500,
+          shaftDepthMm: 1400,
+          pitDepthMm: 1200,
+          overheadMm: 3800,
+          machineRoomType: "MRL",
+          supportsWheelchairAccess: true,
+          wheelchairAccessSourceReference:
+            "SYNTHETIC 历史价验证用轮椅配置来源",
+        },
+      },
+    );
+    const currentComparable: SelectionProduct = {
+      ...completeHistorical,
+      productId: "complete-current-comparable",
+      price: {
+        ...completeHistorical.price!,
+        priceScope: "WHOLE_ITEM",
+        region: "广东省广州市",
+        sourceReference:
+          "当前广州项目可比整项报价（2026-12-20）",
+      },
+    };
+    const demoComparable: SelectionProduct = {
+      ...completeHistorical,
+      productId: "complete-demo-mock",
+      verificationStatus: "DEMO_MOCK",
+      price: {
+        ...completeHistorical.price!,
+        priceScope: "WHOLE_ITEM",
+        region: "DEMO",
+        validityStatus: "DEMO_MOCK",
+        sourceReference: "DEMO_MOCK synthetic whole-item quote",
+      },
+    };
+    const requirement = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      buildingUse: "住宅",
+      floorCount: 6,
+      stopCount: 5,
+      floorHeight: 2.75,
+      budgetMax: 600_000,
+      externalInstallationAllowed: false,
+      wheelchairAccessRequired: true,
+    };
+
+    const result = evaluateSelection(requirement, [
+      completeHistorical,
+      currentComparable,
+      demoComparable,
+    ]);
+
+    expect(
+      [...result.recommendations, ...result.alternatives].map(
+        (candidate) => candidate.product.productId,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "complete-current-comparable",
+        "complete-demo-mock",
+      ]),
+    );
+    for (const candidate of [
+      ...result.recommendations,
+      ...result.alternatives,
+    ]) {
+      expect(candidate.budgetAssessment).toBe("WITHIN_BUDGET");
+      expect(candidate.budgetComparison?.totalPriceStatus).toBe(
+        "DETERMINED",
+      );
+    }
+
+    const historical =
+      result.budgetUnknownCandidates?.find(
+        (candidate) =>
+          candidate.product.productId ===
+          "complete-historical-project-price",
+      );
+    expect(historical).toMatchObject({
+      budgetAssessment: "UNKNOWN",
+      recommendationType: "UNKNOWN_BUDGET",
+      requirementResolution: {
+        requirementCoverageStatus: "SATISFIED",
+      },
+      budgetComparison: {
+        totalPriceStatus: "UNKNOWN",
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        priceRegion: "浙江省衢州市",
+        equipmentPriceAmount: 510_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 570_000,
+        worthComparing: false,
+      },
+    });
+    expect(historical?.budgetComparison?.totalAmount).toBeUndefined();
+    expect(
+      historical?.budgetComparison?.totalPriceReason,
+    ).toContain("历史项目公开价");
   });
 });

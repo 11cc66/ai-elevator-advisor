@@ -96,6 +96,254 @@ async function reviewProduct(
   expect(response.status(), await response.text()).toBe(200);
 }
 
+type CatalogCreateFixture = (typeof PUBLIC_SOURCE_CATALOG_R1)[number]["create"];
+
+interface SelectionCandidateView {
+  product: {
+    productId: string;
+    specification: {
+      maxTravelM?: number;
+      maxStops?: number;
+    };
+  };
+  budgetAssessment: string;
+  recommendationType: string;
+  budgetComparison?: {
+    totalPriceStatus?: string;
+    totalPriceReason?: string;
+    priceScope?: string;
+    priceRegion?: string;
+    equipmentPriceAmount?: number;
+    installationFeeAmount?: number;
+    wholeItemPriceAmount?: number;
+    totalAmount?: number;
+    worthComparing?: boolean;
+  };
+  requirementResolution?: {
+    requirementCoverageStatus?: string;
+  };
+}
+
+interface SelectionRunView {
+  id: string;
+  requirementId: string;
+  rulesVersion: string;
+  result: {
+    recommendations: SelectionCandidateView[];
+    alternatives: SelectionCandidateView[];
+    improvementCandidates: SelectionCandidateView[];
+    overBudgetCandidates?: SelectionCandidateView[];
+    budgetUnknownCandidates?: SelectionCandidateView[];
+    unknownCandidates?: SelectionCandidateView[];
+    unmetCandidates?: SelectionCandidateView[];
+    excludedCandidates?: Array<{
+      product: { productId: string };
+    }>;
+  };
+}
+
+function allSelectionCandidates(
+  result: SelectionRunView["result"],
+): SelectionCandidateView[] {
+  return [
+    ...result.recommendations,
+    ...result.alternatives,
+    ...result.improvementCandidates,
+    ...(result.overBudgetCandidates ?? []),
+    ...(result.budgetUnknownCandidates ?? []),
+    ...(result.unknownCandidates ?? []),
+    ...(result.unmetCandidates ?? []),
+  ];
+}
+
+function findSelectionCandidate(
+  run: SelectionRunView,
+  productId: string,
+): SelectionCandidateView | undefined {
+  return allSelectionCandidates(run.result).find(
+    (candidate) => candidate.product.productId === productId,
+  );
+}
+
+function selectionRunContainsProduct(
+  run: SelectionRunView,
+  productId: string,
+): boolean {
+  return Boolean(
+    findSelectionCandidate(run, productId) ||
+      run.result.excludedCandidates?.some(
+        (candidate) => candidate.product.productId === productId,
+      ),
+  );
+}
+
+async function createConfirmedProject(
+  page: Page,
+  suffix: string,
+): Promise<{
+  projectId: string;
+  requirement: { id: string; version: number };
+}> {
+  const projectResponse = await page.request.post("/api/projects", {
+    data: {
+      name: `DEMO_MOCK 广州旧楼公开资料选型 ${suffix}`,
+      address:
+        "广东省广州市越秀区 DEMO_MOCK 合成地址（公开资料验收）",
+      installationScenario: "OLD_BUILDING_ADDITION",
+    },
+  });
+  expect(projectResponse.status(), await projectResponse.text()).toBe(201);
+  const projectId = (
+    (await projectResponse.json()) as {
+      project: { id: string };
+    }
+  ).project.id;
+  const conversationResponse = await page.request.post(
+    `/api/projects/${projectId}/advisor/conversations`,
+    {
+      data: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+      },
+    },
+  );
+  expect(
+    conversationResponse.status(),
+    await conversationResponse.text(),
+  ).toBe(201);
+  const conversationId = (
+    (await conversationResponse.json()) as {
+      conversation: { id: string };
+    }
+  ).conversation.id;
+  const messageResponse = await page.request.post(
+    `/api/projects/${projectId}/advisor/conversations/${conversationId}/messages`,
+    {
+      data: {
+        content:
+          "广州住宅旧楼加装，6层，实际5站，层高2.75米，预算60万，外装不允许，需要轮椅通行。",
+      },
+    },
+  );
+  expect(
+    messageResponse.status(),
+    await messageResponse.text(),
+  ).toBe(201);
+  const draft = (
+    (await messageResponse.json()) as {
+      requirement: { version: number };
+    }
+  ).requirement;
+  const patched = await page.request.patch(
+    `/api/projects/${projectId}/requirements`,
+    {
+      data: {
+        expectedVersion: draft.version,
+        installationScenario: "OLD_BUILDING_ADDITION",
+        buildingUse: "住宅",
+        buildingType: "住宅",
+        floorCount: 6,
+        stopCount: 5,
+        floorHeight: 2.75,
+        budgetMax: 600_000,
+        externalInstallationAllowed: false,
+        wheelchairAccessRequired: true,
+        clearFields: ["buildingHeight"],
+      },
+    },
+  );
+  expect(patched.status(), await patched.text()).toBe(200);
+  const editable = (
+    (await patched.json()) as {
+      requirement: { version: number };
+    }
+  ).requirement;
+  const confirmed = await page.request.post(
+    `/api/projects/${projectId}/requirements/confirm`,
+    { data: { expectedVersion: editable.version } },
+  );
+  expect(confirmed.status(), await confirmed.text()).toBe(200);
+  const requirement = (
+    (await confirmed.json()) as {
+      requirement: { id: string; version: number };
+    }
+  ).requirement;
+  return { projectId, requirement };
+}
+
+async function runSelection(
+  page: Page,
+  projectId: string,
+  requirementVersion: number,
+): Promise<SelectionRunView> {
+  const response = await page.request.post(
+    `/api/projects/${projectId}/selection-runs`,
+    { data: { requirementVersion } },
+  );
+  expect(response.status(), await response.text()).toBe(201);
+  return ((await response.json()) as { run: SelectionRunView }).run;
+}
+
+async function listSelectionRuns(
+  page: Page,
+  projectId: string,
+): Promise<SelectionRunView[]> {
+  const response = await page.request.get(
+    `/api/projects/${projectId}/selection-runs`,
+  );
+  expect(response.status(), await response.text()).toBe(200);
+  return ((await response.json()) as { runs: SelectionRunView[] }).runs;
+}
+
+function syntheticHistoricalCandidate(
+  suffix: string,
+): CatalogCreateFixture {
+  return {
+    manufacturerName: "SYNTHETIC_E2E 历史价验证厂商",
+    brandName: "SYNTHETIC_E2E 合成品牌",
+    modelCode: "SYNTHETIC-HIST",
+    name: "SYNTHETIC_E2E 完整规格历史项目价候选",
+    description:
+      "SYNTHETIC_E2E 合成验证资料（非真实厂家资料或报价）：规格完整，仅用于验证浙江省衢州市历史项目公开价不会参与广州当前项目的预算判断。",
+    applicableScenarios: ["OLD_BUILDING_ADDITION"],
+    verificationStatus: "UNVERIFIED",
+    sourceReference:
+      `SYNTHETIC_E2E 合成公开来源（非真实资料）；来源日期：2024-05-09；` +
+      `https://example.invalid/synthetic-historical-source-${suffix}`,
+    specification: {
+      capacityKg: 630,
+      speedMps: 1,
+      maxFloors: 10,
+      maxStops: 8,
+      maxTravelM: 30,
+      shaftWidthMm: 1500,
+      shaftDepthMm: 1400,
+      pitDepthMm: 1200,
+      overheadMm: 3800,
+      machineRoomType: "MRL",
+      supportsWheelchairAccess: true,
+      wheelchairAccessSourceReference:
+        "SYNTHETIC_E2E 合成轮椅配置来源（非真实资料）",
+    },
+    price: {
+      minimumAmount: 570_000,
+      maximumAmount: 570_000,
+      equipmentPriceAmount: 510_000,
+      installationFeeAmount: 60_000,
+      wholeItemPriceAmount: 570_000,
+      priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+      priceEvidenceConflict: false,
+      currency: "CNY",
+      region: "浙江省衢州市",
+      validityStatus: "VALID",
+      sourceReference:
+        `SYNTHETIC_E2E 历史项目公开价（非当前可比报价）：` +
+        `浙江省衢州市合成历史项目；设备费510,000元/台+安装费60,000元/台=570,000元/台；` +
+        `来源日期：2024-05-09；` +
+        `https://example.invalid/synthetic-historical-price-${suffix}`,
+    },
+  };
+}
+
 test("public source catalog moves through human review, candidate directory and selection basis at 390px", async ({
   browser,
 }: {
@@ -186,6 +434,10 @@ test("public source catalog moves through human review, candidate directory and 
     await expect(xioSummary).toContainText("待核实");
     await expect(xioSummary).toContainText("有来源支持");
     await expect(xioSummary).toContainText("ccgp.gov.cn");
+    await expect(xioSummary).toContainText("报价文件第3页");
+    await expect(xioSummary).toContainText(
+      "不参与当前预算对照",
+    );
     await expect(xioSummary).toContainText(
       "不直接视为通用报价",
     );
@@ -322,25 +574,8 @@ test("public source catalog moves through human review, candidate directory and 
       klwFixture.reviewNote,
     );
 
-    const projectResponse = await customerPage.request.post(
-      "/api/projects",
-      {
-        data: {
-          name: `DEMO_MOCK 广州旧楼公开资料选型 ${suffix}`,
-          address:
-            "广东省广州市越秀区 DEMO_MOCK 合成地址（公开资料验收）",
-          installationScenario: "OLD_BUILDING_ADDITION",
-        },
-      },
-    );
-    expect(projectResponse.status(), await projectResponse.text()).toBe(
-      201,
-    );
-    const projectId = (
-      (await projectResponse.json()) as {
-        project: { id: string };
-      }
-    ).project.id;
+    const { projectId, requirement: confirmedRequirement } =
+      await createConfirmedProject(customerPage, suffix);
 
     await customerPage.goto(
       "/catalog?scenario=NEW_BUILDING_INSTALLATION",
@@ -374,15 +609,22 @@ test("public source catalog moves through human review, candidate directory and 
       `[data-catalog-product-id="${hitachiId}"]`,
     );
     await expect(catalogXio).toBeVisible();
+    await expect(catalogXio).toHaveAttribute(
+      "data-catalog-price-scope",
+      "HISTORICAL_PROJECT_WHOLE_ITEM",
+    );
     await expect(catalogXio).toContainText("Xmodel 3");
     await expect(catalogXio).toContainText("待核实");
+    await expect(catalogXio).toContainText("历史项目整项");
     await expect(catalogXio).toContainText("¥570,000");
     await expect(catalogXio).toContainText("浙江省衢州市");
     await expect(catalogXio).toContainText("有来源支持");
     await expect(catalogXio).toContainText("ccgp.gov.cn");
     await expect(catalogKone).toBeVisible();
-    await expect(catalogKone).toContainText("2500 kg");
-    await expect(catalogKone).toContainText("120 m");
+    await expect(catalogKone).toContainText("系列/型号上限");
+    await expect(catalogKone).toContainText(
+      "不是某一单一配置",
+    );
     await expect(catalogKone).toContainText("待核实");
     await expect(catalogKone).toContainText("kone.cn");
     await expect(catalogHitachi).toBeVisible();
@@ -419,93 +661,11 @@ test("public source catalog moves through human review, candidate directory and 
       ),
     ).toBeVisible();
 
-    const conversationResponse =
-      await customerPage.request.post(
-        `/api/projects/${projectId}/advisor/conversations`,
-        {
-          data: {
-            installationScenario: "OLD_BUILDING_ADDITION",
-          },
-        },
-      );
-    expect(
-      conversationResponse.status(),
-      await conversationResponse.text(),
-    ).toBe(201);
-    const conversationId = (
-      (await conversationResponse.json()) as {
-        conversation: { id: string };
-      }
-    ).conversation.id;
-    const messageResponse = await customerPage.request.post(
-      `/api/projects/${projectId}/advisor/conversations/${conversationId}/messages`,
-      {
-        data: {
-          content:
-            "广州住宅旧楼加装，6层，实际5站，层高2.75米，预算60万，外装不允许，需要轮椅通行。",
-        },
-      },
+    const selectionRun = await runSelection(
+      customerPage,
+      projectId,
+      confirmedRequirement.version,
     );
-    expect(
-      messageResponse.status(),
-      await messageResponse.text(),
-    ).toBe(201);
-    const draft = (
-      (await messageResponse.json()) as {
-        requirement: { version: number };
-      }
-    ).requirement;
-    const patched = await customerPage.request.patch(
-      `/api/projects/${projectId}/requirements`,
-      {
-        data: {
-          expectedVersion: draft.version,
-          installationScenario: "OLD_BUILDING_ADDITION",
-          buildingUse: "住宅",
-          buildingType: "住宅",
-          floorCount: 6,
-          stopCount: 5,
-          floorHeight: 2.75,
-          budgetMax: 600_000,
-          externalInstallationAllowed: false,
-          wheelchairAccessRequired: true,
-          clearFields: ["buildingHeight"],
-        },
-      },
-    );
-    expect(patched.status(), await patched.text()).toBe(200);
-    const editable = (
-      (await patched.json()) as {
-        requirement: { version: number };
-      }
-    ).requirement;
-    const confirmed = await customerPage.request.post(
-      `/api/projects/${projectId}/requirements/confirm`,
-      { data: { expectedVersion: editable.version } },
-    );
-    expect(confirmed.status(), await confirmed.text()).toBe(200);
-    const confirmedRequirement = (
-      (await confirmed.json()) as {
-        requirement: { id: string; version: number };
-      }
-    ).requirement;
-    const selectionResponse = await customerPage.request.post(
-      `/api/projects/${projectId}/selection-runs`,
-      {
-        data: {
-          requirementVersion: confirmedRequirement.version,
-        },
-      },
-    );
-    expect(
-      selectionResponse.status(),
-      await selectionResponse.text(),
-    ).toBe(201);
-    const selectionRun = (
-      (await selectionResponse.json()) as {
-        run: { id: string; requirementId: string };
-      }
-    ).run;
     expect(selectionRun.requirementId).toBe(
       confirmedRequirement.id,
     );
@@ -528,9 +688,25 @@ test("public source catalog moves through human review, candidate directory and 
       "data-requirement-status",
       "UNKNOWN",
     );
+    await expect(xioCard).toHaveAttribute(
+      "data-budget-assessment",
+      "UNKNOWN",
+    );
+    await expect(xioCard).toHaveAttribute(
+      "data-total-price-status",
+      "UNKNOWN",
+    );
+    await expect(xioCard).toHaveAttribute(
+      "data-price-scope",
+      "HISTORICAL_PROJECT_WHOLE_ITEM",
+    );
     await expect(xioCard).toContainText("630 kg");
     await expect(xioCard).toContainText("5 站");
     await expect(xioCard).toContainText("待核实");
+    await expect(xioCard).toContainText("历史项目整项价");
+    await expect(xioCard).toContainText(
+      "不参与当前预算对照",
+    );
     await expect(xioCard).toContainText("¥570,000");
     await expect(xioCard).toContainText("浙江省衢州市");
     await expect(xioCard).toContainText("ccgp.gov.cn");
@@ -625,6 +801,540 @@ test("public source catalog moves through human review, candidate directory and 
           "04b-hitachi-candidate-390.png",
           "05-public-selection-viewport-390.png",
           "06-public-selection-project-full-390.png",
+        ],
+      }),
+    );
+  } finally {
+    await adminContext.close();
+    await customerContext.close();
+  }
+});
+
+test("public catalog edits invalidate human review and historical project prices stay out of current budget at 390px", async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  test.setTimeout(600_000);
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerUsername = requiredEnv("E2E_CUSTOMER_USERNAME");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      path.join(
+        process.cwd(),
+        "test-results/public-source-catalog-r1",
+      ),
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+
+  const suffix = Date.now().toString(36);
+  const adminContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+  const customerContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+
+  try {
+    const adminPage = await adminContext.newPage();
+    const customerPage = await customerContext.newPage();
+    await fillLogin(adminPage, adminUsername, adminPassword);
+    await fillLogin(customerPage, customerUsername, customerPassword);
+
+    const candidate = syntheticHistoricalCandidate(suffix);
+    const expectedModelCode = `${candidate.modelCode}-${suffix}`;
+
+    const directCreate = await adminPage.request.post(
+      "/api/admin/catalog/products",
+      {
+        data: {
+          ...candidate,
+          modelCode: `${candidate.modelCode}-DIRECT-${suffix}`,
+          verificationStatus: "VERIFIED",
+        },
+      },
+    );
+    expect(directCreate.status(), await directCreate.text()).toBe(409);
+    expect(
+      (
+        (await directCreate.json()) as {
+          error?: { code?: string };
+        }
+      ).error?.code,
+    ).toBe("CATALOG_REVIEW_REQUIRED");
+    const adminProductsResponse = await adminPage.request.get(
+      "/api/admin/catalog/products",
+    );
+    expect(adminProductsResponse.status()).toBe(200);
+    const adminProducts = (await adminProductsResponse.json()) as {
+      products: Array<{ modelCode: string }>;
+    };
+    expect(
+      adminProducts.products.some(
+        (product) =>
+          product.modelCode ===
+          `${candidate.modelCode}-DIRECT-${suffix}`,
+      ),
+    ).toBe(false);
+
+    const productId = await createProduct(
+      adminPage,
+      candidate,
+      suffix,
+    );
+    const { projectId, requirement } =
+      await createConfirmedProject(customerPage, suffix);
+
+    await adminPage.goto(`/admin/products/${productId}`, {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      adminPage.locator(
+        '[data-public-candidate-status="UNVERIFIED"]',
+      ),
+    ).toBeVisible();
+    await adminPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "05-unreviewed-admin-pending-390.png",
+      ),
+      fullPage: true,
+    });
+    await customerPage.goto(
+      `/catalog?scenario=OLD_BUILDING_ADDITION&q=${encodeURIComponent(expectedModelCode)}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      customerPage.locator(
+        `[data-catalog-product-id="${productId}"]`,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      customerPage.getByText("当前筛选条件下没有可展示产品。"),
+    ).toBeVisible();
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "05a-unreviewed-hidden-catalog-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const reviewForm = adminPage.locator(
+      "[data-product-review-form]",
+    );
+    await reviewForm
+      .getByRole("combobox", { name: "审核结果", exact: true })
+      .selectOption("VERIFIED");
+    await reviewForm
+      .getByLabel("审核说明", { exact: true })
+      .fill(
+        "SYNTHETIC_E2E 人工审核：完整规格卡片仅用于验证历史项目价不参与当前预算判断。",
+      );
+    await reviewForm
+      .getByRole("button", { name: "提交人工审核" })
+      .click();
+    await expect(
+      adminPage.locator(
+        '[data-public-candidate-status="VERIFIED"]',
+      ),
+    ).toBeVisible();
+
+    await customerPage.goto(
+      `/catalog?scenario=OLD_BUILDING_ADDITION&q=${encodeURIComponent(expectedModelCode)}`,
+      { waitUntil: "networkidle" },
+    );
+    const catalogCard = customerPage.locator(
+      `[data-catalog-product-id="${productId}"]`,
+    );
+    await expect(catalogCard).toBeVisible();
+    await expect(catalogCard).toHaveAttribute(
+      "data-catalog-price-scope",
+      "HISTORICAL_PROJECT_WHOLE_ITEM",
+    );
+    await expect(catalogCard).toContainText("SYNTHETIC_E2E");
+    await expect(catalogCard).toContainText("历史项目整项");
+    await expect(catalogCard).toContainText("¥570,000");
+    await expect(catalogCard).toContainText("浙江省衢州市");
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "06-reviewed-visible-catalog-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const initialRun = await runSelection(
+      customerPage,
+      projectId,
+      requirement.version,
+    );
+    const initialCandidate = findSelectionCandidate(
+      initialRun,
+      productId,
+    );
+    expect(initialCandidate).toMatchObject({
+      budgetAssessment: "UNKNOWN",
+      recommendationType: "UNKNOWN_BUDGET",
+      requirementResolution: {
+        requirementCoverageStatus: "SATISFIED",
+      },
+      budgetComparison: {
+        totalPriceStatus: "UNKNOWN",
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        priceRegion: "浙江省衢州市",
+        equipmentPriceAmount: 510_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 570_000,
+        worthComparing: false,
+      },
+    });
+    expect(
+      initialCandidate?.budgetComparison?.totalAmount,
+    ).toBeUndefined();
+    expect(
+      initialRun.result.recommendations.some(
+        (item) => item.product.productId === productId,
+      ),
+    ).toBe(false);
+    expect(
+      initialRun.result.alternatives.some(
+        (item) => item.product.productId === productId,
+      ),
+    ).toBe(false);
+    expect(
+      initialRun.result.improvementCandidates.some(
+        (item) => item.product.productId === productId,
+      ),
+    ).toBe(false);
+    expect(
+      (initialRun.result.overBudgetCandidates ?? []).some(
+        (item) => item.product.productId === productId,
+      ),
+    ).toBe(false);
+
+    const directUpdate = await adminPage.request.patch(
+      `/api/admin/catalog/products/${productId}`,
+      {
+        data: {
+          name: candidate.name,
+          description: candidate.description,
+          applicableScenarios: candidate.applicableScenarios,
+          verificationStatus: "VERIFIED",
+          sourceReference: candidate.sourceReference,
+          specification: {
+            ...candidate.specification,
+            maxTravelM: 31,
+          },
+          price: candidate.price,
+        },
+      },
+    );
+    expect(directUpdate.status(), await directUpdate.text()).toBe(409);
+    expect(
+      (
+        (await directUpdate.json()) as {
+          error?: { code?: string };
+        }
+      ).error?.code,
+    ).toBe("CATALOG_REVIEW_REQUIRED");
+    const afterRejectedUpdate = await adminPage.request.get(
+      `/api/admin/catalog/products/${productId}`,
+    );
+    expect(afterRejectedUpdate.status()).toBe(200);
+    const rejectedProduct = (await afterRejectedUpdate.json()) as {
+      product: {
+        verificationStatus: string;
+        specification: { maxTravelM?: number };
+      };
+    };
+    expect(rejectedProduct.product.verificationStatus).toBe(
+      "VERIFIED",
+    );
+    expect(rejectedProduct.product.specification.maxTravelM).toBe(
+      30,
+    );
+
+    await adminPage.goto(`/admin/products/${productId}`, {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      adminPage.locator(
+        '[data-public-candidate-status="VERIFIED"]',
+      ),
+    ).toBeVisible();
+    await adminPage
+      .locator("[data-public-source-edit-section] summary")
+      .click();
+    const editForm = adminPage.locator(
+      "[data-public-source-edit-form]",
+    );
+    await expect(editForm).toBeVisible();
+    const sourceField = editForm.getByRole("textbox", {
+      name: "公开来源（链接、日期、页码/表项）",
+      exact: true,
+    });
+    const existingSource = await sourceField.inputValue();
+    await sourceField.fill(
+      `${existingSource}；复核编辑：来源复核更新 2026-12-20`,
+    );
+    await editForm
+      .getByRole("spinbutton", {
+        name: "最大行程 m",
+        exact: true,
+      })
+      .fill("32");
+    await editForm
+      .getByRole("button", {
+        name: "保存修改并退回待审核",
+      })
+      .click();
+    await expect(
+      adminPage.locator(
+        '[data-public-candidate-status="UNVERIFIED"]',
+      ),
+    ).toBeVisible();
+    await adminPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "07-edited-admin-pending-390.png",
+      ),
+      fullPage: true,
+    });
+
+    await customerPage.goto(
+      `/catalog?scenario=OLD_BUILDING_ADDITION&q=${encodeURIComponent(expectedModelCode)}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      customerPage.locator(
+        `[data-catalog-product-id="${productId}"]`,
+      ),
+    ).toHaveCount(0);
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "08-edited-hidden-catalog-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const runsAfterEdit = await listSelectionRuns(
+      customerPage,
+      projectId,
+    );
+    const preservedRun = runsAfterEdit.find(
+      (run) => run.id === initialRun.id,
+    );
+    expect(preservedRun).toBeDefined();
+    const preservedCandidate = preservedRun
+      ? findSelectionCandidate(preservedRun, productId)
+      : undefined;
+    expect(preservedCandidate).toMatchObject({
+      product: {
+        specification: {
+          maxTravelM: 30,
+        },
+      },
+      budgetComparison: {
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        wholeItemPriceAmount: 570_000,
+      },
+    });
+    const editedRun = await runSelection(
+      customerPage,
+      projectId,
+      requirement.version,
+    );
+    expect(
+      selectionRunContainsProduct(editedRun, productId),
+    ).toBe(false);
+
+    await adminPage.goto(`/admin/products/${productId}`, {
+      waitUntil: "networkidle",
+    });
+    const reReviewForm = adminPage.locator(
+      "[data-product-review-form]",
+    );
+    await reReviewForm
+      .getByRole("combobox", { name: "审核结果", exact: true })
+      .selectOption("VERIFIED");
+    await reReviewForm
+      .getByLabel("审核说明", { exact: true })
+      .fill(
+        "SYNTHETIC_E2E 复审通过：修改后重新人工审核；历史项目价仍不参与当前预算判断。",
+      );
+    await reReviewForm
+      .getByRole("button", { name: "提交人工审核" })
+      .click();
+    await expect(
+      adminPage.locator(
+        '[data-public-candidate-status="VERIFIED"]',
+      ),
+    ).toBeVisible();
+
+    await customerPage.goto(
+      `/catalog?scenario=OLD_BUILDING_ADDITION&q=${encodeURIComponent(expectedModelCode)}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      customerPage.locator(
+        `[data-catalog-product-id="${productId}"]`,
+      ),
+    ).toBeVisible();
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "09-rereviewed-visible-catalog-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const restoredRun = await runSelection(
+      customerPage,
+      projectId,
+      requirement.version,
+    );
+    const restoredCandidate = findSelectionCandidate(
+      restoredRun,
+      productId,
+    );
+    expect(restoredCandidate).toMatchObject({
+      product: {
+        specification: {
+          maxTravelM: 32,
+        },
+      },
+      budgetAssessment: "UNKNOWN",
+      recommendationType: "UNKNOWN_BUDGET",
+      requirementResolution: {
+        requirementCoverageStatus: "SATISFIED",
+      },
+      budgetComparison: {
+        totalPriceStatus: "UNKNOWN",
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        priceRegion: "浙江省衢州市",
+        equipmentPriceAmount: 510_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 570_000,
+        worthComparing: false,
+      },
+    });
+    expect(
+      restoredCandidate?.budgetComparison?.totalAmount,
+    ).toBeUndefined();
+
+    await customerPage.goto(`/projects/${projectId}`, {
+      waitUntil: "networkidle",
+    });
+    const restoredCard = customerPage.locator(
+      `[data-selection-run-id="${restoredRun.id}"] [data-selection-group="budget-unknown"] [data-selection-candidate="${productId}"]`,
+    );
+    await restoredCard.scrollIntoViewIfNeeded();
+    await expect(restoredCard).toBeVisible();
+    await expect(restoredCard).toHaveAttribute(
+      "data-budget-assessment",
+      "UNKNOWN",
+    );
+    await expect(restoredCard).toHaveAttribute(
+      "data-total-price-status",
+      "UNKNOWN",
+    );
+    await expect(restoredCard).toHaveAttribute(
+      "data-price-scope",
+      "HISTORICAL_PROJECT_WHOLE_ITEM",
+    );
+    await expect(restoredCard).toContainText(
+      "总预算暂不可判断",
+    );
+    await expect(restoredCard).toContainText("历史项目整项价");
+    await expect(restoredCard).toContainText("浙江省衢州市");
+    await expect(restoredCard).toContainText("¥570,000");
+    await expect(restoredCard).toContainText("¥510,000");
+    await expect(restoredCard).toContainText("¥60,000");
+    await expect(restoredCard).not.toContainText("参考预算内");
+    await expect(restoredCard).not.toContainText("超出参考预算");
+    await expect(restoredCard).not.toContainText(
+      "值得比较：整项价格超出参考预算",
+    );
+    await expect(
+      customerPage.locator(
+        `[data-selection-run-id="${restoredRun.id}"] [data-selection-group="comparable"] [data-selection-candidate="${productId}"]`,
+      ),
+    ).toHaveCount(0);
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "10-historical-price-budget-unknown-390.png",
+      ),
+    });
+    await restoredCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "10a-historical-price-card-390.png",
+      ),
+    });
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "11-historical-project-full-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const auditResponse = await adminPage.request.get(
+      "/api/admin/audit",
+    );
+    expect(auditResponse.status(), await auditResponse.text()).toBe(
+      200,
+    );
+    const auditBody = (await auditResponse.json()) as {
+      auditLogs: Array<{ action: string; objectId: string }>;
+    };
+    expect(
+      auditBody.auditLogs.filter(
+        (entry) =>
+          entry.action === "catalog.product.reviewed" &&
+          entry.objectId === productId,
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      auditBody.auditLogs.filter(
+        (entry) =>
+          entry.action === "catalog.product.updated" &&
+          entry.objectId === productId,
+      ).length,
+    ).toBeGreaterThanOrEqual(1);
+
+    console.log(
+      JSON.stringify({
+        event: "PUBLIC_SOURCE_CATALOG_R2_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId,
+        requirementId: requirement.id,
+        productId,
+        initialSelectionRunId: initialRun.id,
+        editedSelectionRunId: editedRun.id,
+        restoredSelectionRunId: restoredRun.id,
+        screenshots: [
+          "05-unreviewed-admin-pending-390.png",
+          "05a-unreviewed-hidden-catalog-390.png",
+          "06-reviewed-visible-catalog-390.png",
+          "07-edited-admin-pending-390.png",
+          "08-edited-hidden-catalog-390.png",
+          "09-rereviewed-visible-catalog-390.png",
+          "10-historical-price-budget-unknown-390.png",
+          "10a-historical-price-card-390.png",
+          "11-historical-project-full-390.png",
         ],
       }),
     );

@@ -4,6 +4,10 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import {
+  toHistoricalProjectPriceScope,
+  type FeePriceScope,
+} from "@/modules/mvp/catalog-presentation";
+import {
   BUSINESS_SCENARIO_CODES,
   getScenarioPresentation,
 } from "@/modules/workbench/presentation";
@@ -44,6 +48,7 @@ export function PublicSourceCandidateForm() {
     const form = new FormData(event.currentTarget);
     const sourceUrl = String(form.get("sourceUrl") ?? "").trim();
     const sourceDate = String(form.get("sourceDate") ?? "").trim();
+    const sourceCitation = optionalText(form, "sourceCitation");
     if (!/^https?:\/\//i.test(sourceUrl)) {
       setMessage("来源链接必须以 http:// 或 https:// 开头。");
       setPending(false);
@@ -55,6 +60,10 @@ export function PublicSourceCandidateForm() {
       return;
     }
 
+    const priceComparabilityRaw = String(
+      form.get("priceComparability") ??
+        "HISTORICAL_PROJECT_REFERENCE",
+    );
     const priceScopeRaw = String(form.get("priceScope") ?? "UNSPECIFIED");
     const priceRegion = optionalText(form, "priceRegion");
     const priceProjectAndScope = optionalText(
@@ -99,6 +108,14 @@ export function PublicSourceCandidateForm() {
       setPending(false);
       return;
     }
+    const effectivePriceScope =
+      hasPriceInput && priceScopeRaw !== "UNSPECIFIED"
+        ? priceComparabilityRaw === "CURRENT_COMPARABLE"
+          ? (priceScopeRaw as FeePriceScope)
+          : toHistoricalProjectPriceScope(
+              priceScopeRaw as FeePriceScope,
+            )
+        : undefined;
 
     const wheelchairRaw = String(
       form.get("supportsWheelchairAccess") ?? "UNSPECIFIED",
@@ -119,7 +136,11 @@ export function PublicSourceCandidateForm() {
       return;
     }
 
-    const sourceReference = `公开资料：${sourceUrl}；来源日期：${sourceDate}`;
+    const sourceReference =
+      `公开资料：${sourceUrl}；来源日期：${sourceDate}` +
+      (sourceCitation
+        ? `；页码/表项：${sourceCitation}`
+        : "");
     const payload = {
       manufacturerName: String(
         form.get("manufacturerName") ?? "",
@@ -157,7 +178,7 @@ export function PublicSourceCandidateForm() {
                 form.get("currency") ?? "CNY",
               ).trim() || "CNY",
               region: priceRegion ?? "",
-              priceScope: priceScopeRaw,
+              priceScope: effectivePriceScope,
               equipmentPriceAmount,
               installationFeeAmount,
               wholeItemPriceAmount,
@@ -254,6 +275,14 @@ export function PublicSourceCandidateForm() {
           required
         />
       </label>
+      <label className="text-sm font-medium">
+        页码 / 表项 / 原文摘录
+        <input
+          className="admin-input mt-1"
+          name="sourceCitation"
+          placeholder="如：报价文件第3页《开标一览表》设备费第1项"
+        />
+      </label>
       <label className="text-sm font-medium md:col-span-2">
         适用条件 / 说明
         <textarea
@@ -345,8 +374,23 @@ export function PublicSourceCandidateForm() {
           公开价格参考（未公开留空 → 待核实）
         </legend>
         <p className="text-xs leading-5 text-slate-500 md:col-span-3">
-          如填写公开中标价，必须保留项目、地区、费用口径、日期和来源；该价格只按记录口径参考，不直接当作通用报价。
+          如填写公开中标价，必须保留项目、地区、费用口径、日期和来源；历史项目公开价不参与当前预算判断，当前可比报价需有明确的当前项目依据。
         </p>
+        <label className="text-sm md:col-span-3">
+          价格性质
+          <select
+            className="admin-input mt-1"
+            defaultValue="HISTORICAL_PROJECT_REFERENCE"
+            name="priceComparability"
+          >
+            <option value="HISTORICAL_PROJECT_REFERENCE">
+              历史项目公开价（仅作参考，不参与当前预算对照）
+            </option>
+            <option value="CURRENT_COMPARABLE">
+              当前可比报价（需可核对的当前项目依据）
+            </option>
+          </select>
+        </label>
         <label className="text-sm">
           价格口径
           <select

@@ -56,7 +56,7 @@ export default async function CatalogPage({
         <h1 className="mt-2 text-3xl font-semibold">电梯产品目录</h1>
         <p className="mt-2 max-w-3xl text-slate-600">
           仅展示 DEMO_MOCK 或已审核数据。参数与价格仍需销售、技术审核和正式询价确认。
-          公开中标价按项目、地区和费用口径留档，不直接作为通用报价；未公开参数与价格标为“待核实”。
+          公开中标价按项目、地区和费用口径留档，不直接作为通用报价；历史项目价不参与当前预算判断；未公开参数与价格标为“待核实”。
         </p>
         <form className="mt-5 grid gap-3 md:grid-cols-[1fr_220px_auto]" method="get">
           <label className="text-sm font-medium">
@@ -93,6 +93,12 @@ export default async function CatalogPage({
             <article
               className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-6"
               data-catalog-product-id={product.productId}
+              data-catalog-price-scope={
+                product.price?.priceScope ?? "NONE"
+              }
+              data-catalog-verification-status={
+                product.verificationStatus
+              }
               key={product.productId}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -123,6 +129,14 @@ export default async function CatalogPage({
                   .map((item) => getScenarioPresentation(item).label)
                   .join("、")}
               </p>
+              {product.description ? (
+                <p
+                  className="mt-3 whitespace-pre-wrap break-words text-xs leading-5 text-slate-600"
+                  data-catalog-product-description
+                >
+                  {product.description}
+                </p>
+              ) : null}
               <p className="mt-2 text-sm text-slate-600">
                 参考价格：{catalogPriceSummary(product.price)}
               </p>

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { productReviewSchema } from "../src/index";
+import {
+  productCreateSchema,
+  productReviewSchema,
+} from "../src/index";
 
 describe("product catalog review contract", () => {
   it("accepts explicit human review decisions with a required note", () => {
@@ -47,5 +50,44 @@ describe("product catalog review contract", () => {
         unexpected: true,
       }).success,
     ).toBe(false);
+  });
+
+  it("accepts structured historical project price scopes alongside current price scopes", () => {
+    const base = {
+      manufacturerName: "合成厂商",
+      brandName: "合成品牌",
+      modelCode: "SYNTH-HIST-1",
+      name: "合成历史项目价候选",
+      applicableScenarios: ["OLD_BUILDING_ADDITION"],
+      verificationStatus: "UNVERIFIED",
+      sourceReference: "公开资料：https://example.invalid/source；2024-05-09",
+      specification: {
+        capacityKg: 630,
+        machineRoomType: "MRL",
+      },
+    };
+    for (const priceScope of [
+      "WHOLE_ITEM",
+      "HISTORICAL_PROJECT_WHOLE_ITEM",
+      "HISTORICAL_PROJECT_EQUIPMENT_ONLY",
+      "HISTORICAL_PROJECT_INSTALLATION_ONLY",
+      "HISTORICAL_PROJECT_UNKNOWN",
+    ] as const) {
+      expect(
+        productCreateSchema.safeParse({
+          ...base,
+          price: {
+            wholeItemPriceAmount: 570_000,
+            priceScope,
+            currency: "CNY",
+            region: "浙江省衢州市",
+            validityStatus: "VALID",
+            sourceReference:
+              "合成价格来源 2024-05-09 https://example.invalid/price",
+          },
+        }).success,
+        priceScope,
+      ).toBe(true);
+    }
   });
 });

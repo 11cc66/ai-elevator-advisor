@@ -30,6 +30,14 @@ const PRICE_SCOPE_LABELS: Record<PriceScope, string> = {
   INSTALLATION_ONLY: "仅安装费（不含设备与整项费用）",
   WHOLE_ITEM: "整项价格（设备、安装及已声明范围）",
   UNKNOWN: "价格口径或范围不明",
+  HISTORICAL_PROJECT_EQUIPMENT_ONLY:
+    "历史项目设备价（不参与当前预算对照）",
+  HISTORICAL_PROJECT_INSTALLATION_ONLY:
+    "历史项目安装费（不参与当前预算对照）",
+  HISTORICAL_PROJECT_WHOLE_ITEM:
+    "历史项目整项价（不参与当前预算对照）",
+  HISTORICAL_PROJECT_UNKNOWN:
+    "历史项目价格口径待核实（不参与当前预算对照）",
 };
 
 function getPriceScopeLabel(scope: PriceScope | undefined): string {
@@ -189,7 +197,7 @@ function BudgetSummary({
         </p>
       ) : null}
       <p className="mt-2 text-xs leading-5 text-slate-500">
-        公开中标价或项目价格仅按记录的项目、地区、费用口径参考，不视为通用报价。
+        公开中标价或历史项目价格仅按记录的项目、地区、费用口径留档，不视为当前通用报价；历史项目价不参与当前预算判断。
       </p>
     </div>
   );
@@ -246,6 +254,9 @@ export function SelectionComparisonCard({
       data-budget-assessment={candidate.budgetAssessment}
       data-total-price-status={
         candidate.budgetComparison?.totalPriceStatus ?? "UNKNOWN"
+      }
+      data-price-scope={
+        candidate.budgetComparison?.priceScope ?? "UNKNOWN"
       }
       data-worth-comparing={
         candidate.budgetComparison?.worthComparing ? "true" : "false"

@@ -4,6 +4,8 @@ import {
   SELECTION_ENGINE_VERSION,
   describeSelectionEngine,
   evaluateSelection,
+  isHistoricalProjectPriceScope,
+  toFeePriceScope,
   type SelectionProduct,
   type SelectionRequirement,
 } from "../src/index.js";
@@ -967,6 +969,136 @@ describe("deterministic selection engine", () => {
       result.unknownCandidates?.[0]?.budgetComparison
         ?.worthComparing,
     ).not.toBe(true);
+  });
+
+  it("keeps historical project prices out of current budget verdicts while preserving current comparable and DEMO_MOCK pricing", () => {
+    const historicalProjectPrice = product({
+      productId: "historical-complete",
+      modelCode: "HISTORICAL-COMPLETE",
+      price: {
+        ...defaultPrice,
+        minimumAmount: 570_000,
+        maximumAmount: 570_000,
+        equipmentPriceAmount: 510_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 570_000,
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        currency: "CNY",
+        region: "浙江省衢州市",
+        validityStatus: "VALID",
+        sourceReference:
+          "2024年度衢州市历史项目公开中标价（非当前项目可比价）",
+      },
+    });
+    const currentComparablePrice = product({
+      productId: "current-comparable",
+      modelCode: "CURRENT-COMPARABLE",
+      price: {
+        ...defaultPrice,
+        minimumAmount: 590_000,
+        maximumAmount: 590_000,
+        equipmentPriceAmount: 530_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 590_000,
+        priceScope: "WHOLE_ITEM",
+        currency: "CNY",
+        region: "广东省广州市",
+        validityStatus: "VALID",
+        sourceReference: "当前项目可比整项报价来源",
+      },
+    });
+    const demoPrice = product({
+      productId: "demo-comparable",
+      modelCode: "DEMO-COMPARABLE",
+      price: {
+        ...defaultPrice,
+        minimumAmount: 590_000,
+        maximumAmount: 590_000,
+        equipmentPriceAmount: 530_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 590_000,
+        priceScope: "WHOLE_ITEM",
+        currency: "CNY",
+        region: "DEMO",
+        validityStatus: "DEMO_MOCK",
+        sourceReference: "DEMO_MOCK synthetic whole-item quote",
+      },
+    });
+
+    const result = evaluateSelection(requirement, [
+      historicalProjectPrice,
+      currentComparablePrice,
+      demoPrice,
+    ]);
+
+    expect(result.recommendations).toHaveLength(1);
+    expect(result.alternatives).toHaveLength(1);
+    expect(result.improvementCandidates).toHaveLength(0);
+    expect(result.overBudgetCandidates).toHaveLength(0);
+    expect(
+      [...result.recommendations, ...result.alternatives].map(
+        (candidate) => candidate.product.productId,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "current-comparable",
+        "demo-comparable",
+      ]),
+    );
+    for (const candidate of [
+      ...result.recommendations,
+      ...result.alternatives,
+    ]) {
+      expect(candidate.budgetAssessment).toBe("WITHIN_BUDGET");
+      expect(candidate.budgetComparison).toMatchObject({
+        totalPriceStatus: "DETERMINED",
+        priceScope: "WHOLE_ITEM",
+        totalAmount: 590_000,
+      });
+    }
+
+    const historicalCandidate =
+      result.budgetUnknownCandidates?.[0];
+    expect(historicalCandidate).toMatchObject({
+      product: { productId: "historical-complete" },
+      recommendationType: "UNKNOWN_BUDGET",
+      budgetAssessment: "UNKNOWN",
+      budgetComparison: {
+        totalPriceStatus: "UNKNOWN",
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        currency: "CNY",
+        priceRegion: "浙江省衢州市",
+        equipmentPriceAmount: 510_000,
+        installationFeeAmount: 60_000,
+        wholeItemPriceAmount: 570_000,
+        priceEvidenceConflict: false,
+        worthComparing: false,
+      },
+      requirementResolution: {
+        requirementCoverageStatus: "SATISFIED",
+      },
+    });
+    expect(
+      historicalCandidate?.budgetComparison?.totalAmount,
+    ).toBeUndefined();
+    expect(
+      historicalCandidate?.budgetComparison?.totalPriceReason,
+    ).toContain("历史项目公开价");
+    expect(
+      historicalCandidate?.budgetComparison?.totalPriceReason,
+    ).toContain("不参与当前预算判断");
+    expect(
+      result.budgetUnknownCandidates?.map(
+        (candidate) => candidate.product.productId,
+      ),
+    ).toEqual(["historical-complete"]);
+    expect(
+      isHistoricalProjectPriceScope("HISTORICAL_PROJECT_WHOLE_ITEM"),
+    ).toBe(true);
+    expect(isHistoricalProjectPriceScope("WHOLE_ITEM")).toBe(false);
+    expect(
+      toFeePriceScope("HISTORICAL_PROJECT_WHOLE_ITEM"),
+    ).toBe("WHOLE_ITEM");
   });
 
   it("uses a new rule version for new evaluations", () => {
