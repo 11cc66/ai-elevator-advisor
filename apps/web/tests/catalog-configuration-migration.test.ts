@@ -62,4 +62,24 @@ describe("same-model multi-configuration migration", () => {
       'ON "product_model"("brandId", "modelCode", "configurationCode")',
     );
   });
+
+  it("runs the index swap in one explicit transaction and creates the new index before dropping the old one", () => {
+    const beginIndex = migration.indexOf("\nBEGIN;\n");
+    const addColumnIndex = migration.indexOf('ADD COLUMN "configurationCode"');
+    const createNewIndex = migration.indexOf(
+      'CREATE UNIQUE INDEX "product_model_brandId_modelCode_configurationCode_key"',
+    );
+    const dropOldIndex = migration.indexOf(
+      'DROP INDEX "product_model_brandId_modelCode_key"',
+    );
+    const commitIndex = migration.indexOf("\nCOMMIT;\n");
+
+    expect(migration.match(/\bBEGIN;/g)).toHaveLength(1);
+    expect(migration.match(/\bCOMMIT;/g)).toHaveLength(1);
+    expect(beginIndex).toBeGreaterThan(-1);
+    expect(addColumnIndex).toBeGreaterThan(beginIndex);
+    expect(createNewIndex).toBeGreaterThan(addColumnIndex);
+    expect(dropOldIndex).toBeGreaterThan(createNewIndex);
+    expect(commitIndex).toBeGreaterThan(dropOldIndex);
+  });
 });
