@@ -287,10 +287,22 @@ function productSummary(value: unknown): {
   const productId =
     readString(product?.productId) ??
     `unknown-product-${readString(product?.modelCode) ?? "missing"}`;
+  const modelCode = readString(product?.modelCode);
+  const configurationCode = readString(
+    product?.configurationCode,
+  );
+  const modelLabel = [
+    modelCode,
+    configurationCode
+      ? `配置 ${configurationCode}`
+      : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
   const identityParts = [
     readString(product?.manufacturer),
     readString(product?.brand),
-    readString(product?.modelCode),
+    modelLabel || null,
   ].filter((part): part is string => part !== null);
   const productName = readString(product?.name);
   return {

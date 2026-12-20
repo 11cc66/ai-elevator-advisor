@@ -36,4 +36,4 @@
 - 历史项目价继续使用既有 `priceScope` 字段，以 `HISTORICAL_PROJECT_*` 与 `EQUIPMENT_ONLY`、`INSTALLATION_ONLY`、`WHOLE_ITEM`、`UNKNOWN` 区分；不依赖文案关键词，也不需要迁移。
 - 选型引擎对历史项目价返回 `budgetAssessment=UNKNOWN`、`totalPriceStatus=UNKNOWN`、`worthComparing=false`；当前可比整项价与 `DEMO_MOCK` 价格仍按原规则参与预算对照。
 
-当前 `product_model` 仍沿用既有“品牌 + 型号”唯一约束，不包含配置维度；同型号多配置需要后续迁移。候选登记和审核只复用现有 `CATALOG_MANAGE` 权限，没有新增独立审核人角色或迁移。
+`product_model` 的唯一约束已由后续迁移扩展为“品牌 + 型号 + 配置标识”，同型号多配置的规则、迁移兼容和审核绑定见 `docs/product/catalog-model-configuration-r1.md`。候选登记和审核继续复用现有 `CATALOG_MANAGE` 权限，没有新增独立审核人角色。

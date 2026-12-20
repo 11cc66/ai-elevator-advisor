@@ -121,6 +121,7 @@ function catalogProduct(
     manufacturerName: "虚构厂家初筛勘察",
     brandName: "初筛到勘察合成品牌",
     modelCode,
+    configurationCode: "DEFAULT",
     name: `DEMO 初筛到勘察候选 ${modelCode}`,
     applicableScenarios: ["OLD_BUILDING_ADDITION"],
     verificationStatus: "DEMO_MOCK",

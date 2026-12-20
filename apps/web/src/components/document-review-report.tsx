@@ -159,7 +159,9 @@ export function DocumentReviewReportView({
         <div className="rounded-xl border border-slate-300 p-4">
           <p className="text-xs text-slate-500">初步选型</p>
           <p className="mt-1 text-xl font-semibold">
-            {report.selection.primaryRecommendation?.modelCode ?? "暂无匹配"}
+            {report.selection.primaryRecommendation
+              ? `${report.selection.primaryRecommendation.modelCode}${report.selection.primaryRecommendation.configurationCode ? ` · 配置 ${report.selection.primaryRecommendation.configurationCode}` : ""}`
+              : "暂无匹配"}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {report.selection.status} · {report.selection.rulesVersion}
@@ -264,6 +266,9 @@ export function DocumentReviewReportView({
               {report.selection.primaryRecommendation.manufacturer} ·{" "}
               {report.selection.primaryRecommendation.brand} ·{" "}
               {report.selection.primaryRecommendation.modelCode}
+              {report.selection.primaryRecommendation.configurationCode
+                ? ` · 配置 ${report.selection.primaryRecommendation.configurationCode}`
+                : ""}
             </p>
             <p className="mt-1">
               {report.selection.primaryRecommendation.name}

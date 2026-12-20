@@ -46,6 +46,7 @@ export interface PublicSourceCandidateEditInitial {
   manufacturer: string;
   brand: string;
   modelCode: string;
+  configurationCode: string;
   name: string;
   description?: string;
   applicableScenarios: string[];
@@ -260,7 +261,7 @@ export function PublicSourceEditForm({
     >
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950 md:col-span-3">
         正在修改：{initial.manufacturer} / {initial.brand} /{" "}
-        {initial.modelCode}。修改来源、场景、规格或价格并保存后，原审核会失效，候选将退回待审核并退出客户目录和新的选型。
+        {initial.modelCode} / 配置 {initial.configurationCode}（创建后固定）。修改来源、场景、规格或价格并保存后，原审核会失效，候选将退回待审核并退出客户目录和新的选型。
       </div>
       <label className="text-sm font-medium md:col-span-2">
         产品名称

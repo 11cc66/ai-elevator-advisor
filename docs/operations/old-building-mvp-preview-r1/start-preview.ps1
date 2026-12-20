@@ -1858,7 +1858,7 @@ ALTER ROLE "elevator_maintenance_login_v2" PASSWORD '$maintenancePassword';
     -LogName "10-ownership-after-migrations.log" `
     -Variables @(
       "expected_database=$databaseName",
-      "expected_migration_count=35"
+      "expected_migration_count=36"
     )
 
   Write-Step "SYNTHETIC_SEED"

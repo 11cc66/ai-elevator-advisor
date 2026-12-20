@@ -71,6 +71,7 @@ interface ProductRow {
   manufacturer: string;
   brand: string;
   modelCode: string;
+  configurationCode: string;
   name: string;
   description: string | null;
   applicableScenarios: InstallationScenario[];
@@ -123,6 +124,31 @@ interface ProductAuditContext {
 
 function asJson(value: unknown): string {
   return JSON.stringify(value);
+}
+
+function isUniqueConstraintViolation(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const record = error as Record<string, unknown>;
+  if (record.code === "P2002") {
+    return true;
+  }
+  const meta = record.meta;
+  if (
+    typeof meta === "object" &&
+    meta !== null &&
+    (meta as Record<string, unknown>).code === "23505"
+  ) {
+    return true;
+  }
+  return (
+    typeof record.message === "string" &&
+    (record.message.includes("23505") ||
+      record.message.includes(
+        "duplicate key value violates unique constraint",
+      ))
+  );
 }
 
 function assertActionableSalesHandoffSelection<
@@ -601,6 +627,7 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
     manufacturer: row.manufacturer,
     brand: row.brand,
     modelCode: row.modelCode,
+    configurationCode: row.configurationCode,
     name: row.name,
     description: row.description ?? undefined,
     sourceReference: row.sourceReference ?? undefined,
@@ -667,7 +694,8 @@ export async function listCatalogProducts(): Promise<CatalogProductRecord[]> {
   const rows = await prisma.$queryRaw<ProductRow[]>`
     SELECT
       p."id" AS "productId", m."name" AS "manufacturer", b."name" AS "brand",
-      p."modelCode", p."name", p."description", p."applicableScenarios",
+      p."modelCode", p."configurationCode", p."name", p."description",
+      p."applicableScenarios",
       p."verificationStatus",
       p."sourceReference",
       s."sourceReference" AS "specificationSourceReference",
@@ -701,7 +729,7 @@ export async function listCatalogProducts(): Promise<CatalogProductRecord[]> {
       LIMIT 1
     ) pr ON TRUE
     WHERE p."active" = TRUE
-    ORDER BY m."name", b."name", p."modelCode"
+    ORDER BY m."name", b."name", p."modelCode", p."configurationCode"
   `;
   return rows.map(productFromRow);
 }
@@ -712,7 +740,8 @@ export async function getCatalogProduct(
   const rows = await prisma.$queryRaw<ProductRow[]>`
     SELECT
       p."id" AS "productId", m."name" AS "manufacturer", b."name" AS "brand",
-      p."modelCode", p."name", p."description", p."applicableScenarios",
+      p."modelCode", p."configurationCode", p."name", p."description",
+      p."applicableScenarios",
       p."verificationStatus",
       p."sourceReference",
       s."sourceReference" AS "specificationSourceReference",
@@ -772,136 +801,169 @@ export async function createCatalogProduct(
   const specificationId = randomUUID();
   const priceId = randomUUID();
 
-  await prisma.$transaction(async (tx) => {
-    const manufacturers = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO "product_manufacturer"
-        ("id", "name", "supplier", "verificationStatus", "sourceReference", "createdAt", "updatedAt")
-      VALUES
-        (${manufacturerId}, ${input.manufacturerName}, ${input.manufacturerName},
-         ${effectiveStatus}::"CatalogVerificationStatus",
-         ${input.sourceReference ?? null}, NOW(), NOW())
-      ON CONFLICT ("name") DO NOTHING
-      RETURNING "id"
-    `;
-    let resolvedManufacturerId = manufacturers[0]?.id;
-    if (!resolvedManufacturerId) {
-      const existingManufacturers = await tx.$queryRaw<
-        Array<{ id: string }>
-      >`
-        SELECT "id"
-        FROM "product_manufacturer"
-        WHERE "name" = ${input.manufacturerName}
-        LIMIT 1
-      `;
-      resolvedManufacturerId = existingManufacturers[0]?.id;
-    }
-    if (!resolvedManufacturerId) {
-      throw new AppError("CATALOG_WRITE_FAILED", "厂商保存失败。", 500);
-    }
-    const brands = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO "product_brand"
-        ("id", "manufacturerId", "name", "verificationStatus", "createdAt", "updatedAt")
-      VALUES
-        (${brandId}, ${resolvedManufacturerId}, ${input.brandName},
-         ${effectiveStatus}::"CatalogVerificationStatus", NOW(), NOW())
-      ON CONFLICT ("manufacturerId", "name") DO NOTHING
-      RETURNING "id"
-    `;
-    let resolvedBrandId = brands[0]?.id;
-    if (!resolvedBrandId) {
-      const existingBrands = await tx.$queryRaw<
-        Array<{ id: string }>
-      >`
-        SELECT "id"
-        FROM "product_brand"
-        WHERE "manufacturerId" = ${resolvedManufacturerId}
-          AND "name" = ${input.brandName}
-        LIMIT 1
-      `;
-      resolvedBrandId = existingBrands[0]?.id;
-    }
-    if (!resolvedBrandId) {
-      throw new AppError("CATALOG_WRITE_FAILED", "品牌保存失败。", 500);
-    }
-    await tx.$executeRaw`
-      INSERT INTO "product_model"
-        ("id", "brandId", "modelCode", "name", "description",
-         "applicableScenarios", "verificationStatus", "sourceReference",
-         "active", "createdAt", "updatedAt")
-      VALUES
-        (${productId}, ${resolvedBrandId}, ${input.modelCode}, ${input.name},
-         ${input.description ?? null}, ${asJson(input.applicableScenarios)}::jsonb,
-         ${effectiveStatus}::"CatalogVerificationStatus",
-         ${input.sourceReference ?? null}, TRUE, NOW(), NOW())
-    `;
-    await tx.$executeRaw`
-      INSERT INTO "product_specification"
-        ("id", "productId", "version", "capacityKg", "speedMps", "maxFloors",
-         "maxStops", "maxTravelM", "shaftWidthMm", "shaftDepthMm", "pitDepthMm",
-         "overheadMm", "doorConfiguration", "machineRoomType",
-         "supportsWheelchairAccess", "wheelchairAccessSourceReference",
-         "sourceReference", "verificationStatus", "createdAt")
-      VALUES
-        (${specificationId}, ${productId}, 1,
-         ${input.specification.capacityKg ?? null},
-         ${input.specification.speedMps ?? null},
-         ${input.specification.maxFloors ?? null},
-         ${input.specification.maxStops ?? null},
-         ${input.specification.maxTravelM ?? null},
-         ${input.specification.shaftWidthMm ?? null},
-         ${input.specification.shaftDepthMm ?? null},
-         ${input.specification.pitDepthMm ?? null},
-         ${input.specification.overheadMm ?? null},
-         ${input.specification.doorConfiguration ?? null},
-         ${input.specification.machineRoomType},
-         ${input.specification.supportsWheelchairAccess ?? null},
-         ${input.specification.wheelchairAccessSourceReference ?? null},
-         ${input.sourceReference ?? null},
-         ${effectiveStatus}::"CatalogVerificationStatus", NOW())
-    `;
-    if (input.price) {
-      await tx.$executeRaw`
-        INSERT INTO "product_price"
-          ("id", "productId", "version", "currency", "region",
-           "minimumAmount", "maximumAmount",
-           "equipmentPriceAmount", "installationFeeAmount",
-           "wholeItemPriceAmount", "conflictingWholeItemPriceAmount",
-           "priceScope", "priceEvidenceConflict",
-           "sourceReference",
-           "validityStatus", "createdAt")
+  try {
+    await prisma.$transaction(async (tx) => {
+      const manufacturers = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO "product_manufacturer"
+          ("id", "name", "supplier", "verificationStatus", "sourceReference", "createdAt", "updatedAt")
         VALUES
-          (${priceId}, ${productId}, 1, ${input.price.currency},
-           ${input.price.region}, ${input.price.minimumAmount ?? null},
-           ${input.price.maximumAmount ?? null},
-           ${input.price.equipmentPriceAmount ?? null},
-           ${input.price.installationFeeAmount ?? null},
-           ${input.price.wholeItemPriceAmount ?? null},
-           ${input.price.conflictingWholeItemPriceAmount ?? null},
-           ${input.price.priceScope ?? null},
-           ${input.price.priceEvidenceConflict ?? false},
-           ${input.price.sourceReference ?? null},
-           ${input.price.validityStatus}::"PriceValidityStatus", NOW())
+          (${manufacturerId}, ${input.manufacturerName}, ${input.manufacturerName},
+           ${effectiveStatus}::"CatalogVerificationStatus",
+           ${input.sourceReference ?? null}, NOW(), NOW())
+        ON CONFLICT ("name") DO NOTHING
+        RETURNING "id"
       `;
-    }
-    await appendAuditLog(tx, {
-      actorUserId: audit.actorUserId,
-      action: "catalog.product.created",
-      objectType: "ProductModel",
-      objectId: productId,
-      newValue: {
-        manufacturerName: input.manufacturerName,
-        brandName: input.brandName,
-        modelCode: input.modelCode,
-        name: input.name,
-        applicableScenarios: input.applicableScenarios,
-        verificationStatus: effectiveStatus,
-        sourceReference: input.sourceReference ?? null,
-        specificationVersion: 1,
-        priceVersion: input.price ? 1 : null,
-      },
-      requestId: audit.requestId,
+      let resolvedManufacturerId = manufacturers[0]?.id;
+      if (!resolvedManufacturerId) {
+        const existingManufacturers = await tx.$queryRaw<
+          Array<{ id: string }>
+        >`
+          SELECT "id"
+          FROM "product_manufacturer"
+          WHERE "name" = ${input.manufacturerName}
+          LIMIT 1
+        `;
+        resolvedManufacturerId = existingManufacturers[0]?.id;
+      }
+      if (!resolvedManufacturerId) {
+        throw new AppError("CATALOG_WRITE_FAILED", "厂商保存失败。", 500);
+      }
+      const brands = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO "product_brand"
+          ("id", "manufacturerId", "name", "verificationStatus", "createdAt", "updatedAt")
+        VALUES
+          (${brandId}, ${resolvedManufacturerId}, ${input.brandName},
+           ${effectiveStatus}::"CatalogVerificationStatus", NOW(), NOW())
+        ON CONFLICT ("manufacturerId", "name") DO NOTHING
+        RETURNING "id"
+      `;
+      let resolvedBrandId = brands[0]?.id;
+      if (!resolvedBrandId) {
+        const existingBrands = await tx.$queryRaw<
+          Array<{ id: string }>
+        >`
+          SELECT "id"
+          FROM "product_brand"
+          WHERE "manufacturerId" = ${resolvedManufacturerId}
+            AND "name" = ${input.brandName}
+          LIMIT 1
+        `;
+        resolvedBrandId = existingBrands[0]?.id;
+      }
+      if (!resolvedBrandId) {
+        throw new AppError("CATALOG_WRITE_FAILED", "品牌保存失败。", 500);
+      }
+      const duplicateProducts = await tx.$queryRaw<
+        Array<{ id: string }>
+      >`
+        SELECT "id"
+        FROM "product_model"
+        WHERE "brandId" = ${resolvedBrandId}
+          AND "modelCode" = ${input.modelCode}
+          AND "configurationCode" = ${input.configurationCode}
+        LIMIT 1
+      `;
+      if (duplicateProducts[0]) {
+        throw new AppError(
+          "CATALOG_CONFIGURATION_DUPLICATE",
+          `同品牌、型号和配置标识“${input.configurationCode}”的产品已存在；请修改配置标识或直接编辑已有配置，系统未覆盖已有资料。`,
+          409,
+        );
+      }
+      await tx.$executeRaw`
+        INSERT INTO "product_model"
+          ("id", "brandId", "modelCode", "configurationCode", "name",
+           "description", "applicableScenarios", "verificationStatus",
+           "sourceReference", "active", "createdAt", "updatedAt")
+        VALUES
+          (${productId}, ${resolvedBrandId}, ${input.modelCode},
+           ${input.configurationCode}, ${input.name},
+           ${input.description ?? null}, ${asJson(input.applicableScenarios)}::jsonb,
+           ${effectiveStatus}::"CatalogVerificationStatus",
+           ${input.sourceReference ?? null}, TRUE, NOW(), NOW())
+      `;
+      await tx.$executeRaw`
+        INSERT INTO "product_specification"
+          ("id", "productId", "version", "capacityKg", "speedMps", "maxFloors",
+           "maxStops", "maxTravelM", "shaftWidthMm", "shaftDepthMm", "pitDepthMm",
+           "overheadMm", "doorConfiguration", "machineRoomType",
+           "supportsWheelchairAccess", "wheelchairAccessSourceReference",
+           "sourceReference", "verificationStatus", "createdAt")
+        VALUES
+          (${specificationId}, ${productId}, 1,
+           ${input.specification.capacityKg ?? null},
+           ${input.specification.speedMps ?? null},
+           ${input.specification.maxFloors ?? null},
+           ${input.specification.maxStops ?? null},
+           ${input.specification.maxTravelM ?? null},
+           ${input.specification.shaftWidthMm ?? null},
+           ${input.specification.shaftDepthMm ?? null},
+           ${input.specification.pitDepthMm ?? null},
+           ${input.specification.overheadMm ?? null},
+           ${input.specification.doorConfiguration ?? null},
+           ${input.specification.machineRoomType},
+           ${input.specification.supportsWheelchairAccess ?? null},
+           ${input.specification.wheelchairAccessSourceReference ?? null},
+           ${input.sourceReference ?? null},
+           ${effectiveStatus}::"CatalogVerificationStatus", NOW())
+      `;
+      if (input.price) {
+        await tx.$executeRaw`
+          INSERT INTO "product_price"
+            ("id", "productId", "version", "currency", "region",
+             "minimumAmount", "maximumAmount",
+             "equipmentPriceAmount", "installationFeeAmount",
+             "wholeItemPriceAmount", "conflictingWholeItemPriceAmount",
+             "priceScope", "priceEvidenceConflict",
+             "sourceReference",
+             "validityStatus", "createdAt")
+          VALUES
+            (${priceId}, ${productId}, 1, ${input.price.currency},
+             ${input.price.region}, ${input.price.minimumAmount ?? null},
+             ${input.price.maximumAmount ?? null},
+             ${input.price.equipmentPriceAmount ?? null},
+             ${input.price.installationFeeAmount ?? null},
+             ${input.price.wholeItemPriceAmount ?? null},
+             ${input.price.conflictingWholeItemPriceAmount ?? null},
+             ${input.price.priceScope ?? null},
+             ${input.price.priceEvidenceConflict ?? false},
+             ${input.price.sourceReference ?? null},
+             ${input.price.validityStatus}::"PriceValidityStatus", NOW())
+        `;
+      }
+      await appendAuditLog(tx, {
+        actorUserId: audit.actorUserId,
+        action: "catalog.product.created",
+        objectType: "ProductModel",
+        objectId: productId,
+        newValue: {
+          manufacturerName: input.manufacturerName,
+          brandName: input.brandName,
+          modelCode: input.modelCode,
+          configurationCode: input.configurationCode,
+          name: input.name,
+          applicableScenarios: input.applicableScenarios,
+          verificationStatus: effectiveStatus,
+          sourceReference: input.sourceReference ?? null,
+          specificationVersion: 1,
+          priceVersion: input.price ? 1 : null,
+        },
+        requestId: audit.requestId,
+      });
     });
-  });
+  } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
+    if (isUniqueConstraintViolation(error)) {
+      throw new AppError(
+        "CATALOG_CONFIGURATION_DUPLICATE",
+        `同品牌、型号和配置标识“${input.configurationCode}”的产品已存在；请修改配置标识或直接编辑已有配置，系统未覆盖已有资料。`,
+        409,
+      );
+    }
+    throw error;
+  }
 
   return productId;
 }
@@ -922,6 +984,7 @@ export async function seedDemoCatalog(
       manufacturerName: "虚构厂家甲",
       brandName: "甲品牌",
       modelCode: "E100",
+      configurationCode: "1000KG-1.0MPS-MRL",
       name: "DEMO 经济型 1000kg",
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       verificationStatus: "DEMO_MOCK",
@@ -956,6 +1019,7 @@ export async function seedDemoCatalog(
       manufacturerName: "虚构厂家甲",
       brandName: "甲品牌",
       modelCode: "E200",
+      configurationCode: "1000KG-1.5MPS-MRL",
       name: "DEMO 均衡型 1000kg",
       applicableScenarios: [
         "OLD_BUILDING_ADDITION",
@@ -993,6 +1057,7 @@ export async function seedDemoCatalog(
       manufacturerName: "虚构厂家乙",
       brandName: "乙品牌",
       modelCode: "B300",
+      configurationCode: "1150KG-1.75MPS-MRL",
       name: "DEMO 改善型 1150kg",
       applicableScenarios: [
         "OLD_BUILDING_ADDITION",
@@ -1031,6 +1096,7 @@ export async function seedDemoCatalog(
       manufacturerName: "虚构厂家乙",
       brandName: "乙品牌",
       modelCode: "B400",
+      configurationCode: "800KG-1.0MPS-MRL",
       name: "DEMO 紧凑型 800kg",
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       verificationStatus: "DEMO_MOCK",
@@ -1065,6 +1131,7 @@ export async function seedDemoCatalog(
       manufacturerName: "虚构厂家丙",
       brandName: "丙品牌",
       modelCode: "R630",
+      configurationCode: "630KG-1.0MPS-MRL-8STOP",
       name: "DEMO 基准型 630kg",
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       verificationStatus: "DEMO_MOCK",
@@ -1102,6 +1169,7 @@ export async function seedDemoCatalog(
       manufacturerName: "虚构厂家丙",
       brandName: "丙品牌",
       modelCode: "R630-NW",
+      configurationCode: "630KG-1.0MPS-MRL-8STOP-NO-WHEELCHAIR",
       name: "DEMO 对照型 630kg（无轮椅配置）",
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       verificationStatus: "DEMO_MOCK",
@@ -1141,6 +1209,7 @@ export async function seedDemoCatalog(
       manufacturerName: "虚构厂家丙",
       brandName: "丙品牌",
       modelCode: "R630-L7",
+      configurationCode: "630KG-1.0MPS-MRL-7STOP",
       name: "DEMO 对照型 630kg（7站上限）",
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       verificationStatus: "DEMO_MOCK",
@@ -1194,9 +1263,11 @@ export async function updateCatalogProduct(
   return prisma.$transaction(async (tx) => {
     const previousRows = await tx.$queryRaw<Array<{
       name: string;
+      configurationCode: string;
       verificationStatus: CatalogVerificationStatus;
     }>>`
-      SELECT "name", "verificationStatus"::text AS "verificationStatus"
+      SELECT "name", "configurationCode",
+             "verificationStatus"::text AS "verificationStatus"
       FROM "product_model"
       WHERE "id" = ${productId}
       FOR UPDATE
@@ -1289,10 +1360,12 @@ export async function updateCatalogProduct(
       objectId: productId,
       oldValue: {
         name: previous.name,
+        configurationCode: previous.configurationCode,
         verificationStatus: previous.verificationStatus,
       },
       newValue: {
         name: input.name,
+        configurationCode: previous.configurationCode,
         applicableScenarios: input.applicableScenarios,
         verificationStatus: effectiveStatus,
         reviewInvalidated: updatePolicy.reviewInvalidated,
@@ -1335,6 +1408,7 @@ export async function reviewCatalogProduct(
       Array<{
         verificationStatus: string;
         sourceReference: string | null;
+        configurationCode: string;
         specificationVersion: number;
         priceVersion: number | null;
       }>
@@ -1342,6 +1416,7 @@ export async function reviewCatalogProduct(
       SELECT
         p."verificationStatus"::text AS "verificationStatus",
         p."sourceReference",
+        p."configurationCode",
         s."version" AS "specificationVersion",
         pr."version" AS "priceVersion"
       FROM "product_model" p
@@ -1434,6 +1509,7 @@ export async function reviewCatalogProduct(
         reviewNote: input.note,
         sourceReference: sourceReference || null,
         reviewedCandidateVersion: currentCandidateVersion,
+        reviewedConfigurationCode: current.configurationCode,
         reviewedSpecificationVersion: current.specificationVersion,
         reviewedPriceVersion: current.priceVersion,
       },

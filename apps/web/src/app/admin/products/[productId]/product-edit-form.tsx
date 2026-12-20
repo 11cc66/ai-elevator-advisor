@@ -10,6 +10,7 @@ import {
 
 interface Product {
   productId: string;
+  configurationCode: string;
   name: string;
   applicableScenarios: string[];
   verificationStatus: string;
@@ -81,7 +82,8 @@ export function ProductEditForm({ product }: { product: Product }) {
     <form className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-6 md:grid-cols-3" onSubmit={submit}>
       <input className="admin-input" defaultValue={product.name} name="name" required />
       <p className="self-center text-xs leading-5 text-slate-500 md:col-span-2">
-        演示产品状态固定为 DEMO_MOCK；公开资料候选请使用登记与人工审核流程。
+        配置标识：{product.configurationCode}（创建后固定）；演示产品状态固定为
+        DEMO_MOCK，公开资料候选请使用登记与人工审核流程。
       </p>
       <select className="admin-input" name="machineRoomType" defaultValue={product.specification.machineRoomType ?? "UNKNOWN"}>
         <option value="MRL">MRL</option><option value="MR">MR</option><option value="UNKNOWN">UNKNOWN</option>

@@ -39,7 +39,7 @@ export default async function CatalogPage({
       product.verificationStatus === "DEMO_MOCK" ||
       product.verificationStatus === "VERIFIED";
     const haystack =
-      `${product.manufacturer} ${product.brand} ${product.modelCode} ${product.name}`
+      `${product.manufacturer} ${product.brand} ${product.modelCode} ${product.configurationCode} ${product.name}`
         .toLowerCase();
     const queryMatches = query.length === 0 || haystack.includes(query);
     const scenarioMatches =
@@ -92,6 +92,9 @@ export default async function CatalogPage({
           {products.map((product) => (
             <article
               className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-6"
+              data-catalog-configuration-code={
+                product.configurationCode
+              }
               data-catalog-product-id={product.productId}
               data-catalog-price-scope={
                 product.price?.priceScope ?? "NONE"
@@ -109,6 +112,9 @@ export default async function CatalogPage({
                   <h2 className="mt-1 break-words text-xl font-semibold">
                     {product.modelCode} · {product.name}
                   </h2>
+                  <p className="mt-1 break-words text-sm font-medium text-cyan-800">
+                    配置：{product.configurationCode}
+                  </p>
                 </div>
                 <span className="demo-badge">{catalogStatusLabel(product.verificationStatus)}</span>
               </div>

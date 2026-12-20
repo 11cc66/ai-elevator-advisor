@@ -265,6 +265,9 @@ export function SelectionComparisonCard({
         requirementResolution?.requirementCoverageStatus ?? "UNAVAILABLE"
       }
       data-wheelchair-coverage={wheelchairCoverage}
+      data-selection-configuration-code={
+        candidate.product.configurationCode ?? ""
+      }
       data-selection-candidate={candidate.product.productId}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -273,6 +276,9 @@ export function SelectionComparisonCard({
             {candidate.product.manufacturer} ·{" "}
             {candidate.product.brand}{" "}
             {candidate.product.modelCode}
+            {candidate.product.configurationCode
+              ? ` · 配置 ${candidate.product.configurationCode}`
+              : ""}
           </p>
           <p className="text-sm text-slate-500">
             {candidate.product.name}
@@ -428,6 +434,9 @@ export function ExcludedSelectionCandidateCard({
   return (
     <div
       className="min-w-0 overflow-hidden rounded-lg border border-rose-200 bg-rose-50 p-4"
+      data-excluded-configuration-code={
+        candidate.product.configurationCode ?? ""
+      }
       data-excluded-candidate={candidate.product.productId}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -436,6 +445,9 @@ export function ExcludedSelectionCandidateCard({
             {candidate.product.manufacturer} ·{" "}
             {candidate.product.brand}{" "}
             {candidate.product.modelCode}
+            {candidate.product.configurationCode
+              ? ` · 配置 ${candidate.product.configurationCode}`
+              : ""}
           </p>
           <p className="text-sm text-rose-900">
             {candidate.product.name}

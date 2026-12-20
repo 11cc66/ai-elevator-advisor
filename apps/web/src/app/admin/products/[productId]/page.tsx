@@ -39,7 +39,10 @@ export default async function ProductDetailPage({
     >
       <Link className="text-sm text-cyan-800" href="/admin/products">← 返回产品目录</Link>
       <header>
-        <p className="text-sm text-slate-500">{product.manufacturer} / {product.brand} / {product.modelCode}</p>
+        <p className="text-sm text-slate-500">
+          {product.manufacturer} / {product.brand} / {product.modelCode} / 配置{" "}
+          {product.configurationCode}
+        </p>
         <h1 className="mt-2 text-3xl font-semibold">
           {isDemo ? "编辑 DEMO 产品" : "公开资料候选与人工审核"}
         </h1>
@@ -72,6 +75,7 @@ export default async function ProductDetailPage({
       {isDemo ? (
         <ProductEditForm product={{
           productId: product.productId,
+          configurationCode: product.configurationCode,
           name: product.name,
           applicableScenarios: product.applicableScenarios,
           verificationStatus: product.verificationStatus,
@@ -89,6 +93,9 @@ export default async function ProductDetailPage({
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"
             data-public-candidate-price-scope={
               product.price?.priceScope ?? "NONE"
+            }
+            data-public-candidate-configuration-code={
+              product.configurationCode
             }
             data-public-candidate-status={
               product.verificationStatus
@@ -171,6 +178,7 @@ export default async function ProductDetailPage({
                   manufacturer: product.manufacturer,
                   brand: product.brand,
                   modelCode: product.modelCode,
+                  configurationCode: product.configurationCode,
                   name: product.name,
                   description: product.description,
                   applicableScenarios: product.applicableScenarios,

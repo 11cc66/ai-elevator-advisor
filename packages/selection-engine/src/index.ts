@@ -122,6 +122,7 @@ export interface SelectionProduct {
   manufacturer: string;
   brand: string;
   modelCode: string;
+  configurationCode?: string;
   name: string;
   applicableScenarios: InstallationScenario[];
   verificationStatus: VerificationStatus;
