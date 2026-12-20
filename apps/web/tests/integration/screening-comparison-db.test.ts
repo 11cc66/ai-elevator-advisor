@@ -60,6 +60,7 @@ function productInput(input: {
     manufacturerName: "虚构厂家初筛",
     brandName: "初筛合成品牌",
     modelCode: input.modelCode,
+    configurationCode: "DEFAULT",
     name: input.name,
     applicableScenarios: ["OLD_BUILDING_ADDITION"],
     verificationStatus: "DEMO_MOCK",

@@ -76,6 +76,7 @@ describe("product catalog review contract", () => {
       manufacturerName: "合成厂商",
       brandName: "合成品牌",
       modelCode: "SYNTH-HIST-1",
+      configurationCode: "CONFIG-1",
       name: "合成历史项目价候选",
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       verificationStatus: "UNVERIFIED",
@@ -106,6 +107,43 @@ describe("product catalog review contract", () => {
           },
         }).success,
         priceScope,
+      ).toBe(true);
+    }
+  });
+
+  it("requires a bounded configurationCode for same-model configuration identity", () => {
+    const base = {
+      manufacturerName: "合成厂商",
+      brandName: "合成品牌",
+      modelCode: "R630",
+      name: "同型号多配置",
+      applicableScenarios: ["OLD_BUILDING_ADDITION"],
+      verificationStatus: "UNVERIFIED",
+      specification: { machineRoomType: "MRL" },
+    };
+    expect(productCreateSchema.safeParse(base).success).toBe(false);
+    expect(
+      productCreateSchema.safeParse({
+        ...base,
+        configurationCode: "   ",
+      }).success,
+    ).toBe(false);
+    expect(
+      productCreateSchema.safeParse({
+        ...base,
+        configurationCode: "x".repeat(121),
+      }).success,
+    ).toBe(false);
+    for (const configurationCode of [
+      "630KG-1.0MPS-8STOP",
+      "630KG-1.0MPS-8STOP-ALT",
+    ]) {
+      expect(
+        productCreateSchema.safeParse({
+          ...base,
+          configurationCode,
+        }).success,
+        configurationCode,
       ).toBe(true);
     }
   });

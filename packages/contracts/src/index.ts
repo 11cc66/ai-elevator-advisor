@@ -666,6 +666,7 @@ export const productCreateSchema = z
     manufacturerName: z.string().trim().min(1).max(160),
     brandName: z.string().trim().min(1).max(120),
     modelCode: z.string().trim().min(1).max(100),
+    configurationCode: z.string().trim().min(1).max(120),
     name: z.string().trim().min(1).max(160),
     description: z.string().trim().max(4_000).optional(),
     applicableScenarios: z

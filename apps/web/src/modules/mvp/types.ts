@@ -41,6 +41,7 @@ export interface RequirementRecord {
 }
 
 export interface CatalogProductRecord extends SelectionProduct {
+  configurationCode: string;
   description?: string;
   sourceReference?: string;
   candidateVersion: string;

@@ -314,6 +314,7 @@ function syntheticHistoricalCandidate(
     manufacturerName: "SYNTHETIC_E2E 历史价验证厂商",
     brandName: "SYNTHETIC_E2E 合成品牌",
     modelCode: "SYNTHETIC-HIST",
+    configurationCode: "HIST-630KG-MRL-8STOP",
     name: "SYNTHETIC_E2E 完整规格历史项目价候选",
     description:
       "SYNTHETIC_E2E 合成验证资料（非真实厂家资料或报价）：规格完整，仅用于验证浙江省衢州市历史项目公开价不会参与广州当前项目的预算判断。",
@@ -508,6 +509,9 @@ test("public source catalog moves through human review, candidate directory and 
     await publicSourceForm
       .getByLabel("型号", { exact: true })
       .fill(`${hitachiFixture.create.modelCode}-${suffix}`);
+    await publicSourceForm
+      .getByLabel("配置标识", { exact: true })
+      .fill(hitachiFixture.create.configurationCode);
     await publicSourceForm
       .getByLabel("产品名称", { exact: true })
       .fill(hitachiFixture.create.name);

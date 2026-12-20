@@ -147,6 +147,9 @@ export function PublicSourceCandidateForm() {
       ).trim(),
       brandName: String(form.get("brandName") ?? "").trim(),
       modelCode: String(form.get("modelCode") ?? "").trim(),
+      configurationCode: String(
+        form.get("configurationCode") ?? "",
+      ).trim(),
       name: String(form.get("name") ?? "").trim(),
       description: optionalText(form, "description"),
       applicableScenarios,
@@ -253,6 +256,15 @@ export function PublicSourceCandidateForm() {
           className="admin-input mt-1"
           name="name"
           placeholder="公开资料中的产品名称"
+          required
+        />
+      </label>
+      <label className="text-sm font-medium">
+        配置标识
+        <input
+          className="admin-input mt-1"
+          name="configurationCode"
+          placeholder="同品牌同型号内唯一，如 MRL-630KG-1.0MPS-6/5/5"
           required
         />
       </label>

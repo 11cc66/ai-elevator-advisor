@@ -73,6 +73,7 @@ export interface PrimarySelectionReport {
   manufacturer: string;
   brand: string;
   modelCode: string;
+  configurationCode?: string;
   name: string;
   price: {
     currency: string;
@@ -347,6 +348,12 @@ function primarySelection(
     manufacturer: recommendation.product.manufacturer,
     brand: recommendation.product.brand,
     modelCode: recommendation.product.modelCode,
+    ...(recommendation.product.configurationCode
+      ? {
+          configurationCode:
+            recommendation.product.configurationCode,
+        }
+      : {}),
     name: recommendation.product.name,
     price: recommendation.product.price
       ? {

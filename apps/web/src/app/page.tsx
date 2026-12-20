@@ -126,7 +126,7 @@ export default async function HomePage() {
                     </div>
                     <p className="mt-2 font-semibold">
                       {recommendation
-                        ? `${recommendation.product.manufacturer} · ${recommendation.product.modelCode}`
+                        ? `${recommendation.product.manufacturer} · ${recommendation.product.modelCode}${recommendation.product.configurationCode ? ` · 配置 ${recommendation.product.configurationCode}` : ""}`
                         : "当前无有效匹配"}
                     </p>
                     <p className="mt-2 text-sm text-slate-600">

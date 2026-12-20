@@ -30,6 +30,7 @@ export const PUBLIC_SOURCE_CATALOG_R1: PublicSourceCatalogFixture[] = [
       manufacturerName: "杭州西奥电梯有限公司",
       brandName: "西奥",
       modelCode: "Xmodel 3(MRL)-630KG-1.0m/s-6/5/5",
+      configurationCode: "630KG-1.0MPS-6F-5S-MRL",
       name: "西奥 Xmodel 3（MRL）无机房无障碍加装电梯",
       description:
         "公开中标项目（项目编号QCGZ2024008，地区浙江省衢州市，公告日期2024-05-10）。报价文件第3页《（1）开标一览表》：一、设备费第1项“无机房无障碍电梯 西奥 Xmodel 3（MRL）630KG-1.0m/s-6/5/5”14台，单价510,000元/台、合计7,140,000元；二、安装费第1项14台，单价60,000元/台、合计840,000元；三、其他费用第1项“已包含”；投标报价合计7,980,000元（2024-05-09）。招标文件第三章“采购内容及要求”二、采购项目内容第1项：本项目为交钥匙工程，费用范围包括设计、图审、供电电缆、基础预埋件、基坑加固、钢结构工程、连廊装饰、电梯制造、运输、安装、调试、试运行、检验验收、培训、基坑开挖回填、路面及管线迁移等全部费用。最大行程、井道净宽/净深、底坑深度、顶层高度未在该产品公开资料中逐项给出（招标文件仅要求顶层约4550mm、基坑深度现场确定），标为待核实。该570,000元/台为衢州历史项目整项公开价，不参与其他当前项目的预算判断。",
@@ -77,6 +78,7 @@ export const PUBLIC_SOURCE_CATALOG_R1: PublicSourceCatalogFixture[] = [
       manufacturerName: "通力电梯有限公司",
       brandName: "KONE 通力",
       modelCode: "KONE MonoSpace DX",
+      configurationCode: "SERIES-RANGE-2500KG-3.0MPS",
       name: "通力 KONE MonoSpace DX 无机房乘客电梯",
       description:
         "KONE中国官网 MonoSpace DX 产品页：面向住宅及商业建筑的无机房乘客电梯，规格说明写明“Machine room-less elevator for new and existing buildings”（新建及既有建筑）。官网规格栏列示的是系列/型号上限：Speed 3.0 m/s、Max travel 48F/120 m、Max load 2500 kg、Max elevators in group 6，页面同时提示更高速度或行程需联系销售；这些数字不是某一单一配置的额定规格，不能据此判断具体项目适配。单一配置的额定载重、额定速度、最大楼层、最大停靠站、最大行程、井道净宽/净深、底坑、顶层、轮椅配置和价格均未公开，标为待核实。",
@@ -104,6 +106,7 @@ export const PUBLIC_SOURCE_CATALOG_R1: PublicSourceCatalogFixture[] = [
       manufacturerName: "日立电梯（中国）有限公司",
       brandName: "日立电梯",
       modelCode: "LGE-E",
+      configurationCode: "LGE-E-ADDITION",
       name: "日立加装专用型 LGE-E 电梯",
       description:
         "官方旧楼加装页面公开：日立加装专用型LGE-E，适用于旧楼加装；方案形式包含无机房、小机房、观光型，支持直平台式、侧平台式、天井平台式等入户方案。页面未公开额定载重、速度、最大层/站、最大行程、井道尺寸、底坑、顶层、轮椅配置和价格，标为待核实。",
@@ -128,6 +131,7 @@ export const PUBLIC_SOURCE_CATALOG_R1: PublicSourceCatalogFixture[] = [
       manufacturerName: "康力电梯股份有限公司",
       brandName: "康力电梯",
       modelCode: "KLW",
+      configurationCode: "KLW-MRL-PASSENGER",
       name: "康力 KLW 无机房乘客电梯",
       description:
         "官方产品页公开：KLW无机房乘客电梯，面向中高档住宅及商务楼，采用永磁同步无齿轮曳引机、无机房设计；页面未公开额定载重、速度、最大层/站、最大行程、井道尺寸、底坑、顶层、轮椅配置及价格，标为待核实。官网未明确旧楼加装适用性。",
@@ -152,6 +156,7 @@ export const PUBLIC_SOURCE_CATALOG_R1: PublicSourceCatalogFixture[] = [
       manufacturerName: "康力电梯股份有限公司",
       brandName: "康力电梯",
       modelCode: "KLKS",
+      configurationCode: "KLKS-MR-XINLINGYAN",
       name: "康力 KLKS 新凌燕小机房乘客电梯",
       description:
         "官方产品页公开：KLKS“新凌燕”小机房乘客电梯，面向住宅、写字楼，采用永磁同步无齿轮曳引机等；页面未公开额定载重、速度、最大层/站、最大行程、井道尺寸、底坑、顶层、轮椅配置及价格，标为待核实。官网未明确旧楼加装适用性。",

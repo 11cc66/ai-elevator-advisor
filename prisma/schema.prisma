@@ -1130,6 +1130,7 @@ model ProductModel {
   id                  String                    @id @default(cuid())
   brandId             String
   modelCode           String                    @db.VarChar(100)
+  configurationCode   String                    @db.VarChar(120)
   name                String                    @db.VarChar(160)
   description         String?                   @db.Text
   applicableScenarios Json
@@ -1143,7 +1144,7 @@ model ProductModel {
   prices              ProductPrice[]
   recommendations     SelectionRecommendation[]
 
-  @@unique([brandId, modelCode])
+  @@unique([brandId, modelCode, configurationCode])
   @@index([verificationStatus, active])
   @@map("product_model")
 }

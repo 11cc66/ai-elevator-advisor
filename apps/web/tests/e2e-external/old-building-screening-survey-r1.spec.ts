@@ -69,6 +69,7 @@ async function createScreeningProduct(
     data: {
       brandId: input.brandId,
       modelCode: input.modelCode,
+      configurationCode: "DEFAULT",
       name: input.name,
       applicableScenarios:
         input.applicableScenarios ?? [OLD_BUILDING_SCENARIO],

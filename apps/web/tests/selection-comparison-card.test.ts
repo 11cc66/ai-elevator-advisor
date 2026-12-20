@@ -140,6 +140,61 @@ describe("selection comparison card", () => {
     );
   });
 
+  it("distinguishes same-model configurations in selection comparison cards", () => {
+    const configA = product({
+      productId: "R630-CONFIG-A",
+      modelCode: "R630",
+      configurationCode: "630KG-1.0MPS-MRL-8STOP-WHEELCHAIR",
+      name: "同型号配置 A",
+    });
+    const configB = product({
+      productId: "R630-CONFIG-B",
+      modelCode: "R630",
+      configurationCode: "630KG-1.0MPS-MRL-8STOP-STANDARD",
+      name: "同型号配置 B",
+    });
+    const result = evaluateSelection(
+      { ...requirement, budgetMax: 700_000 },
+      [configA, configB],
+    );
+    const cards = [
+      ...result.recommendations,
+      ...result.alternatives,
+    ];
+    expect(cards).toHaveLength(2);
+    const rendered = cards.map((candidate) => ({
+      productId: candidate.product.productId,
+      html: renderToStaticMarkup(
+        createElement(SelectionComparisonCard, { candidate }),
+      ),
+    }));
+    expect(rendered).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          productId: "R630-CONFIG-A",
+          html: expect.stringContaining(
+            "配置 630KG-1.0MPS-MRL-8STOP-WHEELCHAIR",
+          ),
+        }),
+        expect.objectContaining({
+          productId: "R630-CONFIG-B",
+          html: expect.stringContaining(
+            "配置 630KG-1.0MPS-MRL-8STOP-STANDARD",
+          ),
+        }),
+      ]),
+    );
+    for (const item of rendered) {
+      expect(item.html).toContain(
+        `data-selection-configuration-code="${
+          item.productId === "R630-CONFIG-A"
+            ? "630KG-1.0MPS-MRL-8STOP-WHEELCHAIR"
+            : "630KG-1.0MPS-MRL-8STOP-STANDARD"
+        }"`,
+      );
+    }
+  });
+
   it("distinguishes two 8-stop 630,000 quotes by sourced wheelchair-access coverage", () => {
     const result = evaluateSelection(
       { ...requirement, wheelchairAccessRequired: true },

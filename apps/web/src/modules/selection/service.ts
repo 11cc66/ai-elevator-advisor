@@ -126,6 +126,7 @@ export async function runPreliminarySelection(input: {
       products: products.map((product) => ({
         productId: product.productId,
         modelCode: product.modelCode,
+        configurationCode: product.configurationCode,
         specificationVersion: product.specificationVersion,
         specificationId: product.specificationId,
         priceVersion: product.priceVersion,

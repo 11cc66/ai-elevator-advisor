@@ -32,6 +32,7 @@ function selectionProductFromCreate(
     manufacturer: create.manufacturerName,
     brand: create.brandName,
     modelCode: create.modelCode,
+    configurationCode: create.configurationCode,
     name: create.name,
     applicableScenarios: create.applicableScenarios,
     verificationStatus: "VERIFIED",
@@ -57,6 +58,9 @@ describe("public source catalog R1 fixtures", () => {
         fixture.key,
       ).toBe(true);
       expect(fixture.create.verificationStatus).toBe("UNVERIFIED");
+      expect(fixture.create.configurationCode.trim().length).toBeGreaterThan(
+        0,
+      );
       expect(fixture.create.sourceReference).toMatch(
         /https?:\/\/[^\s]+/,
       );
@@ -66,6 +70,14 @@ describe("public source catalog R1 fixtures", () => {
       expect(fixture.sourceUrl).toMatch(/^https?:\/\//);
       expect(fixture.sourceDate.length).toBeGreaterThan(0);
     }
+    expect(
+      new Set(
+        PUBLIC_SOURCE_CATALOG_R1.map(
+          (fixture) =>
+            `${fixture.create.brandName}|${fixture.create.modelCode}|${fixture.create.configurationCode}`,
+        ),
+      ).size,
+    ).toBe(PUBLIC_SOURCE_CATALOG_R1.length);
   });
 
   it("retains the public winning-bid project, region and fee scope without calling it a generic quote", () => {

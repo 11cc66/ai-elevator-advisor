@@ -40,13 +40,16 @@ export default async function ProductsAdminPage() {
         ) : (
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50 text-slate-600">
-              <tr><th className="px-4 py-3">厂商 / 品牌</th><th className="px-4 py-3">型号</th><th className="px-4 py-3">载重 / 速度</th><th className="px-4 py-3">层 / 站</th><th className="px-4 py-3">价格</th><th className="px-4 py-3">审核状态</th></tr>
+              <tr><th className="px-4 py-3">厂商 / 品牌</th><th className="px-4 py-3">型号 / 配置</th><th className="px-4 py-3">载重 / 速度</th><th className="px-4 py-3">层 / 站</th><th className="px-4 py-3">价格</th><th className="px-4 py-3">审核状态</th></tr>
             </thead>
             <tbody>
               {products.map((product) => (
                 <tr className="border-t border-slate-100" key={product.specificationId}>
                   <td className="px-4 py-3">{product.manufacturer} / {product.brand}</td>
-                  <td className="px-4 py-3"><a className="text-cyan-800" href={`/admin/products/${product.productId}`}>{product.modelCode}</a></td>
+                  <td className="px-4 py-3">
+                    <a className="text-cyan-800" href={`/admin/products/${product.productId}`}>{product.modelCode}</a>
+                    <div className="text-xs text-slate-500">配置 {product.configurationCode}</div>
+                  </td>
                   <td className="px-4 py-3">{product.specification.capacityKg ?? "待核实"} kg · {product.specification.speedMps ?? "待核实"} m/s</td>
                   <td className="px-4 py-3">{product.specification.maxFloors ?? "待核实"} / {product.specification.maxStops ?? "待核实"}</td>
                   <td className="px-4 py-3">

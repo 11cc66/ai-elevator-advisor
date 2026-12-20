@@ -874,6 +874,11 @@ export default async function SalesPage() {
                         .recommendations[0].product
                         .modelCode
                     }{" "}
+                    {handoff.selectionRun.result
+                      .recommendations[0].product
+                      .configurationCode
+                      ? `· 配置 ${handoff.selectionRun.result.recommendations[0].product.configurationCode} `
+                      : ""}
                     ·{" "}
                     {
                       getDataClassificationPresentation(

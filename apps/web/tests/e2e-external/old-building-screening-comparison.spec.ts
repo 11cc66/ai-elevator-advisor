@@ -109,6 +109,7 @@ async function createScreeningProduct(
     data: {
       brandId: input.brandId,
       modelCode: input.modelCode,
+      configurationCode: "DEFAULT",
       name: input.name,
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       verificationStatus: "DEMO_MOCK",

@@ -618,7 +618,11 @@ export default async function CustomerProjectPage({
                                     key={`compare-${run.id}-${candidate.product.productId}`}
                                   >
                                     <td className="px-3 py-2">
-                                      {candidate.product.modelCode} ·{" "}
+                                      {candidate.product.modelCode}
+                                      {candidate.product.configurationCode
+                                        ? ` · 配置 ${candidate.product.configurationCode}`
+                                        : ""}
+                                      {" "}·{" "}
                                       {
                                         getRecommendationTypePresentation(
                                           candidate.recommendationType,
