@@ -4,6 +4,7 @@ import type {
   InstallationScenario,
   MvpProjectCreateInput,
   ProductCreateInput,
+  ProductReviewInput,
   ProductUpdateInput,
   RequirementDraft,
   SalesFollowUpInput,
@@ -99,6 +100,7 @@ interface ProductRow {
     | null;
   priceEvidenceConflict: boolean;
   currency: string | null;
+  priceRegion: string | null;
   priceValidityStatus: "DEMO_MOCK" | "VALID" | "EXPIRED" | null;
   updatedAt: Date;
 }
@@ -624,6 +626,7 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
             priceScope: row.priceScope ?? undefined,
             priceEvidenceConflict: row.priceEvidenceConflict,
             currency: row.currency ?? "CNY",
+            region: row.priceRegion ?? undefined,
             validityStatus: row.priceValidityStatus ?? "EXPIRED",
             sourceReference: row.priceSourceReference ?? undefined,
           },
@@ -661,7 +664,8 @@ export async function listCatalogProducts(): Promise<CatalogProductRecord[]> {
       pr."wholeItemPriceAmount", pr."conflictingWholeItemPriceAmount",
       pr."priceScope",
       pr."priceEvidenceConflict",
-      pr."currency", pr."validityStatus" AS "priceValidityStatus",
+      pr."currency", pr."region" AS "priceRegion",
+      pr."validityStatus" AS "priceValidityStatus",
       GREATEST(p."updatedAt", s."createdAt") AS "updatedAt"
     FROM "product_model" p
     JOIN "product_brand" b ON b."id" = p."brandId"
@@ -704,7 +708,8 @@ export async function getCatalogProduct(
       pr."wholeItemPriceAmount", pr."conflictingWholeItemPriceAmount",
       pr."priceScope",
       pr."priceEvidenceConflict",
-      pr."currency", pr."validityStatus" AS "priceValidityStatus",
+      pr."currency", pr."region" AS "priceRegion",
+      pr."validityStatus" AS "priceValidityStatus",
       GREATEST(p."updatedAt", s."createdAt") AS "updatedAt"
     FROM "product_model" p
     JOIN "product_brand" b ON b."id" = p."brandId"
@@ -745,10 +750,21 @@ export async function createCatalogProduct(
         (${manufacturerId}, ${input.manufacturerName}, ${input.manufacturerName},
          ${input.verificationStatus}::"CatalogVerificationStatus",
          ${input.sourceReference ?? null}, NOW(), NOW())
-      ON CONFLICT ("name") DO UPDATE SET "updatedAt" = NOW()
+      ON CONFLICT ("name") DO NOTHING
       RETURNING "id"
     `;
-    const resolvedManufacturerId = manufacturers[0]?.id;
+    let resolvedManufacturerId = manufacturers[0]?.id;
+    if (!resolvedManufacturerId) {
+      const existingManufacturers = await tx.$queryRaw<
+        Array<{ id: string }>
+      >`
+        SELECT "id"
+        FROM "product_manufacturer"
+        WHERE "name" = ${input.manufacturerName}
+        LIMIT 1
+      `;
+      resolvedManufacturerId = existingManufacturers[0]?.id;
+    }
     if (!resolvedManufacturerId) {
       throw new AppError("CATALOG_WRITE_FAILED", "厂商保存失败。", 500);
     }
@@ -758,10 +774,22 @@ export async function createCatalogProduct(
       VALUES
         (${brandId}, ${resolvedManufacturerId}, ${input.brandName},
          ${input.verificationStatus}::"CatalogVerificationStatus", NOW(), NOW())
-      ON CONFLICT ("manufacturerId", "name") DO UPDATE SET "updatedAt" = NOW()
+      ON CONFLICT ("manufacturerId", "name") DO NOTHING
       RETURNING "id"
     `;
-    const resolvedBrandId = brands[0]?.id;
+    let resolvedBrandId = brands[0]?.id;
+    if (!resolvedBrandId) {
+      const existingBrands = await tx.$queryRaw<
+        Array<{ id: string }>
+      >`
+        SELECT "id"
+        FROM "product_brand"
+        WHERE "manufacturerId" = ${resolvedManufacturerId}
+          AND "name" = ${input.brandName}
+        LIMIT 1
+      `;
+      resolvedBrandId = existingBrands[0]?.id;
+    }
     if (!resolvedBrandId) {
       throw new AppError("CATALOG_WRITE_FAILED", "品牌保存失败。", 500);
     }
@@ -1228,6 +1256,99 @@ export async function updateCatalogProduct(
       requestId: audit.requestId,
     });
   });
+}
+
+export async function reviewCatalogProduct(
+  productId: string,
+  input: ProductReviewInput,
+  audit: ProductAuditContext,
+): Promise<{
+  productId: string;
+  verificationStatus: ProductReviewInput["decision"];
+}> {
+  let result: {
+    productId: string;
+    verificationStatus: ProductReviewInput["decision"];
+  } | null = null;
+  await prisma.$transaction(async (tx) => {
+    const previousRows = await tx.$queryRaw<
+      Array<{
+        name: string;
+        verificationStatus: string;
+        sourceReference: string | null;
+      }>
+    >`
+      SELECT
+        "name",
+        "verificationStatus"::text AS "verificationStatus",
+        "sourceReference"
+      FROM "product_model"
+      WHERE "id" = ${productId}
+      FOR UPDATE
+    `;
+    const previous = previousRows[0];
+    if (!previous) {
+      throw new AppError("PRODUCT_NOT_FOUND", "产品不存在。", 404);
+    }
+    if (previous.verificationStatus === "DEMO_MOCK") {
+      throw new AppError(
+        "DEMO_PRODUCT_REVIEW_NOT_ALLOWED",
+        "DEMO_MOCK 演示产品不进入公开资料来源人工审核。",
+        409,
+      );
+    }
+    const sourceReference =
+      previous.sourceReference?.trim() ?? "";
+    if (input.decision === "VERIFIED") {
+      const hasSourceUrl =
+        /https?:\/\/[^\s]+/i.test(sourceReference);
+      const hasSourceDate =
+        /(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|未标注发布日期)/.test(
+          sourceReference,
+        );
+      if (!hasSourceUrl || !hasSourceDate) {
+        throw new AppError(
+          "PUBLIC_SOURCE_EVIDENCE_REQUIRED",
+          "公开资料候选通过审核前必须保留来源链接和来源日期。",
+          409,
+        );
+      }
+    }
+    const updated = await tx.$executeRaw`
+      UPDATE "product_model"
+      SET
+        "verificationStatus" =
+          ${input.decision}::"CatalogVerificationStatus",
+        "updatedAt" = NOW()
+      WHERE "id" = ${productId}
+    `;
+    if (updated !== 1) {
+      throw new AppError("CATALOG_WRITE_FAILED", "产品审核状态保存失败。", 500);
+    }
+    await appendAuditLog(tx, {
+      actorUserId: audit.actorUserId,
+      action: "catalog.product.reviewed",
+      objectType: "ProductModel",
+      objectId: productId,
+      oldValue: {
+        verificationStatus: previous.verificationStatus,
+      },
+      newValue: {
+        verificationStatus: input.decision,
+        reviewNote: input.note,
+        sourceReference: sourceReference || null,
+      },
+      requestId: audit.requestId,
+    });
+    result = {
+      productId,
+      verificationStatus: input.decision,
+    };
+  });
+  if (!result) {
+    throw new AppError("CATALOG_WRITE_FAILED", "产品审核状态保存失败。", 500);
+  }
+  return result;
 }
 
 export async function createSelectionRun(input: {

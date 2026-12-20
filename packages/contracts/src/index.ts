@@ -697,6 +697,13 @@ export const productUpdateSchema = z
   })
   .superRefine(validateCatalogProvenance);
 
+export const productReviewSchema = z
+  .object({
+    decision: z.enum(["VERIFIED", "UNVERIFIED", "EXPIRED"]),
+    note: z.string().trim().min(1).max(1_000),
+  })
+  .strict();
+
 export const selectionRequestSchema = z.object({
   requirementVersion: z.number().int().positive(),
 });
@@ -1038,6 +1045,7 @@ export type MvpProjectCreateInput = z.infer<
 >;
 export type ProductCreateInput = z.infer<typeof productCreateSchema>;
 export type ProductUpdateInput = z.infer<typeof productUpdateSchema>;
+export type ProductReviewInput = z.infer<typeof productReviewSchema>;
 export type ProductSpecInput = z.infer<typeof productSpecSchema>;
 export type ProductPriceInput = z.infer<typeof productPriceSchema>;
 export type PriceScope = z.infer<typeof priceScopeSchema>;

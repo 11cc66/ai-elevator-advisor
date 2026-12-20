@@ -88,6 +88,7 @@ export interface SelectionProduct {
     priceScope?: PriceScope;
     priceEvidenceConflict?: boolean;
     currency: string;
+    region?: string;
     validityStatus: "VALID" | "EXPIRED" | "DEMO_MOCK";
     sourceReference?: string;
   };
@@ -132,6 +133,7 @@ export interface BudgetComparison {
   totalPriceReason?: string;
   priceScope?: PriceScope;
   currency?: string;
+  priceRegion?: string;
   equipmentPriceAmount?: number;
   installationFeeAmount?: number;
   wholeItemPriceAmount?: number;
@@ -590,6 +592,7 @@ function buildPriceComparisonFields(
   BudgetComparison,
   | "priceScope"
   | "currency"
+  | "priceRegion"
   | "equipmentPriceAmount"
   | "installationFeeAmount"
   | "wholeItemPriceAmount"
@@ -601,6 +604,7 @@ function buildPriceComparisonFields(
   return {
     priceScope: totalPrice.priceScope,
     currency: product.price?.currency?.trim() || "CNY",
+    priceRegion: product.price?.region?.trim() || undefined,
     equipmentPriceAmount: product.price?.equipmentPriceAmount,
     installationFeeAmount: product.price?.installationFeeAmount,
     wholeItemPriceAmount:
