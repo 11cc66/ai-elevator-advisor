@@ -11,8 +11,11 @@ import { QuoteSelectionBasisPanel } from "../src/components/quote-selection-basi
 import {
   buildQuoteSelectionBasis,
   QUOTE_LEGACY_CONFIGURATION_CODE_LABEL,
+  QUOTE_HISTORICAL_SOURCE_LINK_LABEL,
+  QUOTE_HISTORICAL_SOURCE_MISSING_LABEL,
   QUOTE_SELECTION_BASIS_DISCLAIMER,
 } from "../src/modules/selection/quote-selection-basis";
+import { PUBLIC_SOURCE_CATALOG_R1 } from "./fixtures/public-source-catalog-r1";
 
 const requirement: SelectionRequirement = {
   installationScenario: "OLD_BUILDING_ADDITION",
@@ -235,18 +238,39 @@ describe("quote selection basis", () => {
     });
   });
 
-  it("shows historical project price source and scope without copying its amount into the quote basis", () => {
+  it("extracts a safe link from the Xio historical source free text without rendering its amounts", () => {
+    const xioFixture = PUBLIC_SOURCE_CATALOG_R1.find(
+      (fixture) => fixture.key === "xio-xmodel3-mrl-630kg-65",
+    );
+    if (!xioFixture?.create.price) {
+      throw new Error("Xio historical price fixture missing");
+    }
+    const xioSourceText =
+      xioFixture.create.price.sourceReference ?? "";
+    const xioSourceUrl =
+      /https?:\/\/[^\s]+/.exec(xioSourceText)?.[0] ?? "";
+    expect(xioSourceText).toContain("510,000");
+    expect(xioSourceText).toContain("60,000");
+    expect(xioSourceText).toContain("7,980,000");
+    expect(xioSourceUrl).toContain("https://");
+
     const historicalProduct = product({
       productId: "product-historical",
       configurationCode: "HIST-630",
-      name: "DEMO_MOCK 历史项目价配置",
+      name: xioFixture.create.name,
       price: {
         ...defaultPrice,
-        wholeItemPriceAmount: 570_000,
+        equipmentPriceAmount:
+          xioFixture.create.price.equipmentPriceAmount,
+        installationFeeAmount:
+          xioFixture.create.price.installationFeeAmount,
+        wholeItemPriceAmount:
+          xioFixture.create.price.wholeItemPriceAmount,
         priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
-        sourceReference:
-          "历史公开中标来源：华南某项目 2024-05-10 第3页开标一览表",
+        region: xioFixture.create.price.region,
+        sourceReference: xioSourceText,
       },
+      priceSourceReference: xioSourceText,
     });
     const run = runFor([historicalProduct]);
     const basis = buildQuoteSelectionBasis({
@@ -260,23 +284,85 @@ describe("quote selection basis", () => {
     expect(candidate).toMatchObject({
       historicalProjectPrice: true,
       priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
-      priceSourceReference:
-        "历史公开中标来源：华南某项目 2024-05-10 第3页开标一览表",
+      historicalSourceUrl: xioSourceUrl,
     });
     expect(candidate?.priceScopeLabel).toContain("历史项目整项价");
-    expect(JSON.stringify(basis)).not.toContain("570000");
-    expect(JSON.stringify(basis)).not.toContain("570,000");
+    expect(
+      candidate &&
+        Object.prototype.hasOwnProperty.call(
+          candidate,
+          "priceSourceReference",
+        ),
+    ).toBe(false);
+    const basisJson = JSON.stringify(basis);
+    for (const amount of [
+      "510,000",
+      "60,000",
+      "7,980,000",
+      "570,000",
+      "历史项目公开价",
+      "第3页",
+    ]) {
+      expect(basisJson).not.toContain(amount);
+    }
 
     const html = renderToStaticMarkup(
       createElement(QuoteSelectionBasisPanel, { basis }),
     );
     expect(html).toContain("历史项目整项价");
-    expect(html).toContain(
-      "历史公开中标来源：华南某项目 2024-05-10 第3页开标一览表",
-    );
+    expect(html).toContain(QUOTE_HISTORICAL_SOURCE_LINK_LABEL);
+    expect(html).toContain(`href="${xioSourceUrl}"`);
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('target="_blank"');
     expect(html).toContain("不自动带入报价金额");
-    expect(html).not.toContain("570,000");
-    expect(html).not.toContain("570000");
+    for (const rawFragment of [
+      "510,000",
+      "60,000",
+      "7,980,000",
+      "570,000",
+      "历史项目公开价",
+      "第3页",
+    ]) {
+      expect(html).not.toContain(rawFragment);
+    }
+  });
+
+  it("shows the missing-link label when historical free text has no safe HTTP/HTTPS URL", () => {
+    const rawSource =
+      "历史项目公开价：设备费510,000元，安装费60,000元，投标报价7,980,000元；" +
+      "javascript:alert(1)；http://user:secret@example.invalid/file.pdf";
+    const historicalProduct = product({
+      productId: "product-historical-no-link",
+      configurationCode: "HIST-NO-LINK",
+      name: "DEMO_MOCK 历史项目价无安全链接配置",
+      price: {
+        ...defaultPrice,
+        wholeItemPriceAmount: 570_000,
+        priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+        sourceReference: rawSource,
+      },
+      priceSourceReference: rawSource,
+    });
+    const run = runFor([historicalProduct]);
+    const basis = buildQuoteSelectionBasis({
+      run,
+      selectionRunId: run.id,
+      requirementId: run.requirementId,
+    });
+    const candidate = basis.candidates.find(
+      (item) => item.productId === historicalProduct.productId,
+    );
+    expect(candidate?.historicalProjectPrice).toBe(true);
+    expect(candidate?.historicalSourceUrl).toBeNull();
+    const html = renderToStaticMarkup(
+      createElement(QuoteSelectionBasisPanel, { basis }),
+    );
+    expect(html).toContain(QUOTE_HISTORICAL_SOURCE_MISSING_LABEL);
+    expect(html).not.toContain("510,000");
+    expect(html).not.toContain("60,000");
+    expect(html).not.toContain("7,980,000");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("user:secret");
   });
 
   it("reports an unavailable state when the bound selection run is missing or mismatched", () => {

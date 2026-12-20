@@ -1,4 +1,8 @@
-import type { QuoteSelectionBasis } from "@/modules/selection/quote-selection-basis";
+import {
+  QUOTE_HISTORICAL_SOURCE_LINK_LABEL,
+  QUOTE_HISTORICAL_SOURCE_MISSING_LABEL,
+  type QuoteSelectionBasis,
+} from "@/modules/selection/quote-selection-basis";
 
 import { StatusBadge } from "./status-badge";
 
@@ -168,8 +172,21 @@ export function QuoteSelectionBasisPanel({
                             历史项目价来源
                           </dt>
                           <dd className="mt-0.5 break-words font-medium text-slate-800">
-                            {candidate.priceSourceReference ??
-                              "来源未登记"}
+                            {candidate.historicalSourceUrl ? (
+                              <a
+                                className="text-cyan-800 underline underline-offset-4"
+                                data-quote-selection-source-link
+                                href={candidate.historicalSourceUrl}
+                                rel="noopener noreferrer"
+                                target="_blank"
+                              >
+                                {QUOTE_HISTORICAL_SOURCE_LINK_LABEL}
+                              </a>
+                            ) : (
+                              <span data-quote-selection-source-missing>
+                                {QUOTE_HISTORICAL_SOURCE_MISSING_LABEL}
+                              </span>
+                            )}
                           </dd>
                         </div>
                       ) : null}

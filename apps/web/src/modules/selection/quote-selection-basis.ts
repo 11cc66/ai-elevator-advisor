@@ -11,6 +11,11 @@ import {
 export const QUOTE_LEGACY_CONFIGURATION_CODE_LABEL =
   "历史记录未登记配置";
 
+export const QUOTE_HISTORICAL_SOURCE_LINK_LABEL = "查看来源链接";
+
+export const QUOTE_HISTORICAL_SOURCE_MISSING_LABEL =
+  "来源链接未登记";
+
 export const QUOTE_SELECTION_BASIS_DISCLAIMER =
   "以上为报价绑定选型快照中的候选配置，不默认采用其中任一配置，也不构成正式报价或工程适配结论；不会从实时产品目录回填。报价金额仍以销售填写并经审核发布的费用明细为准。";
 
@@ -44,7 +49,7 @@ export interface QuoteSelectionBasisCandidate {
   priceScope: PriceScope | null;
   priceScopeLabel: string;
   historicalProjectPrice: boolean;
-  priceSourceReference: string | null;
+  historicalSourceUrl: string | null;
 }
 
 export interface QuoteSelectionBasis {
@@ -161,6 +166,77 @@ function parsePriceScope(value: string | null): PriceScope | null {
   }
 }
 
+const HTTP_URL_PATTERN =
+  /https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi;
+
+function readText(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0
+    ? value
+    : null;
+}
+
+function collectSourceTexts(input: {
+  product: Record<string, unknown>;
+  snapshotProduct: Record<string, unknown> | undefined;
+  productPrice: Record<string, unknown> | null;
+  snapshotPrice: Record<string, unknown> | null;
+  candidate: Record<string, unknown>;
+}): string[] {
+  const texts: string[] = [];
+  const add = (value: unknown) => {
+    const text = readText(value);
+    if (text) {
+      texts.push(text);
+    }
+  };
+  add(input.productPrice?.sourceReference);
+  add(input.snapshotPrice?.sourceReference);
+  add(input.product.priceSourceReference);
+  add(input.snapshotProduct?.priceSourceReference);
+  add(input.product.sourceReference);
+  add(input.snapshotProduct?.sourceReference);
+  for (const list of [
+    input.product.sourceReferences,
+    input.snapshotProduct?.sourceReferences,
+    input.candidate.sourceReferences,
+  ]) {
+    if (!Array.isArray(list)) {
+      continue;
+    }
+    for (const item of list) {
+      add(item);
+    }
+  }
+  return texts;
+}
+
+function extractSafeHttpSourceUrl(texts: readonly string[]): string | null {
+  for (const text of texts) {
+    const matches = text.match(HTTP_URL_PATTERN);
+    if (!matches) {
+      continue;
+    }
+    for (const rawMatch of matches) {
+      const candidateUrl = rawMatch.replace(/[.,;!?]+$/g, "");
+      try {
+        const parsed = new URL(candidateUrl);
+        if (
+          (parsed.protocol !== "http:" &&
+            parsed.protocol !== "https:") ||
+          parsed.username ||
+          parsed.password
+        ) {
+          continue;
+        }
+        return parsed.href;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
 function buildInputProductIndex(
   inputSnapshot: unknown,
 ): Map<string, Record<string, unknown>> {
@@ -232,11 +308,17 @@ function buildCandidate(input: {
   const priceScope = parsePriceScope(rawPriceScope);
   const historicalProjectPrice =
     isHistoricalProjectPriceScope(priceScope);
-  const priceSourceReference =
-    readString(productPrice?.sourceReference) ??
-    readString(snapshotPrice?.sourceReference) ??
-    readString(product.priceSourceReference) ??
-    readString(snapshotProduct?.priceSourceReference);
+  const historicalSourceUrl = historicalProjectPrice
+    ? extractSafeHttpSourceUrl(
+        collectSourceTexts({
+          product,
+          snapshotProduct,
+          productPrice,
+          snapshotPrice,
+          candidate,
+        }),
+      )
+    : null;
 
   return {
     key: `${input.group.resultKey}-${productId ?? "unknown"}-${input.index}`,
@@ -262,7 +344,7 @@ function buildCandidate(input: {
         ? "价格口径未登记"
         : catalogPriceScopeLabel(priceScope),
     historicalProjectPrice,
-    priceSourceReference,
+    historicalSourceUrl,
   };
 }
 

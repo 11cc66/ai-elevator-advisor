@@ -20,6 +20,7 @@ import {
   signIn,
   verifyIsolatedTarget,
 } from "../support/first-project-survey";
+import { PUBLIC_SOURCE_CATALOG_R1 } from "../fixtures/public-source-catalog-r1";
 
 test.use({
   locale: "zh-CN",
@@ -374,14 +375,18 @@ function candidateProductsInSnapshot(
   return products;
 }
 
+interface LegacyPriceTarget {
+  productId: string;
+  sourceText: string;
+}
+
 function transformLegacySnapshot(
   value: unknown,
-  targetProductId: string,
-  legacySource: string,
+  targets: readonly LegacyPriceTarget[],
 ): unknown {
   if (Array.isArray(value)) {
     return value.map((item) =>
-      transformLegacySnapshot(item, targetProductId, legacySource),
+      transformLegacySnapshot(item, targets),
     );
   }
   if (!isRecord(value)) {
@@ -394,12 +399,24 @@ function transformLegacySnapshot(
     }
     next[key] = transformLegacySnapshot(
       child,
-      targetProductId,
-      legacySource,
+      targets,
     );
   }
+  const productId =
+    typeof value.productId === "string" ? value.productId : null;
+  const candidateProductId =
+    isRecord(value.product) &&
+    typeof value.product.productId === "string"
+      ? value.product.productId
+      : null;
+  const matchedTarget = targets.find(
+    (target) =>
+      target.productId === productId ||
+      target.productId === candidateProductId,
+  );
   if (
-    value.productId === targetProductId &&
+    matchedTarget &&
+    productId === matchedTarget.productId &&
     (typeof value.modelCode === "string" ||
       isRecord(value.specification) ||
       isRecord(value.price))
@@ -409,12 +426,14 @@ function transformLegacySnapshot(
       ...existingPrice,
       wholeItemPriceAmount: 570_000,
       priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
-      sourceReference: legacySource,
+      sourceReference: matchedTarget.sourceText,
       region: "华南历史项目",
     };
-    next.priceSourceReference = legacySource;
+    next.priceSourceReference = matchedTarget.sourceText;
   }
   if (
+    matchedTarget &&
+    candidateProductId === matchedTarget.productId &&
     isRecord(value.budgetComparison) &&
     isRecord(next.budgetComparison)
   ) {
@@ -488,6 +507,81 @@ async function expectSameModelBasis(
   await expect(basis).not.toContainText("报价采用配置：");
 }
 
+async function expectSafeHistoricalSourceBasis(
+  page: Page,
+  input: {
+    productId: string;
+    noLinkProductId: string;
+    expectedSourceUrl: string;
+  },
+): Promise<void> {
+  const basis = page.locator(
+    '[data-quote-selection-basis="AVAILABLE"]',
+  );
+  await expect(basis).toBeVisible();
+  await expect(basis).toContainText("历史记录未登记配置");
+
+  const historicalCard = basis.locator(
+    `[data-quote-selection-candidate="${input.productId}"]`,
+  );
+  await expect(historicalCard).toBeVisible();
+  await expect(historicalCard).toHaveAttribute(
+    "data-quote-selection-historical-price",
+    "true",
+  );
+  await expect(historicalCard).toContainText("历史项目整项价");
+  await expect(historicalCard).toContainText(
+    "历史记录未登记配置",
+  );
+  const sourceLink = historicalCard.locator(
+    "a[data-quote-selection-source-link]",
+  );
+  await expect(sourceLink).toBeVisible();
+  await expect(sourceLink).toHaveText("查看来源链接");
+  await expect(sourceLink).toHaveAttribute(
+    "href",
+    input.expectedSourceUrl,
+  );
+  await expect(sourceLink).toHaveAttribute(
+    "rel",
+    "noopener noreferrer",
+  );
+  await expect(sourceLink).toHaveAttribute("target", "_blank");
+
+  for (const rawFragment of [
+    "510,000",
+    "60,000",
+    "7,980,000",
+    "570,000",
+    "历史项目公开价",
+    "第3页",
+    "QCGZ2024008",
+  ]) {
+    await expect(basis).not.toContainText(rawFragment);
+  }
+
+  const noLinkCard = basis.locator(
+    `[data-quote-selection-candidate="${input.noLinkProductId}"]`,
+  );
+  await expect(noLinkCard).toBeVisible();
+  await expect(noLinkCard).toHaveAttribute(
+    "data-quote-selection-historical-price",
+    "true",
+  );
+  await expect(noLinkCard).toContainText("来源链接未登记");
+  await expect(
+    noLinkCard.locator("a[data-quote-selection-source-link]"),
+  ).toHaveCount(0);
+  for (const rawFragment of [
+    "510,000",
+    "60,000",
+    "7,980,000",
+    "历史项目公开价",
+  ]) {
+    await expect(noLinkCard).not.toContainText(rawFragment);
+  }
+}
+
 test("quote page selection basis keeps same-model configurations distinct and legacy snapshots readable at 390px", async ({
   browser,
 }) => {
@@ -513,7 +607,24 @@ test("quote page selection basis keeps same-model configurations distinct and le
   const configBCode = "QB-630KG-1.0MPS-B";
   const projectName = `DEMO_MOCK 报价选型依据双配置 ${suffix.toUpperCase()}`;
   const legacyProjectName = `DEMO_MOCK 报价旧快照历史价 ${suffix.toUpperCase()}`;
-  const legacySource = `历史公开中标来源：华南某项目 2024-05-10 第3页开标一览表 ${suffix}`;
+  const xioFixture = PUBLIC_SOURCE_CATALOG_R1.find(
+    (fixture) => fixture.key === "xio-xmodel3-mrl-630kg-65",
+  );
+  const legacySource =
+    xioFixture?.create.price?.sourceReference ?? "";
+  const legacySourceUrl =
+    /https?:\/\/[^\s]+/.exec(legacySource)?.[0] ?? "";
+  if (
+    !legacySource ||
+    !legacySourceUrl ||
+    !legacySource.includes("510,000") ||
+    !legacySource.includes("60,000") ||
+    !legacySource.includes("7,980,000")
+  ) {
+    throw new Error(
+      "Xio historical source fixture must contain equipment fee, installation fee, bid total and source URL",
+    );
+  }
   const customerUsername = `quote_basis_customer_${suffix}`;
   const salesUsername = `quote_basis_sales_${suffix}`;
   const reviewerUsername = `quote_basis_reviewer_${suffix}`;
@@ -854,15 +965,34 @@ test("quote page selection basis keeps same-model configurations distinct and le
         (product) => product.productId === productBId,
       ),
     ).toBe(true);
+    const noLinkProduct = legacyProducts.find(
+      (product) =>
+        typeof product.productId === "string" &&
+        product.productId !== productBId &&
+        product.verificationStatus === "DEMO_MOCK",
+    );
+    if (
+      !noLinkProduct ||
+      typeof noLinkProduct.productId !== "string"
+    ) {
+      throw new Error(
+        "Legacy snapshot fixture requires a second demo candidate without a source URL",
+      );
+    }
+    const noLinkProductId = noLinkProduct.productId;
+    const noLinkSource =
+      "历史项目公开价：设备费510,000元，安装费60,000元，投标总额7,980,000元；无可用链接";
+    const legacyTargets: LegacyPriceTarget[] = [
+      { productId: productBId, sourceText: legacySource },
+      { productId: noLinkProductId, sourceText: noLinkSource },
+    ];
     const legacyInput = transformLegacySnapshot(
       baseSelectionRun.inputSnapshot,
-      productBId,
-      legacySource,
+      legacyTargets,
     );
     const legacyOutput = transformLegacySnapshot(
       baseSelectionRun.outputSnapshot,
-      productBId,
-      legacySource,
+      legacyTargets,
     );
     const legacyRunId = randomUUID();
     await ownerPrisma.$executeRaw`
@@ -921,33 +1051,16 @@ test("quote page selection basis keeps same-model configurations distinct and le
       `/admin/sales/${legacyHandoffId}/quote?projectId=${legacyProject.projectId}`,
       { waitUntil: "networkidle" },
     );
+    await expectSafeHistoricalSourceBasis(salesPage, {
+      productId: productBId,
+      noLinkProductId,
+      expectedSourceUrl: legacySourceUrl,
+    });
     const legacySalesBasis = salesPage.locator(
       '[data-quote-selection-basis="AVAILABLE"]',
     );
-    await expect(legacySalesBasis).toBeVisible();
-    await expect(legacySalesBasis).toContainText(
-      "历史记录未登记配置",
-    );
     await expect(legacySalesBasis).not.toContainText(configACode);
     await expect(legacySalesBasis).not.toContainText(configBCode);
-    const legacySalesCardB = legacySalesBasis.locator(
-      `[data-quote-selection-candidate="${productBId}"]`,
-    );
-    await expect(legacySalesCardB).toBeVisible();
-    await expect(legacySalesCardB).toHaveAttribute(
-      "data-quote-selection-historical-price",
-      "true",
-    );
-    await expect(legacySalesCardB).toContainText(
-      "历史记录未登记配置",
-    );
-    await expect(legacySalesCardB).toContainText("历史项目整项价");
-    await expect(legacySalesCardB).toContainText(legacySource);
-    await expect(legacySalesCardB).toContainText(
-      "不自动带入报价金额",
-    );
-    await expect(legacySalesBasis).not.toContainText("570,000");
-    await expect(legacySalesBasis).not.toContainText("570000");
     await expect(
       salesPage.locator("#quote-draft-form"),
     ).toContainText("¥510,000.00");
@@ -962,27 +1075,14 @@ test("quote page selection basis keeps same-model configurations distinct and le
       `/admin/quote-reviews/${legacyQuote.versionId}?projectId=${legacyProject.projectId}`,
       { waitUntil: "networkidle" },
     );
+    await expectSafeHistoricalSourceBasis(reviewerPage, {
+      productId: productBId,
+      noLinkProductId,
+      expectedSourceUrl: legacySourceUrl,
+    });
     const legacyReviewerBasis = reviewerPage.locator(
       '[data-quote-selection-basis="AVAILABLE"]',
     );
-    await expect(legacyReviewerBasis).toBeVisible();
-    await expect(legacyReviewerBasis).toContainText(
-      "历史记录未登记配置",
-    );
-    const legacyReviewerCardB = legacyReviewerBasis.locator(
-      `[data-quote-selection-candidate="${productBId}"]`,
-    );
-    await expect(legacyReviewerCardB).toBeVisible();
-    await expect(legacyReviewerCardB).toHaveAttribute(
-      "data-quote-selection-historical-price",
-      "true",
-    );
-    await expect(legacyReviewerCardB).toContainText(
-      "历史项目整项价",
-    );
-    await expect(legacyReviewerCardB).toContainText(legacySource);
-    await expect(legacyReviewerBasis).not.toContainText("570,000");
-    await expect(legacyReviewerBasis).not.toContainText("570000");
     await expect(reviewerPage.locator("body")).toContainText(
       "¥510,000.00",
     );
@@ -992,6 +1092,12 @@ test("quote page selection basis keeps same-model configurations distinct and le
         "05-legacy-snapshot-reviewer-basis-390.png",
       ),
     });
+    const legacyQuoteVersionAfter =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: legacyQuote.versionId },
+        select: { totalAmountMinor: true },
+      });
+    expect(legacyQuoteVersionAfter.totalAmountMinor).toBe(51_000_000);
 
     console.log(
       JSON.stringify({
