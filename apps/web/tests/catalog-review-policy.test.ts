@@ -1,11 +1,39 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildCatalogCandidateVersion,
   resolveCatalogCreateVerificationStatus,
   resolveCatalogUpdateVerificationStatus,
 } from "../src/modules/mvp/catalog-review-policy";
 
 describe("public catalog review policy", () => {
+  it("builds a candidate version from specification and price versions", () => {
+    expect(
+      buildCatalogCandidateVersion({
+        specificationVersion: 1,
+        priceVersion: 1,
+      }),
+    ).toBe("spec-1:price-1");
+    expect(
+      buildCatalogCandidateVersion({
+        specificationVersion: 1,
+        priceVersion: null,
+      }),
+    ).toBe("spec-1:price-0");
+    expect(
+      buildCatalogCandidateVersion({
+        specificationVersion: 2,
+        priceVersion: 1,
+      }),
+    ).not.toBe("spec-1:price-1");
+    expect(
+      buildCatalogCandidateVersion({
+        specificationVersion: 1,
+        priceVersion: 2,
+      }),
+    ).not.toBe("spec-1:price-1");
+  });
+
   it("allows only DEMO_MOCK or UNVERIFIED on generic creation", () => {
     expect(
       resolveCatalogCreateVerificationStatus("DEMO_MOCK"),

@@ -11,10 +11,12 @@ describe("product catalog review contract", () => {
       productReviewSchema.parse({
         decision: "VERIFIED",
         note: "已核对公开来源与缺失项。",
+        candidateVersion: "spec-1:price-1",
       }),
     ).toEqual({
       decision: "VERIFIED",
       note: "已核对公开来源与缺失项。",
+      candidateVersion: "spec-1:price-1",
     });
   });
 
@@ -48,6 +50,23 @@ describe("product catalog review contract", () => {
         decision: "VERIFIED",
         note: "合成说明",
         unexpected: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("bounds candidateVersion when present and rejects non-string versions", () => {
+    expect(
+      productReviewSchema.safeParse({
+        decision: "VERIFIED",
+        note: "合成说明",
+        candidateVersion: "x".repeat(201),
+      }).success,
+    ).toBe(false);
+    expect(
+      productReviewSchema.safeParse({
+        decision: "VERIFIED",
+        note: "合成说明",
+        candidateVersion: 1,
       }).success,
     ).toBe(false);
   });

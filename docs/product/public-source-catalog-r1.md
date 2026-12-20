@@ -32,6 +32,7 @@
 
 - 通用创建只允许 `DEMO_MOCK` 或 `UNVERIFIED`；直接提交 `VERIFIED`/`EXPIRED` 返回 409。
 - 通用更新不能把公开候选写成 `VERIFIED`，也不能把 `DEMO_MOCK` 改成审核状态；公开候选编辑保存为 `UNVERIFIED`，并在同事务写入更新审计。只有专用审核接口可以在同一事务更新状态并写入 `catalog.product.reviewed` 审计。
+- 审核页展示由最新规格版本和价格版本组成的候选版本（如 `spec-2:price-2`），审核请求必须携带该版本。服务端在审核事务先锁定产品行，再核对当前版本；缺少版本或版本变化返回 409、提示刷新后重新核对，不改变状态，也不写入审核成功审计。审核成功时在 `catalog.product.reviewed` 审计中记录 `reviewedCandidateVersion`、`reviewedSpecificationVersion` 和 `reviewedPriceVersion`。
 - 历史项目价继续使用既有 `priceScope` 字段，以 `HISTORICAL_PROJECT_*` 与 `EQUIPMENT_ONLY`、`INSTALLATION_ONLY`、`WHOLE_ITEM`、`UNKNOWN` 区分；不依赖文案关键词，也不需要迁移。
 - 选型引擎对历史项目价返回 `budgetAssessment=UNKNOWN`、`totalPriceStatus=UNKNOWN`、`worthComparing=false`；当前可比整项价与 `DEMO_MOCK` 价格仍按原规则参与预算对照。
 

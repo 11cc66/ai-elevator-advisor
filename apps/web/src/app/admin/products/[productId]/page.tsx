@@ -47,6 +47,27 @@ export default async function ProductDetailPage({
           当前状态：{catalogStatusLabel(product.verificationStatus)}
           （{product.verificationStatus}）
         </p>
+        {!isDemo ? (
+          <div className="mt-2 space-y-1 text-xs text-slate-500">
+            <p>
+              审核页面候选版本：
+              <code
+                className="break-all rounded bg-slate-100 px-1.5 py-0.5 text-slate-700"
+                data-public-candidate-version={
+                  product.candidateVersion
+                }
+              >
+                {product.candidateVersion}
+              </code>
+            </p>
+            <p>
+              规格版本 v{product.specificationVersion} · 价格版本{" "}
+              {product.priceVersion !== null
+                ? `v${product.priceVersion}`
+                : "无"}
+            </p>
+          </div>
+        ) : null}
       </header>
       {isDemo ? (
         <ProductEditForm product={{
@@ -160,7 +181,10 @@ export default async function ProductDetailPage({
               />
             </div>
           </details>
-          <ProductReviewForm productId={product.productId} />
+          <ProductReviewForm
+            candidateVersion={product.candidateVersion}
+            productId={product.productId}
+          />
         </>
       )}
     </div>

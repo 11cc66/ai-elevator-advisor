@@ -705,6 +705,9 @@ export const productReviewSchema = z
   .object({
     decision: z.enum(["VERIFIED", "UNVERIFIED", "EXPIRED"]),
     note: z.string().trim().min(1).max(1_000),
+    // Optional here so a missing version reaches the review transaction and
+    // can return a recoverable 409 with refresh guidance.
+    candidateVersion: z.string().trim().max(200).optional(),
   })
   .strict();
 

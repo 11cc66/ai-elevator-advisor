@@ -20,6 +20,7 @@ import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
 
 import {
+  buildCatalogCandidateVersion,
   resolveCatalogCreateVerificationStatus,
   resolveCatalogUpdateVerificationStatus,
   type CatalogVerificationStatus,
@@ -603,6 +604,10 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
     name: row.name,
     description: row.description ?? undefined,
     sourceReference: row.sourceReference ?? undefined,
+    candidateVersion: buildCatalogCandidateVersion({
+      specificationVersion: row.specificationVersion,
+      priceVersion: row.priceVersion,
+    }),
     applicableScenarios: row.applicableScenarios,
     verificationStatus: row.verificationStatus,
     specification: {
@@ -1317,34 +1322,79 @@ export async function reviewCatalogProduct(
     verificationStatus: ProductReviewInput["decision"];
   } | null = null;
   await prisma.$transaction(async (tx) => {
-    const previousRows = await tx.$queryRaw<
-      Array<{
-        name: string;
-        verificationStatus: string;
-        sourceReference: string | null;
-      }>
-    >`
-      SELECT
-        "name",
-        "verificationStatus"::text AS "verificationStatus",
-        "sourceReference"
+    const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
       FROM "product_model"
       WHERE "id" = ${productId}
       FOR UPDATE
     `;
-    const previous = previousRows[0];
-    if (!previous) {
+    if (!lockedRows[0]) {
       throw new AppError("PRODUCT_NOT_FOUND", "产品不存在。", 404);
     }
-    if (previous.verificationStatus === "DEMO_MOCK") {
+    const currentRows = await tx.$queryRaw<
+      Array<{
+        verificationStatus: string;
+        sourceReference: string | null;
+        specificationVersion: number;
+        priceVersion: number | null;
+      }>
+    >`
+      SELECT
+        p."verificationStatus"::text AS "verificationStatus",
+        p."sourceReference",
+        s."version" AS "specificationVersion",
+        pr."version" AS "priceVersion"
+      FROM "product_model" p
+      JOIN LATERAL (
+        SELECT "version"
+        FROM "product_specification"
+        WHERE "productId" = p."id"
+        ORDER BY "version" DESC
+        LIMIT 1
+      ) s ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT "version"
+        FROM "product_price"
+        WHERE "productId" = p."id"
+        ORDER BY "version" DESC
+        LIMIT 1
+      ) pr ON TRUE
+      WHERE p."id" = ${productId}
+      LIMIT 1
+    `;
+    const current = currentRows[0];
+    if (!current) {
+      throw new AppError("PRODUCT_NOT_FOUND", "产品不存在。", 404);
+    }
+    if (current.verificationStatus === "DEMO_MOCK") {
       throw new AppError(
         "DEMO_PRODUCT_REVIEW_NOT_ALLOWED",
         "DEMO_MOCK 演示产品不进入公开资料来源人工审核。",
         409,
       );
     }
+    const currentCandidateVersion = buildCatalogCandidateVersion({
+      specificationVersion: current.specificationVersion,
+      priceVersion: current.priceVersion,
+    });
+    const requestedCandidateVersion =
+      input.candidateVersion?.trim() ?? "";
+    if (!requestedCandidateVersion) {
+      throw new AppError(
+        "CATALOG_CANDIDATE_VERSION_REQUIRED",
+        "审核请求缺少候选版本，请刷新审核页面后重新核对。",
+        409,
+      );
+    }
+    if (requestedCandidateVersion !== currentCandidateVersion) {
+      throw new AppError(
+        "CATALOG_CANDIDATE_VERSION_CONFLICT",
+        "候选资料已变化，请刷新审核页面后重新核对。",
+        409,
+      );
+    }
     const sourceReference =
-      previous.sourceReference?.trim() ?? "";
+      current.sourceReference?.trim() ?? "";
     if (input.decision === "VERIFIED") {
       const hasSourceUrl =
         /https?:\/\/[^\s]+/i.test(sourceReference);
@@ -1377,12 +1427,15 @@ export async function reviewCatalogProduct(
       objectType: "ProductModel",
       objectId: productId,
       oldValue: {
-        verificationStatus: previous.verificationStatus,
+        verificationStatus: current.verificationStatus,
       },
       newValue: {
         verificationStatus: input.decision,
         reviewNote: input.note,
         sourceReference: sourceReference || null,
+        reviewedCandidateVersion: currentCandidateVersion,
+        reviewedSpecificationVersion: current.specificationVersion,
+        reviewedPriceVersion: current.priceVersion,
       },
       requestId: audit.requestId,
     });

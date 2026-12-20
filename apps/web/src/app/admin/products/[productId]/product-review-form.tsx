@@ -11,8 +11,10 @@ const DECISION_LABELS: Record<string, string> = {
 
 export function ProductReviewForm({
   productId,
+  candidateVersion,
 }: {
   productId: string;
+  candidateVersion: string;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -37,7 +39,11 @@ export function ProductReviewForm({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision, note }),
+          body: JSON.stringify({
+            decision,
+            note,
+            candidateVersion: candidateVersion.trim(),
+          }),
         },
       );
       const body = (await response.json().catch(() => null)) as
@@ -68,6 +74,15 @@ export function ProductReviewForm({
     >
       <div>
         <h2 className="text-xl font-semibold">人工审核</h2>
+        <p
+          className="mt-2 text-xs leading-5 text-slate-500"
+          data-review-candidate-version={candidateVersion}
+        >
+          本次审核候选版本：
+          <code className="break-all rounded bg-white px-1.5 py-0.5 text-slate-700">
+            {candidateVersion}
+          </code>
+        </p>
         <p className="mt-1 text-sm leading-6 text-slate-600">
           审核只确认资料来源、字段和缺失项记录是否可信；通过审核不等于工程适配或正式报价。缺少关键参数的记录即使通过审核，选型中仍会标为“关键规格未知”。
         </p>

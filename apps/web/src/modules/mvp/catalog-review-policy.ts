@@ -28,6 +28,21 @@ type CatalogUpdatePolicyResult =
     }
   | PolicyRejected;
 
+export interface CatalogCandidateVersionParts {
+  specificationVersion: number;
+  priceVersion: number | null;
+}
+
+// Every generic catalog update writes a new specification version
+// (including source/scenario changes) and a new price version when price
+// data is supplied, so this existing-version combination covers all fields
+// that must invalidate a human review.
+export function buildCatalogCandidateVersion(
+  input: CatalogCandidateVersionParts,
+): string {
+  return `spec-${input.specificationVersion}:price-${input.priceVersion ?? 0}`;
+}
+
 export function resolveCatalogCreateVerificationStatus(
   requestedStatus: CatalogVerificationStatus,
 ): CatalogCreatePolicyResult {

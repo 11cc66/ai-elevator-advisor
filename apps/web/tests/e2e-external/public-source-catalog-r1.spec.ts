@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { PrismaClient } from "@prisma/client";
 import {
   expect,
   test,
@@ -89,9 +90,21 @@ async function reviewProduct(
   decision: "VERIFIED" | "UNVERIFIED" | "EXPIRED",
   note: string,
 ): Promise<void> {
+  const productResponse = await page.request.get(
+    `/api/admin/catalog/products/${productId}`,
+  );
+  expect(
+    productResponse.status(),
+    await productResponse.text(),
+  ).toBe(200);
+  const candidateVersion = (
+    (await productResponse.json()) as {
+      product: { candidateVersion: string };
+    }
+  ).product.candidateVersion;
   const response = await page.request.post(
     `/api/admin/catalog/products/${productId}/review`,
-    { data: { decision, note } },
+    { data: { decision, note, candidateVersion } },
   );
   expect(response.status(), await response.text()).toBe(200);
 }
@@ -400,6 +413,15 @@ test("public source catalog moves through human review, candidate directory and 
       xioFixture.create,
       suffix,
     );
+    const xioVersionResponse = await adminPage.request.get(
+      `/api/admin/catalog/products/${xioId}`,
+    );
+    expect(xioVersionResponse.status()).toBe(200);
+    const xioCandidateVersion = (
+      (await xioVersionResponse.json()) as {
+        product: { candidateVersion: string };
+      }
+    ).product.candidateVersion;
     const customerReviewAttempt =
       await customerPage.request.post(
         `/api/admin/catalog/products/${xioId}/review`,
@@ -407,6 +429,7 @@ test("public source catalog moves through human review, candidate directory and 
           data: {
             decision: "VERIFIED",
             note: "合成越权审核尝试，应被拒绝。",
+            candidateVersion: xioCandidateVersion,
           },
         },
       );
@@ -1340,6 +1363,402 @@ test("public catalog edits invalidate human review and historical project prices
     );
   } finally {
     await adminContext.close();
+    await customerContext.close();
+  }
+});
+
+test("review rejects a stale candidate version from an old 390px window and audits the refreshed version", async ({
+  browser,
+}: {
+  browser: Browser;
+}) => {
+  test.setTimeout(600_000);
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerUsername = requiredEnv("E2E_CUSTOMER_USERNAME");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      path.join(
+        process.cwd(),
+        "test-results/public-source-catalog-r1",
+      ),
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+  const prisma = new PrismaClient({
+    datasources: {
+      db: { url: ownerDatabaseUrl },
+    },
+  });
+  const adminAContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+  const adminBContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+  const customerContext = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+  });
+
+  try {
+    const pageA = await adminAContext.newPage();
+    const pageB = await adminBContext.newPage();
+    const customerPage = await customerContext.newPage();
+    await fillLogin(pageA, adminUsername, adminPassword);
+    await fillLogin(pageB, adminUsername, adminPassword);
+    await fillLogin(customerPage, customerUsername, customerPassword);
+
+    const suffix = Date.now().toString(36);
+    const projectResponse = await customerPage.request.post(
+      "/api/projects",
+      {
+        data: {
+          name: `DEMO_MOCK 审核版本双窗口 ${suffix}`,
+          address:
+            "广东省广州市越秀区 DEMO_MOCK 合成地址（审核版本双窗口）",
+          installationScenario: "OLD_BUILDING_ADDITION",
+        },
+      },
+    );
+    expect(
+      projectResponse.status(),
+      await projectResponse.text(),
+    ).toBe(201);
+
+    const candidate = syntheticHistoricalCandidate(suffix);
+    const expectedModelCode = `${candidate.modelCode}-${suffix}`;
+    const productId = await createProduct(pageB, candidate, suffix);
+
+    await pageA.goto(`/admin/products/${productId}`, {
+      waitUntil: "networkidle",
+    });
+    const versionA = pageA.locator(
+      "[data-public-candidate-version]",
+    );
+    await expect(versionA).toBeVisible();
+    await expect(versionA).toHaveText("spec-1:price-1");
+    await expect(
+      pageA.locator(
+        "[data-review-candidate-version='spec-1:price-1']",
+      ),
+    ).toBeVisible();
+
+    await pageB.goto(`/admin/products/${productId}`, {
+      waitUntil: "networkidle",
+    });
+    await pageB
+      .locator("[data-public-source-edit-section] summary")
+      .click();
+    const editFormB = pageB.locator(
+      "[data-public-source-edit-form]",
+    );
+    await expect(editFormB).toBeVisible();
+    await editFormB
+      .getByRole("spinbutton", {
+        name: "最大行程 m",
+        exact: true,
+      })
+      .fill("33");
+    await editFormB
+      .getByRole("spinbutton", {
+        name: "设备价（元）",
+        exact: true,
+      })
+      .fill("520000");
+    await editFormB
+      .getByRole("spinbutton", {
+        name: "整项价格（元）",
+        exact: true,
+      })
+      .fill("580000");
+    const priceSourceFieldB = editFormB.getByRole("textbox", {
+      name: "价格来源说明（项目、日期、页码/表项、链接、费用范围）",
+      exact: true,
+    });
+    const existingPriceSource =
+      await priceSourceFieldB.inputValue();
+    await priceSourceFieldB.fill(
+      existingPriceSource
+        .replace("510,000", "520,000")
+        .replace("570,000", "580,000"),
+    );
+    await editFormB
+      .getByRole("button", {
+        name: "保存修改并退回待审核",
+      })
+      .click();
+    await expect(
+      pageB.locator(
+        '[data-public-candidate-status="UNVERIFIED"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      pageB.locator("[data-public-candidate-version]"),
+    ).toHaveText("spec-2:price-2");
+    await expect(versionA).toHaveText("spec-1:price-1");
+
+    const updatedProductResponse = await pageB.request.get(
+      `/api/admin/catalog/products/${productId}`,
+    );
+    expect(updatedProductResponse.status()).toBe(200);
+    expect(
+      (
+        (await updatedProductResponse.json()) as {
+          product: {
+            verificationStatus: string;
+            candidateVersion: string;
+            specificationVersion: number;
+            priceVersion: number | null;
+            specification: { maxTravelM?: number };
+            price?: { wholeItemPriceAmount?: number };
+          };
+        }
+      ).product,
+    ).toMatchObject({
+      verificationStatus: "UNVERIFIED",
+      candidateVersion: "spec-2:price-2",
+      specificationVersion: 2,
+      priceVersion: 2,
+      specification: { maxTravelM: 33 },
+      price: { wholeItemPriceAmount: 580_000 },
+    });
+
+    const missingVersionResponse = await pageB.request.post(
+      `/api/admin/catalog/products/${productId}/review`,
+      {
+        data: {
+          decision: "VERIFIED",
+          note: "缺少候选版本应被拒绝",
+        },
+      },
+    );
+    expect(
+      missingVersionResponse.status(),
+      await missingVersionResponse.text(),
+    ).toBe(409);
+    expect(
+      (
+        (await missingVersionResponse.json()) as {
+          error?: { code?: string; message?: string };
+        }
+      ).error,
+    ).toMatchObject({
+      code: "CATALOG_CANDIDATE_VERSION_REQUIRED",
+      message:
+        "审核请求缺少候选版本，请刷新审核页面后重新核对。",
+    });
+    expect(
+      await prisma.auditLog.count({
+        where: {
+          action: "catalog.product.reviewed",
+          objectId: productId,
+        },
+      }),
+    ).toBe(0);
+
+    const reviewFormA = pageA.locator(
+      "[data-product-review-form]",
+    );
+    await reviewFormA
+      .getByRole("combobox", { name: "审核结果", exact: true })
+      .selectOption("VERIFIED");
+    await reviewFormA
+      .getByLabel("审核说明", { exact: true })
+      .fill("双窗口旧页面审核尝试，应因版本变化被拒绝。");
+    const [staleReviewResponse] = await Promise.all([
+      pageA.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(
+              `/api/admin/catalog/products/${productId}/review`,
+            ) &&
+          response.request().method() === "POST",
+      ),
+      reviewFormA
+        .getByRole("button", { name: "提交人工审核" })
+        .click(),
+    ]);
+    expect(
+      staleReviewResponse.status(),
+      await staleReviewResponse.text(),
+    ).toBe(409);
+    expect(
+      (
+        (await staleReviewResponse.json()) as {
+          error?: { code?: string; message?: string };
+        }
+      ).error,
+    ).toMatchObject({
+      code: "CATALOG_CANDIDATE_VERSION_CONFLICT",
+      message:
+        "候选资料已变化，请刷新审核页面后重新核对。",
+    });
+    await expect(
+      pageA.getByText(
+        /候选资料已变化，请刷新审核页面后重新核对/,
+      ),
+    ).toBeVisible();
+    await reviewFormA.scrollIntoViewIfNeeded();
+    await pageA.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "12-version-conflict-old-window-390.png",
+      ),
+    });
+
+    const afterStaleResponse = await pageB.request.get(
+      `/api/admin/catalog/products/${productId}`,
+    );
+    expect(afterStaleResponse.status()).toBe(200);
+    expect(
+      (
+        (await afterStaleResponse.json()) as {
+          product: {
+            verificationStatus: string;
+            candidateVersion: string;
+          };
+        }
+      ).product,
+    ).toMatchObject({
+      verificationStatus: "UNVERIFIED",
+      candidateVersion: "spec-2:price-2",
+    });
+    expect(
+      await prisma.auditLog.count({
+        where: {
+          action: "catalog.product.reviewed",
+          objectId: productId,
+        },
+      }),
+    ).toBe(0);
+    await customerPage.goto(
+      `/catalog?scenario=OLD_BUILDING_ADDITION&q=${encodeURIComponent(expectedModelCode)}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      customerPage.locator(
+        `[data-catalog-product-id="${productId}"]`,
+      ),
+    ).toHaveCount(0);
+
+    await pageA.reload({ waitUntil: "networkidle" });
+    await expect(
+      pageA.locator("[data-public-candidate-version]"),
+    ).toHaveText("spec-2:price-2");
+    await expect(
+      pageA.locator(
+        "[data-review-candidate-version='spec-2:price-2']",
+      ),
+    ).toBeVisible();
+    const refreshedSummary = pageA.locator(
+      "[data-public-candidate-summary]",
+    );
+    await expect(refreshedSummary).toContainText("33 m");
+    await expect(refreshedSummary).toContainText("¥580,000");
+    await refreshedSummary.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "13-version-conflict-refreshed-390.png",
+      ),
+    });
+
+    const refreshedReviewForm = pageA.locator(
+      "[data-product-review-form]",
+    );
+    await refreshedReviewForm
+      .getByRole("combobox", { name: "审核结果", exact: true })
+      .selectOption("VERIFIED");
+    await refreshedReviewForm
+      .getByLabel("审核说明", { exact: true })
+      .fill("双窗口刷新后核对新版本并审核通过。");
+    const [freshReviewResponse] = await Promise.all([
+      pageA.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(
+              `/api/admin/catalog/products/${productId}/review`,
+            ) &&
+          response.request().method() === "POST",
+      ),
+      refreshedReviewForm
+        .getByRole("button", { name: "提交人工审核" })
+        .click(),
+    ]);
+    expect(
+      freshReviewResponse.status(),
+      await freshReviewResponse.text(),
+    ).toBe(200);
+    await expect(
+      pageA.locator(
+        '[data-public-candidate-status="VERIFIED"]',
+      ),
+    ).toBeVisible();
+
+    await customerPage.goto(
+      `/catalog?scenario=OLD_BUILDING_ADDITION&q=${encodeURIComponent(expectedModelCode)}`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      customerPage.locator(
+        `[data-catalog-product-id="${productId}"]`,
+      ),
+    ).toBeVisible();
+    await customerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "14-version-conflict-approved-visible-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const reviewAudits = await prisma.auditLog.findMany({
+      where: {
+        action: "catalog.product.reviewed",
+        objectId: productId,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(reviewAudits).toHaveLength(1);
+    expect(reviewAudits[0]?.oldValue).toMatchObject({
+      verificationStatus: "UNVERIFIED",
+    });
+    expect(reviewAudits[0]?.newValue).toMatchObject({
+      verificationStatus: "VERIFIED",
+      reviewNote: "双窗口刷新后核对新版本并审核通过。",
+      reviewedCandidateVersion: "spec-2:price-2",
+      reviewedSpecificationVersion: 2,
+      reviewedPriceVersion: 2,
+    });
+
+    console.log(
+      JSON.stringify({
+        event: "PUBLIC_SOURCE_CATALOG_REVIEW_VERSION_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        productId,
+        oldCandidateVersion: "spec-1:price-1",
+        staleCandidateVersion: "spec-2:price-2",
+        reviewedCandidateVersion: "spec-2:price-2",
+        screenshots: [
+          "12-version-conflict-old-window-390.png",
+          "13-version-conflict-refreshed-390.png",
+          "14-version-conflict-approved-visible-390.png",
+        ],
+      }),
+    );
+  } finally {
+    await prisma.$disconnect();
+    await adminAContext.close();
+    await adminBContext.close();
     await customerContext.close();
   }
 });
