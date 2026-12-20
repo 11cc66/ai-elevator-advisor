@@ -11,11 +11,72 @@ export type VerificationStatus =
   | "DEMO_MOCK"
   | "EXPIRED";
 
-export type PriceScope =
+export type FeePriceScope =
   | "EQUIPMENT_ONLY"
   | "INSTALLATION_ONLY"
   | "WHOLE_ITEM"
   | "UNKNOWN";
+
+export type PriceScope =
+  | FeePriceScope
+  | "HISTORICAL_PROJECT_EQUIPMENT_ONLY"
+  | "HISTORICAL_PROJECT_INSTALLATION_ONLY"
+  | "HISTORICAL_PROJECT_WHOLE_ITEM"
+  | "HISTORICAL_PROJECT_UNKNOWN";
+
+const HISTORICAL_PRICE_SCOPE_TO_FEE_SCOPE: Partial<
+  Record<PriceScope, FeePriceScope>
+> = {
+  HISTORICAL_PROJECT_EQUIPMENT_ONLY: "EQUIPMENT_ONLY",
+  HISTORICAL_PROJECT_INSTALLATION_ONLY: "INSTALLATION_ONLY",
+  HISTORICAL_PROJECT_WHOLE_ITEM: "WHOLE_ITEM",
+  HISTORICAL_PROJECT_UNKNOWN: "UNKNOWN",
+};
+
+export function isHistoricalProjectPriceScope(
+  scope: PriceScope | null | undefined,
+): boolean {
+  return (
+    scope !== undefined &&
+    scope !== null &&
+    Object.prototype.hasOwnProperty.call(
+      HISTORICAL_PRICE_SCOPE_TO_FEE_SCOPE,
+      scope,
+    )
+  );
+}
+
+export function toHistoricalProjectPriceScope(
+  scope: FeePriceScope,
+): PriceScope {
+  if (scope === "EQUIPMENT_ONLY") {
+    return "HISTORICAL_PROJECT_EQUIPMENT_ONLY";
+  }
+  if (scope === "INSTALLATION_ONLY") {
+    return "HISTORICAL_PROJECT_INSTALLATION_ONLY";
+  }
+  if (scope === "WHOLE_ITEM") {
+    return "HISTORICAL_PROJECT_WHOLE_ITEM";
+  }
+  return "HISTORICAL_PROJECT_UNKNOWN";
+}
+
+export function toFeePriceScope(
+  scope: PriceScope | null | undefined,
+): FeePriceScope {
+  if (scope === undefined || scope === null) {
+    return "UNKNOWN";
+  }
+  return (
+    HISTORICAL_PRICE_SCOPE_TO_FEE_SCOPE[scope] ??
+    (scope === "EQUIPMENT_ONLY" ||
+    scope === "INSTALLATION_ONLY" ||
+    scope === "WHOLE_ITEM" ||
+    scope === "UNKNOWN"
+      ? scope
+      : "UNKNOWN")
+  );
+}
 
 export type SiteMeasurementKey =
   | "shaftWidthMm"
@@ -88,6 +149,7 @@ export interface SelectionProduct {
     priceScope?: PriceScope;
     priceEvidenceConflict?: boolean;
     currency: string;
+    region?: string;
     validityStatus: "VALID" | "EXPIRED" | "DEMO_MOCK";
     sourceReference?: string;
   };
@@ -132,6 +194,7 @@ export interface BudgetComparison {
   totalPriceReason?: string;
   priceScope?: PriceScope;
   currency?: string;
+  priceRegion?: string;
   equipmentPriceAmount?: number;
   installationFeeAmount?: number;
   wholeItemPriceAmount?: number;
@@ -483,6 +546,42 @@ function assessTotalPrice(
       priceEvidenceConflict: false,
     };
   }
+  const currency = price.currency?.trim() || "UNKNOWN";
+  const wholeItemPriceEvidenceAmounts = [
+    price.wholeItemPriceAmount,
+    price.conflictingWholeItemPriceAmount,
+  ].filter((value): value is number => value !== undefined);
+  const distinctWholeItemPriceEvidence = [
+    ...new Set(wholeItemPriceEvidenceAmounts),
+  ];
+  const sameScopeWholeItemConflict =
+    distinctWholeItemPriceEvidence.length > 1;
+  const priceEvidenceConflict =
+    Boolean(price.priceEvidenceConflict) ||
+    sameScopeWholeItemConflict;
+  if (isHistoricalProjectPriceScope(priceScope)) {
+    if (priceEvidenceConflict) {
+      return {
+        status: "UNKNOWN",
+        priceScope,
+        reason:
+          "历史项目公开价证据存在冲突，仅保留原记录，不采用单一金额或据此判断当前预算",
+        currency,
+        priceEvidenceConflict: true,
+        ...(wholeItemPriceEvidenceAmounts.length > 0
+          ? { wholeItemPriceEvidenceAmounts }
+          : {}),
+      };
+    }
+    return {
+      status: "UNKNOWN",
+      priceScope,
+      reason:
+        "历史项目公开价仅作当时项目参考，缺少当前项目可比价格，不参与当前预算判断",
+      currency,
+      priceEvidenceConflict: false,
+    };
+  }
   if (priceScope !== "WHOLE_ITEM") {
     const onlyEquipmentPrice =
       priceScope === "EQUIPMENT_ONLY" ||
@@ -498,7 +597,6 @@ function assessTotalPrice(
       priceEvidenceConflict: false,
     };
   }
-  const currency = price.currency?.trim() || "UNKNOWN";
   if (currency.toUpperCase() !== "CNY") {
     return {
       status: "UNKNOWN",
@@ -511,16 +609,7 @@ function assessTotalPrice(
       priceEvidenceConflict: false,
     };
   }
-  const wholeItemPriceEvidenceAmounts = [
-    price.wholeItemPriceAmount,
-    price.conflictingWholeItemPriceAmount,
-  ].filter((value): value is number => value !== undefined);
-  const distinctWholeItemPriceEvidence = [
-    ...new Set(wholeItemPriceEvidenceAmounts),
-  ];
-  const sameScopeWholeItemConflict =
-    distinctWholeItemPriceEvidence.length > 1;
-  if (price.priceEvidenceConflict || sameScopeWholeItemConflict) {
+  if (priceEvidenceConflict) {
     return {
       status: "UNKNOWN",
       priceScope,
@@ -590,6 +679,7 @@ function buildPriceComparisonFields(
   BudgetComparison,
   | "priceScope"
   | "currency"
+  | "priceRegion"
   | "equipmentPriceAmount"
   | "installationFeeAmount"
   | "wholeItemPriceAmount"
@@ -598,14 +688,18 @@ function buildPriceComparisonFields(
 > {
   const priceEvidenceConflict =
     totalPrice.priceEvidenceConflict;
+  const wholeItemPriceDisplayAllowed =
+    totalPrice.priceScope === "WHOLE_ITEM" ||
+    isHistoricalProjectPriceScope(totalPrice.priceScope);
   return {
     priceScope: totalPrice.priceScope,
     currency: product.price?.currency?.trim() || "CNY",
+    priceRegion: product.price?.region?.trim() || undefined,
     equipmentPriceAmount: product.price?.equipmentPriceAmount,
     installationFeeAmount: product.price?.installationFeeAmount,
     wholeItemPriceAmount:
       !priceEvidenceConflict &&
-      totalPrice.priceScope === "WHOLE_ITEM"
+      wholeItemPriceDisplayAllowed
         ? product.price?.wholeItemPriceAmount
         : undefined,
     wholeItemPriceEvidenceAmounts:

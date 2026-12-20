@@ -161,7 +161,7 @@ export function SelectionBasisSummary({
       ) : null}
 
       <p className="mt-3 text-xs leading-5 text-amber-900">
-        本依据来自 DEMO_MOCK 确定性规则，不替代现场勘察、结构评估或专业复核。
+        本依据来自已记录需求与确定性规则（产品数据可能包含 DEMO_MOCK 或已审核公开资料），不替代现场勘察、结构评估或专业复核。
       </p>
     </section>
   );

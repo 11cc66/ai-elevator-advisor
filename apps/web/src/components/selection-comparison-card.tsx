@@ -17,7 +17,7 @@ function formatMoney(
   currency = "CNY",
 ): string {
   if (value === undefined) {
-    return "待确认";
+    return "待核实";
   }
   const normalized = currency.trim().toUpperCase();
   return normalized === "CNY"
@@ -30,6 +30,14 @@ const PRICE_SCOPE_LABELS: Record<PriceScope, string> = {
   INSTALLATION_ONLY: "仅安装费（不含设备与整项费用）",
   WHOLE_ITEM: "整项价格（设备、安装及已声明范围）",
   UNKNOWN: "价格口径或范围不明",
+  HISTORICAL_PROJECT_EQUIPMENT_ONLY:
+    "历史项目设备价（不参与当前预算对照）",
+  HISTORICAL_PROJECT_INSTALLATION_ONLY:
+    "历史项目安装费（不参与当前预算对照）",
+  HISTORICAL_PROJECT_WHOLE_ITEM:
+    "历史项目整项价（不参与当前预算对照）",
+  HISTORICAL_PROJECT_UNKNOWN:
+    "历史项目价格口径待核实（不参与当前预算对照）",
 };
 
 function getPriceScopeLabel(scope: PriceScope | undefined): string {
@@ -47,7 +55,7 @@ function getSiteStatusPresentation(
   }
   if (item.status === "CANDIDATE_DATA_MISSING") {
     return {
-      label: "候选尺寸待确认",
+      label: "候选尺寸待核实",
       tone: "warning",
     };
   }
@@ -143,6 +151,12 @@ function BudgetSummary({
             {getPriceScopeLabel(comparison?.priceScope)}
           </dd>
         </div>
+        <div>
+          <dt className="text-xs text-slate-500">价格地区</dt>
+          <dd className="font-medium text-slate-800">
+            {comparison?.priceRegion?.trim() || "待核实"}
+          </dd>
+        </div>
       </dl>
       {comparison?.referenceBudgetMax !== undefined ? (
         <p className="mt-2 text-xs leading-5 text-slate-600">
@@ -182,6 +196,9 @@ function BudgetSummary({
           )}（${comparison.overBudgetPercent ?? 0}%），不标为“值得比较”或预算内。`}
         </p>
       ) : null}
+      <p className="mt-2 text-xs leading-5 text-slate-500">
+        公开中标价或历史项目价格仅按记录的项目、地区、费用口径留档，不视为当前通用报价；历史项目价不参与当前预算判断。
+      </p>
     </div>
   );
 }
@@ -233,10 +250,13 @@ export function SelectionComparisonCard({
 
   return (
     <div
-      className="rounded-lg border border-slate-200 bg-white p-4"
+      className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white p-4"
       data-budget-assessment={candidate.budgetAssessment}
       data-total-price-status={
         candidate.budgetComparison?.totalPriceStatus ?? "UNKNOWN"
+      }
+      data-price-scope={
+        candidate.budgetComparison?.priceScope ?? "UNKNOWN"
       }
       data-worth-comparing={
         candidate.budgetComparison?.worthComparing ? "true" : "false"
@@ -248,8 +268,8 @@ export function SelectionComparisonCard({
       data-selection-candidate={candidate.product.productId}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="font-semibold">
+        <div className="min-w-0">
+          <p className="break-words font-semibold">
             {candidate.product.manufacturer} ·{" "}
             {candidate.product.brand}{" "}
             {candidate.product.modelCode}
@@ -282,21 +302,21 @@ export function SelectionComparisonCard({
         <div>
           <dt className="text-xs text-slate-500">载重 / 速度（对比基准）</dt>
           <dd className="font-medium text-slate-800">
-            {candidate.product.specification.capacityKg ?? "待确认"} kg /{" "}
-            {candidate.product.specification.speedMps ?? "待确认"} m/s
+            {candidate.product.specification.capacityKg ?? "待核实"} kg /{" "}
+            {candidate.product.specification.speedMps ?? "待核实"} m/s
           </dd>
         </div>
         <div>
           <dt className="text-xs text-slate-500">最大楼层 / 停靠站</dt>
           <dd className="font-medium text-slate-800">
-            {candidate.product.specification.maxFloors ?? "待确认"} 层 /{" "}
-            {candidate.product.specification.maxStops ?? "待确认"} 站
+            {candidate.product.specification.maxFloors ?? "待核实"} 层 /{" "}
+            {candidate.product.specification.maxStops ?? "待核实"} 站
           </dd>
         </div>
         <div>
           <dt className="text-xs text-slate-500">最大行程</dt>
           <dd className="font-medium text-slate-800">
-            {candidate.product.specification.maxTravelM ?? "待确认"} m
+            {candidate.product.specification.maxTravelM ?? "待核实"} m
           </dd>
         </div>
         {requirementResolution ? (
@@ -364,7 +384,7 @@ export function SelectionComparisonCard({
                     {" · "}
                     {item.candidateRequirementMm !== undefined
                       ? `候选要求 ${item.candidateRequirementMm} mm`
-                      : "候选尺寸待确认"}
+                      : "候选尺寸待核实"}
                   </p>
                 ) : null}
               </li>
@@ -388,7 +408,7 @@ export function SelectionComparisonCard({
         </div>
       ) : null}
 
-      <p className="mt-3 text-xs leading-5 text-slate-500">
+      <p className="mt-3 break-all text-xs leading-5 text-slate-500">
         数据来源：
         {uniqueSourceReferences.join("；") || "待补充"}
       </p>
@@ -407,12 +427,12 @@ export function ExcludedSelectionCandidateCard({
 
   return (
     <div
-      className="rounded-lg border border-rose-200 bg-rose-50 p-4"
+      className="min-w-0 overflow-hidden rounded-lg border border-rose-200 bg-rose-50 p-4"
       data-excluded-candidate={candidate.product.productId}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="font-semibold text-rose-950">
+        <div className="min-w-0">
+          <p className="break-words font-semibold text-rose-950">
             {candidate.product.manufacturer} ·{" "}
             {candidate.product.brand}{" "}
             {candidate.product.modelCode}
@@ -436,7 +456,7 @@ export function ExcludedSelectionCandidateCard({
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-xs leading-5 text-slate-600">
+      <p className="mt-2 break-all text-xs leading-5 text-slate-600">
         数据来源：
         {uniqueSourceReferences.join("；") || "待补充"}
       </p>

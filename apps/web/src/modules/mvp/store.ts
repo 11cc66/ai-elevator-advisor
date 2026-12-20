@@ -4,6 +4,7 @@ import type {
   InstallationScenario,
   MvpProjectCreateInput,
   ProductCreateInput,
+  ProductReviewInput,
   ProductUpdateInput,
   RequirementDraft,
   SalesFollowUpInput,
@@ -18,6 +19,12 @@ import {
 import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
 
+import {
+  buildCatalogCandidateVersion,
+  resolveCatalogCreateVerificationStatus,
+  resolveCatalogUpdateVerificationStatus,
+  type CatalogVerificationStatus,
+} from "./catalog-review-policy";
 import type {
   AdvisorMessageRecord,
   CatalogProductRecord,
@@ -65,6 +72,7 @@ interface ProductRow {
   brand: string;
   modelCode: string;
   name: string;
+  description: string | null;
   applicableScenarios: InstallationScenario[];
   verificationStatus: "DEMO_MOCK" | "UNVERIFIED" | "VERIFIED" | "EXPIRED";
   sourceReference: string | null;
@@ -96,9 +104,14 @@ interface ProductRow {
     | "INSTALLATION_ONLY"
     | "WHOLE_ITEM"
     | "UNKNOWN"
+    | "HISTORICAL_PROJECT_EQUIPMENT_ONLY"
+    | "HISTORICAL_PROJECT_INSTALLATION_ONLY"
+    | "HISTORICAL_PROJECT_WHOLE_ITEM"
+    | "HISTORICAL_PROJECT_UNKNOWN"
     | null;
   priceEvidenceConflict: boolean;
   currency: string | null;
+  priceRegion: string | null;
   priceValidityStatus: "DEMO_MOCK" | "VALID" | "EXPIRED" | null;
   updatedAt: Date;
 }
@@ -589,6 +602,12 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
     brand: row.brand,
     modelCode: row.modelCode,
     name: row.name,
+    description: row.description ?? undefined,
+    sourceReference: row.sourceReference ?? undefined,
+    candidateVersion: buildCatalogCandidateVersion({
+      specificationVersion: row.specificationVersion,
+      priceVersion: row.priceVersion,
+    }),
     applicableScenarios: row.applicableScenarios,
     verificationStatus: row.verificationStatus,
     specification: {
@@ -624,6 +643,7 @@ function productFromRow(row: ProductRow): CatalogProductRecord {
             priceScope: row.priceScope ?? undefined,
             priceEvidenceConflict: row.priceEvidenceConflict,
             currency: row.currency ?? "CNY",
+            region: row.priceRegion ?? undefined,
             validityStatus: row.priceValidityStatus ?? "EXPIRED",
             sourceReference: row.priceSourceReference ?? undefined,
           },
@@ -647,7 +667,8 @@ export async function listCatalogProducts(): Promise<CatalogProductRecord[]> {
   const rows = await prisma.$queryRaw<ProductRow[]>`
     SELECT
       p."id" AS "productId", m."name" AS "manufacturer", b."name" AS "brand",
-      p."modelCode", p."name", p."applicableScenarios", p."verificationStatus",
+      p."modelCode", p."name", p."description", p."applicableScenarios",
+      p."verificationStatus",
       p."sourceReference",
       s."sourceReference" AS "specificationSourceReference",
       pr."sourceReference" AS "priceSourceReference",
@@ -661,7 +682,8 @@ export async function listCatalogProducts(): Promise<CatalogProductRecord[]> {
       pr."wholeItemPriceAmount", pr."conflictingWholeItemPriceAmount",
       pr."priceScope",
       pr."priceEvidenceConflict",
-      pr."currency", pr."validityStatus" AS "priceValidityStatus",
+      pr."currency", pr."region" AS "priceRegion",
+      pr."validityStatus" AS "priceValidityStatus",
       GREATEST(p."updatedAt", s."createdAt") AS "updatedAt"
     FROM "product_model" p
     JOIN "product_brand" b ON b."id" = p."brandId"
@@ -690,7 +712,8 @@ export async function getCatalogProduct(
   const rows = await prisma.$queryRaw<ProductRow[]>`
     SELECT
       p."id" AS "productId", m."name" AS "manufacturer", b."name" AS "brand",
-      p."modelCode", p."name", p."applicableScenarios", p."verificationStatus",
+      p."modelCode", p."name", p."description", p."applicableScenarios",
+      p."verificationStatus",
       p."sourceReference",
       s."sourceReference" AS "specificationSourceReference",
       pr."sourceReference" AS "priceSourceReference",
@@ -704,7 +727,8 @@ export async function getCatalogProduct(
       pr."wholeItemPriceAmount", pr."conflictingWholeItemPriceAmount",
       pr."priceScope",
       pr."priceEvidenceConflict",
-      pr."currency", pr."validityStatus" AS "priceValidityStatus",
+      pr."currency", pr."region" AS "priceRegion",
+      pr."validityStatus" AS "priceValidityStatus",
       GREATEST(p."updatedAt", s."createdAt") AS "updatedAt"
     FROM "product_model" p
     JOIN "product_brand" b ON b."id" = p."brandId"
@@ -731,6 +755,17 @@ export async function createCatalogProduct(
   input: ProductCreateInput,
   audit: ProductAuditContext,
 ): Promise<string> {
+  const createPolicy = resolveCatalogCreateVerificationStatus(
+    input.verificationStatus,
+  );
+  if (!createPolicy.ok) {
+    throw new AppError(
+      createPolicy.code,
+      createPolicy.message,
+      createPolicy.status,
+    );
+  }
+  const effectiveStatus = createPolicy.verificationStatus;
   const manufacturerId = randomUUID();
   const brandId = randomUUID();
   const productId = randomUUID();
@@ -743,12 +778,23 @@ export async function createCatalogProduct(
         ("id", "name", "supplier", "verificationStatus", "sourceReference", "createdAt", "updatedAt")
       VALUES
         (${manufacturerId}, ${input.manufacturerName}, ${input.manufacturerName},
-         ${input.verificationStatus}::"CatalogVerificationStatus",
+         ${effectiveStatus}::"CatalogVerificationStatus",
          ${input.sourceReference ?? null}, NOW(), NOW())
-      ON CONFLICT ("name") DO UPDATE SET "updatedAt" = NOW()
+      ON CONFLICT ("name") DO NOTHING
       RETURNING "id"
     `;
-    const resolvedManufacturerId = manufacturers[0]?.id;
+    let resolvedManufacturerId = manufacturers[0]?.id;
+    if (!resolvedManufacturerId) {
+      const existingManufacturers = await tx.$queryRaw<
+        Array<{ id: string }>
+      >`
+        SELECT "id"
+        FROM "product_manufacturer"
+        WHERE "name" = ${input.manufacturerName}
+        LIMIT 1
+      `;
+      resolvedManufacturerId = existingManufacturers[0]?.id;
+    }
     if (!resolvedManufacturerId) {
       throw new AppError("CATALOG_WRITE_FAILED", "厂商保存失败。", 500);
     }
@@ -757,11 +803,23 @@ export async function createCatalogProduct(
         ("id", "manufacturerId", "name", "verificationStatus", "createdAt", "updatedAt")
       VALUES
         (${brandId}, ${resolvedManufacturerId}, ${input.brandName},
-         ${input.verificationStatus}::"CatalogVerificationStatus", NOW(), NOW())
-      ON CONFLICT ("manufacturerId", "name") DO UPDATE SET "updatedAt" = NOW()
+         ${effectiveStatus}::"CatalogVerificationStatus", NOW(), NOW())
+      ON CONFLICT ("manufacturerId", "name") DO NOTHING
       RETURNING "id"
     `;
-    const resolvedBrandId = brands[0]?.id;
+    let resolvedBrandId = brands[0]?.id;
+    if (!resolvedBrandId) {
+      const existingBrands = await tx.$queryRaw<
+        Array<{ id: string }>
+      >`
+        SELECT "id"
+        FROM "product_brand"
+        WHERE "manufacturerId" = ${resolvedManufacturerId}
+          AND "name" = ${input.brandName}
+        LIMIT 1
+      `;
+      resolvedBrandId = existingBrands[0]?.id;
+    }
     if (!resolvedBrandId) {
       throw new AppError("CATALOG_WRITE_FAILED", "品牌保存失败。", 500);
     }
@@ -773,7 +831,7 @@ export async function createCatalogProduct(
       VALUES
         (${productId}, ${resolvedBrandId}, ${input.modelCode}, ${input.name},
          ${input.description ?? null}, ${asJson(input.applicableScenarios)}::jsonb,
-         ${input.verificationStatus}::"CatalogVerificationStatus",
+         ${effectiveStatus}::"CatalogVerificationStatus",
          ${input.sourceReference ?? null}, TRUE, NOW(), NOW())
     `;
     await tx.$executeRaw`
@@ -799,7 +857,7 @@ export async function createCatalogProduct(
          ${input.specification.supportsWheelchairAccess ?? null},
          ${input.specification.wheelchairAccessSourceReference ?? null},
          ${input.sourceReference ?? null},
-         ${input.verificationStatus}::"CatalogVerificationStatus", NOW())
+         ${effectiveStatus}::"CatalogVerificationStatus", NOW())
     `;
     if (input.price) {
       await tx.$executeRaw`
@@ -836,7 +894,7 @@ export async function createCatalogProduct(
         modelCode: input.modelCode,
         name: input.name,
         applicableScenarios: input.applicableScenarios,
-        verificationStatus: input.verificationStatus,
+        verificationStatus: effectiveStatus,
         sourceReference: input.sourceReference ?? null,
         specificationVersion: 1,
         priceVersion: input.price ? 1 : null,
@@ -1129,26 +1187,42 @@ export async function updateCatalogProduct(
   productId: string,
   input: ProductUpdateInput,
   audit: ProductAuditContext,
-): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+): Promise<{
+  verificationStatus: CatalogVerificationStatus;
+  reviewInvalidated: boolean;
+}> {
+  return prisma.$transaction(async (tx) => {
     const previousRows = await tx.$queryRaw<Array<{
       name: string;
-      verificationStatus: string;
+      verificationStatus: CatalogVerificationStatus;
     }>>`
       SELECT "name", "verificationStatus"::text AS "verificationStatus"
       FROM "product_model"
       WHERE "id" = ${productId}
       FOR UPDATE
     `;
-    if (!previousRows[0]) {
+    const previous = previousRows[0];
+    if (!previous) {
       throw new AppError("PRODUCT_NOT_FOUND", "产品不存在。", 404);
     }
+    const updatePolicy = resolveCatalogUpdateVerificationStatus({
+      currentStatus: previous.verificationStatus,
+      requestedStatus: input.verificationStatus,
+    });
+    if (!updatePolicy.ok) {
+      throw new AppError(
+        updatePolicy.code,
+        updatePolicy.message,
+        updatePolicy.status,
+      );
+    }
+    const effectiveStatus = updatePolicy.verificationStatus;
     const changed = await tx.$executeRaw`
       UPDATE "product_model"
       SET "name" = ${input.name},
           "description" = ${input.description ?? null},
           "applicableScenarios" = ${asJson(input.applicableScenarios)}::jsonb,
-          "verificationStatus" = ${input.verificationStatus}::"CatalogVerificationStatus",
+          "verificationStatus" = ${effectiveStatus}::"CatalogVerificationStatus",
           "sourceReference" = ${input.sourceReference ?? null},
           "updatedAt" = NOW()
       WHERE "id" = ${productId}
@@ -1180,7 +1254,7 @@ export async function updateCatalogProduct(
         ${input.specification.supportsWheelchairAccess ?? null},
         ${input.specification.wheelchairAccessSourceReference ?? null},
         ${input.sourceReference ?? null},
-        ${input.verificationStatus}::"CatalogVerificationStatus", NOW())
+        ${effectiveStatus}::"CatalogVerificationStatus", NOW())
     `;
     if (input.price) {
       await tx.$executeRaw`
@@ -1214,20 +1288,166 @@ export async function updateCatalogProduct(
       objectType: "ProductModel",
       objectId: productId,
       oldValue: {
-        name: previousRows[0].name,
-        verificationStatus: previousRows[0].verificationStatus,
+        name: previous.name,
+        verificationStatus: previous.verificationStatus,
       },
       newValue: {
         name: input.name,
         applicableScenarios: input.applicableScenarios,
-        verificationStatus: input.verificationStatus,
+        verificationStatus: effectiveStatus,
+        reviewInvalidated: updatePolicy.reviewInvalidated,
         sourceReference: input.sourceReference ?? null,
         specificationChanged: true,
         priceChanged: Boolean(input.price),
       },
       requestId: audit.requestId,
     });
+    return {
+      verificationStatus: effectiveStatus,
+      reviewInvalidated: updatePolicy.reviewInvalidated,
+    };
   });
+}
+
+export async function reviewCatalogProduct(
+  productId: string,
+  input: ProductReviewInput,
+  audit: ProductAuditContext,
+): Promise<{
+  productId: string;
+  verificationStatus: ProductReviewInput["decision"];
+}> {
+  let result: {
+    productId: string;
+    verificationStatus: ProductReviewInput["decision"];
+  } | null = null;
+  await prisma.$transaction(async (tx) => {
+    const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "product_model"
+      WHERE "id" = ${productId}
+      FOR UPDATE
+    `;
+    if (!lockedRows[0]) {
+      throw new AppError("PRODUCT_NOT_FOUND", "产品不存在。", 404);
+    }
+    const currentRows = await tx.$queryRaw<
+      Array<{
+        verificationStatus: string;
+        sourceReference: string | null;
+        specificationVersion: number;
+        priceVersion: number | null;
+      }>
+    >`
+      SELECT
+        p."verificationStatus"::text AS "verificationStatus",
+        p."sourceReference",
+        s."version" AS "specificationVersion",
+        pr."version" AS "priceVersion"
+      FROM "product_model" p
+      JOIN LATERAL (
+        SELECT "version"
+        FROM "product_specification"
+        WHERE "productId" = p."id"
+        ORDER BY "version" DESC
+        LIMIT 1
+      ) s ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT "version"
+        FROM "product_price"
+        WHERE "productId" = p."id"
+        ORDER BY "version" DESC
+        LIMIT 1
+      ) pr ON TRUE
+      WHERE p."id" = ${productId}
+      LIMIT 1
+    `;
+    const current = currentRows[0];
+    if (!current) {
+      throw new AppError("PRODUCT_NOT_FOUND", "产品不存在。", 404);
+    }
+    if (current.verificationStatus === "DEMO_MOCK") {
+      throw new AppError(
+        "DEMO_PRODUCT_REVIEW_NOT_ALLOWED",
+        "DEMO_MOCK 演示产品不进入公开资料来源人工审核。",
+        409,
+      );
+    }
+    const currentCandidateVersion = buildCatalogCandidateVersion({
+      specificationVersion: current.specificationVersion,
+      priceVersion: current.priceVersion,
+    });
+    const requestedCandidateVersion =
+      input.candidateVersion?.trim() ?? "";
+    if (!requestedCandidateVersion) {
+      throw new AppError(
+        "CATALOG_CANDIDATE_VERSION_REQUIRED",
+        "审核请求缺少候选版本，请刷新审核页面后重新核对。",
+        409,
+      );
+    }
+    if (requestedCandidateVersion !== currentCandidateVersion) {
+      throw new AppError(
+        "CATALOG_CANDIDATE_VERSION_CONFLICT",
+        "候选资料已变化，请刷新审核页面后重新核对。",
+        409,
+      );
+    }
+    const sourceReference =
+      current.sourceReference?.trim() ?? "";
+    if (input.decision === "VERIFIED") {
+      const hasSourceUrl =
+        /https?:\/\/[^\s]+/i.test(sourceReference);
+      const hasSourceDate =
+        /(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|未标注发布日期)/.test(
+          sourceReference,
+        );
+      if (!hasSourceUrl || !hasSourceDate) {
+        throw new AppError(
+          "PUBLIC_SOURCE_EVIDENCE_REQUIRED",
+          "公开资料候选通过审核前必须保留来源链接和来源日期。",
+          409,
+        );
+      }
+    }
+    const updated = await tx.$executeRaw`
+      UPDATE "product_model"
+      SET
+        "verificationStatus" =
+          ${input.decision}::"CatalogVerificationStatus",
+        "updatedAt" = NOW()
+      WHERE "id" = ${productId}
+    `;
+    if (updated !== 1) {
+      throw new AppError("CATALOG_WRITE_FAILED", "产品审核状态保存失败。", 500);
+    }
+    await appendAuditLog(tx, {
+      actorUserId: audit.actorUserId,
+      action: "catalog.product.reviewed",
+      objectType: "ProductModel",
+      objectId: productId,
+      oldValue: {
+        verificationStatus: current.verificationStatus,
+      },
+      newValue: {
+        verificationStatus: input.decision,
+        reviewNote: input.note,
+        sourceReference: sourceReference || null,
+        reviewedCandidateVersion: currentCandidateVersion,
+        reviewedSpecificationVersion: current.specificationVersion,
+        reviewedPriceVersion: current.priceVersion,
+      },
+      requestId: audit.requestId,
+    });
+    result = {
+      productId,
+      verificationStatus: input.decision,
+    };
+  });
+  if (!result) {
+    throw new AppError("CATALOG_WRITE_FAILED", "产品审核状态保存失败。", 500);
+  }
+  return result;
 }
 
 export async function createSelectionRun(input: {

@@ -576,6 +576,10 @@ export const priceScopeSchema = z.enum([
   "INSTALLATION_ONLY",
   "WHOLE_ITEM",
   "UNKNOWN",
+  "HISTORICAL_PROJECT_EQUIPMENT_ONLY",
+  "HISTORICAL_PROJECT_INSTALLATION_ONLY",
+  "HISTORICAL_PROJECT_WHOLE_ITEM",
+  "HISTORICAL_PROJECT_UNKNOWN",
 ]);
 
 export const productPriceSchema = z
@@ -696,6 +700,16 @@ export const productUpdateSchema = z
     price: productPriceSchema.optional(),
   })
   .superRefine(validateCatalogProvenance);
+
+export const productReviewSchema = z
+  .object({
+    decision: z.enum(["VERIFIED", "UNVERIFIED", "EXPIRED"]),
+    note: z.string().trim().min(1).max(1_000),
+    // Optional here so a missing version reaches the review transaction and
+    // can return a recoverable 409 with refresh guidance.
+    candidateVersion: z.string().trim().max(200).optional(),
+  })
+  .strict();
 
 export const selectionRequestSchema = z.object({
   requirementVersion: z.number().int().positive(),
@@ -1038,6 +1052,7 @@ export type MvpProjectCreateInput = z.infer<
 >;
 export type ProductCreateInput = z.infer<typeof productCreateSchema>;
 export type ProductUpdateInput = z.infer<typeof productUpdateSchema>;
+export type ProductReviewInput = z.infer<typeof productReviewSchema>;
 export type ProductSpecInput = z.infer<typeof productSpecSchema>;
 export type ProductPriceInput = z.infer<typeof productPriceSchema>;
 export type PriceScope = z.infer<typeof priceScopeSchema>;

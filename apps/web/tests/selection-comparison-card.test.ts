@@ -329,6 +329,52 @@ describe("selection comparison card", () => {
     expect(html).toContain("仅设备价（未包含安装费和整项费用）");
   });
 
+  it("keeps a historical project price visible while leaving the current budget undetermined", () => {
+    const result = evaluateSelection(requirement, [
+      product({
+        price: {
+          ...defaultPrice,
+          minimumAmount: 570_000,
+          maximumAmount: 570_000,
+          equipmentPriceAmount: 510_000,
+          installationFeeAmount: 60_000,
+          wholeItemPriceAmount: 570_000,
+          priceScope: "HISTORICAL_PROJECT_WHOLE_ITEM",
+          region: "浙江省衢州市",
+          validityStatus: "VALID",
+          sourceReference:
+            "2024年度衢州市历史项目公开价（非当前项目可比报价）",
+        },
+      }),
+    ]);
+    const candidate = result.budgetUnknownCandidates?.[0];
+    if (!candidate) {
+      throw new Error(
+        "Expected a candidate with an unknown current budget.",
+      );
+    }
+
+    const html = renderToStaticMarkup(
+      createElement(SelectionComparisonCard, { candidate }),
+    );
+
+    expect(html).toContain('data-budget-assessment="UNKNOWN"');
+    expect(html).toContain('data-total-price-status="UNKNOWN"');
+    expect(html).toContain(
+      'data-price-scope="HISTORICAL_PROJECT_WHOLE_ITEM"',
+    );
+    expect(html).toContain("总预算暂不可判断");
+    expect(html).toContain("历史项目公开价");
+    expect(html).toContain("¥570,000");
+    expect(html).toContain("¥510,000");
+    expect(html).toContain("¥60,000");
+    expect(html).toContain("浙江省衢州市");
+    expect(html).toContain("历史项目整项价");
+    expect(html).not.toContain("参考预算内");
+    expect(html).not.toContain("超出参考预算");
+    expect(html).not.toContain("值得比较：整项价格超出参考预算");
+  });
+
   it.each([
     {
       label: "scope is unknown",
