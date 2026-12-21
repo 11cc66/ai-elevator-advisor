@@ -2573,15 +2573,28 @@ test("390px old-building requirement to survey document closure stays bound", as
         expectedAmount,
       );
     }
-    await expect(customerPublishedQuote).not.toContainText(
-      quoteScope,
+    const currentPublishedScope = customerPublishedQuote.locator(
+      "[data-published-quote-scope]",
+    );
+    await expect(currentPublishedScope).toContainText(
+      revisedQuoteScope,
+    );
+    await expect(currentPublishedScope).not.toContainText(quoteScope);
+    const currentPublishedLines = customerPublishedQuote.locator(
+      "[data-quote-lines-scroll]",
     );
     for (const rejectedLine of quoteLines) {
-      await expect(customerPublishedQuote).not.toContainText(
+      await expect(currentPublishedLines).not.toContainText(
         rejectedLine.description,
       );
     }
-    await expect(customerPublishedQuote).not.toContainText(
+    const currentPublishedTotals = customerPublishedQuote.locator(
+      "[data-published-quote-totals]",
+    );
+    await expect(currentPublishedTotals).toContainText(
+      "536,000.00",
+    );
+    await expect(currentPublishedTotals).not.toContainText(
       "482,000.00",
     );
     await expect(customerPublishedQuote).not.toContainText(

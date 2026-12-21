@@ -18,6 +18,7 @@ import {
 } from "@/modules/mvp/sales-command-read";
 import { buildCustomerQuotePrintHref } from "@/modules/mvp/customer-quote-print";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
+import { buildCustomerPublishedQuoteChange } from "@/modules/mvp/customer-published-quote-change";
 import type { CustomerQuotePublicationReadState } from "@/modules/mvp/quote-draft-service";
 import {
   loadSurveyAppointmentState,
@@ -72,6 +73,7 @@ import { AppError } from "@/server/http/errors";
 import { CreateSalesHandoffForm } from "./project-actions";
 import { QuoteResponseForm } from "./quote-response-form";
 import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
+import { CustomerPublishedQuoteChangeSummary } from "@/components/customer-published-quote-change-summary";
 import { StatusBadge } from "@/components/status-badge";
 import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
@@ -399,6 +401,8 @@ export default async function CustomerProjectPage({
       : null;
   const customerQuoteUnavailable =
     customerQuotePublication?.state === "UNAVAILABLE";
+  const customerPublishedQuoteChange =
+    buildCustomerPublishedQuoteChange(customerPublishedQuote);
   const customerNextAction = !canManageSales
     ? resolveCustomerProjectNextAction({
         projectId,
@@ -830,7 +834,10 @@ export default async function CustomerProjectPage({
                   customerPublishedQuote.publishedAt,
                 )}`}
               </p>
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+              <p
+                className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700"
+                data-published-quote-scope
+              >
                 {customerPublishedQuote.scope}
               </p>
               {customerPublishedQuote.selectedConfiguration ? (
@@ -906,7 +913,10 @@ export default async function CustomerProjectPage({
                   </tbody>
                 </table>
               </div>
-              <dl className="mt-4 grid gap-2 rounded-xl bg-emerald-50 p-3 text-sm sm:grid-cols-3">
+              <dl
+                className="mt-4 grid gap-2 rounded-xl bg-emerald-50 p-3 text-sm sm:grid-cols-3"
+                data-published-quote-totals
+              >
                 <div>
                   <dt className="text-xs text-emerald-800">小计</dt>
                   <dd className="font-semibold">
@@ -932,6 +942,15 @@ export default async function CustomerProjectPage({
                   </dd>
                 </div>
               </dl>
+              {customerPublishedQuoteChange ? (
+                <CustomerPublishedQuoteChangeSummary
+                  change={customerPublishedQuoteChange.change}
+                  currentVersion={customerPublishedQuote.version}
+                  sourceVersion={
+                    customerPublishedQuoteChange.sourceVersion
+                  }
+                />
+              ) : null}
               <p className="mt-3 text-xs leading-5 text-slate-500">
                 {`有效期至：${formatBusinessDateTimeLabel(
                   customerPublishedQuote.validUntil,

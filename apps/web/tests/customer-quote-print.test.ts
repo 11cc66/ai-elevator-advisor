@@ -28,6 +28,7 @@ function quote(
     publishedAt: new Date("2026-12-01T01:00:00.000Z"),
     response: null,
     selectedConfiguration: null,
+    revisionSourceVersion: null,
     lines: [
       {
         category: "EQUIPMENT",

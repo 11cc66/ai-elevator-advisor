@@ -41,6 +41,7 @@ function quoteWithResponse(
     publishedAt,
     response,
     selectedConfiguration: null,
+    revisionSourceVersion: null,
     lines: [],
   };
 }

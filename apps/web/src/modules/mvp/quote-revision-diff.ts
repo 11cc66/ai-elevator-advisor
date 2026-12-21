@@ -12,13 +12,17 @@ const LINE_ORDER: readonly QuoteVersionLine["category"][] = [
   "TAX",
 ];
 
-export interface QuoteRevisionCurrentVersion {
-  id: string;
+export interface QuoteComparableVersion {
   version: number;
   scope: string;
   totalAmountMinor: number;
   selectedConfiguration: QuoteSelectedConfiguration | null;
   lines: QuoteVersionLine[];
+}
+
+export interface QuoteRevisionCurrentVersion
+  extends QuoteComparableVersion {
+  id: string;
 }
 
 export type QuoteRevisionConfigurationChangeKind =
@@ -60,14 +64,18 @@ export interface QuoteRevisionTotalChange {
   deltaMinor: number;
 }
 
-export interface QuoteRevisionDiffReady {
-  state: "READY";
-  sourceVersion: QuoteRevisionVersionSnapshot;
-  currentVersion: QuoteRevisionCurrentVersion;
+export interface QuoteVersionChanges {
   configuration: QuoteRevisionConfigurationChange;
   scope: QuoteRevisionScopeChange;
   lineChanges: QuoteRevisionLineChange[];
   total: QuoteRevisionTotalChange;
+}
+
+export interface QuoteRevisionDiffReady
+  extends QuoteVersionChanges {
+  state: "READY";
+  sourceVersion: QuoteRevisionVersionSnapshot;
+  currentVersion: QuoteRevisionCurrentVersion;
 }
 
 export interface QuoteRevisionDiffSourceMissing {
@@ -201,6 +209,37 @@ function buildLineChanges(input: {
   return changes;
 }
 
+export function buildQuoteVersionChanges(input: {
+  sourceVersion: QuoteComparableVersion;
+  currentVersion: QuoteComparableVersion;
+}): QuoteVersionChanges {
+  const totalDeltaMinor =
+    input.currentVersion.totalAmountMinor -
+    input.sourceVersion.totalAmountMinor;
+  return {
+    configuration: configurationChange({
+      source: input.sourceVersion.selectedConfiguration,
+      current: input.currentVersion.selectedConfiguration,
+    }),
+    scope: {
+      changed:
+        input.sourceVersion.scope !== input.currentVersion.scope,
+      source: input.sourceVersion.scope,
+      current: input.currentVersion.scope,
+    },
+    lineChanges: buildLineChanges({
+      sourceLines: input.sourceVersion.lines,
+      currentLines: input.currentVersion.lines,
+    }),
+    total: {
+      changed: totalDeltaMinor !== 0,
+      sourceAmountMinor: input.sourceVersion.totalAmountMinor,
+      currentAmountMinor: input.currentVersion.totalAmountMinor,
+      deltaMinor: totalDeltaMinor,
+    },
+  };
+}
+
 export function buildQuoteRevisionDiff(input: {
   revision: QuoteRevisionRecord | null;
   sourceVersion: QuoteRevisionVersionSnapshot | null;
@@ -222,32 +261,13 @@ export function buildQuoteRevisionDiff(input: {
       sourceVersionId: input.revision.sourceVersionId,
     };
   }
-  const totalDeltaMinor =
-    input.currentVersion.totalAmountMinor -
-    input.sourceVersion.totalAmountMinor;
   return {
     state: "READY",
     sourceVersion: input.sourceVersion,
     currentVersion: input.currentVersion,
-    configuration: configurationChange({
-      source: input.sourceVersion.selectedConfiguration,
-      current: input.currentVersion.selectedConfiguration,
+    ...buildQuoteVersionChanges({
+      sourceVersion: input.sourceVersion,
+      currentVersion: input.currentVersion,
     }),
-    scope: {
-      changed:
-        input.sourceVersion.scope !== input.currentVersion.scope,
-      source: input.sourceVersion.scope,
-      current: input.currentVersion.scope,
-    },
-    lineChanges: buildLineChanges({
-      sourceLines: input.sourceVersion.lines,
-      currentLines: input.currentVersion.lines,
-    }),
-    total: {
-      changed: totalDeltaMinor !== 0,
-      sourceAmountMinor: input.sourceVersion.totalAmountMinor,
-      currentAmountMinor: input.currentVersion.totalAmountMinor,
-      deltaMinor: totalDeltaMinor,
-    },
   };
 }

@@ -1342,6 +1342,47 @@ BEGIN
           'configurationCode',qv."selectedConfigurationCode"
         )
       END,
+      'revisionSourceVersion',(
+        SELECT jsonb_build_object(
+          'version',source.version,
+          'scope',source.scope,
+          'totalAmountMinor',source."totalAmountMinor",
+          'selectedConfiguration',CASE
+            WHEN source."selectedProductId" IS NULL THEN NULL
+            ELSE jsonb_build_object(
+              'productId',source."selectedProductId",
+              'specificationVersion',source."selectedSpecificationVersion",
+              'brand',source."selectedBrand",
+              'modelCode',source."selectedModelCode",
+              'configurationCode',source."selectedConfigurationCode"
+            )
+          END,
+          'lines',coalesce((
+            SELECT jsonb_agg(jsonb_build_object(
+              'category',sl.category::text,
+              'description',sl.description,
+              'amountMinor',sl."amountMinor",
+              'sortOrder',sl."sortOrder"
+            ) ORDER BY sl."sortOrder")
+            FROM public."quotation_draft_line" AS sl
+            WHERE sl."versionId" = source."id"
+          ),'[]'::jsonb)
+        )
+        FROM public."quotation_draft_revision" AS revision
+        JOIN public."quotation_draft_version" AS source
+          ON source."id" = revision."sourceVersionId"
+         AND source."draftId" = qv."draftId"
+        JOIN public."quotation_draft" AS source_draft
+          ON source_draft."id" = source."draftId"
+         AND source_draft."projectId" = pub."projectId"
+        JOIN public."quotation_draft_publication" AS source_pub
+          ON source_pub."id" = revision."sourcePublicationId"
+         AND source_pub."versionId" = source."id"
+         AND source_pub."projectId" = pub."projectId"
+         AND source_pub."handoffId" = source_draft."handoffId"
+        WHERE revision."id" = qv."revisionId"
+          AND source_pub."id" <> pub."id"
+      ),
       'response',(
         SELECT jsonb_build_object(
           'id',r."id",

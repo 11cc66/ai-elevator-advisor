@@ -2,6 +2,8 @@ DO $verify$
 DECLARE
   v_column text;
   v_function_definition text;
+  v_customer_definition text;
+  v_customer_normalized text;
 BEGIN
   FOREACH v_column IN ARRAY ARRAY[
     'selectedProductId',
@@ -123,6 +125,50 @@ BEGIN
     RAISE EXCEPTION
       'quote review list does not return revision source snapshot'
       USING ERRCODE = '42883';
+  END IF;
+
+  SELECT pg_get_functiondef(
+    'sales_command.app_get_customer_quote_publication_v1(jsonb,bytea,text,text)'::regprocedure
+  )
+  INTO v_customer_definition;
+  v_customer_normalized := regexp_replace(
+    v_customer_definition, '\s+', ' ', 'g'
+  );
+  IF position('revisionSourceVersion' IN v_customer_normalized) = 0
+     OR position('quotation_draft_revision' IN v_customer_normalized) = 0
+     OR position(
+          'source."id" = revision."sourceVersionId"'
+          IN v_customer_normalized
+        ) = 0
+     OR position(
+          'source."draftId" = qv."draftId"'
+          IN v_customer_normalized
+        ) = 0
+     OR position(
+          'source_draft."projectId" = pub."projectId"'
+          IN v_customer_normalized
+        ) = 0
+     OR position(
+          'source_pub."versionId" = source."id"'
+          IN v_customer_normalized
+        ) = 0
+     OR position(
+          'source_pub."projectId" = pub."projectId"'
+          IN v_customer_normalized
+        ) = 0 THEN
+    RAISE EXCEPTION
+      'customer publication read lacks a same-project/draft revision source binding'
+      USING ERRCODE = '42883';
+  END IF;
+
+  IF position('quotation_draft_review' IN v_customer_normalized) > 0
+     OR position('reviewerUserId' IN v_customer_normalized) > 0
+     OR position('inputSnapshot' IN v_customer_normalized) > 0
+     OR position('outputSnapshot' IN v_customer_normalized) > 0
+     OR position('"note"' IN v_customer_normalized) > 0 THEN
+    RAISE EXCEPTION
+      'customer publication read exposes non-public quote data'
+      USING ERRCODE = '23514';
   END IF;
 
   IF EXISTS (
