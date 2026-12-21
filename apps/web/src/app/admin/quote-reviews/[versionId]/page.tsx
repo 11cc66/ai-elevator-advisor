@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
+import { QuoteRevisionDiffSummary } from "@/components/quote-revision-diff-summary";
 import { QuoteSelectionBasisPanel } from "@/components/quote-selection-basis-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { loadActor } from "@/modules/access/actor";
@@ -10,6 +11,7 @@ import { canAccessProject } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import { loadPendingQuoteReviews } from "@/modules/mvp/quote-draft-service";
+import { buildQuoteRevisionDiff } from "@/modules/mvp/quote-revision-diff";
 import { listSelectionRuns } from "@/modules/mvp/store";
 import {
   newSalesCommandRequestId,
@@ -104,6 +106,18 @@ export default async function QuoteReviewDetailPage({
     requirementId: review.requirementId,
     requirementVersion: review.requirementVersion,
   });
+  const revisionDiff = buildQuoteRevisionDiff({
+    revision: review.revision,
+    sourceVersion: review.revisionSourceVersion,
+    currentVersion: {
+      id: review.versionId,
+      version: review.version,
+      scope: review.scope,
+      totalAmountMinor: review.totalAmountMinor,
+      selectedConfiguration: review.selectedConfiguration,
+      lines: review.lines,
+    },
+  });
 
   return (
     <div className="space-y-6">
@@ -152,6 +166,8 @@ export default async function QuoteReviewDetailPage({
         configuration={review.selectedConfiguration}
         dataScope="REVIEW"
       />
+
+      <QuoteRevisionDiffSummary dataScope="REVIEW" diff={revisionDiff} />
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <h2 className="text-lg font-semibold">报价范围</h2>

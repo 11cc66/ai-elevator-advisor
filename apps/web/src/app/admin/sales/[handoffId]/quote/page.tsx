@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
+import { QuoteRevisionDiffSummary } from "@/components/quote-revision-diff-summary";
 import { QuoteSelectionBasisPanel } from "@/components/quote-selection-basis-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { loadActor } from "@/modules/access/actor";
@@ -16,6 +17,7 @@ import {
   formatMinorAsYuan,
   getQuoteDraftStatusPresentation,
 } from "@/modules/mvp/quote-draft-presentation";
+import { buildQuoteRevisionDiff } from "@/modules/mvp/quote-revision-diff";
 import {
   loadCustomerPublishedQuoteState,
   loadSalesQuoteDraft,
@@ -192,6 +194,20 @@ export default async function QuoteDraftPage({
   const currentRevisionSourceVersion = current?.revision
     ? versionNumberById.get(current.revision.sourceVersionId) ?? null
     : null;
+  const revisionDiff = current
+    ? buildQuoteRevisionDiff({
+        revision: current.revision,
+        sourceVersion: current.revisionSourceVersion,
+        currentVersion: {
+          id: current.id,
+          version: current.version,
+          scope: current.scope,
+          totalAmountMinor: current.totalAmountMinor,
+          selectedConfiguration: current.selectedConfiguration,
+          lines: current.lines,
+        },
+      })
+    : { state: "NO_REVISION" as const };
   const currentPublication =
     current &&
     publishedQuote &&
@@ -242,6 +258,8 @@ export default async function QuoteDraftPage({
           emptyText="本版尚未指定配置（可选；在下方显式选择后保存新版本）。"
         />
       ) : null}
+
+      <QuoteRevisionDiffSummary dataScope="SALES" diff={revisionDiff} />
 
       {selectionBasis ? (
         <QuoteSelectionBasisPanel basis={selectionBasis} />
