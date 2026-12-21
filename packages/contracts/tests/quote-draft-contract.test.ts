@@ -149,5 +149,60 @@ describe("quote response contracts", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("accepts an optional trimmed adjustment note only for adjustment requests", () => {
+    const parsed = quoteResponseSchema.parse({
+      projectId: "project-1",
+      publicationId: "publication-1",
+      responseType: "ADJUSTMENT_REQUESTED",
+      adjustmentNote: "  请调整安装范围和夜间施工费用。  ",
+    });
+    expect(parsed.adjustmentNote).toBe(
+      "请调整安装范围和夜间施工费用。",
+    );
+    expect(
+      quoteResponseSchema.parse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "ADJUSTMENT_REQUESTED",
+        adjustmentNote: "   ",
+      }).adjustmentNote,
+    ).toBeUndefined();
+    expect(
+      quoteResponseSchema.parse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "ADJUSTMENT_REQUESTED",
+        adjustmentNote: null,
+      }).adjustmentNote,
+    ).toBeUndefined();
+  });
+
+  it("enforces the 300-character adjustment note limit and response type", () => {
+    expect(
+      quoteResponseSchema.safeParse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "ADJUSTMENT_REQUESTED",
+        adjustmentNote: "调".repeat(300),
+      }).success,
+    ).toBe(true);
+    expect(
+      quoteResponseSchema.safeParse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "ADJUSTMENT_REQUESTED",
+        adjustmentNote: "调".repeat(301),
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteResponseSchema.safeParse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "CONTACT_REQUESTED",
+        adjustmentNote: "不应附带说明",
+      }).success,
+    ).toBe(false);
+  });
 });
 

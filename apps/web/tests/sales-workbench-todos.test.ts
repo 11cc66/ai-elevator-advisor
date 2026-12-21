@@ -78,6 +78,7 @@ function quoteResponse(
     versionId: `version-${responseId}`,
     version: 1,
     responseType: "CONTACT_REQUESTED",
+    adjustmentNote: null,
     createdAt: new Date("2026-12-08T04:00:00.000Z"),
     contextState: "CURRENT",
     handlingState: "PENDING",
@@ -164,7 +165,28 @@ describe("sales workbench todos", () => {
     expect(result.todos[0]).toMatchObject({
       type: "QUOTE_RESPONSE",
       description: "项目 quote · 客户请求调整报价 · 报价 v2",
+      adjustmentNote: null,
       href: "/admin/sales/quote/quote?projectId=project-quote&quoteResponseId=adjustment#customer-quote-response",
+    });
+  });
+
+  it("keeps the customer adjustment note visible without changing todo ordering", () => {
+    const note = "请调整安装范围和夜间施工费用。";
+    const result = build({
+      handoffs: [handoff("quote")],
+      responses: [
+        quoteResponse("adjustment-note", "quote", {
+          responseType: "ADJUSTMENT_REQUESTED",
+          adjustmentNote: note,
+        }),
+      ],
+    });
+
+    expect(result.todos).toHaveLength(1);
+    expect(result.todos[0]).toMatchObject({
+      type: "QUOTE_RESPONSE",
+      description: "项目 quote · 客户请求调整报价 · 报价 v1",
+      adjustmentNote: note,
     });
   });
 

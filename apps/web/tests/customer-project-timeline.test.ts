@@ -23,6 +23,7 @@ function quoteWithResponse(
     id: "response-1",
     publicationId: "publication-1",
     responseType: "INTERESTED",
+    adjustmentNote: null,
     createdAt: responseCreatedAt,
     handlingState: "PENDING",
     handledAt: null,

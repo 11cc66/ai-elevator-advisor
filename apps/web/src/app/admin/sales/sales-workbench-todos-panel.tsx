@@ -104,6 +104,14 @@ export function SalesWorkbenchTodosPanel({
               <p className="mt-1 text-sm leading-6 text-slate-600">
                 {todo.description}
               </p>
+              {todo.adjustmentNote ? (
+                <p
+                  className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-amber-50 p-2 text-sm leading-6 text-amber-950"
+                  data-sales-todo-adjustment-note
+                >
+                  客户调整说明：{todo.adjustmentNote}
+                </p>
+              ) : null}
               <Link
                 className="admin-button-secondary mt-3 inline-flex"
                 href={todo.href}

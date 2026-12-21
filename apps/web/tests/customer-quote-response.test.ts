@@ -168,6 +168,7 @@ describe("customer quote response contracts and receipts", () => {
       publicationId,
       version: 2,
       responseType: "ADJUSTMENT_REQUESTED",
+      adjustmentNote: null,
       createdAt,
       replayed: true,
     });
@@ -188,6 +189,7 @@ describe("customer quote response contracts and receipts", () => {
       id: "DEMO-response",
       publicationId,
       responseType: "ADJUSTMENT_REQUESTED",
+      adjustmentNote: null,
       createdAt: new Date("2026-12-01T02:00:00.000Z"),
       handlingState: "PENDING",
       handledAt: null,
@@ -235,6 +237,7 @@ describe("customer quote response contracts and receipts", () => {
         versionId: "DEMO-version",
         version: 2,
         responseType: "ADJUSTMENT_REQUESTED",
+        adjustmentNote: null,
         createdAt: new Date("2026-12-01T02:00:00.000Z"),
         contextState: "CURRENT",
         handlingState: "PENDING",

@@ -915,13 +915,48 @@ export const quoteResponseTypeSchema = z.enum([
   "ADJUSTMENT_REQUESTED",
 ]);
 
+export const QUOTE_RESPONSE_ADJUSTMENT_NOTE_MAX_LENGTH = 300;
+
 export const quoteResponseSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
     publicationId: z.string().trim().min(1).max(128),
     responseType: quoteResponseTypeSchema,
+    adjustmentNote: z.preprocess(
+      (value) => {
+        if (value === null || value === undefined) {
+          return undefined;
+        }
+        if (typeof value !== "string") {
+          return value;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+      },
+      z
+        .string()
+        .refine(
+          (value) =>
+            Array.from(value).length <=
+            QUOTE_RESPONSE_ADJUSTMENT_NOTE_MAX_LENGTH,
+          "调整说明不能超过 300 个字符",
+        )
+        .optional(),
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.responseType !== "ADJUSTMENT_REQUESTED" &&
+      value.adjustmentNote !== undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["adjustmentNote"],
+        message: "只有选择“需要调整”时可以提供调整说明。",
+      });
+    }
+  });
 
 export const quoteRevisionCreateSchema = z
   .object({
