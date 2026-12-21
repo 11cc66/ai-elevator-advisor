@@ -302,7 +302,9 @@ BEGIN
     AND r."customerUserId" = v_actor;
   IF FOUND THEN
     IF v_existing."responseType" =
-       p_response_type::public."QuotationDraftPublicationResponseType" THEN
+       p_response_type::public."QuotationDraftPublicationResponseType"
+       AND v_existing."adjustmentNote" IS NOT DISTINCT FROM p_adjustment_note
+    THEN
       PERFORM sales_security.finalize_sales_actor_claim_v3(
         v_claim.claim_hash,'COMPLETED','QUOTE_RESPONSE_CREATE',
         v_existing."id",

@@ -1930,7 +1930,7 @@ function mapRejectedCommand(
   if (outcome === "RESPONSE_ALREADY_RECORDED") {
     throw new AppError(
       "QUOTE_RESPONSE_ALREADY_RECORDED",
-      "当前报价已经记录过另一种回应。",
+      "当前报价已经记录过回应，请刷新查看已提交内容。",
       409,
       receipt,
     );

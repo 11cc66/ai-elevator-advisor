@@ -545,6 +545,41 @@ test("customer adjustment note persists, reaches assigned sales, and stays bound
       }),
     ).toBe(1);
 
+    const conflictingNoteResponse =
+      await customerContext.request.post(
+        `/api/projects/${fixture.projectId}/quote-responses`,
+        {
+          data: {
+            projectId: fixture.projectId,
+            publicationId: initialQuote.publicationId,
+            responseType: "ADJUSTMENT_REQUESTED",
+            adjustmentNote:
+              "DEMO_MOCK 另一条不同的调整说明，不应覆盖原说明",
+          },
+        },
+      );
+    const conflictingNoteText = await conflictingNoteResponse.text();
+    expect(
+      conflictingNoteResponse.status(),
+      conflictingNoteText,
+    ).toBe(409);
+    expect(JSON.parse(conflictingNoteText)).toMatchObject({
+      error: { code: "QUOTE_RESPONSE_ALREADY_RECORDED" },
+    });
+    expect(
+      await ownerPrisma.quotationDraftPublicationResponse.count({
+        where: { publicationId: initialQuote.publicationId },
+      }),
+    ).toBe(1);
+    expect(
+      await ownerPrisma.quotationDraftPublicationResponse.findUniqueOrThrow(
+        {
+          where: { id: firstResponse.responseId },
+          select: { adjustmentNote: true },
+        },
+      ),
+    ).toEqual({ adjustmentNote: customerNote });
+
     await salesPage.goto("/admin/sales", { waitUntil: "networkidle" });
     const adjustmentTodo = salesPage.locator(
       `[data-sales-workbench-todo="QUOTE_RESPONSE"][data-sales-workbench-todo-handoff="${fixture.handoffId}"]`,
@@ -864,6 +899,30 @@ test("customer adjustment note persists, reaches assigned sales, and stays bound
       await replayedBlank.text(),
     ).toBe(200);
     await expect(replayedBlank.json()).resolves.toMatchObject({
+      responseId: blankBody.responseId,
+      adjustmentNote: null,
+      replayed: true,
+    });
+
+    const replayedBlankWithNewRequestId =
+      await customerContext.request.post(
+        `/api/projects/${secondFixture.projectId}/quote-responses`,
+        {
+          headers: { "X-Request-Id": randomUUID() },
+          data: {
+            projectId: secondFixture.projectId,
+            publicationId: secondQuote.publicationId,
+            responseType: "ADJUSTMENT_REQUESTED",
+          },
+        },
+      );
+    expect(
+      replayedBlankWithNewRequestId.status(),
+      await replayedBlankWithNewRequestId.text(),
+    ).toBe(200);
+    await expect(
+      replayedBlankWithNewRequestId.json(),
+    ).resolves.toMatchObject({
       responseId: blankBody.responseId,
       adjustmentNote: null,
       replayed: true,

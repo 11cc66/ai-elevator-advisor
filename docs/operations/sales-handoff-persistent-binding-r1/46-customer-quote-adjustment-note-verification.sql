@@ -175,7 +175,11 @@ BEGIN
        IN v_normalized) = 0
      OR position('jsonb_build_object(''adjustmentNote'',p_adjustment_note)'
        IN v_normalized) = 0
-     OR position('v_existing."adjustmentNote"' IN v_normalized) = 0 THEN
+     OR position('v_existing."adjustmentNote"' IN v_normalized) = 0
+     OR position(
+       'v_existing."adjustmentNote" IS NOT DISTINCT FROM p_adjustment_note'
+       IN v_normalized
+     ) = 0 THEN
     RAISE EXCEPTION 'quote response write lost adjustment note binding or replay compatibility'
       USING ERRCODE = '23514';
   END IF;

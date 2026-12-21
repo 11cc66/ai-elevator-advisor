@@ -149,7 +149,6 @@ describe("customer quote adjustment note", () => {
         responseType: null,
         adjustmentNote: null,
         createdAt: null,
-        replied: false,
         replayed: false,
       },
     ]);
@@ -167,6 +166,38 @@ describe("customer quote adjustment note", () => {
       }),
     ).rejects.toMatchObject({
       code: "SALES_COMMAND_REQUEST_CONFLICT",
+      status: 409,
+    });
+  });
+
+  it("maps a different adjustment note to the existing 409 response conflict", async () => {
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "RESPONSE_ALREADY_RECORDED",
+        responseId: "DEMO-response",
+        publicationId,
+        version: 2,
+        responseType: "ADJUSTMENT_REQUESTED",
+        adjustmentNote: null,
+        createdAt: new Date("2026-12-22T02:00:00.000Z"),
+        replayed: false,
+      },
+    ]);
+
+    await expect(
+      executeCreateQuoteResponseCommand({
+        identity,
+        data: {
+          projectId,
+          publicationId,
+          responseType: "ADJUSTMENT_REQUESTED",
+          adjustmentNote: "与原说明不同的内容",
+        },
+        config,
+      }),
+    ).rejects.toMatchObject({
+      code: "QUOTE_RESPONSE_ALREADY_RECORDED",
+      message: "当前报价已经记录过回应，请刷新查看已提交内容。",
       status: 409,
     });
   });
@@ -308,6 +339,9 @@ describe("quote adjustment note database and UI boundaries", () => {
       "v_existing.\"adjustmentNote\"::text",
     );
     expect(candidate).toContain(
+      'v_existing."adjustmentNote" IS NOT DISTINCT FROM p_adjustment_note',
+    );
+    expect(candidate).toContain(
       "jsonb_build_object('adjustmentNote',p_adjustment_note)",
     );
     expect(candidate).toContain(
@@ -318,6 +352,9 @@ describe("quote adjustment note database and UI boundaries", () => {
     );
     expect(verification).toContain(
       "quote response note command ACL leaked outside Web",
+    );
+    expect(verification).toContain(
+      'v_existing."adjustmentNote" IS NOT DISTINCT FROM p_adjustment_note',
     );
     expect(verification).toContain(
       "customer quote read leaks sales internal note fields",
