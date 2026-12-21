@@ -419,6 +419,7 @@ async function openReviewAndApprove(
     expectedBrand: string;
     expectedModel: string;
     expectedConfiguration: string;
+    screenshotPath?: string;
   },
 ): Promise<void> {
   await page.goto(
@@ -433,6 +434,9 @@ async function openReviewAndApprove(
   await expect(adopted).toContainText(input.expectedModel);
   await expect(adopted).toContainText(input.expectedConfiguration);
   await expect(adopted).toContainText("规格版本 v1");
+  if (input.screenshotPath) {
+    await adopted.screenshot({ path: input.screenshotPath });
+  }
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -1029,8 +1033,8 @@ test("quote version adopted configuration follows save, review and manual publis
       }),
       expect.objectContaining({
         version: 2,
-        selectedProductId: null,
-        selectedConfigurationCode: null,
+        selectedProductId: productAId,
+        selectedConfigurationCode: configACode,
       }),
       expect.objectContaining({
         id: revised.versionId,
@@ -1201,7 +1205,8 @@ test("quote version adopted configuration follows save, review and manual publis
       }),
       expect.objectContaining({
         version: 2,
-        selectedProductId: null,
+        selectedProductId: productAId,
+        selectedConfigurationCode: configACode,
       }),
       expect.objectContaining({
         version: 3,
@@ -1411,6 +1416,77 @@ test("quote version adopted configuration follows save, review and manual publis
     await expect(
       customerPage.locator("[data-quote-adopted-configuration]"),
     ).toHaveCount(0);
+
+    // A revision created from a published version without a configuration
+    // remains unassigned; inheritance never invents a selection.
+    const legacyAdjustmentResponse = await customerContext.request.post(
+      `/api/projects/${fixture2.projectId}/quote-responses`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture2.projectId,
+          publicationId: publicationLegacy,
+          responseType: "ADJUSTMENT_REQUESTED",
+        },
+      },
+    );
+    expect(
+      legacyAdjustmentResponse.status(),
+      await legacyAdjustmentResponse.text(),
+    ).toBe(201);
+    const legacyAdjustment = (await legacyAdjustmentResponse.json()) as {
+      responseId: string;
+    };
+    const legacyRevisionResponse = await salesContext.request.post(
+      `/api/admin/sales/${fixture2.handoffId}/quote/revisions`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture2.projectId,
+          handoffId: fixture2.handoffId,
+          quoteResponseId: legacyAdjustment.responseId,
+          quotePublicationId: publicationLegacy,
+        },
+      },
+    );
+    expect(
+      legacyRevisionResponse.status(),
+      await legacyRevisionResponse.text(),
+    ).toBe(201);
+    const legacyRevision = (await legacyRevisionResponse.json()) as {
+      versionId: string;
+      version: number;
+    };
+    expect(legacyRevision.version).toBe(3);
+    const legacyRevisionRow =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: legacyRevision.versionId },
+        select: {
+          selectedProductId: true,
+          selectedSpecificationVersion: true,
+          selectedBrand: true,
+          selectedModelCode: true,
+          selectedConfigurationCode: true,
+          revision: {
+            select: {
+              sourceVersionId: true,
+              sourcePublicationId: true,
+            },
+          },
+        },
+      });
+    expect(legacyRevisionRow).toEqual({
+      selectedProductId: null,
+      selectedSpecificationVersion: null,
+      selectedBrand: null,
+      selectedModelCode: null,
+      selectedConfigurationCode: null,
+      revision: {
+        sourceVersionId: v2Project2.versionId,
+        sourcePublicationId: publicationLegacy,
+      },
+    });
+
     const project2Versions =
       await ownerPrisma.quotationDraftVersion.findMany({
         where: { draftId: savedC.draftId },
@@ -1429,6 +1505,11 @@ test("quote version adopted configuration follows save, review and manual publis
       }),
       expect.objectContaining({
         version: 2,
+        selectedProductId: null,
+        totalAmountMinor: 51_000_000,
+      }),
+      expect.objectContaining({
+        version: 3,
         selectedProductId: null,
         totalAmountMinor: 51_000_000,
       }),
@@ -1462,6 +1543,547 @@ test("quote version adopted configuration follows save, review and manual publis
           "06-customer-published-config-b-390.png",
           "07-customer-print-config-b-390.png",
           "08-customer-after-catalog-edit-390.png",
+        ],
+      }),
+    );
+  } finally {
+    await Promise.all(
+      contexts.map((context) => context.close()),
+    );
+    await ownerPrisma.$disconnect();
+  }
+});
+
+test("revision draft inherits published configuration when only installation fee changes at 390px", async ({
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      "test-results/quote-version-configuration-r1",
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+
+  const suffix = `${Date.now().toString(36).toLowerCase()}i`;
+  const brandName = "SYNTHETIC_E2E 报价采用配置品牌";
+  const modelCode = `QB-INHERIT-${suffix}`;
+  const configCode = "QB-INHERIT-A-630KG";
+  const projectName = `DEMO_MOCK 报价修订继承配置 ${suffix.toUpperCase()}`;
+  const customerUsername = `quote_inherit_customer_${suffix}`;
+  const salesUsername = `quote_inherit_sales_${suffix}`;
+  const reviewerUsername = `quote_inherit_reviewer_${suffix}`;
+
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+  const contexts: BrowserContext[] = [];
+  const createContext = async () => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      extraHTTPHeaders: { Origin: baseURL },
+    });
+    contexts.push(context);
+    return context;
+  };
+
+  try {
+    const customerUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 修订继承配置客户",
+      password: customerPassword,
+      username: customerUsername,
+    });
+    await assignGlobalRole(
+      ownerPrisma,
+      customerUserId,
+      "CUSTOMER_ACCOUNT",
+    );
+    const salesUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 修订继承配置销售",
+      password: salesPassword,
+      username: salesUsername,
+    });
+    const reviewerUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 修订继承配置审核员",
+      password: salesPassword,
+      username: reviewerUsername,
+    });
+
+    const adminContext = await createContext();
+    const customerContext = await createContext();
+    const salesContext = await createContext();
+    const reviewerContext = await createContext();
+    const adminRequest = adminContext.request;
+    const customerPage = await customerContext.newPage();
+    const salesPage = await salesContext.newPage();
+    const reviewerPage = await reviewerContext.newPage();
+    for (const page of [customerPage, salesPage, reviewerPage]) {
+      page.setDefaultTimeout(30_000);
+      page.setDefaultNavigationTimeout(30_000);
+    }
+
+    await signIn(adminContext, adminUsername, adminPassword);
+    const productAId = await createCatalogProduct(
+      adminRequest,
+      configurationProductInput({
+        suffix,
+        modelCode,
+        configurationCode: configCode,
+        name: "SYNTHETIC_E2E 修订继承配置 A",
+        wholeItemPriceAmount: 590_000,
+        equipmentPriceAmount: 530_000,
+      }),
+    );
+    await reviewCatalogProduct(
+      adminRequest,
+      productAId,
+      "修订继承配置 A 审核通过（合成）。",
+    );
+    await qualifySales(adminRequest, salesUserId);
+    await signIn(
+      customerContext,
+      customerUsername,
+      customerPassword,
+    );
+    const fixture = await createConfirmedSelectionProject({
+      request: customerContext.request,
+      projectName,
+    });
+    await assignProjectRoles(adminRequest, {
+      projectId: fixture.projectId,
+      handoffId: fixture.handoffId,
+      salesUserId,
+      reviewerUserId,
+    });
+    await signIn(salesContext, salesUsername, salesPassword);
+    await signIn(reviewerContext, reviewerUsername, salesPassword);
+
+    await salesPage.goto(
+      `/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}`,
+      { waitUntil: "networkidle" },
+    );
+    const v1 = await fillAndSaveQuoteDraft(salesPage, {
+      handoffId: fixture.handoffId,
+      scope: `DEMO_MOCK 首版采用配置 A 的范围 ${suffix}`,
+      selectedProductId: productAId,
+    });
+    await submitQuoteDraft(salesPage, fixture.handoffId);
+    await openReviewAndApprove(reviewerPage, {
+      projectId: fixture.projectId,
+      versionId: v1.versionId,
+      expectedBrand: brandName,
+      expectedModel: modelCode,
+      expectedConfiguration: configCode,
+    });
+    await publishViaUi(salesPage, {
+      projectId: fixture.projectId,
+      handoffId: fixture.handoffId,
+    });
+    const publicationA =
+      await ownerPrisma.quotationDraftPublication.findUniqueOrThrow({
+        where: { versionId: v1.versionId },
+        select: { id: true },
+      });
+
+    await customerPage.goto(
+      `/projects/${fixture.projectId}#published-quote`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      customerPage.locator(
+        '#published-quote [data-quote-adopted-configuration="SELECTED"][data-adopted-configuration-scope="CUSTOMER"]',
+      ),
+    ).toContainText(configCode);
+    await expect(
+      customerPage.locator("#published-quote"),
+    ).toContainText("¥510,000.00");
+
+    await customerPage.getByLabel("需要调整").check();
+    const responsePromise = customerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          `/api/projects/${fixture.projectId}/quote-responses`,
+    );
+    await customerPage
+      .getByRole("button", { name: "提交当前回应" })
+      .click();
+    const adjustmentResponse = await responsePromise;
+    const adjustmentText = await adjustmentResponse.text();
+    expect(adjustmentResponse.status(), adjustmentText).toBe(201);
+    const adjustment = JSON.parse(adjustmentText) as {
+      responseId: string;
+      publicationId: string;
+    };
+    expect(adjustment.publicationId).toBe(publicationA.id);
+
+    await salesPage.goto(
+      `/admin/sales/${fixture.handoffId}/quote?projectId=${fixture.projectId}&quoteResponseId=${adjustment.responseId}#customer-quote-response`,
+      { waitUntil: "networkidle" },
+    );
+    const revisionPromise = salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          `/api/admin/sales/${fixture.handoffId}/quote/revisions`,
+    );
+    await salesPage
+      .getByRole("button", { name: "创建修订草稿" })
+      .click();
+    const revisionResponse = await revisionPromise;
+    const revisionText = await revisionResponse.text();
+    expect(revisionResponse.status(), revisionText).toBe(201);
+    const revision = JSON.parse(revisionText) as {
+      revisionId: string;
+      versionId: string;
+      version: number;
+    };
+    expect(revision.version).toBe(2);
+
+    const inheritedDraft =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: revision.versionId },
+        select: {
+          selectedProductId: true,
+          selectedSpecificationVersion: true,
+          selectedBrand: true,
+          selectedModelCode: true,
+          selectedConfigurationCode: true,
+          totalAmountMinor: true,
+        },
+      });
+    expect(inheritedDraft).toMatchObject({
+      selectedProductId: productAId,
+      selectedSpecificationVersion: 1,
+      selectedBrand: brandName,
+      selectedModelCode: modelCode,
+      selectedConfigurationCode: configCode,
+      totalAmountMinor: 51_000_000,
+    });
+
+    // Replaying revision creation returns the same inherited draft and keeps
+    // the revision/history append-only.
+    const replayedRevision = await salesContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/quote/revisions`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          quoteResponseId: adjustment.responseId,
+          quotePublicationId: publicationA.id,
+        },
+      },
+    );
+    expect(
+      replayedRevision.status(),
+      await replayedRevision.text(),
+    ).toBe(200);
+    expect(
+      (await replayedRevision.json()) as {
+        versionId: string;
+        version: number;
+        replayed: boolean;
+      },
+    ).toMatchObject({
+      versionId: revision.versionId,
+      version: 2,
+      replayed: true,
+    });
+    expect(
+      await ownerPrisma.quotationDraftRevision.count({
+        where: { sourceResponseId: adjustment.responseId },
+      }),
+    ).toBe(1);
+    expect(
+      await ownerPrisma.quotationDraftVersion.count({
+        where: { draftId: v1.draftId },
+      }),
+    ).toBe(2);
+
+    await salesPage.reload({ waitUntil: "networkidle" });
+    const form = salesPage.locator("#quote-draft-form form");
+    await expect(
+      form.locator(
+        `input[name="selectedProductId"][value="${productAId}"]`,
+      ),
+    ).toBeChecked();
+    const salesAdoptedA = salesPage.locator(
+      '[data-quote-adopted-configuration="SELECTED"][data-adopted-configuration-scope="SALES"]',
+    );
+    await expect(salesAdoptedA).toContainText(configCode);
+    await expect(
+      form.locator('input[name="INSTALLATIONAmount"]'),
+    ).toHaveValue("60000.00");
+    await form
+      .locator('input[name="INSTALLATIONAmount"]')
+      .fill("65000.00");
+    await salesPage
+      .locator("#quote-draft-form")
+      .screenshot({
+        path: path.join(
+          screenshotRoot,
+          "09-revision-inherits-a-only-install-fee-390.png",
+        ),
+      });
+    const saveResponsePromise = salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          `/api/admin/sales/${fixture.handoffId}/quote`,
+    );
+    await salesPage
+      .getByRole("button", { name: "保存为新版本" })
+      .click();
+    const saveResponse = await saveResponsePromise;
+    const saveText = await saveResponse.text();
+    expect(saveResponse.status(), saveText).toBe(201);
+    const v3 = JSON.parse(saveText) as {
+      versionId: string;
+      version: number;
+    };
+    expect(v3.version).toBe(3);
+    await salesPage.reload({ waitUntil: "networkidle" });
+
+    const versionsAfterSave =
+      await ownerPrisma.quotationDraftVersion.findMany({
+        where: { draftId: v1.draftId },
+        orderBy: { version: "asc" },
+        select: {
+          id: true,
+          version: true,
+          selectedProductId: true,
+          selectedConfigurationCode: true,
+          totalAmountMinor: true,
+          lines: {
+            orderBy: { sortOrder: "asc" },
+            select: { category: true, amountMinor: true },
+          },
+        },
+      });
+    expect(versionsAfterSave).toEqual([
+      expect.objectContaining({
+        id: v1.versionId,
+        version: 1,
+        selectedProductId: productAId,
+        selectedConfigurationCode: configCode,
+        totalAmountMinor: 51_000_000,
+      }),
+      expect.objectContaining({
+        id: revision.versionId,
+        version: 2,
+        selectedProductId: productAId,
+        selectedConfigurationCode: configCode,
+        totalAmountMinor: 51_000_000,
+      }),
+      expect.objectContaining({
+        id: v3.versionId,
+        version: 3,
+        selectedProductId: productAId,
+        selectedConfigurationCode: configCode,
+        totalAmountMinor: 51_500_000,
+      }),
+    ]);
+    expect(
+      versionsAfterSave[2]?.lines.map((line) => ({
+        category: line.category,
+        amountMinor: line.amountMinor,
+      })),
+    ).toEqual([
+      { category: "EQUIPMENT", amountMinor: 41_000_000 },
+      { category: "INSTALLATION", amountMinor: 6_500_000 },
+      { category: "CIVIL_SHAFT", amountMinor: 3_000_000 },
+      { category: "TAX", amountMinor: 1_000_000 },
+    ]);
+    expect(versionsAfterSave[0]?.lines).toEqual(
+      versionsAfterSave[1]?.lines,
+    );
+
+    await submitQuoteDraft(salesPage, fixture.handoffId);
+    await openReviewAndApprove(reviewerPage, {
+      projectId: fixture.projectId,
+      versionId: v3.versionId,
+      expectedBrand: brandName,
+      expectedModel: modelCode,
+      expectedConfiguration: configCode,
+      screenshotPath: path.join(
+        screenshotRoot,
+        "10-reviewer-revision-inherits-a-390.png",
+      ),
+    });
+    await publishViaUi(salesPage, {
+      projectId: fixture.projectId,
+      handoffId: fixture.handoffId,
+    });
+    const publicationV3 =
+      await ownerPrisma.quotationDraftPublication.findUniqueOrThrow({
+        where: { versionId: v3.versionId },
+        select: { id: true },
+      });
+    await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(
+      customerPage.locator("#published-quote"),
+    ).toContainText("报价版本 v3");
+    const customerAdopted = customerPage.locator(
+      '#published-quote [data-quote-adopted-configuration="SELECTED"][data-adopted-configuration-scope="CUSTOMER"]',
+    );
+    await expect(customerAdopted).toContainText(configCode);
+    await expect(customerAdopted).toContainText(brandName);
+    await expect(customerAdopted).toContainText(modelCode);
+    await expect(
+      customerPage.locator(
+        '#published-quote [data-quote-line-cell="amount"]',
+      ).nth(1),
+    ).toContainText("¥65,000.00");
+    await expect(
+      customerPage.locator("#published-quote"),
+    ).toContainText("¥515,000.00");
+    await customerPage
+      .locator("#published-quote")
+      .screenshot({
+        path: path.join(
+          screenshotRoot,
+          "11-customer-revision-inherits-a-390.png",
+        ),
+      });
+    const historicalV1 =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: v1.versionId },
+        select: {
+          selectedProductId: true,
+          selectedConfigurationCode: true,
+          totalAmountMinor: true,
+        },
+      });
+    expect(historicalV1).toEqual({
+      selectedProductId: productAId,
+      selectedConfigurationCode: configCode,
+      totalAmountMinor: 51_000_000,
+    });
+
+    // Explicitly clearing the inherited selection on a later revision must
+    // survive save; the inheritance trigger only handles revision creation.
+    const clearAdjustmentResponse = await customerContext.request.post(
+      `/api/projects/${fixture.projectId}/quote-responses`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          publicationId: publicationV3.id,
+          responseType: "ADJUSTMENT_REQUESTED",
+        },
+      },
+    );
+    expect(
+      clearAdjustmentResponse.status(),
+      await clearAdjustmentResponse.text(),
+    ).toBe(201);
+    const clearAdjustment = (await clearAdjustmentResponse.json()) as {
+      responseId: string;
+    };
+    const clearRevisionResponse = await salesContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/quote/revisions`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          quoteResponseId: clearAdjustment.responseId,
+          quotePublicationId: publicationV3.id,
+        },
+      },
+    );
+    expect(
+      clearRevisionResponse.status(),
+      await clearRevisionResponse.text(),
+    ).toBe(201);
+    const clearRevision = (await clearRevisionResponse.json()) as {
+      versionId: string;
+      version: number;
+    };
+    expect(clearRevision.version).toBe(4);
+    expect(
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: clearRevision.versionId },
+        select: { selectedProductId: true },
+      }),
+    ).toEqual({ selectedProductId: productAId });
+    const clearedSaveResponse = await salesContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/quote`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: quoteSavePayload({
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          scope: `DEMO_MOCK 修订显式清除配置范围 ${suffix}`,
+          selectedProductId: null,
+        }),
+      },
+    );
+    expect(
+      clearedSaveResponse.status(),
+      await clearedSaveResponse.text(),
+    ).toBe(201);
+    const clearedVersion = (await clearedSaveResponse.json()) as {
+      versionId: string;
+      version: number;
+    };
+    expect(clearedVersion.version).toBe(5);
+    expect(
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: clearedVersion.versionId },
+        select: {
+          selectedProductId: true,
+          selectedSpecificationVersion: true,
+          selectedBrand: true,
+          selectedModelCode: true,
+          selectedConfigurationCode: true,
+        },
+      }),
+    ).toEqual({
+      selectedProductId: null,
+      selectedSpecificationVersion: null,
+      selectedBrand: null,
+      selectedModelCode: null,
+      selectedConfigurationCode: null,
+    });
+
+    console.log(
+      JSON.stringify({
+        event: "QUOTE_REVISION_CONFIGURATION_INHERITANCE_R1_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId: fixture.projectId,
+        productId: productAId,
+        configurationCode: configCode,
+        versions: {
+          v1: { versionId: v1.versionId, totalAmountMinor: 51_000_000 },
+          revisionDraft: {
+            versionId: revision.versionId,
+            inheritedSelectedProductId: productAId,
+          },
+          v3: { versionId: v3.versionId, totalAmountMinor: 51_500_000 },
+          inheritedForClear: {
+            versionId: clearRevision.versionId,
+            selectedProductId: productAId,
+          },
+          cleared: {
+            versionId: clearedVersion.versionId,
+            selectedProductId: null,
+          },
+        },
+        screenshots: [
+          "09-revision-inherits-a-only-install-fee-390.png",
+          "10-reviewer-revision-inherits-a-390.png",
+          "11-customer-revision-inherits-a-390.png",
         ],
       }),
     );

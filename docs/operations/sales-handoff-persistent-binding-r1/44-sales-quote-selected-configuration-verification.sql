@@ -167,5 +167,39 @@ BEGIN
     RAISE EXCEPTION 'quotation draft version guard does not protect selected configuration columns'
       USING ERRCODE = '42501';
   END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger
+    WHERE tgname =
+        'quotation_draft_version_inherit_selected_configuration'
+      AND tgrelid = 'public."quotation_draft_version"'::regclass
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'quotation revision configuration inheritance trigger is missing'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_proc AS p
+    JOIN pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname =
+        'quotation_draft_version_inherit_selected_configuration'
+      AND (
+        p.proacl IS NULL
+        OR EXISTS (
+          SELECT 1
+          FROM aclexplode(p.proacl) AS acl
+          WHERE acl.grantee = 0
+            AND acl.privilege_type = 'EXECUTE'
+        )
+      )
+  ) THEN
+    RAISE EXCEPTION
+      'quotation revision configuration inheritance trigger leaks PUBLIC execute'
+      USING ERRCODE = '42501';
+  END IF;
 END;
 $verify$;

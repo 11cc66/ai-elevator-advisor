@@ -1361,14 +1361,21 @@ export function buildQuoteDraftSavePayload(input: {
   lines: NormalizedQuoteDraftLine[];
   selectedProductId?: string | null;
 }): string {
-  return [
+  const fields = [
     canonicalFieldV2("QUOTE_DRAFT_SAVE"),
     canonicalFieldV2(input.projectId),
     canonicalFieldV2(input.handoffId),
     canonicalFieldV2(input.scope),
     canonicalJsonV3(input.lines),
-    canonicalFieldV2(input.selectedProductId ?? null),
-  ].join("|");
+  ];
+  if (
+    input.selectedProductId !== null &&
+    input.selectedProductId !== undefined &&
+    input.selectedProductId.length > 0
+  ) {
+    fields.push(canonicalFieldV2(input.selectedProductId));
+  }
+  return fields.join("|");
 }
 
 export function buildQuoteDraftSubmitPayload(input: {

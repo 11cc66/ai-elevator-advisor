@@ -66,6 +66,73 @@ DROP FUNCTION IF EXISTS sales_command.app_sales_save_quote_draft_v1(
   jsonb, bytea, text, text, text, jsonb, text
 );
 
+CREATE OR REPLACE FUNCTION public."quotation_draft_version_inherit_selected_configuration"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $fn$
+DECLARE
+  v_selected_product_id text;
+  v_selected_specification_version integer;
+  v_selected_brand text;
+  v_selected_model_code text;
+  v_selected_configuration_code text;
+BEGIN
+  IF TG_OP <> 'INSERT'
+     OR NEW."revisionId" IS NULL
+     OR coalesce(NEW."requestPayload"->>'operation','')
+        <> 'QUOTE_REVISION_CREATE'
+     OR NEW."selectedProductId" IS NOT NULL
+     OR NEW."selectedSpecificationVersion" IS NOT NULL
+     OR NEW."selectedBrand" IS NOT NULL
+     OR NEW."selectedModelCode" IS NOT NULL
+     OR NEW."selectedConfigurationCode" IS NOT NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT
+    source."selectedProductId",
+    source."selectedSpecificationVersion",
+    source."selectedBrand",
+    source."selectedModelCode",
+    source."selectedConfigurationCode"
+  INTO
+    v_selected_product_id,
+    v_selected_specification_version,
+    v_selected_brand,
+    v_selected_model_code,
+    v_selected_configuration_code
+  FROM public."quotation_draft_revision" AS revision
+  JOIN public."quotation_draft_version" AS source
+    ON source."id" = revision."sourceVersionId"
+  WHERE revision."id" = NEW."revisionId";
+
+  IF FOUND THEN
+    NEW."selectedProductId" := v_selected_product_id;
+    NEW."selectedSpecificationVersion" :=
+      v_selected_specification_version;
+    NEW."selectedBrand" := v_selected_brand;
+    NEW."selectedModelCode" := v_selected_model_code;
+    NEW."selectedConfigurationCode" :=
+      v_selected_configuration_code;
+  END IF;
+
+  RETURN NEW;
+END;
+$fn$;
+
+DROP TRIGGER IF EXISTS
+  "quotation_draft_version_inherit_selected_configuration"
+  ON public."quotation_draft_version";
+
+CREATE TRIGGER "quotation_draft_version_inherit_selected_configuration"
+BEFORE INSERT ON public."quotation_draft_version"
+FOR EACH ROW
+EXECUTE FUNCTION public."quotation_draft_version_inherit_selected_configuration"();
+
+REVOKE ALL ON FUNCTION
+  public."quotation_draft_version_inherit_selected_configuration"()
+FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION sales_command.app_sales_save_quote_draft_v1(
   p_claim jsonb,
   p_signature bytea,
@@ -209,9 +276,14 @@ BEGIN
     sales_security.canonical_field_v2(p_project_id),
     sales_security.canonical_field_v2(p_handoff_id),
     sales_security.canonical_field_v2(p_scope),
-    sales_security.canonical_json_v3(p_lines),
-    sales_security.canonical_field_v2(v_selected_product_id)
+    sales_security.canonical_json_v3(p_lines)
   );
+  IF v_selected_product_id IS NOT NULL THEN
+    v_canonical := concat_ws('|',
+      v_canonical,
+      sales_security.canonical_field_v2(v_selected_product_id)
+    );
+  END IF;
   IF v_canonical IS DISTINCT FROM p_payload_canonical THEN
     RETURN QUERY SELECT 'INVALID_REQUEST',NULL::text,NULL::text,
       NULL::integer,NULL::text,false;
@@ -512,9 +584,13 @@ BEGIN
       'projectId',p_project_id,
       'handoffId',p_handoff_id,
       'scope',p_scope,
-      'lines',p_lines,
-      'selectedProductId',v_selected_product_id
+      'lines',p_lines
     );
+    IF v_selected_product_id IS NOT NULL THEN
+      v_payload := v_payload || jsonb_build_object(
+        'selectedProductId',v_selected_product_id
+      );
+    END IF;
     IF v_existing."draftId" = v_draft."id"
        AND v_existing."requestPayload" IS NOT DISTINCT FROM v_payload THEN
       PERFORM sales_security.finalize_sales_actor_claim_v3(
@@ -576,9 +652,13 @@ BEGIN
     'projectId',p_project_id,
     'handoffId',p_handoff_id,
     'scope',p_scope,
-    'lines',p_lines,
-    'selectedProductId',v_selected_product_id
+    'lines',p_lines
   );
+  IF v_selected_product_id IS NOT NULL THEN
+    v_payload := v_payload || jsonb_build_object(
+      'selectedProductId',v_selected_product_id
+    );
+  END IF;
   INSERT INTO public."quotation_draft_version" (
     "id","draftId","version","status","scope","currency",
     "subtotalAmountMinor","taxAmountMinor","totalAmountMinor",
@@ -627,11 +707,17 @@ BEGIN
       'subtotalAmountMinor',v_subtotal_int,
       'taxAmountMinor',v_tax_int,
       'totalAmountMinor',v_total_int,
-      'selectedProductId',v_selected_product_id,
-      'selectedSpecificationVersion',v_selected_spec_version,
-      'selectedConfigurationCode',v_selected_configuration_code,
       'dataClassification','DEMO_MOCK'
-    ),NULL
+    ) || CASE
+      WHEN v_selected_product_id IS NOT NULL THEN
+        jsonb_build_object(
+          'selectedProductId',v_selected_product_id,
+          'selectedSpecificationVersion',v_selected_spec_version,
+          'selectedConfigurationCode',v_selected_configuration_code
+        )
+      ELSE '{}'::jsonb
+    END,
+    NULL
   );
   PERFORM sales_security.finalize_sales_actor_claim_v3(
     v_claim.claim_hash,'COMPLETED','QUOTE_DRAFT_SAVE',v_version_id,
