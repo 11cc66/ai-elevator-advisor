@@ -27,6 +27,7 @@ function quote(
     validUntil: new Date("2026-12-31T15:59:59.000Z"),
     publishedAt: new Date("2026-12-01T01:00:00.000Z"),
     response: null,
+    selectedConfiguration: null,
     lines: [
       {
         category: "EQUIPMENT",

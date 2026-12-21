@@ -108,7 +108,7 @@ The ten quote/review/publication/response candidate commands are:
 
 ```text
 sales_command.app_sales_save_quote_draft_v1(
-  jsonb,bytea,text,text,text,jsonb,text
+  jsonb,bytea,text,text,text,jsonb,text,text
 )
 sales_command.app_sales_submit_quote_draft_v1(
   jsonb,bytea,text,text,text,text

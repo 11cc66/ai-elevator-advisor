@@ -418,6 +418,90 @@ describe("quote selection basis", () => {
     expect(html).not.toContain("510,000");
   });
 
+  it("marks dimension-conflict and unmet candidates as unselectable while keeping other groups selectable", () => {
+    const recommended = product({
+      productId: "selectable-primary",
+      configurationCode: "SELECTABLE-PRIMARY",
+    });
+    const unknownSpec = product({
+      productId: "selectable-unknown",
+      configurationCode: "SELECTABLE-UNKNOWN",
+    });
+    const unmet = product({
+      productId: "unselectable-unmet",
+      configurationCode: "UNSELECTABLE-UNMET",
+    });
+    const excluded = product({
+      productId: "unselectable-excluded",
+      configurationCode: "UNSELECTABLE-EXCLUDED",
+    });
+    const run = {
+      id: "selection-run-selectability",
+      projectId: "project-quote",
+      requirementId: "requirement-quote",
+      status: "COMPLETED",
+      rulesVersion: "1.1.0",
+      result: {
+        recommendations: [
+          {
+            product: recommended,
+            recommendationType: "PRIMARY",
+          },
+        ],
+        unknownCandidates: [
+          {
+            product: unknownSpec,
+            recommendationType: "UNKNOWN_REQUIREMENT",
+          },
+        ],
+        unmetCandidates: [
+          {
+            product: unmet,
+            recommendationType: "UNMET_REQUIREMENT",
+          },
+        ],
+        excludedCandidates: [
+          {
+            product: excluded,
+            exclusionReason: "SITE_DIMENSION_CONFLICT",
+          },
+        ],
+      },
+      inputSnapshot: { products: [] },
+      requirement: { version: 4 },
+    };
+    const basis = buildQuoteSelectionBasis({
+      run,
+      selectionRunId: run.id,
+      requirementId: run.requirementId,
+      requirementVersion: 4,
+    });
+    const byId = (productId: string) =>
+      basis.candidates.find(
+        (candidate) => candidate.productId === productId,
+      );
+    expect(byId("selectable-primary")).toMatchObject({
+      selectable: true,
+      unselectableReason: null,
+    });
+    expect(byId("selectable-unknown")).toMatchObject({
+      selectable: true,
+      unselectableReason: null,
+    });
+    expect(byId("unselectable-unmet")).toMatchObject({
+      selectable: false,
+    });
+    expect(byId("unselectable-unmet")?.unselectableReason).toContain(
+      "明确不满足",
+    );
+    expect(byId("unselectable-excluded")).toMatchObject({
+      selectable: false,
+    });
+    expect(byId("unselectable-excluded")?.unselectableReason).toContain(
+      "尺寸冲突",
+    );
+  });
+
   it("reports an unavailable state when the bound selection run is missing or mismatched", () => {
     const missing = buildQuoteSelectionBasis({
       run: null,

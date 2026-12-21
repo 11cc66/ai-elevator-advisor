@@ -40,6 +40,7 @@ function quoteWithResponse(
     validUntil: at("2026-12-31T09:00:00.000Z"),
     publishedAt,
     response,
+    selectedConfiguration: null,
     lines: [],
   };
 }

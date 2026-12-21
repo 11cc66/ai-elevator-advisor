@@ -50,6 +50,8 @@ export interface QuoteSelectionBasisCandidate {
   priceScopeLabel: string;
   historicalProjectPrice: boolean;
   historicalSourceUrl: string | null;
+  selectable: boolean;
+  unselectableReason: string | null;
 }
 
 export interface QuoteSelectionBasis {
@@ -303,6 +305,24 @@ function buildCandidate(input: {
         }),
       )
     : null;
+  const identityReady =
+    productId !== null &&
+    brand !== "品牌未登记" &&
+    modelCode !== "型号未登记" &&
+    specificationVersion !== null &&
+    Number.isInteger(specificationVersion) &&
+    specificationVersion > 0;
+  let unselectableReason: string | null = null;
+  if (input.group.resultKey === "excludedCandidates") {
+    unselectableReason =
+      "尺寸冲突或已排除，不能作为报价采用配置。";
+  } else if (input.group.resultKey === "unmetCandidates") {
+    unselectableReason =
+      "明确不满足已记录需求，不能作为报价采用配置。";
+  } else if (!identityReady) {
+    unselectableReason =
+      "快照缺少可核验的候选 ID、品牌、型号或规格版本，不能选择。";
+  }
 
   return {
     key: `${input.group.resultKey}-${productId ?? "unknown"}-${input.index}`,
@@ -329,6 +349,8 @@ function buildCandidate(input: {
         : catalogPriceScopeLabel(priceScope),
     historicalProjectPrice,
     historicalSourceUrl,
+    selectable: unselectableReason === null,
+    unselectableReason,
   };
 }
 

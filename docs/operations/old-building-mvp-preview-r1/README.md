@@ -6,7 +6,7 @@
 
 - 独立 PostgreSQL 18 实例（仅监听 `127.0.0.1`，默认端口 `55680`）
 - 正式 Web/Worker/Maintenance/PgBoss 角色、登录绑定和 ACL
-- Prisma 迁移（36 条）及已验收的受控 SQL 顺序
+- Prisma 迁移（37 条）及已验收的受控 SQL 顺序
 - 独立专用 Worker 队列与独立 Next.js 构建目录
 - 合成管理员、客户、销售、另一销售、项目审核员账号
 - 合成演示目录与受控 390px 验收脚本
@@ -83,8 +83,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\docs\operations\old-buildi
 2. `initdb.exe` 初始化独立数据目录；`pg_ctl.exe` 仅监听 `127.0.0.1`。
 3. 执行 `02-roles.sql`；创建应用数据库，Owner 为 `elevator_owner`；设置 `public` schema Owner。
 4. 执行 `03-login-role-bindings.sql` 和登录角色口令绑定。
-5. `pnpm exec prisma validate`、`pnpm exec prisma migrate deploy`（36 条）、`pnpm exec prisma migrate status`。
-6. 执行 `02b-database-ownership-post-migration.sql`，核对迁移数为 `36`。
+5. `pnpm exec prisma validate`、`pnpm exec prisma migrate deploy`（37 条）、`pnpm exec prisma migrate status`。
+6. 执行 `02b-database-ownership-post-migration.sql`，核对迁移数为 `37`。
 7. 依次执行：
    - `pnpm --filter @elevator/web db:seed`
    - `pnpm --filter @elevator/web db:seed:mvp-roles`
@@ -126,6 +126,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\docs\operations\old-buildi
     - `40-sales-quote-adjustment-revision-verification.sql`
     - `41-customer-quote-pending-list-candidate.sql`
     - `42-customer-quote-pending-list-verification.sql`
+    - `43-sales-quote-selected-configuration-candidate.sql`
+    - `44-sales-quote-selected-configuration-verification.sql`
 13. 写入隔离 `sales_security.actor_hmac_key`。
 14. 通过现有 `run-tri-role-external-e2e.ps1` 执行三角色目标预检，启动专用 Worker 和 Web，运行选定的 390px 用例。
 

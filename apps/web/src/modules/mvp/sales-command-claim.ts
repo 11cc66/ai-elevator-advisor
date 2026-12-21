@@ -489,6 +489,14 @@ export interface PendingSurveyDocumentReview {
   submittedAt: Date;
 }
 
+export interface QuoteSelectedConfiguration {
+  productId: string;
+  specificationVersion: number;
+  brand: string;
+  modelCode: string;
+  configurationCode: string | null;
+}
+
 export interface CustomerPublishedQuote {
   projectId: string;
   publicationId: string;
@@ -502,6 +510,7 @@ export interface CustomerPublishedQuote {
   validUntil: Date;
   publishedAt: Date;
   response: CustomerQuoteResponse | null;
+  selectedConfiguration: QuoteSelectedConfiguration | null;
   lines: Array<{
     category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
     description: string;
@@ -526,6 +535,7 @@ export interface PendingQuoteReview {
   subtotalAmountMinor: number;
   taxAmountMinor: number;
   totalAmountMinor: number;
+  selectedConfiguration: QuoteSelectedConfiguration | null;
   submittedAt: Date;
   lines: Array<{
     category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
@@ -561,6 +571,7 @@ export interface QuoteDraftView {
     totalAmountMinor: number;
     createdAt: Date;
     submittedAt: Date | null;
+    selectedConfiguration: QuoteSelectedConfiguration | null;
     review: QuoteReviewRecord | null;
     publication: QuotePublicationRecord | null;
     revision: QuoteRevisionRecord | null;
@@ -583,6 +594,7 @@ export interface QuoteDraftView {
     totalAmountMinor: number;
     createdAt: Date;
     submittedAt: Date | null;
+    selectedConfiguration: QuoteSelectedConfiguration | null;
     review: QuoteReviewRecord | null;
     publication: QuotePublicationRecord | null;
     revision: QuoteRevisionRecord | null;
@@ -1347,6 +1359,7 @@ export function buildQuoteDraftSavePayload(input: {
   handoffId: string;
   scope: string;
   lines: NormalizedQuoteDraftLine[];
+  selectedProductId?: string | null;
 }): string {
   return [
     canonicalFieldV2("QUOTE_DRAFT_SAVE"),
@@ -1354,6 +1367,7 @@ export function buildQuoteDraftSavePayload(input: {
     canonicalFieldV2(input.handoffId),
     canonicalFieldV2(input.scope),
     canonicalJsonV3(input.lines),
+    canonicalFieldV2(input.selectedProductId ?? null),
   ].join("|");
 }
 
@@ -1738,6 +1752,22 @@ function mapRejectedCommand(
     throw new AppError(
       "QUOTE_DRAFT_ALREADY_SUBMITTED",
       "当前报价草稿已提交内部审核，不能继续覆盖；请创建新版本。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SELECTION_OPTION_NOT_FOUND") {
+    throw new AppError(
+      "QUOTE_SELECTION_OPTION_NOT_FOUND",
+      "所选配置不在当前报价绑定的选型快照中，请刷新快照后重新选择。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SELECTION_OPTION_INVALID") {
+    throw new AppError(
+      "QUOTE_SELECTION_OPTION_INVALID",
+      "所选配置不可用：尺寸冲突、明确不满足需求或缺少规格版本，请选择其他候选。",
       409,
       receipt,
     );
@@ -3166,6 +3196,7 @@ export async function executeQuoteDraftSaveCommand(input: {
     handoffId: input.handoffId,
     scope: input.data.scope,
     lines,
+    selectedProductId: input.data.selectedProductId ?? null,
   });
   const signed = signSalesActorClaim({
     operation: "QUOTE_DRAFT_SAVE",
@@ -3189,6 +3220,7 @@ export async function executeQuoteDraftSaveCommand(input: {
       ${input.handoffId},
       ${input.data.scope},
       ${JSON.stringify(lines)}::jsonb,
+      ${input.data.selectedProductId ?? null},
       ${payloadCanonical}
     )
   `;
@@ -3276,6 +3308,57 @@ export async function executeQuoteReviewCommand(input: {
   return mapQuoteReviewRow(rows[0]);
 }
 
+function parseQuoteSelectedConfiguration(
+  input: unknown,
+): QuoteSelectedConfiguration | null {
+  if (input === null || input === undefined) {
+    return null;
+  }
+  if (
+    typeof input !== "object" ||
+    Array.isArray(input)
+  ) {
+    throw new AppError(
+      "QUOTE_COMMAND_RECEIPT_INVALID",
+      "报价采用配置回执结构无效。",
+      503,
+    );
+  }
+  const value = input as Record<string, unknown>;
+  const configurationCode =
+    value.configurationCode === null ||
+    value.configurationCode === undefined
+      ? null
+      : typeof value.configurationCode === "string"
+        ? value.configurationCode.trim() || null
+        : undefined;
+  if (
+    typeof value.productId !== "string" ||
+    value.productId.trim() === "" ||
+    typeof value.specificationVersion !== "number" ||
+    !Number.isInteger(value.specificationVersion) ||
+    value.specificationVersion <= 0 ||
+    typeof value.brand !== "string" ||
+    value.brand.trim() === "" ||
+    typeof value.modelCode !== "string" ||
+    value.modelCode.trim() === "" ||
+    configurationCode === undefined
+  ) {
+    throw new AppError(
+      "QUOTE_COMMAND_RECEIPT_INVALID",
+      "报价采用配置回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    productId: value.productId.trim(),
+    specificationVersion: value.specificationVersion,
+    brand: value.brand.trim(),
+    modelCode: value.modelCode.trim(),
+    configurationCode,
+  };
+}
+
 function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
   if (!value || typeof value !== "object") {
     throw new AppError(
@@ -3326,6 +3409,9 @@ function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
     subtotalAmountMinor: review.subtotalAmountMinor,
     taxAmountMinor: review.taxAmountMinor,
     totalAmountMinor: review.totalAmountMinor,
+    selectedConfiguration: parseQuoteSelectedConfiguration(
+      review.selectedConfiguration,
+    ),
     submittedAt: new Date(review.submittedAt),
     lines: review.lines.map((entry) => {
       const line = entry as Record<string, unknown>;
@@ -5399,6 +5485,9 @@ function parseCustomerPublishedQuote(
     dataClassification: publication.dataClassification,
     validUntil: new Date(publication.validUntil),
     publishedAt: new Date(publication.publishedAt),
+    selectedConfiguration: parseQuoteSelectedConfiguration(
+      publication.selectedConfiguration,
+    ),
     response: parseCustomerQuoteResponse(
       publication.response,
       publication.publicationId,
@@ -5665,6 +5754,9 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
               typeof current.submittedAt === "string"
                 ? new Date(current.submittedAt)
                 : null,
+            selectedConfiguration: parseQuoteSelectedConfiguration(
+              current.selectedConfiguration,
+            ),
             review: parseReview(current.review),
             publication: parsePublication(current.publication),
             revision: parseRevision(current.revision),
@@ -5738,6 +5830,9 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
           typeof version.submittedAt === "string"
             ? new Date(version.submittedAt)
             : null,
+        selectedConfiguration: parseQuoteSelectedConfiguration(
+          version.selectedConfiguration,
+        ),
         review: parseReview(version.review),
         publication: parsePublication(version.publication),
         revision: parseRevision(version.revision),
@@ -6028,17 +6123,19 @@ export async function executeCustomerSalesHandoffProgressReadCommand(input: {
 export async function executeSalesCurrentHandoffReadCommand(input: {
   identity: SalesCommandIdentity;
   projectId: string;
+  handoffId?: string;
   config: SalesCommandSigningConfig;
 }): Promise<SalesHandoffCommandReadRecord | null> {
+  const targetHandoffId = input.handoffId ?? "CURRENT";
   const payloadCanonical = [
     canonicalFieldV2("SALES_GET_CONTEXT"),
     canonicalFieldV2(input.projectId),
-    canonicalFieldV2("CURRENT"),
+    canonicalFieldV2(targetHandoffId),
   ].join("|");
   const signed = signSalesActorClaim({
     operation: "SALES_GET_CONTEXT",
     projectId: input.projectId,
-    objectId: "CURRENT",
+    objectId: targetHandoffId,
     identity: input.identity,
     payloadCanonical,
     config: input.config,
@@ -6049,7 +6146,7 @@ export async function executeSalesCurrentHandoffReadCommand(input: {
       ${JSON.stringify(signed.claim)}::jsonb,
       ${signed.signature}::bytea,
       ${input.projectId},
-      'CURRENT'
+      ${targetHandoffId}
     )
   `;
   return mapSalesReadRow(rows[0], true);

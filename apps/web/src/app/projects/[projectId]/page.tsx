@@ -71,6 +71,7 @@ import { AppError } from "@/server/http/errors";
 
 import { CreateSalesHandoffForm } from "./project-actions";
 import { QuoteResponseForm } from "./quote-response-form";
+import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
 import { StatusBadge } from "@/components/status-badge";
 import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
@@ -832,6 +833,15 @@ export default async function CustomerProjectPage({
               <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">
                 {customerPublishedQuote.scope}
               </p>
+              {customerPublishedQuote.selectedConfiguration ? (
+                <AdoptedConfigurationSummary
+                  className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4"
+                  configuration={
+                    customerPublishedQuote.selectedConfiguration
+                  }
+                  dataScope="CUSTOMER"
+                />
+              ) : null}
               <div
                 className="mt-4 min-w-0 max-w-full overflow-x-auto rounded-xl border border-slate-200"
                 data-quote-lines-scroll

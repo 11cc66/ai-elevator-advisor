@@ -1581,6 +1581,11 @@ model QuotationDraftVersion {
   taxAmountMinor      Int
   totalAmountMinor    Int
   dataClassification  DataClassification   @default(DEMO_MOCK)
+  selectedProductId   String?               @db.VarChar(128)
+  selectedSpecificationVersion Int?
+  selectedBrand       String?               @db.VarChar(120)
+  selectedModelCode   String?               @db.VarChar(100)
+  selectedConfigurationCode String?         @db.VarChar(120)
   saveRequestKey      String               @db.VarChar(100)
   requestPayload      Json
   revisionId          String?

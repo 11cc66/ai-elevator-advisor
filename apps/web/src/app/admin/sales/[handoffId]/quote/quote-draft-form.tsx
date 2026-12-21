@@ -34,6 +34,20 @@ const CATEGORY_FIELDS = [
   description: string;
 }>;
 
+export interface QuoteConfigurationOption {
+  key: string;
+  productId: string | null;
+  brand: string;
+  modelCode: string;
+  configurationCodeLabel: string;
+  specificationVersion: number | null;
+  specificationVersionLabel: string;
+  priceScopeLabel: string;
+  groupLabel: string;
+  selectable: boolean;
+  unselectableReason: string | null;
+}
+
 function requestId(): string {
   return crypto.randomUUID();
 }
@@ -42,10 +56,12 @@ export function QuoteDraftForm({
   projectId,
   handoffId,
   draft,
+  configurationOptions,
 }: {
   projectId: string;
   handoffId: string;
   draft: QuoteDraftView | null;
+  configurationOptions: QuoteConfigurationOption[];
 }) {
   const router = useRouter();
   const [pending, setPending] = useState<"save" | "submit" | null>(null);
@@ -57,6 +73,8 @@ export function QuoteDraftForm({
   const submittable = latest
     ? isQuoteDraftSubmittable(latest.status)
     : false;
+  const selectedProductId =
+    latest?.selectedConfiguration?.productId ?? "";
 
   async function save(formData: FormData) {
     if (pending || locked) {
@@ -65,6 +83,9 @@ export function QuoteDraftForm({
     setPending("save");
     setMessage(null);
     try {
+      const selectedValue = String(
+        formData.get("selectedProductId") ?? "",
+      ).trim();
       const response = await fetch(
         `/api/admin/sales/${encodeURIComponent(handoffId)}/quote`,
         {
@@ -86,6 +107,8 @@ export function QuoteDraftForm({
                 formData.get(`${field.category}Amount`) ?? "",
               ),
             })),
+            selectedProductId:
+              selectedValue.length > 0 ? selectedValue : null,
           }),
         },
       );
@@ -230,6 +253,80 @@ export function QuoteDraftForm({
           required
         />
       </label>
+
+      <fieldset
+        className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+        data-quote-config-selection
+      >
+        <legend className="px-1 text-sm font-semibold text-slate-900">
+          本版采用配置（可选）
+        </legend>
+        <p className="mt-1 text-xs leading-5 text-slate-500">
+          默认不指定配置。仅可选择本报价绑定选型快照中未排除、未明确不满足需求的候选；客户端只提交选择标识，品牌、型号、配置标识和规格版本由服务端从快照派生。尺寸冲突或明确不满足需求的条目不可选。
+        </p>
+        <div className="mt-3 space-y-2">
+          <label className="flex min-w-0 items-start gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm">
+            <input
+              defaultChecked={selectedProductId === ""}
+              disabled={Boolean(pending) || locked}
+              name="selectedProductId"
+              type="radio"
+              value=""
+            />
+            <span className="min-w-0 break-words">
+              不指定配置（默认，沿用旧流程）
+            </span>
+          </label>
+          {configurationOptions.map((option) => (
+            <label
+              className={`flex min-w-0 items-start gap-2 rounded-lg border p-3 text-sm ${
+                option.selectable
+                  ? "border-slate-200 bg-white"
+                  : "border-slate-200 bg-slate-100 text-slate-500"
+              }`}
+              data-quote-config-option={option.productId ?? option.key}
+              data-quote-config-option-selectable={
+                option.selectable ? "true" : "false"
+              }
+              key={option.key}
+            >
+              <input
+                defaultChecked={
+                  option.selectable &&
+                  selectedProductId === option.productId
+                }
+                disabled={
+                  Boolean(pending) || locked || !option.selectable
+                }
+                name="selectedProductId"
+                type="radio"
+                value={option.productId ?? ""}
+              />
+              <span className="min-w-0 break-words">
+                <span className="block font-medium">
+                  {option.brand} · {option.modelCode}
+                </span>
+                <span className="mt-0.5 block text-xs">
+                  配置 {option.configurationCodeLabel} ·{" "}
+                  {option.specificationVersionLabel} ·{" "}
+                  {option.priceScopeLabel} · {option.groupLabel}
+                </span>
+                {!option.selectable ? (
+                  <span className="mt-1 block text-xs text-rose-700">
+                    {option.unselectableReason ??
+                      "该候选不可选。"}
+                  </span>
+                ) : null}
+              </span>
+            </label>
+          ))}
+        </div>
+        {configurationOptions.length === 0 ? (
+          <p className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600">
+            当前绑定选型快照没有可选择的配置候选，可按旧流程不指定配置保存。
+          </p>
+        ) : null}
+      </fieldset>
 
       <div className="grid gap-4 md:grid-cols-2">
         {CATEGORY_FIELDS.map((field) => {
