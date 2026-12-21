@@ -1,4 +1,7 @@
-import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
+import {
+  formatMinorAsSignedYuan,
+  formatMinorAsYuan,
+} from "@/modules/mvp/quote-draft-presentation";
 import type {
   QuoteRevisionConfigurationChangeKind,
   QuoteRevisionDiffResult,
@@ -23,14 +26,6 @@ const CONFIGURATION_CHANGE_LABELS: Record<
   CLEARED: "清除配置",
   REPLACED: "替换配置",
 };
-
-function formatMinorDelta(deltaMinor: number): string {
-  if (deltaMinor === 0) {
-    return formatMinorAsYuan(0);
-  }
-  const amount = formatMinorAsYuan(Math.abs(deltaMinor));
-  return deltaMinor > 0 ? `+${amount}` : `-${amount}`;
-}
 
 function configurationText(
   configuration: QuoteSelectedConfiguration | null,
@@ -70,7 +65,7 @@ function lineChangeCopy(change: QuoteRevisionLineChange): {
         ? `金额未变化（${formatMinorAsYuan(change.current.amountMinor)}）`
         : `${formatMinorAsYuan(change.source.amountMinor)} → ` +
           `${formatMinorAsYuan(change.current.amountMinor)}（` +
-          `${formatMinorDelta(change.amountDeltaMinor ?? 0)}）`;
+          `${formatMinorAsSignedYuan(change.amountDeltaMinor ?? 0)}）`;
     return {
       amount,
       description: change.descriptionChanged
@@ -257,7 +252,7 @@ export function QuoteRevisionDiffSummary({
             <p className="mt-2 break-words text-xs font-medium leading-5 text-slate-800">
               {formatMinorAsYuan(diff.total.sourceAmountMinor)} →{" "}
               {formatMinorAsYuan(diff.total.currentAmountMinor)}（
-              {formatMinorDelta(diff.total.deltaMinor)}）
+              {formatMinorAsSignedYuan(diff.total.deltaMinor)}）
             </p>
           ) : (
             <p className="mt-2 text-xs leading-5 text-slate-600">

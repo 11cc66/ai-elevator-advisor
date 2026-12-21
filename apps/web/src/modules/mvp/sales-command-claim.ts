@@ -513,6 +513,14 @@ export interface QuoteRevisionVersionSnapshot {
   lines: QuoteVersionLine[];
 }
 
+export interface CustomerQuoteRevisionSourceVersion {
+  version: number;
+  scope: string;
+  totalAmountMinor: number;
+  selectedConfiguration: QuoteSelectedConfiguration | null;
+  lines: QuoteVersionLine[];
+}
+
 export interface CustomerPublishedQuote {
   projectId: string;
   publicationId: string;
@@ -527,6 +535,7 @@ export interface CustomerPublishedQuote {
   publishedAt: Date;
   response: CustomerQuoteResponse | null;
   selectedConfiguration: QuoteSelectedConfiguration | null;
+  revisionSourceVersion: CustomerQuoteRevisionSourceVersion | null;
   lines: Array<{
     category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
     description: string;
@@ -3336,6 +3345,11 @@ export async function executeQuoteReviewCommand(input: {
 
 function parseQuoteSelectedConfiguration(
   input: unknown,
+  receiptCode:
+    | "QUOTE_COMMAND_RECEIPT_INVALID"
+    | "QUOTE_REVIEW_RECEIPT_INVALID"
+    | "QUOTE_PUBLICATION_RECEIPT_INVALID" =
+    "QUOTE_COMMAND_RECEIPT_INVALID",
 ): QuoteSelectedConfiguration | null {
   if (input === null || input === undefined) {
     return null;
@@ -3345,7 +3359,7 @@ function parseQuoteSelectedConfiguration(
     Array.isArray(input)
   ) {
     throw new AppError(
-      "QUOTE_COMMAND_RECEIPT_INVALID",
+      receiptCode,
       "报价采用配置回执结构无效。",
       503,
     );
@@ -3371,7 +3385,7 @@ function parseQuoteSelectedConfiguration(
     configurationCode === undefined
   ) {
     throw new AppError(
-      "QUOTE_COMMAND_RECEIPT_INVALID",
+      receiptCode,
       "报价采用配置回执字段不完整。",
       503,
     );
@@ -3389,7 +3403,8 @@ function parseQuoteVersionLines(
   input: unknown,
   receiptCode:
     | "QUOTE_COMMAND_RECEIPT_INVALID"
-    | "QUOTE_REVIEW_RECEIPT_INVALID",
+    | "QUOTE_REVIEW_RECEIPT_INVALID"
+    | "QUOTE_PUBLICATION_RECEIPT_INVALID",
   message: string,
 ): QuoteVersionLine[] {
   if (!Array.isArray(input)) {
@@ -3428,7 +3443,8 @@ function parseQuoteRevisionRecord(
   input: unknown,
   receiptCode:
     | "QUOTE_COMMAND_RECEIPT_INVALID"
-    | "QUOTE_REVIEW_RECEIPT_INVALID",
+    | "QUOTE_REVIEW_RECEIPT_INVALID"
+    | "QUOTE_PUBLICATION_RECEIPT_INVALID",
 ): QuoteRevisionRecord | null {
   if (input === null || input === undefined) {
     return null;
@@ -3465,7 +3481,8 @@ function parseQuoteRevisionSourceVersion(
   input: unknown,
   receiptCode:
     | "QUOTE_COMMAND_RECEIPT_INVALID"
-    | "QUOTE_REVIEW_RECEIPT_INVALID",
+    | "QUOTE_REVIEW_RECEIPT_INVALID"
+    | "QUOTE_PUBLICATION_RECEIPT_INVALID",
 ): QuoteRevisionVersionSnapshot | null {
   if (input === null || input === undefined) {
     return null;
@@ -3498,11 +3515,54 @@ function parseQuoteRevisionSourceVersion(
     totalAmountMinor: source.totalAmountMinor,
     selectedConfiguration: parseQuoteSelectedConfiguration(
       source.selectedConfiguration,
+      receiptCode,
     ),
     lines: parseQuoteVersionLines(
       source.lines,
       receiptCode,
       "报价修订来源版本费用明细回执不完整。",
+    ),
+  };
+}
+
+function parseCustomerQuoteRevisionSourceVersion(
+  input: unknown,
+): CustomerQuoteRevisionSourceVersion | null {
+  if (input === null || input === undefined) {
+    return null;
+  }
+  if (typeof input !== "object" || Array.isArray(input)) {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价来源版本回执结构无效。",
+      503,
+    );
+  }
+  const source = input as Record<string, unknown>;
+  if (
+    typeof source.version !== "number" ||
+    typeof source.scope !== "string" ||
+    typeof source.totalAmountMinor !== "number" ||
+    !Array.isArray(source.lines)
+  ) {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价来源版本回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    version: source.version,
+    scope: source.scope,
+    totalAmountMinor: source.totalAmountMinor,
+    selectedConfiguration: parseQuoteSelectedConfiguration(
+      source.selectedConfiguration,
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+    ),
+    lines: parseQuoteVersionLines(
+      source.lines,
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价来源版本费用明细回执不完整。",
     ),
   };
 }
@@ -3573,6 +3633,7 @@ function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
     totalAmountMinor: review.totalAmountMinor,
     selectedConfiguration: parseQuoteSelectedConfiguration(
       review.selectedConfiguration,
+      "QUOTE_REVIEW_RECEIPT_INVALID",
     ),
     revision,
     revisionSourceVersion,
@@ -5651,7 +5712,12 @@ function parseCustomerPublishedQuote(
     publishedAt: new Date(publication.publishedAt),
     selectedConfiguration: parseQuoteSelectedConfiguration(
       publication.selectedConfiguration,
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
     ),
+    revisionSourceVersion:
+      parseCustomerQuoteRevisionSourceVersion(
+        publication.revisionSourceVersion,
+      ),
     response: parseCustomerQuoteResponse(
       publication.response,
       publication.publicationId,

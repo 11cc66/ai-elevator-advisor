@@ -1002,7 +1002,12 @@ test("customer adjustment request drives one traceable revision through independ
     await expect(
       currentQuote.getByRole("heading", { name: "对当前报价回应" }),
     ).toBeVisible();
-    await expect(currentQuote).not.toContainText(v1Scope);
+    await expect(
+      currentQuote.locator("[data-published-quote-scope]"),
+    ).toContainText(v4Scope);
+    await expect(
+      currentQuote.locator("[data-published-quote-scope]"),
+    ).not.toContainText(v1Scope);
     await expect(currentQuote).not.toContainText(v1InternalNote);
     await expect(currentQuote).not.toContainText(v3RejectReason);
     const customerPageContent = await customerPage.content();

@@ -17,6 +17,14 @@ export function formatMinorAsYuan(value: number): string {
   }).format(value / 100);
 }
 
+export function formatMinorAsSignedYuan(value: number): string {
+  if (value === 0) {
+    return formatMinorAsYuan(0);
+  }
+  const amount = formatMinorAsYuan(Math.abs(value));
+  return value > 0 ? `+${amount}` : `-${amount}`;
+}
+
 export function getQuoteDraftStatusPresentation(status: QuoteVersionStatus): {
   label: string;
   description: string;
