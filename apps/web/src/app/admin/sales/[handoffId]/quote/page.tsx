@@ -366,6 +366,21 @@ export default async function QuoteDraftPage({
                   报价版本 v{selectedQuoteResponse.version} · 回应时间{" "}
                   {selectedQuoteResponse.createdAt.toLocaleString("zh-CN")}
                 </p>
+                {selectedQuoteResponse.responseType ===
+                  "ADJUSTMENT_REQUESTED" &&
+                selectedQuoteResponse.adjustmentNote ? (
+                  <div
+                    className="mt-3 rounded-lg border border-amber-200 bg-white p-3"
+                    data-sales-response-adjustment-note
+                  >
+                    <p className="text-xs font-medium text-amber-900">
+                      客户调整说明
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-slate-900">
+                      {selectedQuoteResponse.adjustmentNote}
+                    </p>
+                  </div>
+                ) : null}
                 {selectedQuoteResponse.contextState !== "CURRENT" ? (
                   <p className="mt-2 text-xs font-medium text-amber-900">
                     该回应属于旧报价版本，仅保留历史绑定，不能继续登记处理。

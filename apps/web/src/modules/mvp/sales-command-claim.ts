@@ -5,7 +5,10 @@ import {
   randomUUID,
 } from "node:crypto";
 
-import { quoteResponseTypeSchema } from "@elevator/contracts";
+import {
+  QUOTE_RESPONSE_ADJUSTMENT_NOTE_MAX_LENGTH,
+  quoteResponseTypeSchema,
+} from "@elevator/contracts";
 import type {
   QuotePublishInput,
   ProjectReviewerRole,
@@ -274,6 +277,7 @@ export interface CustomerQuoteResponse {
   id: string;
   publicationId: string;
   responseType: QuoteResponseType;
+  adjustmentNote: string | null;
   createdAt: Date;
   handlingState: "PENDING" | "HANDLED";
   handledAt: Date | null;
@@ -285,6 +289,7 @@ export interface QuoteResponseCommandResult {
   publicationId: string;
   version: number;
   responseType: QuoteResponseType;
+  adjustmentNote: string | null;
   createdAt: Date;
   replayed: boolean;
 }
@@ -298,6 +303,7 @@ export interface SalesQuoteResponseRecord {
   versionId: string;
   version: number;
   responseType: QuoteResponseType;
+  adjustmentNote: string | null;
   createdAt: Date;
   contextState: string;
   handlingState: "PENDING" | "HANDLED";
@@ -807,6 +813,7 @@ interface QuoteResponseCommandRow {
   publicationId: string | null;
   version: number | null;
   responseType: string | null;
+  adjustmentNote: string | null;
   createdAt: Date | null;
   replayed: boolean;
 }
@@ -1453,13 +1460,22 @@ export function buildQuoteResponsePayload(input: {
   projectId: string;
   publicationId: string;
   responseType: QuoteResponseType;
+  adjustmentNote?: string | null;
 }): string {
-  return [
+  const fields = [
     canonicalFieldV2("QUOTE_RESPONSE_CREATE"),
     canonicalFieldV2(input.projectId),
     canonicalFieldV2(input.publicationId),
     canonicalFieldV2(input.responseType),
-  ].join("|");
+  ];
+  if (
+    input.responseType === "ADJUSTMENT_REQUESTED" &&
+    typeof input.adjustmentNote === "string" &&
+    input.adjustmentNote.trim().length > 0
+  ) {
+    fields.push(canonicalFieldV2(input.adjustmentNote.trim()));
+  }
+  return fields.join("|");
 }
 
 export function buildCustomerQuotePendingListPayload(): string {
@@ -1759,6 +1775,14 @@ function mapRejectedCommand(
       receipt,
     );
   }
+  if (outcome === "REQUEST_ID_REUSED" || outcome === "CLAIM_CONFLICT") {
+    throw new AppError(
+      "SALES_COMMAND_REQUEST_CONFLICT",
+      "该请求编号已用于不同内容，本次请求未生效。请重新发起。",
+      409,
+      receipt,
+    );
+  }
   if (outcome === "INVALID_SALES_USER") {
     throw new AppError(
       "SALES_ASSIGNMENT_TARGET_INVALID",
@@ -1906,7 +1930,7 @@ function mapRejectedCommand(
   if (outcome === "RESPONSE_ALREADY_RECORDED") {
     throw new AppError(
       "QUOTE_RESPONSE_ALREADY_RECORDED",
-      "当前报价已经记录过另一种回应。",
+      "当前报价已经记录过回应，请刷新查看已提交内容。",
       409,
       receipt,
     );
@@ -3907,6 +3931,33 @@ export async function executeQuoteRevisionCreateCommand(input: {
   return mapQuoteRevisionCreateRow(rows[0]);
 }
 
+function parseQuoteResponseAdjustmentNote(
+  value: unknown,
+  responseType: QuoteResponseType,
+  errorCode:
+    | "QUOTE_RESPONSE_RECEIPT_INVALID"
+    | "QUOTE_RESPONSE_READ_INVALID",
+): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (
+    typeof value !== "string" ||
+    Array.from(value).length === 0 ||
+    Array.from(value).length >
+      QUOTE_RESPONSE_ADJUSTMENT_NOTE_MAX_LENGTH ||
+    value.trim().length === 0 ||
+    responseType !== "ADJUSTMENT_REQUESTED"
+  ) {
+    throw new AppError(
+      errorCode,
+      "客户报价调整说明无效。",
+      503,
+    );
+  }
+  return value;
+}
+
 export function mapQuoteResponseRow(
   row: QuoteResponseCommandRow | undefined,
 ): QuoteResponseCommandResult {
@@ -3937,12 +3988,18 @@ export function mapQuoteResponseRow(
       503,
     );
   }
+  const adjustmentNote = parseQuoteResponseAdjustmentNote(
+    row.adjustmentNote,
+    responseType.data,
+    "QUOTE_RESPONSE_RECEIPT_INVALID",
+  );
   return {
     outcome: "OK",
     responseId: row.responseId,
     publicationId: row.publicationId,
     version: row.version,
     responseType: responseType.data,
+    adjustmentNote,
     createdAt: row.createdAt,
     replayed: row.replayed,
   };
@@ -3970,6 +4027,7 @@ export async function executeCreateQuoteResponseCommand(input: {
              publication_id AS "publicationId",
              version,
              response_type AS "responseType",
+             adjustment_note AS "adjustmentNote",
              created_at AS "createdAt",
              replayed
       FROM sales_command.app_create_customer_quote_response_v1(
@@ -3978,7 +4036,8 @@ export async function executeCreateQuoteResponseCommand(input: {
         ${input.data.projectId},
         ${input.data.publicationId},
         ${input.data.responseType},
-        ${payloadCanonical}
+        ${payloadCanonical},
+        ${input.data.adjustmentNote ?? null}::text
       )
     `;
   } catch (error) {
@@ -4053,6 +4112,11 @@ function parseSalesQuoteResponse(
       503,
     );
   }
+  const adjustmentNote = parseQuoteResponseAdjustmentNote(
+    response.adjustmentNote,
+    responseType.data,
+    "QUOTE_RESPONSE_READ_INVALID",
+  );
   return {
     responseId: response.responseId,
     projectId: response.projectId,
@@ -4062,6 +4126,7 @@ function parseSalesQuoteResponse(
     versionId: response.versionId,
     version: response.version,
     responseType: responseType.data,
+    adjustmentNote,
     createdAt: new Date(response.createdAt),
     contextState: response.contextState,
     handlingState,
@@ -5637,10 +5702,16 @@ function parseCustomerQuoteResponse(
       503,
     );
   }
+  const adjustmentNote = parseQuoteResponseAdjustmentNote(
+    response.adjustmentNote,
+    responseType.data,
+    "QUOTE_RESPONSE_RECEIPT_INVALID",
+  );
   return {
     id: response.id,
     publicationId: response.publicationId,
     responseType: responseType.data,
+    adjustmentNote,
     createdAt: new Date(response.createdAt),
     handlingState,
     handledAt:

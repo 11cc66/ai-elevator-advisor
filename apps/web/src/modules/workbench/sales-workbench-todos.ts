@@ -30,6 +30,7 @@ export interface SalesWorkbenchTodo {
   projectName: string;
   title: string;
   description: string;
+  adjustmentNote: string | null;
   actionLabel: string;
   href: string;
   occurredAt: Date;
@@ -101,6 +102,7 @@ export function buildSalesWorkbenchTodos(input: {
       projectName: handoff.projectName,
       title: "处理客户改期请求",
       description: `${handoff.projectName} · 客户已请求调整勘察时间`,
+      adjustmentNote: null,
       actionLabel: "处理改期请求",
       href: `#sales-appointment-${encodeURIComponent(handoff.id)}`,
       occurredAt:
@@ -129,6 +131,10 @@ export function buildSalesWorkbenchTodos(input: {
         description: `${handoff.projectName} · ${
           quoteResponseLabels[response.responseType].summary
         } · 报价 v${response.version}`,
+        adjustmentNote:
+          response.responseType === "ADJUSTMENT_REQUESTED"
+            ? response.adjustmentNote
+            : null,
         actionLabel: "处理报价回应",
         href:
           `/admin/sales/${encodeURIComponent(handoff.id)}/quote` +
@@ -153,6 +159,7 @@ export function buildSalesWorkbenchTodos(input: {
       projectName: handoff.projectName,
       title: "继续待跟进的新交接",
       description: `${handoff.projectName} · 当前交接仍等待销售首次跟进`,
+      adjustmentNote: null,
       actionLabel: "继续跟进交接",
       href: `#sales-handoff-${encodeURIComponent(handoff.id)}`,
       occurredAt: handoff.createdAt,

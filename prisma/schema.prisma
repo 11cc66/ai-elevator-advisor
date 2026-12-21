@@ -1683,6 +1683,7 @@ model QuotationDraftPublicationResponse {
   selectionRunId  String
   customerUserId  String
   responseType    QuotationDraftPublicationResponseType
+  adjustmentNote  String?                               @db.VarChar(300)
   requestKey      String                                @db.VarChar(100)
   operationType   String                                @default("QUOTE_RESPONSE_CREATE") @db.VarChar(64)
   protocolVersion Int                                   @default(2)

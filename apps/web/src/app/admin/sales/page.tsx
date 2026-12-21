@@ -440,6 +440,15 @@ export default async function SalesPage() {
                       {quoteResponseLabels[response.responseType].summary}{" "}
                       · 报价版本 v{response.version}
                     </p>
+                    {response.responseType === "ADJUSTMENT_REQUESTED" &&
+                    response.adjustmentNote ? (
+                      <p
+                        className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-950"
+                        data-sales-quote-response-adjustment-note
+                      >
+                        客户调整说明：{response.adjustmentNote}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <StatusBadge
