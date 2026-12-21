@@ -497,6 +497,22 @@ export interface QuoteSelectedConfiguration {
   configurationCode: string | null;
 }
 
+export interface QuoteVersionLine {
+  category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
+  description: string;
+  amountMinor: number;
+  sortOrder: number;
+}
+
+export interface QuoteRevisionVersionSnapshot {
+  id: string;
+  version: number;
+  scope: string;
+  totalAmountMinor: number;
+  selectedConfiguration: QuoteSelectedConfiguration | null;
+  lines: QuoteVersionLine[];
+}
+
 export interface CustomerPublishedQuote {
   projectId: string;
   publicationId: string;
@@ -536,6 +552,8 @@ export interface PendingQuoteReview {
   taxAmountMinor: number;
   totalAmountMinor: number;
   selectedConfiguration: QuoteSelectedConfiguration | null;
+  revision: QuoteRevisionRecord | null;
+  revisionSourceVersion: QuoteRevisionVersionSnapshot | null;
   submittedAt: Date;
   lines: Array<{
     category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
@@ -575,6 +593,7 @@ export interface QuoteDraftView {
     review: QuoteReviewRecord | null;
     publication: QuotePublicationRecord | null;
     revision: QuoteRevisionRecord | null;
+    revisionSourceVersion: QuoteRevisionVersionSnapshot | null;
     lines: Array<{
       category: "EQUIPMENT" | "INSTALLATION" | "CIVIL_SHAFT" | "TAX";
       description: string;
@@ -3366,6 +3385,128 @@ function parseQuoteSelectedConfiguration(
   };
 }
 
+function parseQuoteVersionLines(
+  input: unknown,
+  receiptCode:
+    | "QUOTE_COMMAND_RECEIPT_INVALID"
+    | "QUOTE_REVIEW_RECEIPT_INVALID",
+  message: string,
+): QuoteVersionLine[] {
+  if (!Array.isArray(input)) {
+    throw new AppError(receiptCode, message, 503);
+  }
+  return input.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new AppError(receiptCode, message, 503);
+    }
+    const line = entry as Record<string, unknown>;
+    const category =
+      line.category === "EQUIPMENT" ||
+      line.category === "INSTALLATION" ||
+      line.category === "CIVIL_SHAFT" ||
+      line.category === "TAX"
+        ? line.category
+        : null;
+    if (
+      category === null ||
+      typeof line.description !== "string" ||
+      typeof line.amountMinor !== "number" ||
+      typeof line.sortOrder !== "number"
+    ) {
+      throw new AppError(receiptCode, message, 503);
+    }
+    return {
+      category,
+      description: line.description,
+      amountMinor: line.amountMinor,
+      sortOrder: line.sortOrder,
+    };
+  });
+}
+
+function parseQuoteRevisionRecord(
+  input: unknown,
+  receiptCode:
+    | "QUOTE_COMMAND_RECEIPT_INVALID"
+    | "QUOTE_REVIEW_RECEIPT_INVALID",
+): QuoteRevisionRecord | null {
+  if (input === null || input === undefined) {
+    return null;
+  }
+  if (typeof input !== "object" || Array.isArray(input)) {
+    throw new AppError(
+      receiptCode,
+      "报价修订依据回执结构无效。",
+      503,
+    );
+  }
+  const revision = input as Record<string, unknown>;
+  if (
+    typeof revision.id !== "string" ||
+    typeof revision.sourcePublicationId !== "string" ||
+    typeof revision.sourceVersionId !== "string" ||
+    typeof revision.sourceResponseId !== "string"
+  ) {
+    throw new AppError(
+      receiptCode,
+      "报价修订依据回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    id: revision.id,
+    sourcePublicationId: revision.sourcePublicationId,
+    sourceVersionId: revision.sourceVersionId,
+    sourceResponseId: revision.sourceResponseId,
+  };
+}
+
+function parseQuoteRevisionSourceVersion(
+  input: unknown,
+  receiptCode:
+    | "QUOTE_COMMAND_RECEIPT_INVALID"
+    | "QUOTE_REVIEW_RECEIPT_INVALID",
+): QuoteRevisionVersionSnapshot | null {
+  if (input === null || input === undefined) {
+    return null;
+  }
+  if (typeof input !== "object" || Array.isArray(input)) {
+    throw new AppError(
+      receiptCode,
+      "报价修订来源版本回执结构无效。",
+      503,
+    );
+  }
+  const source = input as Record<string, unknown>;
+  if (
+    typeof source.id !== "string" ||
+    typeof source.version !== "number" ||
+    typeof source.scope !== "string" ||
+    typeof source.totalAmountMinor !== "number" ||
+    !Array.isArray(source.lines)
+  ) {
+    throw new AppError(
+      receiptCode,
+      "报价修订来源版本回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    id: source.id,
+    version: source.version,
+    scope: source.scope,
+    totalAmountMinor: source.totalAmountMinor,
+    selectedConfiguration: parseQuoteSelectedConfiguration(
+      source.selectedConfiguration,
+    ),
+    lines: parseQuoteVersionLines(
+      source.lines,
+      receiptCode,
+      "报价修订来源版本费用明细回执不完整。",
+    ),
+  };
+}
+
 function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
   if (!value || typeof value !== "object") {
     throw new AppError(
@@ -3400,6 +3541,20 @@ function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
       503,
     );
   }
+  const revision = parseQuoteRevisionRecord(
+    review.revision,
+    "QUOTE_REVIEW_RECEIPT_INVALID",
+  );
+  const parsedSourceVersion = parseQuoteRevisionSourceVersion(
+    review.revisionSourceVersion,
+    "QUOTE_REVIEW_RECEIPT_INVALID",
+  );
+  const revisionSourceVersion =
+    revision &&
+    parsedSourceVersion &&
+    parsedSourceVersion.id === revision.sourceVersionId
+      ? parsedSourceVersion
+      : null;
   return {
     draftId: review.draftId,
     versionId: review.versionId,
@@ -3419,6 +3574,8 @@ function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
     selectedConfiguration: parseQuoteSelectedConfiguration(
       review.selectedConfiguration,
     ),
+    revision,
+    revisionSourceVersion,
     submittedAt: new Date(review.submittedAt),
     lines: review.lines.map((entry) => {
       const line = entry as Record<string, unknown>;
@@ -5694,38 +5851,6 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
     };
   }
 
-  function parseRevision(input: unknown): QuoteRevisionRecord | null {
-    if (input === null || input === undefined) {
-      return null;
-    }
-    if (typeof input !== "object") {
-      throw new AppError(
-        "QUOTE_COMMAND_RECEIPT_INVALID",
-        "报价修订依据回执结构无效。",
-        503,
-      );
-    }
-    const revision = input as Record<string, unknown>;
-    if (
-      typeof revision.id !== "string" ||
-      typeof revision.sourcePublicationId !== "string" ||
-      typeof revision.sourceVersionId !== "string" ||
-      typeof revision.sourceResponseId !== "string"
-    ) {
-      throw new AppError(
-        "QUOTE_COMMAND_RECEIPT_INVALID",
-        "报价修订依据回执字段不完整。",
-        503,
-      );
-    }
-    return {
-      id: revision.id,
-      sourcePublicationId: revision.sourcePublicationId,
-      sourceVersionId: revision.sourceVersionId,
-      sourceResponseId: revision.sourceResponseId,
-    };
-  }
-
   const currentVersion =
     value.currentVersion && typeof value.currentVersion === "object"
       ? (() => {
@@ -5747,6 +5872,21 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
               503,
             );
           }
+          const revision = parseQuoteRevisionRecord(
+            current.revision,
+            "QUOTE_COMMAND_RECEIPT_INVALID",
+          );
+          const parsedSourceVersion =
+            parseQuoteRevisionSourceVersion(
+              current.revisionSourceVersion,
+              "QUOTE_COMMAND_RECEIPT_INVALID",
+            );
+          const revisionSourceVersion =
+            revision &&
+            parsedSourceVersion &&
+            parsedSourceVersion.id === revision.sourceVersionId
+              ? parsedSourceVersion
+              : null;
           return {
             id: current.id,
             version: current.version,
@@ -5766,7 +5906,8 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
             ),
             review: parseReview(current.review),
             publication: parsePublication(current.publication),
-            revision: parseRevision(current.revision),
+            revision,
+            revisionSourceVersion,
             lines: current.lines.map((entry) => {
               const line = entry as Record<string, unknown>;
               if (
@@ -5842,7 +5983,10 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
         ),
         review: parseReview(version.review),
         publication: parsePublication(version.publication),
-        revision: parseRevision(version.revision),
+        revision: parseQuoteRevisionRecord(
+          version.revision,
+          "QUOTE_COMMAND_RECEIPT_INVALID",
+        ),
       };
     }),
   };

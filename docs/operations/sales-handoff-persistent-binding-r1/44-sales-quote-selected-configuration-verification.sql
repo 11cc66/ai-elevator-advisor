@@ -100,6 +100,31 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
+  IF position(
+       'revisionSourceVersion' IN pg_get_functiondef(
+         'sales_command.app_sales_get_quote_draft_v1(jsonb,bytea,text,text,text)'::regprocedure
+       )
+     ) = 0 THEN
+    RAISE EXCEPTION
+      'quote draft read does not return revision source snapshot'
+      USING ERRCODE = '42883';
+  END IF;
+
+  IF position(
+       'quotation_draft_revision' IN pg_get_functiondef(
+         'sales_command.app_list_quote_reviews_v1(jsonb,bytea,text)'::regprocedure
+       )
+     ) = 0
+     OR position(
+       'revisionSourceVersion' IN pg_get_functiondef(
+         'sales_command.app_list_quote_reviews_v1(jsonb,bytea,text)'::regprocedure
+       )
+     ) = 0 THEN
+    RAISE EXCEPTION
+      'quote review list does not return revision source snapshot'
+      USING ERRCODE = '42883';
+  END IF;
+
   IF EXISTS (
     SELECT 1
     FROM (VALUES

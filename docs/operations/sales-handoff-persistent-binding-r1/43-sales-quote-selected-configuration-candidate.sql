@@ -890,6 +890,39 @@ BEGIN
           FROM public."quotation_draft_revision" AS revision
           WHERE revision."id" = qv."revisionId"
         ),
+        'revisionSourceVersion',(
+          SELECT jsonb_build_object(
+            'id',source."id",
+            'version',source.version,
+            'scope',source.scope,
+            'totalAmountMinor',source."totalAmountMinor",
+            'selectedConfiguration',CASE
+              WHEN source."selectedProductId" IS NULL THEN NULL
+              ELSE jsonb_build_object(
+                'productId',source."selectedProductId",
+                'specificationVersion',source."selectedSpecificationVersion",
+                'brand',source."selectedBrand",
+                'modelCode',source."selectedModelCode",
+                'configurationCode',source."selectedConfigurationCode"
+              )
+            END,
+            'lines',coalesce((
+              SELECT jsonb_agg(jsonb_build_object(
+                'category',sl.category::text,
+                'description',sl.description,
+                'amountMinor',sl."amountMinor",
+                'sortOrder',sl."sortOrder"
+              ) ORDER BY sl."sortOrder")
+              FROM public."quotation_draft_line" AS sl
+              WHERE sl."versionId" = source."id"
+            ),'[]'::jsonb)
+          )
+          FROM public."quotation_draft_revision" AS revision
+          JOIN public."quotation_draft_version" AS source
+            ON source."id" = revision."sourceVersionId"
+           AND source."draftId" = qv."draftId"
+          WHERE revision."id" = qv."revisionId"
+        ),
         'review',(
           SELECT jsonb_build_object(
             'id',r."id",
@@ -1075,7 +1108,11 @@ BEGIN
       qv."selectedBrand" AS selected_brand,
       qv."selectedModelCode" AS selected_model_code,
       qv."selectedConfigurationCode" AS selected_configuration_code,
-      qv."submittedAt" AS submitted_at
+      qv."submittedAt" AS submitted_at,
+      revision."id" AS revision_id,
+      revision."sourcePublicationId" AS revision_source_publication_id,
+      revision."sourceVersionId" AS revision_source_version_id,
+      revision."sourceResponseId" AS revision_source_response_id
     FROM public."quotation_draft_version" AS qv
     JOIN public."quotation_draft" AS qd ON qd."id" = qv."draftId"
     JOIN public."sales_handoff" AS h
@@ -1086,6 +1123,8 @@ BEGIN
       ON br."id" = qd."requirementId"
      AND br."projectId" = qd."projectId"
     JOIN public."user" AS sales_user ON sales_user."id" = qd."createdById"
+    LEFT JOIN public."quotation_draft_revision" AS revision
+      ON revision."id" = qv."revisionId"
     CROSS JOIN LATERAL
       sales_command.app_resolve_current_completed_selection_v2(
         qd."projectId"
@@ -1131,6 +1170,49 @@ BEGIN
           )
         END,
         'submittedAt',a.submitted_at,
+        'revision',CASE
+          WHEN a.revision_id IS NULL THEN NULL
+          ELSE jsonb_build_object(
+            'id',a.revision_id,
+            'sourcePublicationId',a.revision_source_publication_id,
+            'sourceVersionId',a.revision_source_version_id,
+            'sourceResponseId',a.revision_source_response_id
+          )
+        END,
+        'revisionSourceVersion',CASE
+          WHEN a.revision_id IS NULL THEN NULL
+          ELSE (
+            SELECT jsonb_build_object(
+              'id',source."id",
+              'version',source.version,
+              'scope',source.scope,
+              'totalAmountMinor',source."totalAmountMinor",
+              'selectedConfiguration',CASE
+                WHEN source."selectedProductId" IS NULL THEN NULL
+                ELSE jsonb_build_object(
+                  'productId',source."selectedProductId",
+                  'specificationVersion',source."selectedSpecificationVersion",
+                  'brand',source."selectedBrand",
+                  'modelCode',source."selectedModelCode",
+                  'configurationCode',source."selectedConfigurationCode"
+                )
+              END,
+              'lines',coalesce((
+                SELECT jsonb_agg(jsonb_build_object(
+                  'category',sl.category::text,
+                  'description',sl.description,
+                  'amountMinor',sl."amountMinor",
+                  'sortOrder',sl."sortOrder"
+                ) ORDER BY sl."sortOrder")
+                FROM public."quotation_draft_line" AS sl
+                WHERE sl."versionId" = source."id"
+              ),'[]'::jsonb)
+            )
+            FROM public."quotation_draft_version" AS source
+            WHERE source."id" = a.revision_source_version_id
+              AND source."draftId" = a.draft_id
+          )
+        END,
         'lines',coalesce((
           SELECT jsonb_agg(jsonb_build_object(
             'category',l.category::text,
