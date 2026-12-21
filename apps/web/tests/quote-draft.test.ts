@@ -6,6 +6,11 @@ import {
   parseYuanToMinor,
   QuoteDraftValidationError,
 } from "../src/modules/mvp/quote-draft";
+import {
+  buildQuoteDraftSavePayload,
+  canonicalFieldV2,
+  canonicalJsonV3,
+} from "../src/modules/mvp/sales-command-claim";
 
 describe("quote draft server calculation", () => {
   it("parses yuan strings into integer minor units", () => {
@@ -76,6 +81,64 @@ describe("quote draft server calculation", () => {
         { category: "CIVIL_SHAFT", description: "土建", amountYuan: "1" },
       ]),
     ).toThrow(QuoteDraftValidationError);
+  });
+
+  it("keeps legacy no-configuration canonical payload identical while explicit selection extends idempotency", () => {
+    const lines = normalizeQuoteDraftLines([
+      {
+        category: "EQUIPMENT",
+        description: "设备",
+        amountYuan: "410000.00",
+      },
+      {
+        category: "INSTALLATION",
+        description: "安装",
+        amountYuan: "60000.00",
+      },
+      {
+        category: "CIVIL_SHAFT",
+        description: "井道",
+        amountYuan: "30000.00",
+      },
+      {
+        category: "TAX",
+        description: "税费",
+        amountYuan: "10000.00",
+      },
+    ]);
+    const legacyPayload = [
+      canonicalFieldV2("QUOTE_DRAFT_SAVE"),
+      canonicalFieldV2("project-1"),
+      canonicalFieldV2("handoff-1"),
+      canonicalFieldV2("DEMO_MOCK 报价范围"),
+      canonicalJsonV3(lines),
+    ].join("|");
+    expect(
+      buildQuoteDraftSavePayload({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        scope: "DEMO_MOCK 报价范围",
+        lines,
+      }),
+    ).toBe(legacyPayload);
+    expect(
+      buildQuoteDraftSavePayload({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        scope: "DEMO_MOCK 报价范围",
+        lines,
+        selectedProductId: null,
+      }),
+    ).toBe(legacyPayload);
+    expect(
+      buildQuoteDraftSavePayload({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        scope: "DEMO_MOCK 报价范围",
+        lines,
+        selectedProductId: "product-config-a",
+      }),
+    ).toBe(`${legacyPayload}|${canonicalFieldV2("product-config-a")}`);
   });
 
   it("allows the maximum persisted total after bigint aggregation", () => {

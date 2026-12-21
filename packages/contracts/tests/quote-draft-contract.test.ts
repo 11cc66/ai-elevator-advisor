@@ -71,6 +71,43 @@ describe("quote draft contracts", () => {
     ).toBe(false);
   });
 
+  it("accepts only an optional selected product identifier for adopted configuration", () => {
+    expect(quoteDraftSaveSchema.parse(validInput)).not.toHaveProperty(
+      "selectedProductId",
+    );
+    expect(
+      quoteDraftSaveSchema.parse({
+        ...validInput,
+        selectedProductId: "product-config-a",
+      }).selectedProductId,
+    ).toBe("product-config-a");
+    expect(
+      quoteDraftSaveSchema.safeParse({
+        ...validInput,
+        selectedProductId: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      quoteDraftSaveSchema.safeParse({
+        ...validInput,
+        selectedProductId: "   ",
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteDraftSaveSchema.safeParse({
+        ...validInput,
+        selectedProductId: "product-config-a",
+        selectedConfiguration: {
+          productId: "product-config-a",
+          brand: "客户端伪造品牌",
+          modelCode: "FAKE",
+          configurationCode: "FAKE",
+          specificationVersion: 1,
+        },
+      }).success,
+    ).toBe(false);
+  });
+
   it("requires a concrete draft version for internal review submission", () => {
     expect(
       quoteDraftSubmitSchema.parse({

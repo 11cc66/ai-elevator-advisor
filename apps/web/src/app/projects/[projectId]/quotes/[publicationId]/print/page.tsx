@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
 import { PrintReportButton } from "@/components/print-report-button";
 import { StatusBadge } from "@/components/status-badge";
 import { PERMISSIONS } from "@/modules/access/permissions";
@@ -265,6 +266,14 @@ export default async function CustomerQuotePrintPage({
             {quote.scope}
           </p>
         </section>
+
+        {quote.selectedConfiguration ? (
+          <AdoptedConfigurationSummary
+            className="mt-6 rounded-xl border border-slate-300 bg-slate-50 p-4"
+            configuration={quote.selectedConfiguration}
+            dataScope="PRINT"
+          />
+        ) : null}
 
         <section className="mt-6 overflow-hidden rounded-xl border border-slate-300">
           <table className="w-full text-left text-sm">

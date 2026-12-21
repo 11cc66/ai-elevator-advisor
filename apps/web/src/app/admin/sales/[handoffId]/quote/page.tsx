@@ -2,6 +2,7 @@ import { quoteResponseLabels } from "@/modules/mvp/quote-response-labels";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
 import { QuoteSelectionBasisPanel } from "@/components/quote-selection-basis-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { loadActor } from "@/modules/access/actor";
@@ -22,12 +23,16 @@ import {
 } from "@/modules/mvp/quote-draft-service";
 import { listSelectionRuns } from "@/modules/mvp/store";
 import {
+  executeSalesCurrentHandoffReadCommand,
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { buildQuoteSelectionBasis } from "@/modules/selection/quote-selection-basis";
 
-import { QuoteDraftForm } from "./quote-draft-form";
+import {
+  QuoteDraftForm,
+  type QuoteConfigurationOption,
+} from "./quote-draft-form";
 import { QuotePublishForm } from "./quote-publish-form";
 import { QuoteRevisionCreateForm } from "./quote-revision-create-form";
 import { FollowUpForm } from "../../follow-up-form";
@@ -85,19 +90,58 @@ export default async function QuoteDraftPage({
   let selectionBasis: ReturnType<
     typeof buildQuoteSelectionBasis
   > | null = null;
-  if (draft) {
+  let boundSelectionRunId = draft?.selectionRunId ?? null;
+  let boundRequirementId = draft?.requirementId ?? null;
+  let boundRequirementVersion = draft?.requirementVersion ?? null;
+  if (!draft) {
+    const handoffContext =
+      await executeSalesCurrentHandoffReadCommand({
+        identity: {
+          ...identity,
+          requestId: newSalesCommandRequestId(),
+        },
+        projectId,
+        handoffId,
+        config,
+      });
+    if (
+      handoffContext?.boundSelectionRunId &&
+      handoffContext.boundRequirementId
+    ) {
+      boundSelectionRunId =
+        handoffContext.boundSelectionRunId;
+      boundRequirementId = handoffContext.boundRequirementId;
+    }
+  }
+  if (boundSelectionRunId) {
     const projectSelectionRuns = await listSelectionRuns(projectId);
     const boundSelectionRun =
       projectSelectionRuns.find(
-        (run) => run.id === draft.selectionRunId,
+        (run) => run.id === boundSelectionRunId,
       ) ?? null;
     selectionBasis = buildQuoteSelectionBasis({
       run: boundSelectionRun,
-      selectionRunId: draft.selectionRunId,
-      requirementId: draft.requirementId,
-      requirementVersion: draft.requirementVersion,
+      selectionRunId: boundSelectionRunId,
+      requirementId: boundRequirementId,
+      requirementVersion: boundRequirementVersion,
     });
   }
+  const configurationOptions: QuoteConfigurationOption[] =
+    (selectionBasis?.candidates ?? []).map((candidate) => ({
+      key: candidate.key,
+      productId: candidate.productId,
+      brand: candidate.brand,
+      modelCode: candidate.modelCode,
+      configurationCodeLabel:
+        candidate.configurationCodeLabel,
+      specificationVersion: candidate.specificationVersion,
+      specificationVersionLabel:
+        candidate.specificationVersionLabel,
+      priceScopeLabel: candidate.priceScopeLabel,
+      groupLabel: candidate.groupLabel,
+      selectable: candidate.selectable,
+      unselectableReason: candidate.unselectableReason,
+    }));
   const publicationState = await loadCustomerPublishedQuoteState({
     identity: {
       ...identity,
@@ -191,6 +235,14 @@ export default async function QuoteDraftPage({
         )}
       </header>
 
+      {current ? (
+        <AdoptedConfigurationSummary
+          configuration={current.selectedConfiguration}
+          dataScope="SALES"
+          emptyText="本版尚未指定配置（可选；在下方显式选择后保存新版本）。"
+        />
+      ) : null}
+
       {selectionBasis ? (
         <QuoteSelectionBasisPanel basis={selectionBasis} />
       ) : null}
@@ -238,6 +290,7 @@ export default async function QuoteDraftPage({
           </div>
         ) : null}
         <QuoteDraftForm
+          configurationOptions={configurationOptions}
           draft={draft}
           handoffId={handoffId}
           key={draft?.currentVersion?.id ?? "new-quote"}

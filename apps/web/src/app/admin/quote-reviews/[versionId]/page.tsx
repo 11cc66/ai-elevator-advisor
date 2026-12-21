@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
 import { QuoteSelectionBasisPanel } from "@/components/quote-selection-basis-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { loadActor } from "@/modules/access/actor";
@@ -146,6 +147,11 @@ export default async function QuoteReviewDetailPage({
       </section>
 
       <QuoteSelectionBasisPanel basis={selectionBasis} />
+
+      <AdoptedConfigurationSummary
+        configuration={review.selectedConfiguration}
+        dataScope="REVIEW"
+      />
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <h2 className="text-lg font-semibold">报价范围</h2>

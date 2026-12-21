@@ -843,6 +843,13 @@ export const quoteDraftSaveSchema = z
     handoffId: z.string().trim().min(1).max(128),
     scope: z.string().trim().min(1).max(4_000),
     lines: z.array(quoteDraftLineInputSchema).length(4),
+    selectedProductId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .nullable()
+      .optional(),
   })
   .strict()
   .superRefine((value, context) => {
