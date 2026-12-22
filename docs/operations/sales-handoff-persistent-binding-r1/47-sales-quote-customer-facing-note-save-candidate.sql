@@ -218,15 +218,24 @@ BEGIN
     sales_security.canonical_field_v2(p_scope),
     sales_security.canonical_json_v3(p_lines)
   );
-  IF v_selected_product_id IS NOT NULL THEN
+  IF v_customer_facing_note IS NULL THEN
+    IF v_selected_product_id IS NOT NULL THEN
+      v_canonical := concat_ws('|',
+        v_canonical,
+        sales_security.canonical_field_v2(v_selected_product_id)
+      );
+    END IF;
+  ELSE
+    IF v_selected_product_id IS NOT NULL THEN
+      v_canonical := concat_ws('|',
+        v_canonical,
+        sales_security.canonical_field_v2('selectedProductId'),
+        sales_security.canonical_field_v2(v_selected_product_id)
+      );
+    END IF;
     v_canonical := concat_ws('|',
       v_canonical,
-      sales_security.canonical_field_v2(v_selected_product_id)
-    );
-  END IF;
-  IF v_customer_facing_note IS NOT NULL THEN
-    v_canonical := concat_ws('|',
-      v_canonical,
+      sales_security.canonical_field_v2('customerFacingNote'),
       sales_security.canonical_field_v2(v_customer_facing_note)
     );
   END IF;

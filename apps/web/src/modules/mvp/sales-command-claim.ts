@@ -1409,17 +1409,28 @@ export function buildQuoteDraftSavePayload(input: {
     canonicalFieldV2(input.scope),
     canonicalJsonV3(input.lines),
   ];
-  if (
-    input.selectedProductId !== null &&
-    input.selectedProductId !== undefined &&
+  const selectedProductId =
+    typeof input.selectedProductId === "string" &&
     input.selectedProductId.length > 0
-  ) {
-    fields.push(canonicalFieldV2(input.selectedProductId));
-  }
+      ? input.selectedProductId
+      : null;
   const customerFacingNote = input.customerFacingNote?.trim();
-  if (customerFacingNote) {
-    fields.push(canonicalFieldV2(customerFacingNote));
+  if (!customerFacingNote) {
+    if (selectedProductId) {
+      fields.push(canonicalFieldV2(selectedProductId));
+    }
+    return fields.join("|");
   }
+  if (selectedProductId) {
+    fields.push(
+      canonicalFieldV2("selectedProductId"),
+      canonicalFieldV2(selectedProductId),
+    );
+  }
+  fields.push(
+    canonicalFieldV2("customerFacingNote"),
+    canonicalFieldV2(customerFacingNote),
+  );
   return fields.join("|");
 }
 

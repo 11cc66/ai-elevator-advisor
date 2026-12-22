@@ -120,24 +120,107 @@ describe("customer-facing quote note payloads", () => {
     );
   });
 
-  it("includes the public note only when present and after the adopted configuration", () => {
-    const withoutNote = buildQuoteDraftSavePayload({
+  it("keeps the legacy config-only canonical encoding when no public note is provided", () => {
+    expect(
+      buildQuoteDraftSavePayload({
+        projectId,
+        handoffId,
+        scope: saveInput.scope,
+        lines: normalizedLines,
+        selectedProductId: "product-a",
+      }),
+    ).toBe(
+      [
+        canonicalFieldV2("QUOTE_DRAFT_SAVE"),
+        canonicalFieldV2(projectId),
+        canonicalFieldV2(handoffId),
+        canonicalFieldV2(saveInput.scope),
+        canonicalJsonV3(normalizedLines),
+        canonicalFieldV2("product-a"),
+      ].join("|"),
+    );
+  });
+
+  it("tags optional fields when a public note is present", () => {
+    const base = [
+      canonicalFieldV2("QUOTE_DRAFT_SAVE"),
+      canonicalFieldV2(projectId),
+      canonicalFieldV2(handoffId),
+      canonicalFieldV2(saveInput.scope),
+      canonicalJsonV3(normalizedLines),
+    ];
+    expect(
+      buildQuoteDraftSavePayload({
+        projectId,
+        handoffId,
+        scope: saveInput.scope,
+        lines: normalizedLines,
+        customerFacingNote: `  ${note}  `,
+      }),
+    ).toBe(
+      [
+        ...base,
+        canonicalFieldV2("customerFacingNote"),
+        canonicalFieldV2(note),
+      ].join("|"),
+    );
+    expect(
+      buildQuoteDraftSavePayload({
+        projectId,
+        handoffId,
+        scope: saveInput.scope,
+        lines: normalizedLines,
+        selectedProductId: "product-a",
+        customerFacingNote: note,
+      }),
+    ).toBe(
+      [
+        ...base,
+        canonicalFieldV2("selectedProductId"),
+        canonicalFieldV2("product-a"),
+        canonicalFieldV2("customerFacingNote"),
+        canonicalFieldV2(note),
+      ].join("|"),
+    );
+  });
+
+  it("distinguishes identical text used as selected configuration and public note", () => {
+    const sharedText = "SAME-OPTIONAL-TEXT";
+    const configOnly = buildQuoteDraftSavePayload({
       projectId,
       handoffId,
       scope: saveInput.scope,
       lines: normalizedLines,
-      selectedProductId: "product-a",
+      selectedProductId: sharedText,
     });
-    const withNote = buildQuoteDraftSavePayload({
+    const noteOnly = buildQuoteDraftSavePayload({
       projectId,
       handoffId,
       scope: saveInput.scope,
       lines: normalizedLines,
-      selectedProductId: "product-a",
-      customerFacingNote: `  ${note}  `,
+      customerFacingNote: sharedText,
     });
-    expect(withNote).toBe(
-      `${withoutNote}|${canonicalFieldV2(note)}`,
+    expect(configOnly).not.toBe(noteOnly);
+    expect(configOnly).toBe(
+      [
+        canonicalFieldV2("QUOTE_DRAFT_SAVE"),
+        canonicalFieldV2(projectId),
+        canonicalFieldV2(handoffId),
+        canonicalFieldV2(saveInput.scope),
+        canonicalJsonV3(normalizedLines),
+        canonicalFieldV2(sharedText),
+      ].join("|"),
+    );
+    expect(noteOnly).toBe(
+      [
+        canonicalFieldV2("QUOTE_DRAFT_SAVE"),
+        canonicalFieldV2(projectId),
+        canonicalFieldV2(handoffId),
+        canonicalFieldV2(saveInput.scope),
+        canonicalJsonV3(normalizedLines),
+        canonicalFieldV2("customerFacingNote"),
+        canonicalFieldV2(sharedText),
+      ].join("|"),
     );
   });
 
@@ -230,11 +313,21 @@ describe("customer-facing quote note payloads", () => {
         canonicalFieldV2(saveInput.scope),
         canonicalJsonV3(normalizedLines),
       ];
-      if (item.productId) {
-        fields.push(canonicalFieldV2(item.productId));
-      }
-      if (item.publicNote) {
-        fields.push(canonicalFieldV2(item.publicNote));
+      if (!item.publicNote) {
+        if (item.productId) {
+          fields.push(canonicalFieldV2(item.productId));
+        }
+      } else {
+        if (item.productId) {
+          fields.push(
+            canonicalFieldV2("selectedProductId"),
+            canonicalFieldV2(item.productId),
+          );
+        }
+        fields.push(
+          canonicalFieldV2("customerFacingNote"),
+          canonicalFieldV2(item.publicNote),
+        );
       }
       const expectedCanonical = fields.join("|");
       expect(
@@ -511,8 +604,18 @@ describe("customer-facing quote note migration and UI boundaries", () => {
   it("extends the controlled save/read commands and preserves legacy payloads", () => {
     expect(saveSql).toContain("p_customer_facing_note text");
     expect(saveSql).toContain("v_customer_facing_note IS NOT NULL");
+    expect(saveSql).toContain("v_customer_facing_note IS NULL");
     expect(saveSql).toContain(
       "sales_security.canonical_field_v2(v_customer_facing_note)",
+    );
+    expect(saveSql).toContain(
+      "sales_security.canonical_field_v2(v_selected_product_id)",
+    );
+    expect(saveSql).toContain(
+      "sales_security.canonical_field_v2('selectedProductId')",
+    );
+    expect(saveSql).toContain(
+      "sales_security.canonical_field_v2('customerFacingNote')",
     );
     expect(saveSql).toContain(
       "'customerFacingNote',v_customer_facing_note",
@@ -527,6 +630,12 @@ describe("customer-facing quote note migration and UI boundaries", () => {
     );
     expect(verification).toContain(
       "quote customer-facing note command ACL leaked outside Web",
+    );
+    expect(verification).toContain(
+      "canonical_field_v2(''selectedProductId'')",
+    );
+    expect(verification).toContain(
+      "canonical_field_v2(''customerFacingNote'')",
     );
     expect(verification).toContain(
       "quote revision creation must not copy a customer-facing note automatically",

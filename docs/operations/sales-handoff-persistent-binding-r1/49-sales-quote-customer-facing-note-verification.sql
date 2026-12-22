@@ -174,12 +174,21 @@ BEGIN
       'quote save lost customer-facing note canonical or persistence binding'
       USING ERRCODE = '23514';
   END IF;
-  IF v_normalized LIKE '%v_customer_facing_note IS NOT NULL%'
-     THEN
-    NULL;
-  ELSE
+  IF position('v_customer_facing_note IS NULL' IN v_normalized) = 0
+     OR position(
+       'canonical_field_v2(v_selected_product_id)'
+       IN v_normalized
+     ) = 0
+     OR position(
+       'canonical_field_v2(''selectedProductId'')'
+       IN v_normalized
+     ) = 0
+     OR position(
+       'canonical_field_v2(''customerFacingNote'')'
+       IN v_normalized
+     ) = 0 THEN
     RAISE EXCEPTION
-      'quote save does not keep the legacy payload when no note is provided'
+      'quote save canonical encoding does not preserve legacy config-only requests or tag public-note fields'
       USING ERRCODE = '23514';
   END IF;
 
