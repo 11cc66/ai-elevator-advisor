@@ -1581,6 +1581,7 @@ model QuotationDraftVersion {
   taxAmountMinor      Int
   totalAmountMinor    Int
   dataClassification  DataClassification   @default(DEMO_MOCK)
+  customerFacingNote  String?               @db.VarChar(300)
   selectedProductId   String?               @db.VarChar(128)
   selectedSpecificationVersion Int?
   selectedBrand       String?               @db.VarChar(120)

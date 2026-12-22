@@ -1858,7 +1858,7 @@ ALTER ROLE "elevator_maintenance_login_v2" PASSWORD '$maintenancePassword';
     -LogName "10-ownership-after-migrations.log" `
     -Variables @(
       "expected_database=$databaseName",
-      "expected_migration_count=38"
+      "expected_migration_count=39"
     )
 
   Write-Step "SYNTHETIC_SEED"
@@ -2017,7 +2017,10 @@ SET sales_handoff.contract_evidence_sha256 = '$contractEvidenceHash';
     "43-sales-quote-selected-configuration-candidate.sql",
     "44-sales-quote-selected-configuration-verification.sql",
     "45-customer-quote-adjustment-note-candidate.sql",
-    "46-customer-quote-adjustment-note-verification.sql"
+    "46-customer-quote-adjustment-note-verification.sql",
+    "47-sales-quote-customer-facing-note-save-candidate.sql",
+    "48-sales-quote-customer-facing-note-read-candidate.sql",
+    "49-sales-quote-customer-facing-note-verification.sql"
   )
   $candidateCounter = 31
   foreach ($file in $candidateFiles) {
@@ -2144,6 +2147,7 @@ function Get-AcceptanceTestFiles {
     "tests/e2e-external/quote-adjustment-revision-r1.spec.ts",
     "tests/e2e-external/quote-adjustment-stale-response-r1.spec.ts",
     "tests/e2e-external/quote-adjustment-note-r1.spec.ts",
+    "tests/e2e-external/quote-customer-facing-note-r1.spec.ts",
     "tests/e2e-external/project-list-quote-pending-r1.spec.ts",
     "tests/e2e-external/old-building-mvp-preview-smoke.spec.ts"
   )

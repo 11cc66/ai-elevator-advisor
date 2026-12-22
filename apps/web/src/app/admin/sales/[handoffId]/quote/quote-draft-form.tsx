@@ -3,7 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-import type { QuoteDraftLineCategory } from "@elevator/contracts";
+import {
+  QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH,
+  type QuoteDraftLineCategory,
+} from "@elevator/contracts";
 
 import { FormFeedback } from "@/components/form-feedback";
 import {
@@ -86,6 +89,9 @@ export function QuoteDraftForm({
       const selectedValue = String(
         formData.get("selectedProductId") ?? "",
       ).trim();
+      const customerFacingNote = String(
+        formData.get("customerFacingNote") ?? "",
+      ).trim();
       const response = await fetch(
         `/api/admin/sales/${encodeURIComponent(handoffId)}/quote`,
         {
@@ -109,6 +115,10 @@ export function QuoteDraftForm({
             })),
             selectedProductId:
               selectedValue.length > 0 ? selectedValue : null,
+            customerFacingNote:
+              customerFacingNote.length > 0
+                ? customerFacingNote
+                : null,
           }),
         },
       );
@@ -252,6 +262,23 @@ export function QuoteDraftForm({
           placeholder="例如：含设备、安装、井道土建配合与调试；不含电力增容、勘察和结构加固。"
           required
         />
+      </label>
+      <label className="block">
+        <span className="text-sm font-medium text-slate-800">
+          随报价发布给客户的说明（可选）
+        </span>
+        <textarea
+          className="admin-input mt-2 min-h-24"
+          data-quote-customer-facing-note
+          defaultValue={latest?.customerFacingNote ?? ""}
+          disabled={Boolean(pending) || locked}
+          maxLength={QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH}
+          name="customerFacingNote"
+          placeholder="例如：本版报价包含设备、安装与井道配合；不含电力增容和结构加固。"
+        />
+        <span className="mt-1 block text-xs leading-5 text-slate-500">
+          最多 300 字，按纯文本展示。仅销售手动发布该版本后客户可见；不会自动带入客户调整说明、内部跟进备注或审核意见，清空后保存将生成无说明的新版本。
+        </span>
       </label>
 
       <fieldset

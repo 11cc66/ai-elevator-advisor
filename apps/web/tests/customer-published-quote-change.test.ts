@@ -81,6 +81,7 @@ function publishedQuote(
     publicationId: "DEMO-publication-v3",
     version: 3,
     scope: "DEMO_MOCK 修订报价范围",
+    customerFacingNote: null,
     currency: "CNY",
     subtotalAmountMinor: 51_500_000,
     taxAmountMinor: 1_000_000,

@@ -108,6 +108,40 @@ describe("quote draft contracts", () => {
     ).toBe(false);
   });
 
+  it("accepts an optional trimmed customer-facing note up to 300 characters", () => {
+    expect(quoteDraftSaveSchema.parse(validInput).customerFacingNote).toBeUndefined();
+    expect(
+      quoteDraftSaveSchema.parse({
+        ...validInput,
+        customerFacingNote: "  本版报价说明，仅发布后展示。  ",
+      }).customerFacingNote,
+    ).toBe("本版报价说明，仅发布后展示。");
+    expect(
+      quoteDraftSaveSchema.parse({
+        ...validInput,
+        customerFacingNote: "   ",
+      }).customerFacingNote,
+    ).toBeUndefined();
+    expect(
+      quoteDraftSaveSchema.parse({
+        ...validInput,
+        customerFacingNote: null,
+      }).customerFacingNote,
+    ).toBeUndefined();
+    expect(
+      quoteDraftSaveSchema.safeParse({
+        ...validInput,
+        customerFacingNote: "说".repeat(300),
+      }).success,
+    ).toBe(true);
+    expect(
+      quoteDraftSaveSchema.safeParse({
+        ...validInput,
+        customerFacingNote: "说".repeat(301),
+      }).success,
+    ).toBe(false);
+  });
+
   it("requires a concrete draft version for internal review submission", () => {
     expect(
       quoteDraftSubmitSchema.parse({

@@ -6,6 +6,7 @@ import {
 } from "node:crypto";
 
 import {
+  QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH,
   QUOTE_RESPONSE_ADJUSTMENT_NOTE_MAX_LENGTH,
   quoteResponseTypeSchema,
 } from "@elevator/contracts";
@@ -532,6 +533,7 @@ export interface CustomerPublishedQuote {
   publicationId: string;
   version: number;
   scope: string;
+  customerFacingNote: string | null;
   currency: string;
   subtotalAmountMinor: number;
   taxAmountMinor: number;
@@ -563,6 +565,7 @@ export interface PendingQuoteReview {
   salesUserId: string;
   salesName: string;
   scope: string;
+  customerFacingNote: string | null;
   subtotalAmountMinor: number;
   taxAmountMinor: number;
   totalAmountMinor: number;
@@ -598,6 +601,7 @@ export interface QuoteDraftView {
       | "INTERNAL_REVIEW_APPROVED"
       | "SUPERSEDED";
     scope: string;
+    customerFacingNote: string | null;
     currency: string;
     subtotalAmountMinor: number;
     taxAmountMinor: number;
@@ -625,6 +629,7 @@ export interface QuoteDraftView {
       | "INTERNAL_REVIEW_REJECTED"
       | "INTERNAL_REVIEW_APPROVED"
       | "SUPERSEDED";
+    customerFacingNote: string | null;
     totalAmountMinor: number;
     createdAt: Date;
     submittedAt: Date | null;
@@ -1394,6 +1399,7 @@ export function buildQuoteDraftSavePayload(input: {
   handoffId: string;
   scope: string;
   lines: NormalizedQuoteDraftLine[];
+  customerFacingNote?: string | null;
   selectedProductId?: string | null;
 }): string {
   const fields = [
@@ -1403,13 +1409,28 @@ export function buildQuoteDraftSavePayload(input: {
     canonicalFieldV2(input.scope),
     canonicalJsonV3(input.lines),
   ];
-  if (
-    input.selectedProductId !== null &&
-    input.selectedProductId !== undefined &&
+  const selectedProductId =
+    typeof input.selectedProductId === "string" &&
     input.selectedProductId.length > 0
-  ) {
-    fields.push(canonicalFieldV2(input.selectedProductId));
+      ? input.selectedProductId
+      : null;
+  const customerFacingNote = input.customerFacingNote?.trim();
+  if (!customerFacingNote) {
+    if (selectedProductId) {
+      fields.push(canonicalFieldV2(selectedProductId));
+    }
+    return fields.join("|");
   }
+  if (selectedProductId) {
+    fields.push(
+      canonicalFieldV2("selectedProductId"),
+      canonicalFieldV2(selectedProductId),
+    );
+  }
+  fields.push(
+    canonicalFieldV2("customerFacingNote"),
+    canonicalFieldV2(customerFacingNote),
+  );
   return fields.join("|");
 }
 
@@ -3250,11 +3271,14 @@ export async function executeQuoteDraftSaveCommand(input: {
 }): Promise<QuoteDraftSaveCommandResult> {
   const lines = normalizeQuoteDraftLines(input.data.lines);
   calculateQuoteDraftTotals(lines);
+  const customerFacingNote =
+    input.data.customerFacingNote?.trim() || null;
   const payloadCanonical = buildQuoteDraftSavePayload({
     projectId: input.projectId,
     handoffId: input.handoffId,
     scope: input.data.scope,
     lines,
+    customerFacingNote,
     selectedProductId: input.data.selectedProductId ?? null,
   });
   const signed = signSalesActorClaim({
@@ -3280,7 +3304,8 @@ export async function executeQuoteDraftSaveCommand(input: {
       ${input.data.scope},
       ${JSON.stringify(lines)}::jsonb,
       ${input.data.selectedProductId ?? null},
-      ${payloadCanonical}
+      ${payloadCanonical},
+      ${customerFacingNote}::text
     )
   `;
   return mapQuoteDraftSaveRow(rows[0]);
@@ -3591,6 +3616,29 @@ function parseCustomerQuoteRevisionSourceVersion(
   };
 }
 
+function parseCustomerFacingNote(
+  value: unknown,
+  errorCode: string,
+): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (
+    typeof value !== "string" ||
+    Array.from(value).length === 0 ||
+    Array.from(value).length >
+      QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH ||
+    value.trim().length === 0
+  ) {
+    throw new AppError(
+      errorCode,
+      "随报价发布给客户的说明无效。",
+      503,
+    );
+  }
+  return value;
+}
+
 function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
   if (!value || typeof value !== "object") {
     throw new AppError(
@@ -3639,6 +3687,10 @@ function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
     parsedSourceVersion.id === revision.sourceVersionId
       ? parsedSourceVersion
       : null;
+  const customerFacingNote = parseCustomerFacingNote(
+    review.customerFacingNote,
+    "QUOTE_REVIEW_RECEIPT_INVALID",
+  );
   return {
     draftId: review.draftId,
     versionId: review.versionId,
@@ -3652,6 +3704,7 @@ function parsePendingQuoteReview(value: unknown): PendingQuoteReview {
     salesUserId: review.salesUserId,
     salesName: review.salesName,
     scope: review.scope,
+    customerFacingNote,
     subtotalAmountMinor: review.subtotalAmountMinor,
     taxAmountMinor: review.taxAmountMinor,
     totalAmountMinor: review.totalAmountMinor,
@@ -5774,6 +5827,10 @@ function parseCustomerPublishedQuote(
     publicationId: publication.publicationId,
     version: publication.version,
     scope: publication.scope,
+    customerFacingNote: parseCustomerFacingNote(
+      publication.customerFacingNote,
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+    ),
     currency: publication.currency,
     subtotalAmountMinor: publication.subtotalAmountMinor,
     taxAmountMinor: publication.taxAmountMinor,
@@ -6029,6 +6086,10 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
             version: current.version,
             status: parseQuoteVersionStatus(current.status),
             scope: current.scope,
+            customerFacingNote: parseCustomerFacingNote(
+              current.customerFacingNote,
+              "QUOTE_COMMAND_RECEIPT_INVALID",
+            ),
             currency: current.currency,
             subtotalAmountMinor: current.subtotalAmountMinor,
             taxAmountMinor: current.taxAmountMinor,
@@ -6109,6 +6170,10 @@ function parseQuoteDraftView(payload: unknown): QuoteDraftView | null {
         id: version.id,
         version: version.version,
         status: parseQuoteVersionStatus(version.status),
+        customerFacingNote: parseCustomerFacingNote(
+          version.customerFacingNote,
+          "QUOTE_COMMAND_RECEIPT_INVALID",
+        ),
         totalAmountMinor: version.totalAmountMinor,
         createdAt: new Date(version.createdAt),
         submittedAt:
