@@ -11,10 +11,12 @@ import {
   quoteResponseTypeSchema,
 } from "@elevator/contracts";
 import type {
+  ContractPreparationDraftCreateInput,
   QuotePublishInput,
   ProjectReviewerRole,
   QuoteDraftSaveInput,
   QuoteReviewInput,
+  QuoteConfirmationCreateInput,
   QuoteResponseInput,
   QuoteResponseType,
   QuoteRevisionCreateInput,
@@ -58,6 +60,13 @@ const CUSTOMER_QUOTE_PENDING_LIST_COMMAND_NAMES = [
 const QUOTE_RESPONSE_COMMAND_NAMES = [
   "app_create_customer_quote_response_v1",
   "app_list_sales_quote_responses_v1",
+] as const;
+const QUOTE_CONFIRMATION_COMMAND_NAMES = [
+  "app_create_customer_quote_confirmation_v1",
+  "app_list_sales_quote_confirmations_v1",
+] as const;
+const CONTRACT_PREPARATION_COMMAND_NAMES = [
+  "app_sales_create_contract_preparation_draft_v1",
 ] as const;
 const SALES_QUOTE_RESPONSE_FOLLOW_UP_COMMAND_NAMES = [
   "app_append_sales_quote_response_followup_v1",
@@ -295,6 +304,16 @@ export interface QuoteResponseCommandResult {
   replayed: boolean;
 }
 
+export interface QuoteConfirmationCommandResult {
+  outcome: "OK";
+  confirmationId: string;
+  publicationId: string;
+  versionId: string;
+  version: number;
+  createdAt: Date;
+  replayed: boolean;
+}
+
 export interface SalesQuoteResponseRecord {
   responseId: string;
   projectId: string;
@@ -310,6 +329,63 @@ export interface SalesQuoteResponseRecord {
   handlingState: "PENDING" | "HANDLED";
   handlingNoteId: string | null;
   handledAt: Date | null;
+}
+
+export interface CustomerQuoteConfirmation {
+  id: string;
+  publicationId: string;
+  versionId: string;
+  createdAt: Date;
+}
+
+export interface ContractPreparationPendingMaterial {
+  id: string;
+  label: string;
+  sortOrder: number;
+}
+
+export interface ContractPreparationDraftSnapshot {
+  id: string;
+  createdAt: Date;
+  quotationVersion: number;
+  scope: string;
+  currency: string;
+  subtotalAmountMinor: number;
+  taxAmountMinor: number;
+  totalAmountMinor: number;
+  selectedConfiguration: QuoteSelectedConfiguration | null;
+  lines: QuoteVersionLine[];
+  pendingMaterials: ContractPreparationPendingMaterial[];
+}
+
+export interface SalesQuoteConfirmationRecord {
+  confirmationId: string;
+  projectId: string;
+  projectName: string;
+  handoffId: string;
+  publicationId: string;
+  versionId: string;
+  version: number;
+  scope: string;
+  currency: string;
+  subtotalAmountMinor: number;
+  taxAmountMinor: number;
+  totalAmountMinor: number;
+  selectedConfiguration: QuoteSelectedConfiguration | null;
+  createdAt: Date;
+  contextState: "CURRENT" | "HISTORICAL";
+  contractPreparation: ContractPreparationDraftSnapshot | null;
+}
+
+export interface ContractPreparationDraftCreateCommandResult {
+  outcome: "OK";
+  preparationId: string;
+  confirmationId: string;
+  publicationId: string;
+  versionId: string;
+  version: number;
+  createdAt: Date;
+  replayed: boolean;
 }
 
 export type SurveyAppointmentStatus =
@@ -542,6 +618,7 @@ export interface CustomerPublishedQuote {
   validUntil: Date;
   publishedAt: Date;
   response: CustomerQuoteResponse | null;
+  confirmation?: CustomerQuoteConfirmation | null;
   selectedConfiguration: QuoteSelectedConfiguration | null;
   revisionSourceVersion: CustomerQuoteRevisionSourceVersion | null;
   lines: Array<{
@@ -823,6 +900,27 @@ interface QuoteResponseCommandRow {
   replayed: boolean;
 }
 
+interface QuoteConfirmationCommandRow {
+  outcome: string;
+  confirmationId: string | null;
+  publicationId: string | null;
+  versionId: string | null;
+  version: number | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
+interface ContractPreparationDraftCreateCommandRow {
+  outcome: string;
+  preparationId: string | null;
+  confirmationId: string | null;
+  publicationId: string | null;
+  versionId: string | null;
+  version: number | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
 interface SurveyAppointmentProposalRow {
   outcome: string;
   appointmentId: string | null;
@@ -971,6 +1069,26 @@ export function isQuoteResponseCommandUnavailable(
   );
 }
 
+export function isQuoteConfirmationCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    QUOTE_CONFIRMATION_COMMAND_NAMES,
+    "QUOTE_CONFIRMATION_COMMAND_UNAVAILABLE",
+  );
+}
+
+export function isContractPreparationCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    CONTRACT_PREPARATION_COMMAND_NAMES,
+    "CONTRACT_PREPARATION_COMMAND_UNAVAILABLE",
+  );
+}
+
 export function isSalesQuoteResponseFollowUpCommandUnavailable(
   error: unknown,
 ): boolean {
@@ -1045,6 +1163,22 @@ function quoteResponseCommandUnavailable(): never {
   throw new AppError(
     "QUOTE_RESPONSE_COMMAND_UNAVAILABLE",
     "客户报价回应命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function quoteConfirmationCommandUnavailable(): never {
+  throw new AppError(
+    "QUOTE_CONFIRMATION_COMMAND_UNAVAILABLE",
+    "客户报价确认命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function contractPreparationCommandUnavailable(): never {
+  throw new AppError(
+    "CONTRACT_PREPARATION_COMMAND_UNAVAILABLE",
+    "合同准备草稿命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -1499,6 +1633,36 @@ export function buildQuoteResponsePayload(input: {
   return fields.join("|");
 }
 
+export function buildQuoteConfirmationPayload(
+  input: QuoteConfirmationCreateInput,
+): string {
+  return [
+    canonicalFieldV2("QUOTE_CONFIRMATION_CREATE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.publicationId),
+  ].join("|");
+}
+
+export function buildSalesQuoteConfirmationListPayload(): string {
+  return [
+    canonicalFieldV2("SALES_QUOTE_CONFIRMATION_LIST"),
+    canonicalFieldV2(null),
+    canonicalFieldV2("SALES_QUOTE_CONFIRMATION_LIST"),
+  ].join("|");
+}
+
+export function buildContractPreparationDraftCreatePayload(
+  input: ContractPreparationDraftCreateInput,
+): string {
+  return [
+    canonicalFieldV2("CONTRACT_PREPARATION_CREATE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.quoteConfirmationId),
+    canonicalFieldV2(input.quotePublicationId),
+  ].join("|");
+}
+
 export function buildCustomerQuotePendingListPayload(): string {
   return [
     canonicalFieldV2("CUSTOMER_QUOTE_PENDING_LIST"),
@@ -1568,6 +1732,9 @@ export function signSalesActorClaim(input: {
     | "CUSTOMER_QUOTE_READ"
     | "QUOTE_RESPONSE_CREATE"
     | "SALES_QUOTE_RESPONSE_LIST"
+    | "QUOTE_CONFIRMATION_CREATE"
+    | "SALES_QUOTE_CONFIRMATION_LIST"
+    | "CONTRACT_PREPARATION_CREATE"
     | "SURVEY_APPOINTMENT_CREATE"
     | "SURVEY_APPOINTMENT_RESPOND"
     | "SURVEY_APPOINTMENT_LIST"
@@ -1961,6 +2128,54 @@ function mapRejectedCommand(
       "QUOTE_RESPONSE_FORBIDDEN",
       "当前账号无权回应此报价。",
       403,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_CONFIRMATION_FORBIDDEN") {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_FORBIDDEN",
+      "当前账号无权确认此报价。",
+      403,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_CONFIRMATION_PUBLICATION_NOT_FOUND") {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_PUBLICATION_NOT_FOUND",
+      "当前项目没有可确认的已发布报价。",
+      404,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_CONFIRMATION_EXPIRED") {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_EXPIRED",
+      "当前报价已过期，不能确认此版报价。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_CONFIRMATION_CONTEXT_STALE") {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_CONTEXT_STALE",
+      "当前报价版本已变化，旧确认请求未生效，请刷新后确认最新版本。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "QUOTE_CONFIRMATION_NOT_FOUND") {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_NOT_FOUND",
+      "客户报价确认不存在或不属于当前交接。",
+      404,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_CONTEXT_STALE") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_CONTEXT_STALE",
+      "该报价版本已不是当前发布版本，不能新建合同准备草稿，请客户确认最新版本。",
+      409,
       receipt,
     );
   }
@@ -3397,7 +3612,8 @@ function parseQuoteSelectedConfiguration(
   receiptCode:
     | "QUOTE_COMMAND_RECEIPT_INVALID"
     | "QUOTE_REVIEW_RECEIPT_INVALID"
-    | "QUOTE_PUBLICATION_RECEIPT_INVALID" =
+    | "QUOTE_PUBLICATION_RECEIPT_INVALID"
+    | "QUOTE_CONFIRMATION_READ_INVALID" =
     "QUOTE_COMMAND_RECEIPT_INVALID",
 ): QuoteSelectedConfiguration | null {
   if (input === null || input === undefined) {
@@ -3453,7 +3669,8 @@ function parseQuoteVersionLines(
   receiptCode:
     | "QUOTE_COMMAND_RECEIPT_INVALID"
     | "QUOTE_REVIEW_RECEIPT_INVALID"
-    | "QUOTE_PUBLICATION_RECEIPT_INVALID",
+    | "QUOTE_PUBLICATION_RECEIPT_INVALID"
+    | "QUOTE_CONFIRMATION_READ_INVALID",
   message: string,
 ): QuoteVersionLine[] {
   if (!Array.isArray(input)) {
@@ -4265,6 +4482,463 @@ export async function executeSalesQuoteResponseListCommand(input: {
     );
   }
   return payload.responses.map(parseSalesQuoteResponse);
+}
+
+export function mapQuoteConfirmationRow(
+  row: QuoteConfirmationCommandRow | undefined,
+): QuoteConfirmationCommandResult {
+  if (!row) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_RESULT_UNKNOWN",
+      "客户报价确认命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  if (
+    typeof row.confirmationId !== "string" ||
+    typeof row.publicationId !== "string" ||
+    typeof row.versionId !== "string" ||
+    typeof row.version !== "number" ||
+    !Number.isSafeInteger(row.version) ||
+    row.version <= 0 ||
+    !(row.createdAt instanceof Date) ||
+    typeof row.replayed !== "boolean"
+  ) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_RECEIPT_INVALID",
+      "客户报价确认命令回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    confirmationId: row.confirmationId,
+    publicationId: row.publicationId,
+    versionId: row.versionId,
+    version: row.version,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeCreateQuoteConfirmationCommand(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteConfirmationCreateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteConfirmationCommandResult> {
+  const payloadCanonical = buildQuoteConfirmationPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "QUOTE_CONFIRMATION_CREATE",
+    projectId: input.data.projectId,
+    objectId: input.data.publicationId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: QuoteConfirmationCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<QuoteConfirmationCommandRow[]>`
+      SELECT outcome,
+             confirmation_id AS "confirmationId",
+             publication_id AS "publicationId",
+             version_id AS "versionId",
+             version,
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_create_customer_quote_confirmation_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.publicationId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuoteConfirmationCommandUnavailable(error)) {
+      quoteConfirmationCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapQuoteConfirmationRow(rows[0]);
+}
+
+function parseCustomerQuoteConfirmation(
+  value: unknown,
+  publicationId: string,
+): CustomerQuoteConfirmation | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价确认记录结构无效。",
+      503,
+    );
+  }
+  const confirmation = value as Record<string, unknown>;
+  const createdAt =
+    typeof confirmation.createdAt === "string"
+      ? new Date(confirmation.createdAt)
+      : null;
+  if (
+    typeof confirmation.id !== "string" ||
+    confirmation.publicationId !== publicationId ||
+    typeof confirmation.versionId !== "string" ||
+    !createdAt ||
+    !Number.isFinite(createdAt.getTime())
+  ) {
+    throw new AppError(
+      "QUOTE_PUBLICATION_RECEIPT_INVALID",
+      "客户报价确认记录字段不完整。",
+      503,
+    );
+  }
+  return {
+    id: confirmation.id,
+    publicationId: confirmation.publicationId,
+    versionId: confirmation.versionId,
+    createdAt,
+  };
+}
+
+function parseContractPreparationSnapshot(
+  value: unknown,
+): ContractPreparationDraftSnapshot | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_READ_INVALID",
+      "合同准备草稿结构无效。",
+      503,
+    );
+  }
+  const snapshot = value as Record<string, unknown>;
+  const createdAt =
+    typeof snapshot.createdAt === "string"
+      ? new Date(snapshot.createdAt)
+      : null;
+  if (
+    typeof snapshot.id !== "string" ||
+    !createdAt ||
+    !Number.isFinite(createdAt.getTime()) ||
+    typeof snapshot.quotationVersion !== "number" ||
+    !Number.isSafeInteger(snapshot.quotationVersion) ||
+    snapshot.quotationVersion <= 0 ||
+    typeof snapshot.scope !== "string" ||
+    typeof snapshot.currency !== "string" ||
+    typeof snapshot.subtotalAmountMinor !== "number" ||
+    !Number.isSafeInteger(snapshot.subtotalAmountMinor) ||
+    snapshot.subtotalAmountMinor < 0 ||
+    typeof snapshot.taxAmountMinor !== "number" ||
+    !Number.isSafeInteger(snapshot.taxAmountMinor) ||
+    snapshot.taxAmountMinor < 0 ||
+    typeof snapshot.totalAmountMinor !== "number" ||
+    !Number.isSafeInteger(snapshot.totalAmountMinor) ||
+    snapshot.totalAmountMinor !==
+      snapshot.subtotalAmountMinor + snapshot.taxAmountMinor ||
+    !Array.isArray(snapshot.lines) ||
+    !Array.isArray(snapshot.pendingMaterials)
+  ) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_READ_INVALID",
+      "合同准备草稿字段不完整。",
+      503,
+    );
+  }
+  const pendingMaterials = snapshot.pendingMaterials.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new AppError(
+        "QUOTE_CONFIRMATION_READ_INVALID",
+        "合同准备待补资料结构无效。",
+        503,
+      );
+    }
+    const item = entry as Record<string, unknown>;
+    if (
+      typeof item.id !== "string" ||
+      typeof item.label !== "string" ||
+      item.label.trim().length === 0 ||
+      typeof item.sortOrder !== "number" ||
+      !Number.isSafeInteger(item.sortOrder) ||
+      item.sortOrder <= 0
+    ) {
+      throw new AppError(
+        "QUOTE_CONFIRMATION_READ_INVALID",
+        "合同准备待补资料字段不完整。",
+        503,
+      );
+    }
+    return {
+      id: item.id,
+      label: item.label,
+      sortOrder: item.sortOrder,
+    };
+  });
+  return {
+    id: snapshot.id,
+    createdAt,
+    quotationVersion: snapshot.quotationVersion,
+    scope: snapshot.scope,
+    currency: snapshot.currency,
+    subtotalAmountMinor: snapshot.subtotalAmountMinor,
+    taxAmountMinor: snapshot.taxAmountMinor,
+    totalAmountMinor: snapshot.totalAmountMinor,
+    selectedConfiguration: parseQuoteSelectedConfiguration(
+      snapshot.selectedConfiguration,
+      "QUOTE_CONFIRMATION_READ_INVALID",
+    ),
+    lines: parseQuoteVersionLines(
+      snapshot.lines,
+      "QUOTE_CONFIRMATION_READ_INVALID",
+      "合同准备费用快照回执不完整。",
+    ),
+    pendingMaterials,
+  };
+}
+
+function parseSalesQuoteConfirmation(
+  value: unknown,
+): SalesQuoteConfirmationRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_READ_INVALID",
+      "销售报价确认回执结构无效。",
+      503,
+    );
+  }
+  const confirmation = value as Record<string, unknown>;
+  const createdAt =
+    typeof confirmation.createdAt === "string"
+      ? new Date(confirmation.createdAt)
+      : null;
+  const contextState =
+    confirmation.contextState === "CURRENT" ||
+    confirmation.contextState === "HISTORICAL"
+      ? confirmation.contextState
+      : null;
+  if (
+    typeof confirmation.confirmationId !== "string" ||
+    typeof confirmation.projectId !== "string" ||
+    typeof confirmation.projectName !== "string" ||
+    typeof confirmation.handoffId !== "string" ||
+    typeof confirmation.publicationId !== "string" ||
+    typeof confirmation.versionId !== "string" ||
+    typeof confirmation.version !== "number" ||
+    !Number.isSafeInteger(confirmation.version) ||
+    confirmation.version <= 0 ||
+    typeof confirmation.scope !== "string" ||
+    typeof confirmation.currency !== "string" ||
+    typeof confirmation.subtotalAmountMinor !== "number" ||
+    !Number.isSafeInteger(confirmation.subtotalAmountMinor) ||
+    confirmation.subtotalAmountMinor < 0 ||
+    typeof confirmation.taxAmountMinor !== "number" ||
+    !Number.isSafeInteger(confirmation.taxAmountMinor) ||
+    confirmation.taxAmountMinor < 0 ||
+    typeof confirmation.totalAmountMinor !== "number" ||
+    !Number.isSafeInteger(confirmation.totalAmountMinor) ||
+    confirmation.totalAmountMinor !==
+      confirmation.subtotalAmountMinor + confirmation.taxAmountMinor ||
+    !createdAt ||
+    !Number.isFinite(createdAt.getTime()) ||
+    contextState === null
+  ) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_READ_INVALID",
+      "销售报价确认回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    confirmationId: confirmation.confirmationId,
+    projectId: confirmation.projectId,
+    projectName: confirmation.projectName,
+    handoffId: confirmation.handoffId,
+    publicationId: confirmation.publicationId,
+    versionId: confirmation.versionId,
+    version: confirmation.version,
+    scope: confirmation.scope,
+    currency: confirmation.currency,
+    subtotalAmountMinor: confirmation.subtotalAmountMinor,
+    taxAmountMinor: confirmation.taxAmountMinor,
+    totalAmountMinor: confirmation.totalAmountMinor,
+    selectedConfiguration: parseQuoteSelectedConfiguration(
+      confirmation.selectedConfiguration,
+      "QUOTE_CONFIRMATION_READ_INVALID",
+    ),
+    createdAt,
+    contextState,
+    contractPreparation: parseContractPreparationSnapshot(
+      confirmation.contractPreparation,
+    ),
+  };
+}
+
+export async function executeSalesQuoteConfirmationListCommand(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQuoteConfirmationRecord[]> {
+  const payloadCanonical = buildSalesQuoteConfirmationListPayload();
+  const signed = signSalesActorClaim({
+    operation: "SALES_QUOTE_CONFIRMATION_LIST",
+    projectId: null,
+    objectId: "SALES_QUOTE_CONFIRMATION_LIST",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_list_sales_quote_confirmations_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isQuoteConfirmationCommandUnavailable(error)) {
+      quoteConfirmationCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_LIST_RESULT_UNKNOWN",
+      "销售报价确认列表没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  if (!row.payload || typeof row.payload !== "object") {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_LIST_INVALID",
+      "销售报价确认列表回执不完整。",
+      503,
+    );
+  }
+  const payload = row.payload as { confirmations?: unknown };
+  if (!Array.isArray(payload.confirmations)) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_LIST_INVALID",
+      "销售报价确认列表回执不完整。",
+      503,
+    );
+  }
+  return payload.confirmations.map(parseSalesQuoteConfirmation);
+}
+
+export function mapContractPreparationDraftCreateRow(
+  row: ContractPreparationDraftCreateCommandRow | undefined,
+): ContractPreparationDraftCreateCommandResult {
+  if (!row) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_RESULT_UNKNOWN",
+      "合同准备草稿命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  if (
+    typeof row.preparationId !== "string" ||
+    typeof row.confirmationId !== "string" ||
+    typeof row.publicationId !== "string" ||
+    typeof row.versionId !== "string" ||
+    typeof row.version !== "number" ||
+    !Number.isSafeInteger(row.version) ||
+    row.version <= 0 ||
+    !(row.createdAt instanceof Date) ||
+    typeof row.replayed !== "boolean"
+  ) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_RECEIPT_INVALID",
+      "合同准备草稿命令回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    preparationId: row.preparationId,
+    confirmationId: row.confirmationId,
+    publicationId: row.publicationId,
+    versionId: row.versionId,
+    version: row.version,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeContractPreparationDraftCreateCommand(input: {
+  identity: SalesCommandIdentity;
+  data: ContractPreparationDraftCreateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationDraftCreateCommandResult> {
+  const payloadCanonical =
+    buildContractPreparationDraftCreatePayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "CONTRACT_PREPARATION_CREATE",
+    projectId: input.data.projectId,
+    objectId: input.data.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: ContractPreparationDraftCreateCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<ContractPreparationDraftCreateCommandRow[]>`
+      SELECT outcome,
+             preparation_id AS "preparationId",
+             confirmation_id AS "confirmationId",
+             publication_id AS "publicationId",
+             version_id AS "versionId",
+             version,
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_sales_create_contract_preparation_draft_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.quoteConfirmationId},
+        ${input.data.quotePublicationId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isContractPreparationCommandUnavailable(error)) {
+      contractPreparationCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapContractPreparationDraftCreateRow(rows[0]);
 }
 
 export function mapSurveyAppointmentProposalRow(
@@ -5848,6 +6522,10 @@ function parseCustomerPublishedQuote(
       ),
     response: parseCustomerQuoteResponse(
       publication.response,
+      publication.publicationId,
+    ),
+    confirmation: parseCustomerQuoteConfirmation(
+      publication.confirmation,
       publication.publicationId,
     ),
     lines: publication.lines.map((entry) => {

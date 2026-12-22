@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  contractPreparationDraftCreateSchema,
+  quoteConfirmationCreateSchema,
   quoteDraftSaveSchema,
   quoteDraftSubmitSchema,
   quoteResponseSchema,
@@ -235,6 +237,68 @@ describe("quote response contracts", () => {
         publicationId: "publication-1",
         responseType: "CONTACT_REQUESTED",
         adjustmentNote: "不应附带说明",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("quote confirmation and contract preparation contracts", () => {
+  it("keeps quote confirmation separate from the three legacy response choices", () => {
+    expect(
+      quoteResponseSchema.safeParse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        responseType: "QUOTE_CONFIRMED",
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteConfirmationCreateSchema.parse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      publicationId: "publication-1",
+    });
+  });
+
+  it("rejects client-supplied version, amounts, or extra confirmation fields", () => {
+    expect(
+      quoteConfirmationCreateSchema.safeParse({
+        projectId: "project-1",
+        publicationId: "publication-1",
+        versionId: "client-supplied-version",
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteConfirmationCreateSchema.safeParse({
+        projectId: "project-1",
+        publicationId: "   ",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts only identifiers when creating an internal contract preparation draft", () => {
+    expect(
+      contractPreparationDraftCreateSchema.parse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        quoteConfirmationId: "confirmation-1",
+        quotePublicationId: "publication-1",
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      handoffId: "handoff-1",
+      quoteConfirmationId: "confirmation-1",
+      quotePublicationId: "publication-1",
+    });
+    expect(
+      contractPreparationDraftCreateSchema.safeParse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        quoteConfirmationId: "confirmation-1",
+        quotePublicationId: "publication-1",
+        totalAmountMinor: 1,
       }).success,
     ).toBe(false);
   });

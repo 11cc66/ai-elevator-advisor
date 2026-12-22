@@ -21,6 +21,7 @@ import { buildQuoteRevisionDiff } from "@/modules/mvp/quote-revision-diff";
 import {
   loadCustomerPublishedQuoteState,
   loadSalesQuoteDraft,
+  loadSalesQuoteConfirmationState,
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
 import { listSelectionRuns } from "@/modules/mvp/store";
@@ -35,6 +36,7 @@ import {
   QuoteDraftForm,
   type QuoteConfigurationOption,
 } from "./quote-draft-form";
+import { ContractPreparationPanel } from "./contract-preparation-panel";
 import { QuotePublishForm } from "./quote-publish-form";
 import { QuoteRevisionCreateForm } from "./quote-revision-create-form";
 import { FollowUpForm } from "../../follow-up-form";
@@ -48,11 +50,13 @@ export default async function QuoteDraftPage({
   params: Promise<{ handoffId: string }>;
   searchParams: Promise<{
     projectId?: string;
+    quoteConfirmationId?: string;
     quoteResponseId?: string;
   }>;
 }) {
   const { handoffId } = await params;
-  const { projectId, quoteResponseId } = await searchParams;
+  const { projectId, quoteConfirmationId, quoteResponseId } =
+    await searchParams;
   const session = await requirePageSession(
     `/admin/sales/${encodeURIComponent(handoffId)}/quote`,
   );
@@ -159,6 +163,24 @@ export default async function QuoteDraftPage({
     },
     config,
   });
+  const quoteConfirmationState =
+    await loadSalesQuoteConfirmationState({
+      identity: {
+        ...identity,
+        requestId: newSalesCommandRequestId(),
+      },
+      config,
+    });
+  const handoffConfirmations =
+    quoteConfirmationState.state === "AVAILABLE"
+      ? quoteConfirmationState.confirmations.filter(
+          (confirmation) =>
+            confirmation.handoffId === handoffId &&
+            confirmation.projectId === projectId &&
+            (!quoteConfirmationId ||
+              confirmation.confirmationId === quoteConfirmationId),
+        )
+      : [];
   const selectedQuoteResponse = quoteResponseId
     ? quoteResponseState.responses.find(
         (response) =>
@@ -324,6 +346,27 @@ export default async function QuoteDraftPage({
           publication={currentPublication}
           versionId={current.id}
         />
+      ) : null}
+
+      {handoffConfirmations.length > 0 ? (
+        <ContractPreparationPanel
+          confirmations={handoffConfirmations}
+          handoffId={handoffId}
+          projectId={projectId}
+        />
+      ) : quoteConfirmationId ? (
+        <section
+          className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-950"
+          id="contract-preparation"
+        >
+          <h2 className="text-xl font-semibold">
+            未找到对应客户报价确认
+          </h2>
+          <p className="mt-2 text-sm leading-6">
+            该确认不存在、不属于当前项目/交接，或确认读取命令暂不可用。
+            请返回销售工作台刷新后重试。
+          </p>
+        </section>
       ) : null}
 
       {quoteResponseId ? (

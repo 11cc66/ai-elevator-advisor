@@ -6,12 +6,14 @@ import { loadActor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { hasGlobalPermission } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
+import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import {
   newSalesCommandRequestId,
   readSalesCommandSigningConfig,
 } from "@/modules/mvp/sales-command-claim";
 import { loadControlledSalesHandoffs } from "@/modules/mvp/sales-command-read";
 import {
+  loadSalesQuoteConfirmationState,
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
 import {
@@ -92,6 +94,24 @@ function advisorProviderLabel(provider: string): string {
   return provider === "MOCK" ? "Mock AI" : "真实模型";
 }
 
+function confirmationConfigurationLabel(
+  configuration: {
+    brand: string;
+    modelCode: string;
+    configurationCode: string | null;
+    specificationVersion: number;
+  } | null,
+): string {
+  if (!configuration) {
+    return "本版未指定配置";
+  }
+  return `${configuration.brand} · ${configuration.modelCode} · ${
+    configuration.configurationCode
+      ? `配置 ${configuration.configurationCode}`
+      : "配置未登记"
+  } · 规格版本 v${configuration.specificationVersion}`;
+}
+
 export default async function SalesPage() {
   const session = await requirePageSession("/admin/sales");
   const actor = await loadActor(session.user.id);
@@ -142,6 +162,20 @@ export default async function SalesPage() {
       })
     : { state: "UNAVAILABLE" as const, responses: [] as [] };
   const quoteResponses = quoteResponseState.responses;
+  const quoteConfirmationState = commandConfig
+    ? await loadSalesQuoteConfirmationState({
+        identity: {
+          actorUserId: session.user.id,
+          authSessionId: session.session.id,
+          requestId: newSalesCommandRequestId(),
+        },
+        config: commandConfig,
+      })
+    : {
+        state: "UNAVAILABLE" as const,
+        confirmations: [] as [],
+      };
+  const quoteConfirmations = quoteConfirmationState.confirmations;
   const handoffs = hasGlobalPermission(actor, PERMISSIONS.SALES_MANAGE)
     ? all
     : all.filter((handoff) =>
@@ -488,6 +522,110 @@ export default async function SalesPage() {
                     href={`/admin/sales/${encodeURIComponent(response.handoffId)}/quote?projectId=${encodeURIComponent(response.projectId)}&quoteResponseId=${encodeURIComponent(response.responseId)}#customer-quote-response`}
                   >
                     打开对应报价
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {quoteConfirmationState.state === "UNAVAILABLE" ? (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
+          <p className="text-sm font-medium text-amber-900">
+            客户报价确认
+          </p>
+          <h2 className="mt-1 text-xl font-semibold text-amber-950">
+            确认与合同准备暂不可用
+          </h2>
+          <p className="mt-3 text-sm leading-6 text-amber-900">
+            原有客户报价回应、销售交接和报价工作台仍可使用。请稍后刷新页面重试。
+          </p>
+        </section>
+      ) : null}
+      {quoteConfirmations.length > 0 ? (
+        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-emerald-900">
+                客户报价确认
+              </p>
+              <h2 className="mt-1 text-xl font-semibold">
+                合同准备待办与历史确认
+              </h2>
+            </div>
+            <StatusBadge
+              label={`${quoteConfirmations.length} 条确认`}
+              tone="success"
+            />
+          </div>
+          <ul className="mt-4 space-y-3">
+            {quoteConfirmations.map((confirmation) => (
+              <li
+                className="rounded-xl border border-emerald-200 bg-white p-4"
+                data-sales-workbench-quote-confirmation
+                key={confirmation.confirmationId}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold">
+                      {confirmation.projectName}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-600">
+                      客户已确认报价版本 v{confirmation.version} ·{" "}
+                      {formatMinorAsYuan(
+                        confirmation.totalAmountMinor,
+                      )}
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      {confirmationConfigurationLabel(
+                        confirmation.selectedConfiguration,
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <StatusBadge
+                      label={
+                        confirmation.contextState === "CURRENT"
+                          ? "当前确认"
+                          : "历史确认"
+                      }
+                      tone={
+                        confirmation.contextState === "CURRENT"
+                          ? "success"
+                          : "neutral"
+                      }
+                    />
+                    <StatusBadge
+                      label={
+                        confirmation.contractPreparation
+                          ? "合同准备草稿已创建"
+                          : confirmation.contextState === "CURRENT"
+                            ? "待创建合同准备草稿"
+                            : "仅保留历史"
+                      }
+                      tone={
+                        confirmation.contractPreparation
+                          ? "info"
+                          : confirmation.contextState === "CURRENT"
+                            ? "warning"
+                            : "neutral"
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span>
+                    确认于 {confirmation.createdAt.toLocaleString("zh-CN")}
+                  </span>
+                  <Link
+                    className="text-cyan-800 underline underline-offset-4"
+                    href={`/admin/sales/${encodeURIComponent(confirmation.handoffId)}/quote?projectId=${encodeURIComponent(confirmation.projectId)}&quoteConfirmationId=${encodeURIComponent(confirmation.confirmationId)}#contract-preparation`}
+                  >
+                    {confirmation.contractPreparation
+                      ? "查看合同准备草稿"
+                      : confirmation.contextState === "CURRENT"
+                        ? "创建合同准备草稿"
+                        : "查看历史确认"}
                   </Link>
                 </div>
               </li>

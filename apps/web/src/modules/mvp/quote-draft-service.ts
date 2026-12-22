@@ -1,4 +1,6 @@
 import type {
+  ContractPreparationDraftCreateInput,
+  QuoteConfirmationCreateInput,
   QuotePublishInput,
   QuoteDraftSaveInput,
   QuoteReviewInput,
@@ -18,7 +20,12 @@ import {
   executeQuoteRevisionCreateCommand,
   executeCustomerQuotePublicationReadCommand,
   executeCreateQuoteResponseCommand,
+  executeCreateQuoteConfirmationCommand,
+  executeContractPreparationDraftCreateCommand,
   executeSalesQuoteResponseListCommand,
+  executeSalesQuoteConfirmationListCommand,
+  isContractPreparationCommandUnavailable,
+  isQuoteConfirmationCommandUnavailable,
   isQuotePublicationCommandUnavailable,
   isQuoteResponseCommandUnavailable,
   type CustomerPublishedQuote,
@@ -29,7 +36,10 @@ import {
   type QuoteReviewCommandResult,
   type QuoteRevisionCreateCommandResult,
   type QuoteResponseCommandResult,
+  type QuoteConfirmationCommandResult,
+  type ContractPreparationDraftCreateCommandResult,
   type SalesQuoteResponseRecord,
+  type SalesQuoteConfirmationRecord,
   type SalesCommandIdentity,
   type SalesCommandSigningConfig,
 } from "./sales-command-claim";
@@ -116,11 +126,64 @@ export async function createCustomerQuoteResponse(input: {
   return executeCreateQuoteResponseCommand(input);
 }
 
+export async function createCustomerQuoteConfirmation(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteConfirmationCreateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<QuoteConfirmationCommandResult> {
+  return executeCreateQuoteConfirmationCommand(input);
+}
+
 export async function loadSalesQuoteResponses(input: {
   identity: SalesCommandIdentity;
   config: SalesCommandSigningConfig;
 }): Promise<SalesQuoteResponseRecord[]> {
   return executeSalesQuoteResponseListCommand(input);
+}
+
+export async function loadSalesQuoteConfirmations(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQuoteConfirmationRecord[]> {
+  return executeSalesQuoteConfirmationListCommand(input);
+}
+
+export type SalesQuoteConfirmationReadState =
+  | {
+      state: "AVAILABLE";
+      confirmations: SalesQuoteConfirmationRecord[];
+    }
+  | {
+      state: "UNAVAILABLE";
+      confirmations: [];
+    };
+
+export async function loadSalesQuoteConfirmationState(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesQuoteConfirmationReadState> {
+  try {
+    return {
+      state: "AVAILABLE",
+      confirmations: await loadSalesQuoteConfirmations(input),
+    };
+  } catch (error) {
+    if (
+      isQuoteConfirmationCommandUnavailable(error) ||
+      isContractPreparationCommandUnavailable(error)
+    ) {
+      return { state: "UNAVAILABLE", confirmations: [] };
+    }
+    throw error;
+  }
+}
+
+export async function createContractPreparationDraft(input: {
+  identity: SalesCommandIdentity;
+  data: ContractPreparationDraftCreateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationDraftCreateCommandResult> {
+  return executeContractPreparationDraftCreateCommand(input);
 }
 
 export type SalesQuoteResponseReadState =
