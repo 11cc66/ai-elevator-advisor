@@ -71,6 +71,7 @@ import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility
 import { AppError } from "@/server/http/errors";
 
 import { CreateSalesHandoffForm } from "./project-actions";
+import { QuoteConfirmationForm } from "./quote-confirmation-form";
 import { QuoteResponseForm } from "./quote-response-form";
 import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
 import { CustomerPublishedQuoteChangeSummary } from "@/components/customer-published-quote-change-summary";
@@ -973,18 +974,41 @@ export default async function CustomerProjectPage({
                 )}。本页不展示内部备注、审核意见或未发布版本。`}
               </p>
               {canRespondToQuote ? (
-                <QuoteResponseForm
-                  currentResponse={customerPublishedQuote.response}
-                  expired={
-                    customerPublishedQuote.validUntil.getTime() <
-                    Date.now()
-                  }
-                  key={customerPublishedQuote.publicationId}
-                  projectId={projectId}
-                  publicationId={
-                    customerPublishedQuote.publicationId
-                  }
-                />
+                <>
+                  <QuoteResponseForm
+                    currentResponse={customerPublishedQuote.response}
+                    expired={
+                      customerPublishedQuote.validUntil.getTime() <
+                      Date.now()
+                    }
+                    key={`response-${customerPublishedQuote.publicationId}`}
+                    projectId={projectId}
+                    publicationId={
+                      customerPublishedQuote.publicationId
+                    }
+                  />
+                  <QuoteConfirmationForm
+                    currentConfirmation={
+                      customerPublishedQuote.confirmation ?? null
+                    }
+                    expired={
+                      customerPublishedQuote.validUntil.getTime() <
+                      Date.now()
+                    }
+                    key={`confirmation-${customerPublishedQuote.publicationId}`}
+                    projectId={projectId}
+                    publicationId={
+                      customerPublishedQuote.publicationId
+                    }
+                    selectedConfiguration={
+                      customerPublishedQuote.selectedConfiguration
+                    }
+                    totalAmountMinor={
+                      customerPublishedQuote.totalAmountMinor
+                    }
+                    version={customerPublishedQuote.version}
+                  />
+                </>
               ) : null}
             </section>
           ) : null}

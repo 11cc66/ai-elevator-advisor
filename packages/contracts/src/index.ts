@@ -981,6 +981,22 @@ export const quoteResponseSchema = z
     }
   });
 
+export const quoteConfirmationCreateSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    publicationId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export const contractPreparationDraftCreateSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    quoteConfirmationId: z.string().trim().min(1).max(128),
+    quotePublicationId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
 export const quoteRevisionCreateSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
@@ -1154,6 +1170,12 @@ export type QuoteReviewInput = z.infer<typeof quoteReviewInputSchema>;
 export type QuotePublishInput = z.infer<typeof quotePublishSchema>;
 export type QuoteResponseType = z.infer<typeof quoteResponseTypeSchema>;
 export type QuoteResponseInput = z.infer<typeof quoteResponseSchema>;
+export type QuoteConfirmationCreateInput = z.infer<
+  typeof quoteConfirmationCreateSchema
+>;
+export type ContractPreparationDraftCreateInput = z.infer<
+  typeof contractPreparationDraftCreateSchema
+>;
 export type QuoteRevisionCreateInput = z.infer<
   typeof quoteRevisionCreateSchema
 >;
