@@ -837,12 +837,35 @@ export const quoteDraftLineInputSchema = z.object({
     ),
 });
 
+export const QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH = 300;
+
 export const quoteDraftSaveSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
     handoffId: z.string().trim().min(1).max(128),
     scope: z.string().trim().min(1).max(4_000),
     lines: z.array(quoteDraftLineInputSchema).length(4),
+    customerFacingNote: z.preprocess(
+      (value) => {
+        if (value === null || value === undefined) {
+          return undefined;
+        }
+        if (typeof value !== "string") {
+          return value;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+      },
+      z
+        .string()
+        .refine(
+          (value) =>
+            Array.from(value).length <=
+            QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH,
+          "随报价发布给客户的说明不能超过 300 个字符",
+        )
+        .optional(),
+    ),
     selectedProductId: z
       .string()
       .trim()

@@ -286,7 +286,10 @@ describe("customer quote adjustment note", () => {
 describe("quote adjustment note database and UI boundaries", () => {
   const root = path.resolve(import.meta.dirname, "../../..");
   const read = (relativePath: string) =>
-    readFileSync(path.join(root, relativePath), "utf8");
+    readFileSync(path.join(root, relativePath), "utf8").replace(
+      /\r\n/g,
+      "\n",
+    );
 
   const migration = read(
     "prisma/migrations/20261222110000_quote_response_adjustment_note/migration.sql",
@@ -362,7 +365,7 @@ describe("quote adjustment note database and UI boundaries", () => {
   });
 
   it("wires the migration and SQL verification into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=38");
+    expect(startPreview).toContain("expected_migration_count=39");
     expect(startPreview).toContain(
       "45-customer-quote-adjustment-note-candidate.sql",
     );

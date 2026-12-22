@@ -951,6 +951,22 @@ export default async function CustomerProjectPage({
                   }
                 />
               ) : null}
+              {customerPublishedQuote.customerFacingNote ? (
+                <section
+                  className="mt-4 rounded-xl border border-emerald-200 bg-white p-4"
+                  data-published-quote-customer-facing-note
+                >
+                  <p className="text-xs font-medium text-emerald-800">
+                    随本版报价发布
+                  </p>
+                  <h3 className="mt-1 text-base font-semibold text-slate-950">
+                    报价说明
+                  </h3>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">
+                    {customerPublishedQuote.customerFacingNote}
+                  </p>
+                </section>
+              ) : null}
               <p className="mt-3 text-xs leading-5 text-slate-500">
                 {`有效期至：${formatBusinessDateTimeLabel(
                   customerPublishedQuote.validUntil,

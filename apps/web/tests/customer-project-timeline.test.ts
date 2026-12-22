@@ -33,6 +33,7 @@ function quoteWithResponse(
     publicationId: "publication-1",
     version: 3,
     scope: "DEMO_MOCK 公开报价范围",
+    customerFacingNote: null,
     currency: "CNY",
     subtotalAmountMinor: 500_000_00,
     taxAmountMinor: 20_000_00,

@@ -19,6 +19,7 @@ function quote(
     publicationId: "DEMO-publication-v2",
     version: 2,
     scope: "DEMO_MOCK 公开报价范围",
+    customerFacingNote: null,
     currency: "CNY",
     subtotalAmountMinor: 500_000_00,
     taxAmountMinor: 50_000_00,

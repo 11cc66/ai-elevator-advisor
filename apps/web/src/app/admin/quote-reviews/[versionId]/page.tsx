@@ -169,6 +169,30 @@ export default async function QuoteReviewDetailPage({
 
       <QuoteRevisionDiffSummary dataScope="REVIEW" diff={revisionDiff} />
 
+      <section
+        className="rounded-2xl border border-slate-200 bg-white p-6"
+        data-quote-review-customer-facing-note
+      >
+        <h2 className="text-lg font-semibold">
+          随报价发布给客户的说明
+        </h2>
+        {review.customerFacingNote ? (
+          <p
+            className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700"
+            data-quote-review-customer-facing-note-value
+          >
+            {review.customerFacingNote}
+          </p>
+        ) : (
+          <p className="mt-2 text-sm text-slate-500">
+            本版未填写公开说明。
+          </p>
+        )}
+        <p className="mt-2 text-xs leading-5 text-slate-500">
+          按纯文本展示，仅在销售手动发布本版后向客户显示；不会自动引用客户调整说明、内部跟进备注或审核意见。
+        </p>
+      </section>
+
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <h2 className="text-lg font-semibold">报价范围</h2>
         <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">
