@@ -562,6 +562,17 @@ export default async function SalesPage() {
             {quoteConfirmations.map((confirmation) => (
               <li
                 className="rounded-xl border border-emerald-200 bg-white p-4"
+                data-confirmation-id={confirmation.confirmationId}
+                data-confirmation-context={confirmation.contextState}
+                data-confirmation-actionability={
+                  confirmation.canCreateContractPreparation &&
+                  confirmation.handoffStatus !== "CLOSED"
+                    ? "CREATE_AVAILABLE"
+                    : "READ_ONLY"
+                }
+                data-handoff-status={
+                  confirmation.handoffStatus ?? "UNKNOWN"
+                }
                 data-sales-workbench-quote-confirmation
                 key={confirmation.confirmationId}
               >
@@ -595,20 +606,27 @@ export default async function SalesPage() {
                           : "neutral"
                       }
                     />
+                    {confirmation.handoffStatus === "CLOSED" ? (
+                      <StatusBadge label="交接已关闭" tone="neutral" />
+                    ) : null}
                     <StatusBadge
                       label={
                         confirmation.contractPreparation
                           ? "合同准备草稿已创建"
-                          : confirmation.contextState === "CURRENT"
-                            ? "待创建合同准备草稿"
-                            : "仅保留历史"
+                          : confirmation.handoffStatus === "CLOSED"
+                            ? "交接已关闭 · 只读"
+                            : confirmation.canCreateContractPreparation
+                              ? "待创建合同准备草稿"
+                              : "仅保留历史"
                       }
                       tone={
                         confirmation.contractPreparation
                           ? "info"
-                          : confirmation.contextState === "CURRENT"
-                            ? "warning"
-                            : "neutral"
+                          : confirmation.handoffStatus === "CLOSED"
+                            ? "neutral"
+                            : confirmation.canCreateContractPreparation
+                              ? "warning"
+                              : "neutral"
                       }
                     />
                   </div>
@@ -623,9 +641,11 @@ export default async function SalesPage() {
                   >
                     {confirmation.contractPreparation
                       ? "查看合同准备草稿"
-                      : confirmation.contextState === "CURRENT"
-                        ? "创建合同准备草稿"
-                        : "查看历史确认"}
+                      : confirmation.handoffStatus === "CLOSED"
+                        ? "查看确认（只读）"
+                        : confirmation.canCreateContractPreparation
+                          ? "创建合同准备草稿"
+                          : "查看历史确认"}
                   </Link>
                 </div>
               </li>

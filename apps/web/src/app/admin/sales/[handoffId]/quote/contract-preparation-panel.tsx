@@ -80,7 +80,17 @@ export function ContractPreparationPanel({
           {orderedConfirmations.map((confirmation) => (
             <article
               className="rounded-xl border border-slate-200 p-4"
+              data-confirmation-id={confirmation.confirmationId}
+              data-confirmation-actionability={
+                confirmation.canCreateContractPreparation &&
+                confirmation.handoffStatus !== "CLOSED"
+                  ? "CREATE_AVAILABLE"
+                  : "READ_ONLY"
+              }
               data-confirmation-context={confirmation.contextState}
+              data-handoff-status={
+                confirmation.handoffStatus ?? "UNKNOWN"
+              }
               data-quote-confirmation-version={confirmation.version}
               data-sales-quote-confirmation
               key={confirmation.confirmationId}
@@ -109,20 +119,27 @@ export function ContractPreparationPanel({
                         : "neutral"
                     }
                   />
+                  {confirmation.handoffStatus === "CLOSED" ? (
+                    <StatusBadge label="交接已关闭" tone="neutral" />
+                  ) : null}
                   <StatusBadge
                     label={
                       confirmation.contractPreparation
                         ? "草稿已创建"
-                        : confirmation.contextState === "CURRENT"
-                          ? "待创建草稿"
-                          : "仅保留历史"
+                        : confirmation.handoffStatus === "CLOSED"
+                          ? "只读确认"
+                          : confirmation.canCreateContractPreparation
+                            ? "待创建草稿"
+                            : "仅保留历史"
                     }
                     tone={
                       confirmation.contractPreparation
                         ? "info"
-                        : confirmation.contextState === "CURRENT"
-                          ? "warning"
-                          : "neutral"
+                        : confirmation.handoffStatus === "CLOSED"
+                          ? "neutral"
+                          : confirmation.canCreateContractPreparation
+                            ? "warning"
+                            : "neutral"
                     }
                   />
                 </div>
@@ -271,7 +288,8 @@ export function ContractPreparationPanel({
                     本流程不生成正式合同、不签约、不触发支付。
                   </p>
                 </div>
-              ) : confirmation.contextState === "CURRENT" ? (
+              ) : confirmation.canCreateContractPreparation &&
+                confirmation.handoffStatus !== "CLOSED" ? (
                 <ContractPreparationDraftCreateForm
                   confirmationId={confirmation.confirmationId}
                   handoffId={handoffId}
@@ -279,6 +297,20 @@ export function ContractPreparationPanel({
                   publicationId={confirmation.publicationId}
                   sourceVersion={confirmation.version}
                 />
+              ) : confirmation.handoffStatus === "CLOSED" ? (
+                <p
+                  className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-700"
+                  data-contract-preparation-closed-readonly
+                >
+                  交接已关闭。该确认仅保留只读展示，不能新建合同准备草稿。
+                </p>
+              ) : confirmation.contextState === "CURRENT" ? (
+                <p
+                  className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-700"
+                  data-contract-preparation-readonly
+                >
+                  当前确认暂不可新建合同准备草稿。
+                </p>
               ) : (
                 <p className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-700">
                   旧确认没有合同准备草稿，且已不能用于当前报价版本。

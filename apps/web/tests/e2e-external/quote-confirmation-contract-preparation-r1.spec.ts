@@ -8,6 +8,7 @@ import {
   expect,
   test,
   type APIRequestContext,
+  type Browser,
   type BrowserContext,
 } from "@playwright/test";
 
@@ -1205,6 +1206,602 @@ test("customer confirms A, sales prepares an immutable draft, and B does not inh
         unauthorizedCustomerStatus: unauthorizedCustomerResponse.status(),
         unauthorizedSalesStatus: unauthorizedSalesResponse.status(),
         expiredStatus: expiredResponse.status(),
+      }),
+    );
+  } finally {
+    await Promise.all(
+      contexts.map((context) => context.close().catch(() => undefined)),
+    );
+    await ownerPrisma.$disconnect();
+  }
+});
+
+async function prepareConfirmationRegressionBase(input: {
+  browser: Browser;
+  ownerPrisma: PrismaClient;
+  contexts: BrowserContext[];
+  suffix: string;
+  projectName: string;
+  adminUsername: string;
+  adminPassword: string;
+  customerPassword: string;
+  salesPassword: string;
+}) {
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const createContext = async () => {
+    const context = await input.browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      extraHTTPHeaders: { Origin: baseURL },
+    });
+    input.contexts.push(context);
+    return context;
+  };
+
+  const adminContext = await createContext();
+  const customerContext = await createContext();
+  const salesContext = await createContext();
+  const reviewerContext = await createContext();
+  const salesPage = await salesContext.newPage();
+  salesPage.setDefaultTimeout(30_000);
+  salesPage.setDefaultNavigationTimeout(30_000);
+
+  const customerUsername =
+    `quote_confirm_reg_customer_${input.suffix}`;
+  const salesUsername = `quote_confirm_reg_sales_${input.suffix}`;
+  const reviewerUsername =
+    `quote_confirm_reg_reviewer_${input.suffix}`;
+
+  const customerUserId = await createSyntheticUser(input.ownerPrisma, {
+    name: "DEMO_MOCK 确认状态回归客户",
+    password: input.customerPassword,
+    username: customerUsername,
+  });
+  await assignGlobalRole(
+    input.ownerPrisma,
+    customerUserId,
+    "CUSTOMER_ACCOUNT",
+  );
+  const salesUserId = await createSyntheticUser(input.ownerPrisma, {
+    name: "DEMO_MOCK 确认状态回归销售",
+    password: input.salesPassword,
+    username: salesUsername,
+  });
+  const reviewerUserId = await createSyntheticUser(input.ownerPrisma, {
+    name: "DEMO_MOCK 确认状态回归审核员",
+    password: input.salesPassword,
+    username: reviewerUsername,
+  });
+
+  await signIn(
+    adminContext,
+    input.adminUsername,
+    input.adminPassword,
+  );
+  const productAId = await createAndReviewProduct(
+    adminContext.request,
+    syntheticProductInput({
+      suffix: input.suffix,
+      configurationCode: "REG-A-630KG-1.0MPS",
+      name: "SYNTHETIC_E2E 确认状态配置 A",
+      equipmentPriceAmount: 480_000,
+    }),
+  );
+  const productBId = await createAndReviewProduct(
+    adminContext.request,
+    syntheticProductInput({
+      suffix: input.suffix,
+      configurationCode: "REG-B-630KG-1.0MPS",
+      name: "SYNTHETIC_E2E 确认状态配置 B",
+      equipmentPriceAmount: 500_000,
+    }),
+  );
+  await qualifySales(adminContext.request, salesUserId);
+
+  await signIn(
+    customerContext,
+    customerUsername,
+    input.customerPassword,
+  );
+  const fixture = await createConfirmedSelectionProject({
+    request: customerContext.request,
+    projectName: input.projectName,
+  });
+  await assignProjectRoles(adminContext.request, {
+    projectId: fixture.projectId,
+    handoffId: fixture.handoffId,
+    salesUserId,
+    reviewerUserId,
+  });
+  await signIn(salesContext, salesUsername, input.salesPassword);
+  await signIn(
+    reviewerContext,
+    reviewerUsername,
+    input.salesPassword,
+  );
+
+  return {
+    customerContext,
+    salesContext,
+    reviewerContext,
+    salesPage,
+    fixture,
+    productAId,
+    productBId,
+  };
+}
+
+test("closed handoff keeps confirmed quote read-only and rejects contract preparation draft at 390px", async ({
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const suffix = `${Date.now().toString(36).toLowerCase()}h`;
+  const projectName =
+    `DEMO_MOCK 确认后关闭交接只读 ${suffix.toUpperCase()}`;
+  const scope = `DEMO_MOCK 关闭交接只读范围 ${suffix}`;
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+  const contexts: BrowserContext[] = [];
+
+  try {
+    const base = await prepareConfirmationRegressionBase({
+      browser,
+      ownerPrisma,
+      contexts,
+      suffix,
+      projectName,
+      adminUsername,
+      adminPassword,
+      customerPassword,
+      salesPassword,
+    });
+    const v1 = await saveQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      scope,
+      selectedProductId: base.productAId,
+      equipmentAmountYuan: "410000.00",
+      installationAmountYuan: "60000.00",
+    });
+    await submitQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      versionId: v1.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: base.fixture.projectId,
+      versionId: v1.versionId,
+    });
+    const publicationA = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        versionId: v1.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    const confirmResponse = await base.customerContext.request.post(
+      `/api/projects/${base.fixture.projectId}/quote-confirmations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          publicationId: publicationA.publicationId,
+        },
+      },
+    );
+    expect(
+      confirmResponse.status(),
+      await confirmResponse.text(),
+    ).toBe(201);
+    const confirmation = (await confirmResponse.json()) as {
+      confirmationId: string;
+      publicationId: string;
+      versionId: string;
+    };
+    expect(
+      await ownerPrisma.quotationContractPreparationDraft.count({
+        where: { confirmationId: confirmation.confirmationId },
+      }),
+    ).toBe(0);
+
+    const closeResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/notes`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          status: "CLOSED",
+          contactStatus: "DEMO_MOCK 已关闭交接",
+          note: "DEMO_MOCK 关闭交接后确认与合同准备入口应为只读。",
+        },
+      },
+    );
+    expect(
+      closeResponse.status(),
+      await closeResponse.text(),
+    ).toBe(201);
+    const closedHandoff = await ownerPrisma.salesHandoff.findUniqueOrThrow({
+      where: { id: base.fixture.handoffId },
+      select: { status: true },
+    });
+    expect(closedHandoff.status).toBe("CLOSED");
+
+    await base.salesPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    const workbenchCard = base.salesPage.locator(
+      `[data-sales-workbench-quote-confirmation][data-confirmation-id="${confirmation.confirmationId}"]`,
+    );
+    await expect(workbenchCard).toBeVisible();
+    await expect(workbenchCard).toHaveAttribute(
+      "data-handoff-status",
+      "CLOSED",
+    );
+    await expect(workbenchCard).toHaveAttribute(
+      "data-confirmation-actionability",
+      "READ_ONLY",
+    );
+    await expect(workbenchCard).toContainText("交接已关闭");
+    await expect(
+      workbenchCard.getByRole("link", { name: "查看确认（只读）" }),
+    ).toBeVisible();
+    await expect(
+      workbenchCard.getByRole("link", {
+        name: "创建合同准备草稿",
+      }),
+    ).toHaveCount(0);
+
+    await workbenchCard
+      .getByRole("link", { name: "查看确认（只读）" })
+      .click();
+    await expect(base.salesPage).toHaveURL(/#contract-preparation$/);
+    const panel = base.salesPage.locator("#contract-preparation");
+    const quoteConfirmation = panel.locator(
+      `[data-sales-quote-confirmation][data-confirmation-id="${confirmation.confirmationId}"]`,
+    );
+    await expect(quoteConfirmation).toBeVisible();
+    await expect(quoteConfirmation).toHaveAttribute(
+      "data-handoff-status",
+      "CLOSED",
+    );
+    await expect(quoteConfirmation).toHaveAttribute(
+      "data-confirmation-actionability",
+      "READ_ONLY",
+    );
+    await expect(quoteConfirmation).toContainText(
+      "客户已确认报价版本 v1",
+    );
+    await expect(quoteConfirmation).toContainText("¥510,000.00");
+    await expect(quoteConfirmation).toContainText("交接已关闭");
+    await expect(quoteConfirmation).toContainText(
+      "不能新建合同准备草稿",
+    );
+    await expect(
+      panel.locator("[data-contract-preparation-create]"),
+    ).toHaveCount(0);
+    await expect(
+      panel.getByRole("button", {
+        name: "创建合同准备草稿",
+      }),
+    ).toHaveCount(0);
+
+    const createAttempt = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          quoteConfirmationId: confirmation.confirmationId,
+          quotePublicationId: confirmation.publicationId,
+        },
+      },
+    );
+    expect(
+      createAttempt.status(),
+      await createAttempt.text(),
+    ).toBe(409);
+    await expect(createAttempt.json()).resolves.toMatchObject({
+      error: { code: "SALES_HANDOFF_CLOSED" },
+    });
+    expect(
+      await ownerPrisma.quotationContractPreparationDraft.count({
+        where: { confirmationId: confirmation.confirmationId },
+      }),
+    ).toBe(0);
+    expect(
+      await ownerPrisma.quotationDraftPublicationConfirmation.count({
+        where: { id: confirmation.confirmationId },
+      }),
+    ).toBe(1);
+
+    console.log(
+      JSON.stringify({
+        event: "QUOTE_CONFIRMATION_CLOSED_HANDOFF_REGRESSION_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        confirmationId: confirmation.confirmationId,
+        createAttemptStatus: createAttempt.status(),
+        draftCount: 0,
+      }),
+    );
+  } finally {
+    await Promise.all(
+      contexts.map((context) => context.close().catch(() => undefined)),
+    );
+    await ownerPrisma.$disconnect();
+  }
+});
+
+test("historical A confirmation without draft cannot create after B is published at 390px", async ({
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const suffix = `${Date.now().toString(36).toLowerCase()}s`;
+  const projectName =
+    `DEMO_MOCK 历史确认未建稿不可新建 ${suffix.toUpperCase()}`;
+  const scopeA = `DEMO_MOCK 历史确认 A 范围 ${suffix}`;
+  const scopeB = `DEMO_MOCK 换版 B 范围 ${suffix}`;
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+  const contexts: BrowserContext[] = [];
+
+  try {
+    const base = await prepareConfirmationRegressionBase({
+      browser,
+      ownerPrisma,
+      contexts,
+      suffix,
+      projectName,
+      adminUsername,
+      adminPassword,
+      customerPassword,
+      salesPassword,
+    });
+    const v1 = await saveQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      scope: scopeA,
+      selectedProductId: base.productAId,
+      equipmentAmountYuan: "410000.00",
+      installationAmountYuan: "60000.00",
+    });
+    await submitQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      versionId: v1.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: base.fixture.projectId,
+      versionId: v1.versionId,
+    });
+    const publicationA = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        versionId: v1.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    const adjustmentResponse = await base.customerContext.request.post(
+      `/api/projects/${base.fixture.projectId}/quote-responses`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          publicationId: publicationA.publicationId,
+          responseType: "ADJUSTMENT_REQUESTED",
+        },
+      },
+    );
+    expect(
+      adjustmentResponse.status(),
+      await adjustmentResponse.text(),
+    ).toBe(201);
+    const adjustment = (await adjustmentResponse.json()) as {
+      responseId: string;
+    };
+    const confirmationResponse = await base.customerContext.request.post(
+      `/api/projects/${base.fixture.projectId}/quote-confirmations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          publicationId: publicationA.publicationId,
+        },
+      },
+    );
+    expect(
+      confirmationResponse.status(),
+      await confirmationResponse.text(),
+    ).toBe(201);
+    const confirmation = (await confirmationResponse.json()) as {
+      confirmationId: string;
+      publicationId: string;
+      versionId: string;
+    };
+    expect(
+      await ownerPrisma.quotationContractPreparationDraft.count({
+        where: { confirmationId: confirmation.confirmationId },
+      }),
+    ).toBe(0);
+
+    const revisionResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/quote/revisions`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          quoteResponseId: adjustment.responseId,
+          quotePublicationId: publicationA.publicationId,
+        },
+      },
+    );
+    expect(
+      revisionResponse.status(),
+      await revisionResponse.text(),
+    ).toBe(201);
+    const revision = (await revisionResponse.json()) as {
+      versionId: string;
+      version: number;
+    };
+    const v3 = await saveQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      scope: scopeB,
+      selectedProductId: base.productBId,
+      equipmentAmountYuan: "430000.00",
+      installationAmountYuan: "60000.00",
+    });
+    expect(v3.version).toBeGreaterThan(revision.version);
+    await submitQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      versionId: v3.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: base.fixture.projectId,
+      versionId: v3.versionId,
+    });
+    const publicationB = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        versionId: v3.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    expect(
+      await ownerPrisma.quotationDraftPublicationConfirmation.count({
+        where: { publicationId: publicationB.publicationId },
+      }),
+    ).toBe(0);
+
+    await base.salesPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    const workbenchCard = base.salesPage.locator(
+      `[data-sales-workbench-quote-confirmation][data-confirmation-id="${confirmation.confirmationId}"]`,
+    );
+    await expect(workbenchCard).toBeVisible();
+    await expect(workbenchCard).toHaveAttribute(
+      "data-confirmation-context",
+      "HISTORICAL",
+    );
+    await expect(workbenchCard).toHaveAttribute(
+      "data-confirmation-actionability",
+      "READ_ONLY",
+    );
+    await expect(workbenchCard).toContainText("历史确认");
+    await expect(
+      workbenchCard.getByRole("link", { name: "查看历史确认" }),
+    ).toBeVisible();
+    await expect(
+      workbenchCard.getByRole("link", {
+        name: "创建合同准备草稿",
+      }),
+    ).toHaveCount(0);
+
+    await workbenchCard
+      .getByRole("link", { name: "查看历史确认" })
+      .click();
+    await expect(base.salesPage).toHaveURL(/#contract-preparation$/);
+    const panel = base.salesPage.locator("#contract-preparation");
+    const quoteConfirmation = panel.locator(
+      `[data-sales-quote-confirmation][data-confirmation-id="${confirmation.confirmationId}"]`,
+    );
+    await expect(quoteConfirmation).toBeVisible();
+    await expect(quoteConfirmation).toHaveAttribute(
+      "data-confirmation-context",
+      "HISTORICAL",
+    );
+    await expect(quoteConfirmation).toHaveAttribute(
+      "data-confirmation-actionability",
+      "READ_ONLY",
+    );
+    await expect(quoteConfirmation).toContainText(
+      "该确认属于旧报价版本",
+    );
+    await expect(quoteConfirmation).toContainText(
+      "当前合同准备须由客户确认最新已发布版本后重新创建",
+    );
+    await expect(
+      panel.locator("[data-contract-preparation-create]"),
+    ).toHaveCount(0);
+    await expect(
+      panel.getByRole("button", {
+        name: "创建合同准备草稿",
+      }),
+    ).toHaveCount(0);
+
+    const createAttempt = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          quoteConfirmationId: confirmation.confirmationId,
+          quotePublicationId: confirmation.publicationId,
+        },
+      },
+    );
+    expect(
+      createAttempt.status(),
+      await createAttempt.text(),
+    ).toBe(409);
+    await expect(createAttempt.json()).resolves.toMatchObject({
+      error: { code: "CONTRACT_PREPARATION_CONTEXT_STALE" },
+    });
+    expect(
+      await ownerPrisma.quotationContractPreparationDraft.count({
+        where: { confirmationId: confirmation.confirmationId },
+      }),
+    ).toBe(0);
+    expect(
+      await ownerPrisma.quotationDraftPublicationConfirmation.count({
+        where: { id: confirmation.confirmationId },
+      }),
+    ).toBe(1);
+    expect(
+      await ownerPrisma.quotationDraftPublicationConfirmation.count({
+        where: { publicationId: publicationB.publicationId },
+      }),
+    ).toBe(0);
+
+    console.log(
+      JSON.stringify({
+        event: "QUOTE_CONFIRMATION_STALE_A_NO_DRAFT_REGRESSION_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        confirmationId: confirmation.confirmationId,
+        publicationA: publicationA.publicationId,
+        publicationB: publicationB.publicationId,
+        createAttemptStatus: createAttempt.status(),
+        draftCount: 0,
       }),
     );
   } finally {

@@ -133,7 +133,9 @@ function publishedPayload() {
   };
 }
 
-function salesConfirmationPayload(overrides: Record<string, unknown> = {}) {
+function salesConfirmationPayload(
+  overrides: Record<string, unknown> = {},
+): { confirmations: Array<Record<string, unknown>> } {
   return {
     confirmations: [
       {
@@ -152,6 +154,8 @@ function salesConfirmationPayload(overrides: Record<string, unknown> = {}) {
         selectedConfiguration,
         createdAt: "2026-12-22T03:00:00.000Z",
         contextState: "CURRENT",
+        handoffStatus: "IN_FOLLOW_UP",
+        canCreateContractPreparation: false,
         contractPreparation: {
           id: "DEMO-preparation",
           createdAt: "2026-12-22T04:00:00.000Z",
@@ -319,6 +323,8 @@ describe("quote confirmation commands and reads", () => {
       version: 1,
       totalAmountMinor: 58_000_000,
       contextState: "CURRENT",
+      handoffStatus: "IN_FOLLOW_UP",
+      canCreateContractPreparation: false,
       selectedConfiguration,
       contractPreparation: {
         id: "DEMO-preparation",
@@ -360,6 +366,83 @@ describe("quote confirmation commands and reads", () => {
       });
     expect(confirmation?.contextState).toBe("HISTORICAL");
     expect(confirmation?.contractPreparation).toBeNull();
+  });
+
+  it("aligns create actionability with handoff closure and keeps unsafe combinations read-only", async () => {
+    mocks.queryRaw.mockResolvedValue([
+      {
+        outcome: "OK",
+        payload: salesConfirmationPayload({
+          contextState: "CURRENT",
+          handoffStatus: "IN_FOLLOW_UP",
+          canCreateContractPreparation: true,
+          contractPreparation: null,
+        }),
+      },
+    ]);
+    const [current] =
+      await executeSalesQuoteConfirmationListCommand({
+        identity,
+        config,
+      });
+    expect(current?.canCreateContractPreparation).toBe(true);
+
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "OK",
+        payload: salesConfirmationPayload({
+          contextState: "CURRENT",
+          handoffStatus: "CLOSED",
+          canCreateContractPreparation: true,
+          contractPreparation: null,
+        }),
+      },
+    ]);
+    const [closed] =
+      await executeSalesQuoteConfirmationListCommand({
+        identity,
+        config,
+      });
+    expect(closed?.handoffStatus).toBe("CLOSED");
+    expect(closed?.canCreateContractPreparation).toBe(false);
+
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "OK",
+        payload: salesConfirmationPayload({
+          contextState: "HISTORICAL",
+          handoffStatus: "IN_FOLLOW_UP",
+          canCreateContractPreparation: true,
+          contractPreparation: null,
+        }),
+      },
+    ]);
+    const [historical] =
+      await executeSalesQuoteConfirmationListCommand({
+        identity,
+        config,
+      });
+    expect(historical?.canCreateContractPreparation).toBe(false);
+
+    const legacy = salesConfirmationPayload({
+      contractPreparation: null,
+    });
+    const legacyEntry = legacy.confirmations[0];
+    if (!legacyEntry) {
+      throw new Error("legacy confirmation fixture is missing");
+    }
+    delete legacyEntry.handoffStatus;
+    delete legacyEntry.canCreateContractPreparation;
+    mocks.queryRaw.mockResolvedValueOnce([
+      { outcome: "OK", payload: legacy },
+    ]);
+    const [legacyConfirmation] =
+      await executeSalesQuoteConfirmationListCommand({
+        identity,
+        config,
+      });
+    expect(legacyConfirmation?.handoffStatus).toBeNull();
+    expect(legacyConfirmation?.canCreateContractPreparation).toBe(false);
   });
 
   it("creates an idempotent contract preparation draft from one confirmation", async () => {
@@ -606,6 +689,53 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
     );
     expect(verificationSql).toContain(
       "'contract preparation command lost ownership, snapshot, or non-catalog binding'",
+    );
+  });
+
+  it("aligns closed-handoff actionability while preserving write guards and replay receipts", () => {
+    expect(confirmationSql).toContain("'handoffStatus',h.status::text");
+    expect(confirmationSql).toContain(
+      "'canCreateContractPreparation'",
+    );
+    expect(confirmationSql).toContain("h.status <> 'CLOSED'");
+    expect(preparationSql).toContain(
+      "v_handoff.status = 'CLOSED'",
+    );
+    const replayIndex = preparationSql.indexOf(
+      "IF v_claim.outcome IN ('REPLAY','REQUEST_REPLAY')",
+    );
+    const closedIndex = preparationSql.indexOf(
+      "IF v_handoff.status = 'CLOSED'",
+    );
+    expect(replayIndex).toBeGreaterThan(-1);
+    expect(closedIndex).toBeGreaterThan(replayIndex);
+    expect(salesPage).toContain("查看确认（只读）");
+    expect(salesPage).toContain(
+      "confirmation.canCreateContractPreparation",
+    );
+    expect(salesQuotePage).toContain("closedHandoffReadOnly");
+    expect(salesQuotePage).toContain(
+      "data-closed-handoff-readonly",
+    );
+    const closedReadOnlyIndex = salesQuotePage.indexOf(
+      "if (closedHandoffReadOnly)",
+    );
+    const draftReadIndex = salesQuotePage.indexOf(
+      "const draft = await loadSalesQuoteDraft",
+    );
+    expect(closedReadOnlyIndex).toBeGreaterThan(-1);
+    expect(draftReadIndex).toBeGreaterThan(closedReadOnlyIndex);
+    expect(preparationPanel).toContain(
+      "confirmation.canCreateContractPreparation",
+    );
+    expect(preparationPanel).toContain(
+      "data-contract-preparation-closed-readonly",
+    );
+    expect(preparationPanel).toContain(
+      'confirmation.handoffStatus !== "CLOSED"',
+    );
+    expect(verificationSql).toContain(
+      "'contract preparation command lost closed guard or replay receipt ordering'",
     );
   });
 

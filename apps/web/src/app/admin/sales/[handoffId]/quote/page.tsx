@@ -86,6 +86,66 @@ export default async function QuoteDraftPage({
     authSessionId: session.session.id,
     requestId: newSalesCommandRequestId(),
   };
+  const quoteConfirmationState =
+    await loadSalesQuoteConfirmationState({
+      identity: {
+        ...identity,
+        requestId: newSalesCommandRequestId(),
+      },
+      config,
+    });
+  const handoffConfirmations =
+    quoteConfirmationState.state === "AVAILABLE"
+      ? quoteConfirmationState.confirmations.filter(
+          (confirmation) =>
+            confirmation.handoffId === handoffId &&
+            confirmation.projectId === projectId &&
+            (!quoteConfirmationId ||
+              confirmation.confirmationId === quoteConfirmationId),
+        )
+      : [];
+  const closedHandoffReadOnly = handoffConfirmations.some(
+    (confirmation) => confirmation.handoffStatus === "CLOSED",
+  );
+  if (closedHandoffReadOnly) {
+    return (
+      <div className="space-y-6">
+        <header>
+          <Link
+            className="text-sm text-cyan-800 underline underline-offset-4"
+            href="/admin/sales"
+          >
+            ← 返回销售工作台
+          </Link>
+          <p className="mt-5 text-sm font-medium text-cyan-800">
+            DEMO_MOCK · 客户不可见
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold">
+            报价确认与合同准备（只读）
+          </h1>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+            销售交接已关闭，报价编辑、修订、审核提交和发布入口已关闭。
+            客户确认与已创建的合同准备草稿仅保留只读展示。
+          </p>
+        </header>
+        <section
+          className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-950"
+          data-closed-handoff-readonly
+        >
+          <h2 className="text-xl font-semibold">销售交接已关闭</h2>
+          <p className="mt-2 text-sm leading-6">
+            当前页面不再提供报价或合同准备草稿的创建入口；历史确认与已创建草稿保持不变，
+            仍可只读查看。
+          </p>
+        </section>
+        <ContractPreparationPanel
+          confirmations={handoffConfirmations}
+          handoffId={handoffId}
+          projectId={projectId}
+        />
+      </div>
+    );
+  }
   const draft = await loadSalesQuoteDraft({
     identity,
     projectId,
@@ -163,24 +223,6 @@ export default async function QuoteDraftPage({
     },
     config,
   });
-  const quoteConfirmationState =
-    await loadSalesQuoteConfirmationState({
-      identity: {
-        ...identity,
-        requestId: newSalesCommandRequestId(),
-      },
-      config,
-    });
-  const handoffConfirmations =
-    quoteConfirmationState.state === "AVAILABLE"
-      ? quoteConfirmationState.confirmations.filter(
-          (confirmation) =>
-            confirmation.handoffId === handoffId &&
-            confirmation.projectId === projectId &&
-            (!quoteConfirmationId ||
-              confirmation.confirmationId === quoteConfirmationId),
-        )
-      : [];
   const selectedQuoteResponse = quoteResponseId
     ? quoteResponseState.responses.find(
         (response) =>

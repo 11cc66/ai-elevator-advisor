@@ -338,6 +338,10 @@ BEGIN
      OR position('quotation_contract_preparation_line' IN v_normalized) = 0
      OR position('quotation_contract_preparation_item' IN v_normalized) = 0
      OR position('pendingMaterials' IN v_normalized) = 0
+     OR position('handoffStatus' IN v_normalized) = 0
+     OR position('canCreateContractPreparation' IN v_normalized) = 0
+     OR position('h.status <> ''CLOSED''' IN v_normalized) = 0
+     OR position('INTERNAL_REVIEW_APPROVED' IN v_normalized) = 0
      OR position('ORDER BY latest_pub."publishedAt" DESC, latest_pub."id" DESC' IN v_normalized) = 0
      OR position('THEN ''CURRENT''' IN v_normalized) = 0
      OR position('ELSE ''HISTORICAL''' IN v_normalized) = 0
@@ -367,6 +371,15 @@ BEGIN
      OR position('append_r2_audit_event_v3' IN v_normalized) = 0 THEN
     RAISE EXCEPTION
       'contract preparation command lost ownership, snapshot, or non-catalog binding'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF position('v_handoff.status = ''CLOSED''' IN v_normalized) = 0
+     OR position('''REPLAY'',''REQUEST_REPLAY''' IN v_normalized) = 0
+     OR position('''REPLAY'',''REQUEST_REPLAY''' IN v_normalized)
+        > position('v_handoff.status = ''CLOSED''' IN v_normalized) THEN
+    RAISE EXCEPTION
+      'contract preparation command lost closed guard or replay receipt ordering'
       USING ERRCODE = '23514';
   END IF;
 

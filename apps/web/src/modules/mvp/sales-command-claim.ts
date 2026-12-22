@@ -374,6 +374,13 @@ export interface SalesQuoteConfirmationRecord {
   selectedConfiguration: QuoteSelectedConfiguration | null;
   createdAt: Date;
   contextState: "CURRENT" | "HISTORICAL";
+  handoffStatus:
+    | "PENDING_FOLLOW_UP"
+    | "IN_FOLLOW_UP"
+    | "CUSTOMER_RESPONDED"
+    | "CLOSED"
+    | null;
+  canCreateContractPreparation: boolean;
   contractPreparation: ContractPreparationDraftSnapshot | null;
 }
 
@@ -4725,6 +4732,22 @@ function parseSalesQuoteConfirmation(
     confirmation.contextState === "HISTORICAL"
       ? confirmation.contextState
       : null;
+  const handoffStatus =
+    confirmation.handoffStatus === undefined ||
+    confirmation.handoffStatus === null
+      ? null
+      : confirmation.handoffStatus === "PENDING_FOLLOW_UP" ||
+          confirmation.handoffStatus === "IN_FOLLOW_UP" ||
+          confirmation.handoffStatus === "CUSTOMER_RESPONDED" ||
+          confirmation.handoffStatus === "CLOSED"
+        ? confirmation.handoffStatus
+        : undefined;
+  const canCreateContractPreparation =
+    confirmation.canCreateContractPreparation === undefined
+      ? false
+      : typeof confirmation.canCreateContractPreparation === "boolean"
+        ? confirmation.canCreateContractPreparation
+        : undefined;
   if (
     typeof confirmation.confirmationId !== "string" ||
     typeof confirmation.projectId !== "string" ||
@@ -4749,7 +4772,9 @@ function parseSalesQuoteConfirmation(
       confirmation.subtotalAmountMinor + confirmation.taxAmountMinor ||
     !createdAt ||
     !Number.isFinite(createdAt.getTime()) ||
-    contextState === null
+    contextState === null ||
+    handoffStatus === undefined ||
+    canCreateContractPreparation === undefined
   ) {
     throw new AppError(
       "QUOTE_CONFIRMATION_READ_INVALID",
@@ -4776,6 +4801,11 @@ function parseSalesQuoteConfirmation(
     ),
     createdAt,
     contextState,
+    handoffStatus,
+    canCreateContractPreparation:
+      canCreateContractPreparation &&
+      contextState === "CURRENT" &&
+      handoffStatus !== "CLOSED",
     contractPreparation: parseContractPreparationSnapshot(
       confirmation.contractPreparation,
     ),

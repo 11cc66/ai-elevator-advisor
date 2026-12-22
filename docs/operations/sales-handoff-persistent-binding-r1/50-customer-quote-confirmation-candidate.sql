@@ -752,6 +752,31 @@ BEGIN
             THEN 'CURRENT'
             ELSE 'HISTORICAL'
           END,
+        'handoffStatus',h.status::text,
+        'canCreateContractPreparation',
+          CASE
+            WHEN h.status <> 'CLOSED'
+             AND draft."id" IS NULL
+             AND resolution.outcome='CURRENT'
+             AND resolution.requirement_id=c."requirementId"
+             AND resolution.selection_run_id=c."selectionRunId"
+             AND h."boundRequirementId"=c."requirementId"
+             AND h."boundSelectionRunId"=c."selectionRunId"
+             AND qv.status='INTERNAL_REVIEW_APPROVED'
+             AND pub."id"=(
+               SELECT latest_pub."id"
+               FROM public."quotation_draft_publication" AS latest_pub
+               WHERE latest_pub."projectId"=pub."projectId"
+                 AND latest_pub."handoffId"=pub."handoffId"
+                 AND latest_pub."requirementId"=pub."requirementId"
+                 AND latest_pub."selectionRunId"=pub."selectionRunId"
+               ORDER BY latest_pub."publishedAt" DESC,
+                        latest_pub."id" DESC
+               LIMIT 1
+             )
+            THEN true
+            ELSE false
+          END,
         'contractPreparation',CASE
           WHEN draft."id" IS NULL THEN NULL
           ELSE jsonb_build_object(
