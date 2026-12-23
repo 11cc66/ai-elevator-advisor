@@ -39,7 +39,7 @@
 
 ## 5. 真实 AI（DeepSeek）顾问
 
-项目顾问默认使用 Mock AI；真实模型只在**本机开发模式**且显式配置时启用（`NODE_ENV=development`）：
+项目顾问默认使用 Mock AI；真实模型只在**本机非生产环境**且显式配置时启用（`NODE_ENV=development` 或隔离预览 runner 的 `NODE_ENV=test`；`production` 一律拒绝）：
 
 ```text
 DEEPSEEK_PREVIEW_API_KEY=<只放本机进程环境，不写仓库/日志>

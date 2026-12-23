@@ -67,6 +67,17 @@ describe("isDeepSeekAdvisorEnabled", () => {
     expect(
       isDeepSeekAdvisorEnabled({
         projectId: "any-project",
+        scenario: "OLD_BUILDING_ADDITION",
+        env: {
+          ...baseEnv,
+          NODE_ENV: "test",
+          DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING: "true",
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isDeepSeekAdvisorEnabled({
+        projectId: "any-project",
         scenario: "NEW_BUILDING_INSTALLATION",
         env: { ...baseEnv, DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING: "true" },
       }),

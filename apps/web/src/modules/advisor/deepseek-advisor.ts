@@ -195,7 +195,9 @@ export function isDeepSeekAdvisorEnabled(input: {
   env?: NodeJS.ProcessEnv;
 }): boolean {
   const env = input.env ?? process.env;
-  if (env.NODE_ENV !== "development") {
+  // 本地开发与隔离预览 runner（Next dev + FILE_ACCESS_MODE=test）都使用
+  // 非生产环境；生产构建/启动固定为 production，一律拒绝。
+  if (env.NODE_ENV !== "development" && env.NODE_ENV !== "test") {
     return false;
   }
   if (!env.DEEPSEEK_PREVIEW_API_KEY?.trim()) {
