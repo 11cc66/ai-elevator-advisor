@@ -192,6 +192,70 @@ test("stale assignment version cannot reassign after A to B to A at 390px", asyn
     );
     expect(auditCountAfterAssignment).toBe(1);
 
+    const salesAContext = await createContext();
+    await signIn(
+      salesAContext,
+      `reassign_version_sales_a_${suffix}`,
+      salesPassword,
+    );
+    const proposedAt = new Date(
+      Date.now() + 3 * 24 * 60 * 60 * 1000,
+    );
+    proposedAt.setSeconds(0, 0);
+    const appointmentResponse = await salesAContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/survey-appointments`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          proposedAt: proposedAt.toISOString(),
+        },
+      },
+    );
+    expect(
+      appointmentResponse.status(),
+      await appointmentResponse.text(),
+    ).toBe(201);
+    const appointmentId = (
+      (await appointmentResponse.json()) as {
+        appointmentId: string;
+      }
+    ).appointmentId;
+    const appointmentConfirmation = await customerContext.request.post(
+      `/api/projects/${fixture.projectId}/survey-appointments/${appointmentId}/responses`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          appointmentId,
+          action: "CONFIRM",
+        },
+      },
+    );
+    expect(
+      appointmentConfirmation.status(),
+      await appointmentConfirmation.text(),
+    ).toBe(201);
+    const attendanceResponse = await salesAContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/survey-attendance`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          appointmentId,
+          arrivedAt: new Date().toISOString(),
+          pendingMaterials: "",
+          nextStep: "DEMO_MOCK 改派前完成到场记录。",
+        },
+      },
+    );
+    expect(
+      attendanceResponse.status(),
+      await attendanceResponse.text(),
+    ).toBe(201);
+
     const oldPage = await adminOldContext.newPage();
     const otherPage = await adminOtherContext.newPage();
     for (const page of [oldPage, otherPage]) {
@@ -291,6 +355,30 @@ test("stale assignment version cannot reassign after A to B to A at 390px", asyn
       "data-sales-reassignment-assignment-version",
       String(versionAfterB),
     );
+
+    const salesBContext = await createContext();
+    await signIn(
+      salesBContext,
+      `reassign_version_sales_b_${suffix}`,
+      salesPassword,
+    );
+    const salesBPage = await salesBContext.newPage();
+    salesBPage.setDefaultTimeout(30_000);
+    salesBPage.setDefaultNavigationTimeout(30_000);
+    await salesBPage.goto("/admin/sales", { waitUntil: "networkidle" });
+    await expect(
+      salesBPage.locator(`#sales-handoff-${fixture.handoffId}`),
+    ).toBeVisible();
+    await expect(
+      salesBPage.getByText("已到场", { exact: true }),
+    ).toBeVisible();
+    const formerSalesPage = await salesAContext.newPage();
+    await formerSalesPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      formerSalesPage.locator(`#sales-handoff-${fixture.handoffId}`),
+    ).toHaveCount(0);
 
     const secondReassign = await reassignViaPage(
       otherPage,
