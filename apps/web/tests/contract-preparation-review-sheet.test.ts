@@ -111,6 +111,16 @@ describe("contract preparation review sheet access and rendering", () => {
     expect(sheetPage).toContain("PERMISSIONS.SALES_MANAGE");
     expect(sheetPage).toContain("canAccessProject(");
     expect(sheetPage).toContain('redirect("/admin/forbidden")');
+    expect(sheetPage).toContain('print === "1"');
+    expect(sheetPage).toContain("data-contract-preparation-print-stopped");
+    expect(sheetPage).toContain("应用内打印已停止");
+    expect(sheetPage).toContain(
+      "合同准备核对单读取失败，应用内打印未执行",
+    );
+    expect(sheetPage).toContain("ContractPreparationSheetAutoPrint");
+    expect(
+      sheetPage.indexOf("<ContractPreparationSheetAutoPrint"),
+    ).toBeGreaterThan(sheetPage.indexOf("if (!submission)"));
     expect(sheetPage).not.toContain("@/server/prisma");
     expect(sheetPage).not.toContain("from \"@prisma/client\"");
     expect(sheetPage).toContain(
@@ -138,7 +148,15 @@ describe("contract preparation review sheet access and rendering", () => {
     expect(sheetComponent).toContain("不发给客户");
     expect(sheetComponent).toContain("data-sheet-status");
     expect(sheetComponent).toContain("data-sheet-confirmed-at");
+    expect(sheetComponent).toContain("data-sheet-status-checked-at");
+    expect(sheetComponent).toContain("状态核对时间");
+    expect(sheetComponent).toContain("浏览器打印旧标签页");
+    expect(sheetComponent).toContain("printHref");
+    expect(sheetComponent).toContain("ContractPreparationSheetPrintButton");
+    expect(printButton).toContain("window.location.assign(href)");
+    expect(printButton).toContain("ContractPreparationSheetAutoPrint");
     expect(printButton).toContain("window.print()");
+    expect(printButton).toContain("data-contract-preparation-auto-print");
     expect(printButton).toContain("print:hidden");
     expect(adminLayout).toContain("print:hidden");
     expect(adminLayout).toContain("print:max-w-none print:p-0");

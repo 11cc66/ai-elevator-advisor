@@ -2503,6 +2503,16 @@ test("contract preparation review sheet exposes usable and historical states wit
     const salesAPage = await base.salesContext.newPage();
     salesAPage.setDefaultTimeout(30_000);
     salesAPage.setDefaultNavigationTimeout(30_000);
+    await salesAPage.addInitScript(() => {
+      const printWindow = window as Window & {
+        __contractPreparationSheetPrintCalls?: number;
+      };
+      printWindow.__contractPreparationSheetPrintCalls = 0;
+      window.print = () => {
+        printWindow.__contractPreparationSheetPrintCalls =
+          (printWindow.__contractPreparationSheetPrintCalls ?? 0) + 1;
+      };
+    });
     await salesAPage.goto(quotePageUrl, { waitUntil: "networkidle" });
     await expect(
       salesAPage.locator("[data-contract-preparation-review]"),
@@ -2565,26 +2575,41 @@ test("contract preparation review sheet exposes usable and historical states wit
         () => document.documentElement.scrollWidth <= window.innerWidth + 1,
       ),
     ).toBe(true);
-    await salesAPage.evaluate(() => {
-      const printWindow = window as Window & {
-        __contractPreparationSheetPrintCalled?: boolean;
-      };
-      printWindow.__contractPreparationSheetPrintCalled = false;
-      window.print = () => {
-        printWindow.__contractPreparationSheetPrintCalled = true;
-      };
-    });
+    const checkedAtBeforePrint = await sheet.getAttribute(
+      "data-sheet-status-checked-at",
+    );
+    expect(checkedAtBeforePrint).toBeTruthy();
     await salesAPage
       .locator("[data-contract-preparation-sheet-print-button]")
       .click();
+    await salesAPage.waitForSelector(
+      '[data-contract-preparation-auto-print="PRINTED"]',
+      { state: "attached" },
+    );
     expect(
       await salesAPage.evaluate(
         () =>
           (window as Window & {
-            __contractPreparationSheetPrintCalled?: boolean;
-          }).__contractPreparationSheetPrintCalled,
+            __contractPreparationSheetPrintCalls?: number;
+          }).__contractPreparationSheetPrintCalls ?? 0,
       ),
-    ).toBe(true);
+    ).toBeGreaterThanOrEqual(1);
+    sheet = salesAPage.locator(
+      "[data-contract-preparation-review-sheet]",
+    );
+    await expect(sheet).toHaveAttribute("data-sheet-status", "USABLE");
+    await expect(sheet).toContainText("状态核对时间");
+    const checkedAtAfterPrint = await sheet.getAttribute(
+      "data-sheet-status-checked-at",
+    );
+    expect(new Date(checkedAtAfterPrint ?? "").getTime()).toBeGreaterThanOrEqual(
+      new Date(checkedAtBeforePrint ?? "").getTime(),
+    );
+    await expect(
+      salesAPage.locator(
+        "[data-contract-preparation-sheet-print-button]",
+      ),
+    ).toBeVisible();
     await salesAPage.emulateMedia({ media: "print" });
     await expect(
       salesAPage.locator(
@@ -2943,6 +2968,445 @@ test("contract preparation review sheet exposes usable and historical states wit
         otherProjectReviewerDenied: true,
         reassignedSalesAllowed: true,
         printButtonInvoked: true,
+      }),
+    );
+  } finally {
+    await Promise.all(
+      contexts.map((context) => context.close().catch(() => undefined)),
+    );
+    await ownerPrisma.$disconnect();
+  }
+});
+
+test("in-app contract preparation printing re-reads controlled status across two tabs and stops after permission loss at 390px", async ({
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      "test-results/contract-preparation-review-sheet-print-r1",
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+
+  const suffix = `${Date.now().toString(36).toLowerCase()}p`;
+  const projectName =
+    `DEMO_MOCK 合同准备打印刷新 ${suffix.toUpperCase()}`;
+  const scope = `DEMO_MOCK 合同准备打印范围 ${suffix}`;
+  const approvalReason = `DEMO_MOCK 打印刷新独立复核通过 ${suffix}`;
+  const reassignmentReason = `DEMO_MOCK 打印权限失效验收 ${suffix}`;
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+  const contexts: BrowserContext[] = [];
+  const createContext = async () => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      extraHTTPHeaders: { Origin: baseURL },
+    });
+    contexts.push(context);
+    return context;
+  };
+
+  try {
+    const base = await prepareConfirmationRegressionBase({
+      browser,
+      ownerPrisma,
+      contexts,
+      suffix,
+      projectName,
+      adminUsername,
+      adminPassword,
+      customerPassword,
+      salesPassword,
+    });
+    const adminContext = await createContext();
+    await signIn(adminContext, adminUsername, adminPassword);
+    const salesAUser = await ownerPrisma.user.findUniqueOrThrow({
+      where: {
+        username: `quote_confirm_reg_sales_${suffix}`,
+      },
+      select: { id: true },
+    });
+    const salesBUsername = `contract_sheet_print_sales_b_${suffix}`;
+    const salesBUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 打印权限销售乙",
+      password: salesPassword,
+      username: salesBUsername,
+    });
+    await qualifySales(adminContext.request, salesBUserId);
+
+    const fixture = base.fixture;
+    const v1 = await saveQuote(base.salesContext.request, {
+      projectId: fixture.projectId,
+      handoffId: fixture.handoffId,
+      scope,
+      selectedProductId: base.productAId,
+      equipmentAmountYuan: "410000.00",
+      installationAmountYuan: "60000.00",
+    });
+    await submitQuote(base.salesContext.request, {
+      projectId: fixture.projectId,
+      handoffId: fixture.handoffId,
+      versionId: v1.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: fixture.projectId,
+      versionId: v1.versionId,
+    });
+    const publication = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: fixture.projectId,
+        handoffId: fixture.handoffId,
+        versionId: v1.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    const confirmResponse = await base.customerContext.request.post(
+      `/api/projects/${fixture.projectId}/quote-confirmations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          publicationId: publication.publicationId,
+        },
+      },
+    );
+    expect(
+      confirmResponse.status(),
+      await confirmResponse.text(),
+    ).toBe(201);
+    const confirmation = (await confirmResponse.json()) as {
+      confirmationId: string;
+    };
+    const preparationResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/quote/contract-preparations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          quoteConfirmationId: confirmation.confirmationId,
+          quotePublicationId: publication.publicationId,
+        },
+      },
+    );
+    expect(
+      preparationResponse.status(),
+      await preparationResponse.text(),
+    ).toBe(201);
+    const preparation = (await preparationResponse.json()) as {
+      preparationId: string;
+    };
+    const initialDraft =
+      await ownerPrisma.quotationContractPreparationDraft.findUniqueOrThrow(
+        {
+          where: { id: preparation.preparationId },
+          include: {
+            pendingMaterials: { orderBy: { sortOrder: "asc" } },
+          },
+        },
+      );
+    const initialItems = initialDraft.pendingMaterials;
+    expect(initialItems).toHaveLength(3);
+    const firstItem = initialItems[0];
+    if (!firstItem) {
+      throw new Error("expected at least one contract preparation item");
+    }
+    const itemPath = (itemId: string) =>
+      `/api/admin/sales/${fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/items/${itemId}`;
+    for (const [index, item] of initialItems.entries()) {
+      const itemResponse = await base.salesContext.request.post(
+        itemPath(item.id),
+        {
+          headers: { "X-Request-Id": randomUUID() },
+          data: {
+            projectId: fixture.projectId,
+            handoffId: fixture.handoffId,
+            preparationId: preparation.preparationId,
+            itemId: item.id,
+            status: "VERIFIED",
+            expectedLatestFollowupId: null,
+            internalNote: `DEMO_MOCK 打印核对说明 ${index + 1}`,
+          },
+        },
+      );
+      expect(
+        itemResponse.status(),
+        await itemResponse.text(),
+      ).toBe(201);
+    }
+    const reviewSubmitPath =
+      `/api/admin/sales/${fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/review-submissions`;
+    const submitReview = await base.salesContext.request.post(
+      reviewSubmitPath,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          preparationId: preparation.preparationId,
+        },
+      },
+    );
+    expect(
+      submitReview.status(),
+      await submitReview.text(),
+    ).toBe(201);
+    const submission = (await submitReview.json()) as {
+      submissionId: string;
+    };
+    const approveReview = await base.reviewerContext.request.post(
+      `/api/admin/contract-preparation-reviews/${submission.submissionId}`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          submissionId: submission.submissionId,
+          decision: "APPROVED",
+          reason: approvalReason,
+        },
+      },
+    );
+    expect(
+      approveReview.status(),
+      await approveReview.text(),
+    ).toBe(201);
+
+    const quotePageUrl =
+      `/admin/sales/${fixture.handoffId}/quote` +
+      `?projectId=${fixture.projectId}` +
+      `&quoteConfirmationId=${confirmation.confirmationId}` +
+      `#contract-preparation`;
+    const sheetPath =
+      `/admin/contract-preparation-reviews/${submission.submissionId}/sheet` +
+      `?projectId=${encodeURIComponent(fixture.projectId)}`;
+    const printTabA = await base.salesContext.newPage();
+    printTabA.setDefaultTimeout(30_000);
+    printTabA.setDefaultNavigationTimeout(30_000);
+    await printTabA.addInitScript(() => {
+      const printWindow = window as Window & {
+        __contractPreparationSheetPrintCalls?: number;
+      };
+      printWindow.__contractPreparationSheetPrintCalls = 0;
+      window.print = () => {
+        printWindow.__contractPreparationSheetPrintCalls =
+          (printWindow.__contractPreparationSheetPrintCalls ?? 0) + 1;
+      };
+    });
+    await printTabA.goto(quotePageUrl, { waitUntil: "networkidle" });
+    const sheetLink = printTabA.locator(
+      `[data-contract-preparation-review-sheet-link="${submission.submissionId}"]`,
+    );
+    await expect(sheetLink).toBeVisible();
+    await sheetLink.click();
+    await printTabA.waitForURL((url) => url.pathname.endsWith("/sheet"));
+    let sheet = printTabA.locator(
+      "[data-contract-preparation-review-sheet]",
+    );
+    await expect(sheet).toHaveAttribute("data-sheet-status", "USABLE");
+    await expect(sheet).toContainText("REG-A-630KG-1.0MPS");
+    await expect(sheet).toContainText("¥510,000.00");
+
+    await printTabA
+      .locator("[data-contract-preparation-sheet-print-button]")
+      .click();
+    await printTabA.waitForSelector(
+      '[data-contract-preparation-auto-print="PRINTED"]',
+      { state: "attached" },
+    );
+    sheet = printTabA.locator(
+      "[data-contract-preparation-review-sheet]",
+    );
+    await expect(sheet).toHaveAttribute("data-sheet-status", "USABLE");
+    await expect(sheet).toHaveAttribute("data-sheet-usable", "true");
+    await expect(sheet).toContainText("状态核对时间");
+    const checkedAtBeforeChecklistChange = await sheet.getAttribute(
+      "data-sheet-status-checked-at",
+    );
+    expect(checkedAtBeforeChecklistChange).toBeTruthy();
+    expect(
+      await printTabA.evaluate(
+        () =>
+          (window as Window & {
+            __contractPreparationSheetPrintCalls?: number;
+          }).__contractPreparationSheetPrintCalls ?? 0,
+      ),
+    ).toBeGreaterThanOrEqual(1);
+    await expect(
+      printTabA.locator(
+        "[data-contract-preparation-sheet-print-button]",
+      ),
+    ).toBeVisible();
+    await sheet.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "00-usable-in-app-print-refreshed-390.png",
+      ),
+    });
+
+    const printTabB = await base.salesContext.newPage();
+    printTabB.setDefaultTimeout(30_000);
+    printTabB.setDefaultNavigationTimeout(30_000);
+    await printTabB.goto(quotePageUrl, { waitUntil: "networkidle" });
+    const firstItemForTabB = printTabB
+      .locator(
+        `[data-contract-preparation-item][data-item-id="${firstItem.id}"]`,
+      )
+      .locator(
+        `[data-contract-preparation-item-form="${firstItem.id}"]`,
+      );
+    await expect(firstItemForTabB).toBeVisible();
+    const itemChangePromise = printTabB.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === itemPath(firstItem.id),
+    );
+    await firstItemForTabB
+      .locator('[data-contract-preparation-item-action="RESTORE_PENDING"]')
+      .click();
+    const itemChangeResponse = await itemChangePromise;
+    expect(
+      itemChangeResponse.status(),
+      await itemChangeResponse.text(),
+    ).toBe(201);
+    await expect(
+      printTabB.locator(
+        `[data-contract-preparation-item][data-item-id="${firstItem.id}"]`,
+      ),
+    ).toHaveAttribute("data-item-status", "PENDING");
+    await expect(printTabA.locator(
+      "[data-contract-preparation-review-sheet]",
+    )).toHaveAttribute("data-sheet-status", "USABLE");
+
+    await printTabA
+      .locator("[data-contract-preparation-sheet-print-button]")
+      .click();
+    await printTabA.waitForSelector(
+      '[data-contract-preparation-review-sheet][data-sheet-status="NEEDS_REREVIEW"]',
+    );
+    await printTabA.waitForSelector(
+      '[data-contract-preparation-auto-print="PRINTED"]',
+      { state: "attached" },
+    );
+    sheet = printTabA.locator(
+      "[data-contract-preparation-review-sheet]",
+    );
+    await expect(sheet).toHaveAttribute("data-sheet-usable", "false");
+    await expect(sheet).toHaveAttribute(
+      "data-sheet-checklist-state",
+      "CHANGED",
+    );
+    await expect(
+      sheet.getByText("需重新复核", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      sheet.getByText("可用于合同准备", { exact: true }),
+    ).toHaveCount(0);
+    await expect(sheet).toContainText("REG-A-630KG-1.0MPS");
+    await expect(sheet).toContainText("¥510,000.00");
+    const checkedAtAfterChecklistChange = await sheet.getAttribute(
+      "data-sheet-status-checked-at",
+    );
+    expect(
+      new Date(checkedAtAfterChecklistChange ?? "").getTime(),
+    ).toBeGreaterThan(
+      new Date(checkedAtBeforeChecklistChange ?? "").getTime(),
+    );
+    await expect(sheet).toContainText("状态核对时间");
+    await sheet.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "01-two-tab-print-refreshed-checklist-changed-390.png",
+      ),
+    });
+
+    const adminPage = await adminContext.newPage();
+    adminPage.setDefaultTimeout(30_000);
+    adminPage.setDefaultNavigationTimeout(30_000);
+    await adminPage.goto("/admin/sales", { waitUntil: "networkidle" });
+    const reassignmentCard = adminPage.locator(
+      `[data-sales-reassignment-card="${fixture.handoffId}"]`,
+    );
+    await expect(reassignmentCard).toBeVisible();
+    const assignmentVersion = await reassignmentCard.getAttribute(
+      "data-sales-reassignment-assignment-version",
+    );
+    expect(assignmentVersion).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+    const reassignmentResponse = await adminContext.request.post(
+      `/api/admin/sales/${fixture.handoffId}/reassignments`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: fixture.projectId,
+          handoffId: fixture.handoffId,
+          expectedAssigneeId: salesAUser.id,
+          expectedAssignmentVersion: assignmentVersion,
+          salesUserId: salesBUserId,
+          reason: reassignmentReason,
+        },
+      },
+    );
+    expect(
+      reassignmentResponse.status(),
+      await reassignmentResponse.text(),
+    ).toBe(201);
+
+    await printTabA
+      .locator("[data-contract-preparation-sheet-print-button]")
+      .click();
+    await printTabA.waitForSelector(
+      "[data-contract-preparation-print-stopped]",
+    );
+    const printStopped = printTabA.locator(
+      "[data-contract-preparation-print-stopped]",
+    );
+    await expect(printStopped).toBeVisible();
+    await expect(printStopped).toContainText("应用内打印已停止");
+    await expect(printStopped).toContainText("权限");
+    await expect(
+      printTabA.locator(
+        '[data-contract-preparation-auto-print="PRINTED"]',
+      ),
+    ).toHaveCount(0);
+    expect(
+      await printTabA.evaluate(
+        () =>
+          (window as Window & {
+            __contractPreparationSheetPrintCalls?: number;
+          }).__contractPreparationSheetPrintCalls ?? 0,
+      ),
+    ).toBe(0);
+    await printStopped.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "02-in-app-print-stopped-after-permission-loss-390.png",
+      ),
+    });
+
+    console.log(
+      JSON.stringify({
+        event: "CONTRACT_PREPARATION_REVIEW_SHEET_PRINT_R1_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId: fixture.projectId,
+        handoffId: fixture.handoffId,
+        submissionId: submission.submissionId,
+        sheetPath,
+        usablePrintVerified: true,
+        twoTabChecklistChangedPrintStatus: "NEEDS_REREVIEW",
+        originalConfigurationPreserved: "REG-A-630KG-1.0MPS",
+        originalTotalPreserved: "¥510,000.00",
+        statusCheckedAtRefreshed: true,
+        permissionLossPrintStopped: true,
       }),
     );
   } finally {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { ContractPreparationReviewSheet } from "@/components/contract-preparation-review-sheet";
+import { ContractPreparationSheetAutoPrint } from "@/components/contract-preparation-sheet-print-button";
 import { loadActor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { canAccessProject } from "@/modules/access/policy";
@@ -49,15 +50,34 @@ function SheetUnavailable({
   );
 }
 
+function SheetPrintStopped({ message }: { message: string }) {
+  return (
+    <section
+      className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-amber-950"
+      data-contract-preparation-print-stopped
+    >
+      <h1 className="text-xl font-semibold">应用内打印已停止</h1>
+      <p className="mt-2 text-sm leading-6">{message}</p>
+      <Link
+        className="admin-button-secondary mt-4 inline-flex"
+        href="/admin"
+      >
+        返回管理后台
+      </Link>
+    </section>
+  );
+}
+
 export default async function ContractPreparationReviewSheetPage({
   params,
   searchParams,
 }: {
   params: Promise<{ submissionId: string }>;
-  searchParams: Promise<{ projectId?: string }>;
+  searchParams: Promise<{ projectId?: string; print?: string }>;
 }) {
   const { submissionId } = await params;
-  const { projectId } = await searchParams;
+  const { projectId, print } = await searchParams;
+  const printRequested = print === "1";
   const returnPath =
     `/admin/contract-preparation-reviews/${encodeURIComponent(
       submissionId,
@@ -81,10 +101,24 @@ export default async function ContractPreparationReviewSheetPage({
     PERMISSIONS.SALES_MANAGE,
   );
   if (!canReview && !canManageSales) {
+    if (printRequested) {
+      return (
+        <SheetPrintStopped message="当前账号已失去查看该合同准备核对单的权限，应用内打印未执行。请刷新权限后重新打开核对单。" />
+      );
+    }
     redirect("/admin/forbidden");
   }
   const config = readSalesCommandSigningConfig();
   if (!config) {
+    if (printRequested) {
+      return (
+        <SheetUnavailable
+          backHref="/admin"
+          backLabel="返回管理后台"
+          message="合同准备核对单读取命令尚未配置，应用内打印已停止，系统不会回退到直接数据库读取。"
+        />
+      );
+    }
     return (
       <SheetUnavailable
         backHref="/admin"
@@ -176,6 +210,17 @@ export default async function ContractPreparationReviewSheetPage({
   }
 
   if (!submission) {
+    if (printRequested) {
+      return (
+        <SheetPrintStopped
+          message={
+            readUnavailable
+              ? "合同准备核对单读取失败，应用内打印未执行。请稍后重试。"
+              : "当前权限或核对单读取状态已变化，应用内打印未执行。请刷新权限后重新打开核对单。"
+          }
+        />
+      );
+    }
     if (readUnavailable) {
       return (
         <SheetUnavailable
@@ -188,12 +233,22 @@ export default async function ContractPreparationReviewSheetPage({
     redirect("/admin/forbidden");
   }
 
+  const statusCheckedAt = new Date();
+  const cleanSheetHref =
+    `/admin/contract-preparation-reviews/${encodeURIComponent(
+      submissionId,
+    )}/sheet?projectId=${encodeURIComponent(projectId)}`;
   return (
-    <ContractPreparationReviewSheet
-      backHref={backHref}
-      backLabel={backLabel}
-      confirmedAt={confirmedAt}
-      submission={submission}
-    />
+    <>
+      <ContractPreparationReviewSheet
+        backHref={backHref}
+        backLabel={backLabel}
+        confirmedAt={confirmedAt}
+        printHref={`${cleanSheetHref}&print=1`}
+        statusCheckedAt={statusCheckedAt}
+        submission={submission}
+      />
+      <ContractPreparationSheetAutoPrint enabled={printRequested} />
+    </>
   );
 }

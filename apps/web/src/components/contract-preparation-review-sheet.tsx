@@ -21,11 +21,15 @@ const CATEGORY_LABELS: Record<QuoteVersionLine["category"], string> = {
 export function ContractPreparationReviewSheet({
   submission,
   confirmedAt,
+  printHref,
+  statusCheckedAt,
   backHref,
   backLabel,
 }: {
   submission: ContractPreparationReviewSubmission;
   confirmedAt: Date | null;
+  printHref: string;
+  statusCheckedAt: Date;
   backHref: string;
   backLabel: string;
 }) {
@@ -50,6 +54,7 @@ export function ContractPreparationReviewSheet({
       data-sheet-context-state={submission.contextState}
       data-sheet-quote-version={submission.quotationVersion}
       data-sheet-status={status.key}
+      data-sheet-status-checked-at={statusCheckedAt.toISOString()}
       data-sheet-submission-id={submission.submissionId}
       data-sheet-total={submission.quoteSnapshot.totalAmountMinor}
       data-sheet-usable={status.usable ? "true" : "false"}
@@ -62,7 +67,7 @@ export function ContractPreparationReviewSheet({
           >
             ← {backLabel}
           </Link>
-          <ContractPreparationSheetPrintButton />
+          <ContractPreparationSheetPrintButton href={printHref} />
         </nav>
 
         <header className="border-b-2 border-slate-800 pb-4">
@@ -90,6 +95,15 @@ export function ContractPreparationReviewSheet({
             data-contract-preparation-sheet-status-detail
           >
             {status.detail}
+          </p>
+          <p
+            className="mt-2 text-xs font-medium text-slate-600"
+            data-contract-preparation-sheet-status-checked-at
+          >
+            状态核对时间：{formatBusinessDateTimeLabel(statusCheckedAt)}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-slate-500">
+            本页状态、权限与金额来自上述核对时点的受控读取。若直接使用浏览器打印旧标签页，纸面仅代表该读取时点；如权限、清单或报价已变化，请返回本页重新点击「打印 / 保存为 PDF」。
           </p>
         </header>
 
