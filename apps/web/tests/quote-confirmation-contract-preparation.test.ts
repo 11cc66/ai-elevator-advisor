@@ -769,7 +769,7 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
   });
 
   it("wires the 41st migration and SQL 50-52 into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=41");
+    expect(startPreview).toContain("expected_migration_count=42");
     expect(startPreview).toContain(
       "50-customer-quote-confirmation-candidate.sql",
     );
@@ -782,7 +782,7 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
     expect(startPreview).toContain(
       "tests/e2e-external/quote-confirmation-contract-preparation-r1.spec.ts",
     );
-    expect(previewReadme).toContain("Prisma 迁移（41 条）");
+    expect(previewReadme).toContain("Prisma 迁移（42 条）");
     expect(previewReadme).toContain(
       "50-customer-quote-confirmation-candidate.sql",
     );

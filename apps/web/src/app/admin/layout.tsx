@@ -52,6 +52,11 @@ export default async function AdminLayout({
             {canReviewQuotes ? (
               <Link href="/admin/quote-reviews">报价审核</Link>
             ) : null}
+            {canReviewQuotes ? (
+              <Link href="/admin/contract-preparation-reviews">
+                合同准备复核
+              </Link>
+            ) : null}
             {canReviewSurveyDocuments ? (
               <Link href="/admin/survey-document-reviews">
                 勘察资料审核

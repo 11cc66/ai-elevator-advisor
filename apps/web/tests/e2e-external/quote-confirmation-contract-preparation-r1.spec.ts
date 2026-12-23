@@ -1216,6 +1216,925 @@ test("customer confirms A, sales prepares an immutable draft, and B does not inh
   }
 });
 
+test("contract preparation internal review enforces snapshots and supports return, resubmit, and approval at 390px", async ({
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      "test-results/contract-preparation-internal-review-r1",
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+  const suffix = `${Date.now().toString(36).toLowerCase()}i`;
+  const projectName = `DEMO_MOCK 合同准备内部复核 ${suffix.toUpperCase()}`;
+  const scopeA = `DEMO_MOCK 合同准备复核 A 范围 ${suffix}`;
+  const scopeB = `DEMO_MOCK 合同准备复核 B 范围 ${suffix}`;
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+  const contexts: BrowserContext[] = [];
+
+  try {
+    const base = await prepareConfirmationRegressionBase({
+      browser,
+      ownerPrisma,
+      contexts,
+      suffix,
+      projectName,
+      adminUsername,
+      adminPassword,
+      customerPassword,
+      salesPassword,
+    });
+    const createContext = async () => {
+      const context = await browser.newContext({
+        baseURL,
+        viewport: { width: 390, height: 844 },
+        extraHTTPHeaders: { Origin: baseURL },
+      });
+      contexts.push(context);
+      return context;
+    };
+    const adminContext = await createContext();
+    await signIn(adminContext, adminUsername, adminPassword);
+    const otherSalesContext = await createContext();
+    const otherSalesUsername = `quote_cp_review_other_${suffix}`;
+    await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 非复核员销售",
+      password: salesPassword,
+      username: otherSalesUsername,
+    });
+    await signIn(otherSalesContext, otherSalesUsername, salesPassword);
+    const salesUser = await ownerPrisma.user.findUniqueOrThrow({
+      where: {
+        username: `quote_confirm_reg_sales_${suffix}`,
+      },
+      select: { id: true },
+    });
+
+    const v1 = await saveQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      scope: scopeA,
+      selectedProductId: base.productAId,
+      equipmentAmountYuan: "410000.00",
+      installationAmountYuan: "60000.00",
+    });
+    await submitQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      versionId: v1.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: base.fixture.projectId,
+      versionId: v1.versionId,
+    });
+    const publicationA = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        versionId: v1.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    const confirmResponse = await base.customerContext.request.post(
+      `/api/projects/${base.fixture.projectId}/quote-confirmations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          publicationId: publicationA.publicationId,
+        },
+      },
+    );
+    expect(
+      confirmResponse.status(),
+      await confirmResponse.text(),
+    ).toBe(201);
+    const confirmation = (await confirmResponse.json()) as {
+      confirmationId: string;
+      publicationId: string;
+      versionId: string;
+    };
+    const preparationResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          quoteConfirmationId: confirmation.confirmationId,
+          quotePublicationId: publicationA.publicationId,
+        },
+      },
+    );
+    expect(
+      preparationResponse.status(),
+      await preparationResponse.text(),
+    ).toBe(201);
+    const preparation = (await preparationResponse.json()) as {
+      preparationId: string;
+    };
+    const initialDraft =
+      await ownerPrisma.quotationContractPreparationDraft.findUniqueOrThrow(
+        {
+          where: { id: preparation.preparationId },
+          include: {
+            pendingMaterials: { orderBy: { sortOrder: "asc" } },
+          },
+        },
+      );
+    const initialItems = initialDraft.pendingMaterials;
+    expect(initialItems).toHaveLength(3);
+    const item1 = initialItems[0];
+    if (!item1) {
+      throw new Error("expected at least one checklist item");
+    }
+    const itemPath = (itemId: string) =>
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/items/${itemId}`;
+    const reviewSubmitPath =
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/review-submissions`;
+    const reviewDecisionPath = (submissionId: string) =>
+      `/api/admin/contract-preparation-reviews/${submissionId}`;
+    const latestFollowupIdFor = async (itemId: string) => {
+      const latest =
+        await ownerPrisma.quotationContractPreparationItemFollowup.findFirst({
+          where: {
+            preparationId: preparation.preparationId,
+            itemId,
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true },
+        });
+      return latest?.id ?? null;
+    };
+    const postItem = async (
+      itemId: string,
+      status: "PENDING" | "VERIFIED",
+      note: string,
+    ) => {
+      const expectedLatestFollowupId =
+        await latestFollowupIdFor(itemId);
+      const response = await base.salesContext.request.post(
+        itemPath(itemId),
+        {
+          headers: { "X-Request-Id": randomUUID() },
+          data: {
+            projectId: base.fixture.projectId,
+            handoffId: base.fixture.handoffId,
+            preparationId: preparation.preparationId,
+            itemId,
+            status,
+            expectedLatestFollowupId,
+            internalNote: note,
+          },
+        },
+      );
+      expect(response.status(), await response.text()).toBe(201);
+      return (await response.json()) as { followupId: string };
+    };
+    for (const [index, item] of initialItems.entries()) {
+      await postItem(
+        item.id,
+        "VERIFIED",
+        `DEMO_MOCK 初始核对说明 ${index + 1}`,
+      );
+    }
+
+    const quotePageUrl =
+      `/admin/sales/${base.fixture.handoffId}/quote` +
+      `?projectId=${base.fixture.projectId}` +
+      `&quoteConfirmationId=${confirmation.confirmationId}`;
+    await base.salesPage.goto(quotePageUrl, {
+      waitUntil: "networkidle",
+    });
+    const reviewSection = base.salesPage.locator(
+      "[data-contract-preparation-review]",
+    );
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "NONE",
+    );
+    await expect(
+      reviewSection.locator(
+        "[data-contract-preparation-review-submit-button]",
+      ),
+    ).toHaveText("提交内部复核");
+    const submitRequestPromise = base.salesPage.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === reviewSubmitPath,
+    );
+    const submitResponsePromise = base.salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === reviewSubmitPath,
+    );
+    await reviewSection
+      .locator("[data-contract-preparation-review-submit-button]")
+      .click();
+    const submitRequest = await submitRequestPromise;
+    const submitResponse = await submitResponsePromise;
+    expect(
+      submitResponse.status(),
+      await submitResponse.text(),
+    ).toBe(201);
+    const submission1 = (await submitResponse.json()) as {
+      submissionId: string;
+      replayed: boolean;
+    };
+    expect(submission1.replayed).toBe(false);
+    const submitRequestId =
+      submitRequest.headers()["x-request-id"] ?? "";
+    const submitRequestBody = submitRequest.postDataJSON() as Record<
+      string,
+      unknown
+    >;
+    expect(submitRequestId.length).toBeGreaterThanOrEqual(16);
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "PENDING",
+    );
+    await expect(
+      reviewSection.locator(
+        `[data-contract-preparation-review-submission="${submission1.submissionId}"]`,
+      ),
+    ).toHaveAttribute("data-review-decision", "PENDING");
+
+    const submitReplay =
+      await base.salesContext.request.post(reviewSubmitPath, {
+        headers: { "X-Request-Id": submitRequestId },
+        data: submitRequestBody,
+      });
+    expect(
+      submitReplay.status(),
+      await submitReplay.text(),
+    ).toBe(200);
+    await expect(submitReplay.json()).resolves.toMatchObject({
+      submissionId: submission1.submissionId,
+      replayed: true,
+    });
+    const submitDedupe =
+      await base.salesContext.request.post(reviewSubmitPath, {
+        headers: { "X-Request-Id": randomUUID() },
+        data: submitRequestBody,
+      });
+    expect(
+      submitDedupe.status(),
+      await submitDedupe.text(),
+    ).toBe(200);
+    await expect(submitDedupe.json()).resolves.toMatchObject({
+      submissionId: submission1.submissionId,
+      replayed: true,
+    });
+    expect(
+      await ownerPrisma.quotationContractPreparationReviewSubmission.count({
+        where: { preparationId: preparation.preparationId },
+      }),
+    ).toBe(1);
+
+    await postItem(
+      item1.id,
+      "PENDING",
+      "DEMO_MOCK 提交后修改内部说明",
+    );
+    await postItem(
+      item1.id,
+      "VERIFIED",
+      "DEMO_MOCK 提交后补充核对说明",
+    );
+
+    const otherSalesPage = await otherSalesContext.newPage();
+    await otherSalesPage.goto("/admin/contract-preparation-reviews", {
+      waitUntil: "networkidle",
+    });
+    await expect(otherSalesPage).toHaveURL(/\/admin\/forbidden/);
+    const nonReviewerDecision =
+      await otherSalesContext.request.post(
+        reviewDecisionPath(submission1.submissionId),
+        {
+          headers: { "X-Request-Id": randomUUID() },
+          data: {
+            projectId: base.fixture.projectId,
+            submissionId: submission1.submissionId,
+            decision: "APPROVED",
+          },
+        },
+      );
+    expect(
+      nonReviewerDecision.status(),
+      await nonReviewerDecision.text(),
+    ).toBe(403);
+
+    const reviewerPage = await base.reviewerContext.newPage();
+    reviewerPage.setDefaultTimeout(30_000);
+    reviewerPage.setDefaultNavigationTimeout(30_000);
+    await reviewerPage.goto("/admin/contract-preparation-reviews", {
+      waitUntil: "networkidle",
+    });
+    const submission1Card = reviewerPage.locator(
+      `[data-contract-preparation-review-card="${submission1.submissionId}"]`,
+    );
+    await expect(submission1Card).toHaveAttribute(
+      "data-review-card-checklist-state",
+      "CHANGED",
+    );
+    await expect(submission1Card).toContainText(
+      "清单已变化，不可通过",
+    );
+    const detailUrl = (submissionId: string) =>
+      `/admin/contract-preparation-reviews/${encodeURIComponent(
+        submissionId,
+      )}?projectId=${encodeURIComponent(base.fixture.projectId)}`;
+    await reviewerPage.goto(detailUrl(submission1.submissionId), {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      reviewerPage.locator(
+        "[data-contract-preparation-review-checklist-changed]",
+      ),
+    ).toBeVisible();
+    await expect(
+      reviewerPage.locator(
+        "[data-contract-preparation-review-approve]",
+      ),
+    ).toBeDisabled();
+    const reviewerDetail = reviewerPage.locator(
+      "[data-contract-preparation-review-detail]",
+    );
+    await expect(reviewerDetail).toContainText(
+      "DEMO_MOCK 初始核对说明 1",
+    );
+    await expect(reviewerDetail).not.toContainText(
+      "DEMO_MOCK 提交后补充核对说明",
+    );
+    await reviewerPage.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "11-contract-preparation-review-detail-390.png",
+      ),
+      fullPage: true,
+    });
+
+    const staleApprove = await base.reviewerContext.request.post(
+      reviewDecisionPath(submission1.submissionId),
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          submissionId: submission1.submissionId,
+          decision: "APPROVED",
+        },
+      },
+    );
+    expect(staleApprove.status(), await staleApprove.text()).toBe(409);
+    await expect(staleApprove.json()).resolves.toMatchObject({
+      error: {
+        code: "CONTRACT_PREPARATION_REVIEW_CHECKLIST_CHANGED",
+      },
+    });
+
+    const selfAssign = await adminContext.request.post(
+      `/api/admin/projects/${base.fixture.projectId}/reviewers`,
+      {
+        data: {
+          reviewerRole: "QUOTE_REVIEWER",
+          userId: salesUser.id,
+        },
+      },
+    );
+    expect([200, 201], await selfAssign.text()).toContain(
+      selfAssign.status(),
+    );
+    const selfReviewAttempt =
+      await base.salesContext.request.post(
+        reviewDecisionPath(submission1.submissionId),
+        {
+          headers: { "X-Request-Id": randomUUID() },
+          data: {
+            projectId: base.fixture.projectId,
+            submissionId: submission1.submissionId,
+            decision: "APPROVED",
+          },
+        },
+      );
+    expect(
+      selfReviewAttempt.status(),
+      await selfReviewAttempt.text(),
+    ).toBe(403);
+    await expect(selfReviewAttempt.json()).resolves.toMatchObject({
+      error: {
+        code: "CONTRACT_PREPARATION_SELF_REVIEW_FORBIDDEN",
+      },
+    });
+
+    const returnReason =
+      "请补充授权联系人，并重新核对付款节点与工期说明。";
+    await reviewerPage
+      .locator('textarea[name="reason"]')
+      .fill(returnReason);
+    const returnRequestPromise = reviewerPage.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname ===
+          reviewDecisionPath(submission1.submissionId),
+    );
+    const returnResponsePromise = reviewerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          reviewDecisionPath(submission1.submissionId),
+    );
+    await reviewerPage
+      .locator("[data-contract-preparation-review-return]")
+      .click();
+    const returnRequest = await returnRequestPromise;
+    const returnResponse = await returnResponsePromise;
+    expect(
+      returnResponse.status(),
+      await returnResponse.text(),
+    ).toBe(201);
+    const decision1 = (await returnResponse.json()) as {
+      decisionId: string;
+      decision: string;
+      reason: string;
+      replayed: boolean;
+    };
+    expect(decision1).toMatchObject({
+      decision: "RETURNED",
+      reason: returnReason,
+      replayed: false,
+    });
+    await expect(reviewerPage).toHaveURL(
+      /\/admin\/contract-preparation-reviews\?result=returned/,
+    );
+    await expect(
+      reviewerPage.locator(
+        '[data-contract-preparation-review-result="returned"]',
+      ),
+    ).toContainText("已退回销售");
+    const returnRequestId =
+      returnRequest.headers()["x-request-id"] ?? "";
+    const returnRequestBody = returnRequest.postDataJSON() as Record<
+      string,
+      unknown
+    >;
+    const returnReplay = await base.reviewerContext.request.post(
+      reviewDecisionPath(submission1.submissionId),
+      {
+        headers: { "X-Request-Id": returnRequestId },
+        data: returnRequestBody,
+      },
+    );
+    expect(
+      returnReplay.status(),
+      await returnReplay.text(),
+    ).toBe(200);
+    await expect(returnReplay.json()).resolves.toMatchObject({
+      decisionId: decision1.decisionId,
+      decision: "RETURNED",
+      replayed: true,
+    });
+    const alreadyDecided = await base.reviewerContext.request.post(
+      reviewDecisionPath(submission1.submissionId),
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          submissionId: submission1.submissionId,
+          decision: "APPROVED",
+        },
+      },
+    );
+    expect(
+      alreadyDecided.status(),
+      await alreadyDecided.text(),
+    ).toBe(409);
+    await expect(alreadyDecided.json()).resolves.toMatchObject({
+      error: {
+        code: "CONTRACT_PREPARATION_REVIEW_ALREADY_DECIDED",
+      },
+    });
+    expect(
+      await ownerPrisma.quotationContractPreparationReviewDecision.count({
+        where: { submissionId: submission1.submissionId },
+      }),
+    ).toBe(1);
+
+    await postItem(
+      item1.id,
+      "PENDING",
+      "DEMO_MOCK 退回后修订说明",
+    );
+    await postItem(
+      item1.id,
+      "VERIFIED",
+      "DEMO_MOCK 退回后补充核对说明",
+    );
+    await base.salesPage.reload({ waitUntil: "networkidle" });
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "RETURNED",
+    );
+    await expect(
+      reviewSection.locator(
+        "[data-contract-preparation-review-reason]",
+      ),
+    ).toContainText(returnReason);
+    await expect(
+      reviewSection.locator(
+        "[data-contract-preparation-review-submit-button]",
+      ),
+    ).toHaveText("重新提交内部复核");
+    await reviewSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "09-contract-preparation-review-sales-returned-390.png",
+      ),
+    });
+    const resubmitResponsePromise = base.salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === reviewSubmitPath,
+    );
+    await reviewSection
+      .locator("[data-contract-preparation-review-submit-button]")
+      .click();
+    const resubmitResponse = await resubmitResponsePromise;
+    expect(
+      resubmitResponse.status(),
+      await resubmitResponse.text(),
+    ).toBe(201);
+    const submission2 = (await resubmitResponse.json()) as {
+      submissionId: string;
+    };
+    expect(submission2.submissionId).not.toBe(
+      submission1.submissionId,
+    );
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "PENDING",
+    );
+
+    await reviewerPage.goto(detailUrl(submission2.submissionId), {
+      waitUntil: "networkidle",
+    });
+    await expect(reviewerDetail).toContainText(
+      "DEMO_MOCK 退回后补充核对说明",
+    );
+    await expect(
+      reviewerPage.locator(
+        "[data-contract-preparation-review-approve]",
+      ),
+    ).toBeEnabled();
+    const approveResponsePromise = reviewerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          reviewDecisionPath(submission2.submissionId),
+    );
+    await reviewerPage
+      .locator("[data-contract-preparation-review-approve]")
+      .click();
+    const approveResponse = await approveResponsePromise;
+    expect(
+      approveResponse.status(),
+      await approveResponse.text(),
+    ).toBe(201);
+    const decision2 = (await approveResponse.json()) as {
+      decisionId: string;
+      decision: string;
+      replayed: boolean;
+    };
+    expect(decision2).toMatchObject({
+      decision: "APPROVED",
+      replayed: false,
+    });
+    await expect(reviewerPage).toHaveURL(
+      /\/admin\/contract-preparation-reviews\?result=approved/,
+    );
+
+    await base.salesPage.reload({ waitUntil: "networkidle" });
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "APPROVED",
+    );
+    await expect(
+      reviewSection.locator(
+        "[data-contract-preparation-review-submit-button]",
+      ),
+    ).toHaveCount(0);
+    await expect(
+      reviewSection.locator(
+        `[data-contract-preparation-review-submission="${submission1.submissionId}"]`,
+      ),
+    ).toHaveAttribute("data-review-decision", "RETURNED");
+    await expect(
+      reviewSection.locator(
+        `[data-contract-preparation-review-submission="${submission2.submissionId}"]`,
+      ),
+    ).toHaveAttribute("data-review-decision", "APPROVED");
+    await reviewSection.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "10-contract-preparation-review-sales-approved-390.png",
+      ),
+    });
+
+    await postItem(
+      item1.id,
+      "PENDING",
+      "DEMO_MOCK 复核通过后修改说明",
+    );
+    await postItem(
+      item1.id,
+      "VERIFIED",
+      "DEMO_MOCK 复核通过后重新核对",
+    );
+    await base.salesPage.reload({ waitUntil: "networkidle" });
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "STALE",
+    );
+    const staleSubmitResponsePromise = base.salesPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === reviewSubmitPath,
+    );
+    await reviewSection
+      .locator("[data-contract-preparation-review-submit-button]")
+      .click();
+    const staleSubmitResponse = await staleSubmitResponsePromise;
+    expect(
+      staleSubmitResponse.status(),
+      await staleSubmitResponse.text(),
+    ).toBe(201);
+    const submission3 = (await staleSubmitResponse.json()) as {
+      submissionId: string;
+    };
+
+    const adjustmentResponse = await base.customerContext.request.post(
+      `/api/projects/${base.fixture.projectId}/quote-responses`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          publicationId: publicationA.publicationId,
+          responseType: "ADJUSTMENT_REQUESTED",
+        },
+      },
+    );
+    expect(
+      adjustmentResponse.status(),
+      await adjustmentResponse.text(),
+    ).toBe(201);
+    const adjustment = (await adjustmentResponse.json()) as {
+      responseId: string;
+    };
+    const revisionResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/quote/revisions`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          quoteResponseId: adjustment.responseId,
+          quotePublicationId: publicationA.publicationId,
+        },
+      },
+    );
+    expect(
+      revisionResponse.status(),
+      await revisionResponse.text(),
+    ).toBe(201);
+    const v3 = await saveQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      scope: scopeB,
+      selectedProductId: base.productBId,
+      equipmentAmountYuan: "430000.00",
+      installationAmountYuan: "60000.00",
+    });
+    await submitQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      versionId: v3.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: base.fixture.projectId,
+      versionId: v3.versionId,
+    });
+    const publicationB = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        versionId: v3.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    expect(publicationB.publicationId).not.toBe(
+      publicationA.publicationId,
+    );
+
+    await reviewerPage.goto(detailUrl(submission3.submissionId), {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      reviewerPage.locator(
+        "[data-contract-preparation-review-readonly]",
+      ),
+    ).toBeVisible();
+    await expect(
+      reviewerPage.locator(
+        "[data-contract-preparation-review-decision-form]",
+      ),
+    ).toHaveCount(0);
+    const staleVersionDecision =
+      await base.reviewerContext.request.post(
+        reviewDecisionPath(submission3.submissionId),
+        {
+          headers: { "X-Request-Id": randomUUID() },
+          data: {
+            projectId: base.fixture.projectId,
+            submissionId: submission3.submissionId,
+            decision: "APPROVED",
+          },
+        },
+      );
+    expect(
+      staleVersionDecision.status(),
+      await staleVersionDecision.text(),
+    ).toBe(409);
+    await expect(staleVersionDecision.json()).resolves.toMatchObject({
+      error: {
+        code: "CONTRACT_PREPARATION_REVIEW_CONTEXT_STALE",
+      },
+    });
+    await base.salesPage.reload({ waitUntil: "networkidle" });
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "HISTORICAL",
+    );
+
+    const closeResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/notes`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          status: "CLOSED",
+          contactStatus: "DEMO_MOCK 已关闭交接",
+          note: "DEMO_MOCK 关闭后合同准备复核记录保持只读。",
+        },
+      },
+    );
+    expect(
+      closeResponse.status(),
+      await closeResponse.text(),
+    ).toBe(201);
+    await reviewerPage.goto("/admin/contract-preparation-reviews", {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      reviewerPage.locator(
+        `[data-contract-preparation-review-card="${submission3.submissionId}"]`,
+      ),
+    ).toHaveAttribute(
+      "data-review-card-context-state",
+      "CLOSED",
+    );
+    const closedDecision = await base.reviewerContext.request.post(
+      reviewDecisionPath(submission3.submissionId),
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          submissionId: submission3.submissionId,
+          decision: "APPROVED",
+        },
+      },
+    );
+    expect(closedDecision.status(), await closedDecision.text()).toBe(
+      409,
+    );
+    await expect(closedDecision.json()).resolves.toMatchObject({
+      error: { code: "SALES_HANDOFF_CLOSED" },
+    });
+    const closedSubmit = await base.salesContext.request.post(
+      reviewSubmitPath,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          preparationId: preparation.preparationId,
+        },
+      },
+    );
+    expect(closedSubmit.status(), await closedSubmit.text()).toBe(409);
+    await expect(closedSubmit.json()).resolves.toMatchObject({
+      error: { code: "SALES_HANDOFF_CLOSED" },
+    });
+    await base.salesPage.reload({ waitUntil: "networkidle" });
+    await expect(reviewSection).toHaveAttribute(
+      "data-review-state",
+      "CLOSED",
+    );
+    await expect(
+      base.salesPage.locator("[data-closed-handoff-readonly]"),
+    ).toBeVisible();
+
+    const submissions =
+      await ownerPrisma.quotationContractPreparationReviewSubmission.findMany(
+        {
+          where: { preparationId: preparation.preparationId },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
+      );
+    const decisions =
+      await ownerPrisma.quotationContractPreparationReviewDecision.findMany(
+        {
+          where: { projectId: base.fixture.projectId },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
+      );
+    expect(submissions).toHaveLength(3);
+    expect(decisions).toHaveLength(2);
+    expect(decisions[0]).toMatchObject({
+      submissionId: submission1.submissionId,
+      decision: "RETURNED",
+      reason: returnReason,
+    });
+    expect(decisions[1]).toMatchObject({
+      submissionId: submission2.submissionId,
+      decision: "APPROVED",
+    });
+    const draftAfterReview =
+      await ownerPrisma.quotationContractPreparationDraft.findUniqueOrThrow(
+        {
+          where: { id: preparation.preparationId },
+        },
+      );
+    expect({
+      totalAmountMinor: draftAfterReview.totalAmountMinor,
+      selectedProductId: draftAfterReview.selectedProductId,
+      selectedModelCode: draftAfterReview.selectedModelCode,
+      selectedConfigurationCode:
+        draftAfterReview.selectedConfigurationCode,
+      scope: draftAfterReview.scope,
+      versionId: draftAfterReview.versionId,
+      publicationId: draftAfterReview.publicationId,
+    }).toEqual({
+      totalAmountMinor: initialDraft.totalAmountMinor,
+      selectedProductId: initialDraft.selectedProductId,
+      selectedModelCode: initialDraft.selectedModelCode,
+      selectedConfigurationCode:
+        initialDraft.selectedConfigurationCode,
+      scope: initialDraft.scope,
+      versionId: initialDraft.versionId,
+      publicationId: initialDraft.publicationId,
+    });
+
+    console.log(
+      JSON.stringify({
+        event: "CONTRACT_PREPARATION_INTERNAL_REVIEW_R1_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        preparationId: preparation.preparationId,
+        submission1: submission1.submissionId,
+        submission2: submission2.submissionId,
+        submission3: submission3.submissionId,
+        decision1: decision1.decisionId,
+        decision2: decision2.decisionId,
+        nonReviewerStatus: nonReviewerDecision.status(),
+        selfReviewStatus: selfReviewAttempt.status(),
+        staleApproveStatus: staleApprove.status(),
+        staleVersionStatus: staleVersionDecision.status(),
+        closedDecisionStatus: closedDecision.status(),
+        closedSubmitStatus: closedSubmit.status(),
+        submissionCount: submissions.length,
+        decisionCount: decisions.length,
+      }),
+    );
+  } finally {
+    await Promise.all(
+      contexts.map((context) => context.close().catch(() => undefined)),
+    );
+    await ownerPrisma.$disconnect();
+  }
+});
+
 test("contract preparation checklist follow-up persists, completes, and becomes read-only after version change at 390px", async ({
   browser,
 }) => {

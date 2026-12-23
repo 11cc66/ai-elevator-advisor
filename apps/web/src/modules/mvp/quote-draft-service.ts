@@ -1,5 +1,7 @@
 import type {
   ContractPreparationDraftCreateInput,
+  ContractPreparationReviewDecisionInput,
+  ContractPreparationReviewSubmitInput,
   QuoteContractPreparationItemUpdateInput,
   QuoteConfirmationCreateInput,
   QuotePublishInput,
@@ -24,6 +26,9 @@ import {
   executeCreateQuoteConfirmationCommand,
   executeContractPreparationDraftCreateCommand,
   executeContractPreparationItemFollowupCommand,
+  executeContractPreparationReviewSubmitCommand,
+  executeContractPreparationReviewDecisionCommand,
+  executeContractPreparationReviewListCommand,
   executeSalesQuoteResponseListCommand,
   executeSalesQuoteConfirmationListCommand,
   isContractPreparationCommandUnavailable,
@@ -41,6 +46,9 @@ import {
   type QuoteConfirmationCommandResult,
   type ContractPreparationDraftCreateCommandResult,
   type ContractPreparationItemFollowupCommandResult,
+  type ContractPreparationReviewSubmission,
+  type ContractPreparationReviewSubmitCommandResult,
+  type ContractPreparationReviewDecisionCommandResult,
   type SalesQuoteResponseRecord,
   type SalesQuoteConfirmationRecord,
   type SalesCommandIdentity,
@@ -195,6 +203,29 @@ export async function updateContractPreparationItem(input: {
   config: SalesCommandSigningConfig;
 }): Promise<ContractPreparationItemFollowupCommandResult> {
   return executeContractPreparationItemFollowupCommand(input);
+}
+
+export async function submitContractPreparationReview(input: {
+  identity: SalesCommandIdentity;
+  data: ContractPreparationReviewSubmitInput;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationReviewSubmitCommandResult> {
+  return executeContractPreparationReviewSubmitCommand(input);
+}
+
+export async function decideContractPreparationReview(input: {
+  identity: SalesCommandIdentity;
+  data: ContractPreparationReviewDecisionInput;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationReviewDecisionCommandResult> {
+  return executeContractPreparationReviewDecisionCommand(input);
+}
+
+export async function loadContractPreparationReviews(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationReviewSubmission[]> {
+  return executeContractPreparationReviewListCommand(input);
 }
 
 export type SalesQuoteResponseReadState =
