@@ -3,8 +3,14 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
+import {
+  BUSINESS_SCENARIO_CODES,
+  getScenarioPresentation,
+} from "@/modules/workbench/presentation";
+
 interface Product {
   productId: string;
+  configurationCode: string;
   name: string;
   applicableScenarios: string[];
   verificationStatus: string;
@@ -42,7 +48,7 @@ export function ProductEditForm({ product }: { product: Product }) {
       body: JSON.stringify({
         name: String(form.get("name") ?? ""),
         applicableScenarios: [...form.getAll("applicableScenarios")].map(String),
-        verificationStatus: String(form.get("verificationStatus") ?? ""),
+        verificationStatus: "DEMO_MOCK",
         sourceReference: product.sourceReferences[0],
         specification: {
           capacityKg: number("capacityKg"),
@@ -75,12 +81,10 @@ export function ProductEditForm({ product }: { product: Product }) {
   return (
     <form className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-6 md:grid-cols-3" onSubmit={submit}>
       <input className="admin-input" defaultValue={product.name} name="name" required />
-      <select className="admin-input" defaultValue={product.verificationStatus} name="verificationStatus">
-        <option value="DEMO_MOCK">DEMO_MOCK</option>
-        <option value="UNVERIFIED">UNVERIFIED</option>
-        <option value="VERIFIED">VERIFIED</option>
-        <option value="EXPIRED">EXPIRED</option>
-      </select>
+      <p className="self-center text-xs leading-5 text-slate-500 md:col-span-2">
+        配置标识：{product.configurationCode}（创建后固定）；演示产品状态固定为
+        DEMO_MOCK，公开资料候选请使用登记与人工审核流程。
+      </p>
       <select className="admin-input" name="machineRoomType" defaultValue={product.specification.machineRoomType ?? "UNKNOWN"}>
         <option value="MRL">MRL</option><option value="MR">MR</option><option value="UNKNOWN">UNKNOWN</option>
       </select>
@@ -92,9 +96,15 @@ export function ProductEditForm({ product }: { product: Product }) {
       <select className="admin-input" defaultValue={product.price?.validityStatus ?? "DEMO_MOCK"} name="validityStatus">
         <option value="DEMO_MOCK">DEMO_MOCK</option><option value="VALID">VALID</option><option value="EXPIRED">EXPIRED</option>
       </select>
-      {["OLD_BUILDING_ADDITION","EXISTING_ELEVATOR_RENOVATION","NEW_BUILDING_INSTALLATION"].map((scenario) => (
+      {BUSINESS_SCENARIO_CODES.map((scenario) => (
         <label className="text-sm" key={scenario}>
-          <input defaultChecked={product.applicableScenarios.includes(scenario)} name="applicableScenarios" type="checkbox" value={scenario} /> {scenario}
+          <input
+            defaultChecked={product.applicableScenarios.includes(scenario)}
+            name="applicableScenarios"
+            type="checkbox"
+            value={scenario}
+          />{" "}
+          {getScenarioPresentation(scenario).label}
         </label>
       ))}
       <button className="admin-button md:col-span-3" type="submit">保存并生成新规格版本</button>

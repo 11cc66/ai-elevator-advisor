@@ -1,0 +1,17 @@
+      file_version_id      | recognitionStatus |       extraction_id       | extraction_status
+---------------------------+-------------------+---------------------------+-------------------
+ cmxhy95z00003tmcwlx8e9yh3 | COMPLETED         | cmxhy95z50005tmcwpu2qzcd3 | COMPLETED
+ cmxhy9miw000ltmcwq9mbnzlx | COMPLETED         | cmxhy9mj2000ntmcwckp5v043 | COMPLETED
+(2 rows)
+
+  status   | count
+-----------+-------
+ COMPLETED |     4
+(1 row)
+
+   state   | count
+-----------+-------
+ completed |     4
+(1 row)
+
+

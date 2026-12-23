@@ -3,6 +3,11 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
+import {
+  BUSINESS_SCENARIO_CODES,
+  getScenarioPresentation,
+} from "@/modules/workbench/presentation";
+
 export function ProductForm() {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -23,6 +28,9 @@ export function ProductForm() {
           manufacturerName: String(form.get("manufacturerName") ?? ""),
           brandName: String(form.get("brandName") ?? ""),
           modelCode: String(form.get("modelCode") ?? ""),
+          configurationCode: String(
+            form.get("configurationCode") ?? "",
+          ).trim(),
           name: String(form.get("name") ?? ""),
           description: String(form.get("description") ?? "") || undefined,
           applicableScenarios: [...form.getAll("applicableScenarios")].map(String),
@@ -70,6 +78,15 @@ export function ProductForm() {
       <input className="admin-input" name="manufacturerName" placeholder="虚构厂商名称" required />
       <input className="admin-input" name="brandName" placeholder="虚构品牌" required />
       <input className="admin-input" name="modelCode" placeholder="型号代码" required />
+      <label className="text-sm font-medium">
+        配置标识
+        <input
+          className="admin-input mt-1"
+          name="configurationCode"
+          placeholder="同品牌同型号内唯一，如 1000KG-1.0MPS-MRL"
+          required
+        />
+      </label>
       <input className="admin-input" name="name" placeholder="产品名称" required />
       <input className="admin-input" name="capacityKg" placeholder="载重 kg" type="number" />
       <input className="admin-input" name="speedMps" placeholder="速度 m/s" step="0.01" type="number" />
@@ -86,9 +103,16 @@ export function ProductForm() {
         <option value="MR">有机房 MR</option>
         <option value="UNKNOWN">待确认</option>
       </select>
-      <label className="text-sm"><input name="applicableScenarios" type="checkbox" value="OLD_BUILDING_ADDITION" /> 旧楼加装</label>
-      <label className="text-sm"><input name="applicableScenarios" type="checkbox" value="EXISTING_ELEVATOR_RENOVATION" /> 旧梯改造</label>
-      <label className="text-sm"><input name="applicableScenarios" type="checkbox" value="NEW_BUILDING_INSTALLATION" /> 新楼安装</label>
+      {BUSINESS_SCENARIO_CODES.map((scenario) => (
+        <label className="text-sm" key={scenario}>
+          <input
+            name="applicableScenarios"
+            type="checkbox"
+            value={scenario}
+          />{" "}
+          {getScenarioPresentation(scenario).label}
+        </label>
+      ))}
       {message ? <p className="text-sm text-cyan-800 md:col-span-3">{message}</p> : null}
       <button className="admin-button md:col-span-3" disabled={pending} type="submit">
         {pending ? "正在保存…" : "新增 DEMO_MOCK 产品"}

@@ -1,0 +1,17 @@
+ set_config
+------------
+ post
+(1 row)
+
+ verification_phase | pgboss_state |                 database_name                  |  session_role  |  runtime_role
+--------------------+--------------+------------------------------------------------+----------------+----------------
+ post               | POPULATED    | elevator_windows_mvp_restore_gates_r1_20261211 | temp_superuser | temp_superuser
+(1 row)
+
+DO
+ table_count | sequence_count | function_count
+-------------+----------------+----------------
+          13 |              0 |              6
+(1 row)
+
+

@@ -1,0 +1,12 @@
+             current_database             | db_oid |     cluster_id      | version
+------------------------------------------+--------+---------------------+---------
+ elevator_windows_mvp_restore_r1_20261211 |  16391 | 7717758156090674940 | 18.7
+(1 row)
+
+              rolname               | rolcanlogin
+------------------------------------+-------------
+ elevator_migration_login_v2        | f
+ elevator_pgboss_installer_login_v2 | f
+(2 rows)
+
+

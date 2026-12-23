@@ -58,11 +58,5 @@ export default function nextConfig(phase: string): NextConfig {
     poweredByHeader: false,
     reactStrictMode: true,
     typescript: tsconfigPath ? { tsconfigPath } : undefined,
-    transpilePackages: [
-      "@elevator/build-integrity",
-      "@elevator/contracts",
-      "@elevator/file-storage",
-      "@elevator/shared-ui",
-    ],
   };
 };

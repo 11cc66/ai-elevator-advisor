@@ -34,6 +34,7 @@ const EXCLUDED_WALK_SEGMENTS = new Set([
   ".next",
   ".p13-build",
   ".p13-releases",
+  ".p13-source-map-quarantine",
   "build",
   "coverage",
   "dist",

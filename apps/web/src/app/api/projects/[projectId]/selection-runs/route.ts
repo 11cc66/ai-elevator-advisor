@@ -5,7 +5,7 @@ import { PERMISSIONS } from "@/modules/access/permissions";
 import { requireProjectPermission } from "@/modules/access/policy";
 import { requireApiActor } from "@/modules/auth/api-session";
 import {
-  listSelectionRuns,
+  listPublicSelectionRuns,
   runPreliminarySelection,
 } from "@/modules/selection/service";
 import { parseJsonBody } from "@/server/http/body";
@@ -24,7 +24,7 @@ export async function GET(
     const { actor } = await requireApiActor(request);
     requireProjectPermission(actor, projectId, PERMISSIONS.PROJECT_READ);
     return NextResponse.json(
-      { runs: await listSelectionRuns(projectId) },
+      { runs: await listPublicSelectionRuns(projectId) },
       { headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } },
     );
   } catch (error) {

@@ -1,8 +1,14 @@
 import Link from "next/link";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { buildLoginReturnPath } from "@/modules/auth/login-return";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { getProjectFileDetails } from "@/modules/files/file-query-service";
+import {
+  getChecklistExtractionHref,
+  getChecklistFileListHref,
+  parseChecklistNavigationContext,
+} from "@/modules/files/checklist-upload-navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -15,18 +21,46 @@ function formatSize(sizeBytes: string): string {
 
 export default async function FileDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string; fileId: string }>;
+  searchParams?: Promise<{
+    returnTo?: string | string[];
+    returnQ?: string | string[];
+    returnStatus?: string | string[];
+    projectListReturnTo?: string | string[];
+  }>;
 }) {
   const { projectId, fileId } = await params;
-  await requireProjectPageAccess(projectId, PERMISSIONS.FILE_READ);
+  const query = searchParams ? await searchParams : {};
+  const checklistContext = parseChecklistNavigationContext(query);
+  const authNextPath = buildLoginReturnPath(
+    `/projects/${encodeURIComponent(projectId)}/files/` +
+      encodeURIComponent(fileId),
+    query,
+    [
+      "returnTo",
+      "returnQ",
+      "returnStatus",
+      "projectListReturnTo",
+    ],
+  );
+  await requireProjectPageAccess(
+    projectId,
+    PERMISSIONS.FILE_READ,
+    authNextPath,
+  );
   const file = await getProjectFileDetails(projectId, fileId);
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
       <Link
         className="text-sm text-cyan-800"
-        href={`/projects/${projectId}/files`}
+        href={
+          checklistContext
+            ? getChecklistFileListHref(projectId, checklistContext)
+            : `/projects/${projectId}/files`
+        }
       >
         ← 返回文件列表
       </Link>
@@ -34,7 +68,9 @@ export default async function FileDetailPage({
       <header className="mt-4 rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-semibold">{file.displayName}</h1>
+            <h1 className="break-words text-3xl font-semibold [overflow-wrap:anywhere]">
+              {file.displayName}
+            </h1>
             <p className="mt-2 text-sm text-slate-500">
               {file.customer.organizationName} · {file.dataClassification}
             </p>
@@ -71,7 +107,7 @@ export default async function FileDetailPage({
                           </span>
                         ) : null}
                       </p>
-                      <p className="mt-2 text-sm text-slate-600">
+                      <p className="mt-2 break-words text-sm text-slate-600 [overflow-wrap:anywhere]">
                         {version.originalFilename} ·{" "}
                         {version.detectedMimeType ?? "类型未知"} ·{" "}
                         {formatSize(version.sizeBytes)}
@@ -99,7 +135,17 @@ export default async function FileDetailPage({
                   {version.extractions[0] ? (
                     <Link
                       className="mt-3 inline-block text-sm text-cyan-800"
-                      href={`/projects/${projectId}/files/${file.id}/versions/${version.id}/extractions/${version.extractions[0].id}`}
+                      href={
+                        checklistContext
+                          ? getChecklistExtractionHref(
+                              projectId,
+                              file.id,
+                              version.id,
+                              version.extractions[0].id,
+                              checklistContext,
+                            )
+                          : `/projects/${projectId}/files/${file.id}/versions/${version.id}/extractions/${version.extractions[0].id}`
+                      }
                     >
                       查看最新识别结果
                     </Link>

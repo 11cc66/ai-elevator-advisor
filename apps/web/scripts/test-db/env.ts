@@ -101,6 +101,19 @@ const testEnvSchema = z
       .min(1)
       .max(120)
       .default("测试销售"),
+    TEST_QUOTE_REVIEWER_USERNAME: z
+      .string()
+      .trim()
+      .min(3)
+      .max(64)
+      .regex(/^[A-Za-z0-9_]+$/)
+      .default("test_quote_reviewer"),
+    TEST_QUOTE_REVIEWER_NAME: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .default("测试报价审核员"),
   })
   .superRefine((value, context) => {
     if (

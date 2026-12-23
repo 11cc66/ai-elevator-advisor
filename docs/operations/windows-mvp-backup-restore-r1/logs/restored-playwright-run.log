@@ -1,0 +1,75 @@
+RUN_PHASE_START=INFRASTRUCTURE_PRECHECK
+tri_role_preflight_targets=owner:127.0.0.1:55443/elevator_windows_mvp_restore_r1_20261211;web:127.0.0.1:55443/elevator_windows_mvp_restore_r1_20261211;worker:127.0.0.1:55443/elevator_windows_mvp_restore_r1_20261211
+worker_queue=windows-mvp-merged55-system-jobs
+private_storage_root=<evidence>\restored-private-storage
+next_dist_dir=.p13-releases/backup-restore-3471
+playwright_output_dir=<evidence>\restored-playwright-output
+{"event":"tri_role_database_target_verified","databaseName":"elevator_windows_mvp_restore_r1_20261211","ownerRole":"temp_superuser","webRole":"elevator_web_runtime_v2","workerRole":"elevator_worker_runtime_v2","markerVerified":true,"webRuntimeRoleVerified":true,"workerRuntimeRoleVerified":true,"targetKey":"elevator_windows_mvp_restore_r1_20261211|127.0.0.1|55443|elevator_windows_mvp_restore_r1_20261211"}
+RUN_PHASE_START=INFRASTRUCTURE_WORKER_START
+launcherPid=58276
+databaseRole=elevator_worker_runtime_v2
+workerQueueName=windows-mvp-merged55-system-jobs
+privateStorageRoot=<evidence>\restored-private-storage
+workerReady=true
+RUN_PHASE_START=INFRASTRUCTURE_WEB_START
+baseUrl=http://127.0.0.1:3471
+bindHost=127.0.0.1
+launcherPid=54312
+listenerPid=60080
+listenerOwnedByLauncher=true
+databaseRole=elevator_web_runtime_v2
+workerQueueName=windows-mvp-merged55-system-jobs
+privateStorageRoot=<evidence>\restored-private-storage
+nextDistDir=.p13-releases/backup-restore-3471
+loginReady=true
+RUN_PHASE_START=BUSINESS_PLAYWRIGHT
+PLAYWRIGHT_TEST_START=tests/e2e/customer-login-return.spec.ts
+PLAYWRIGHT_TEST_START=tests/e2e/quote-response-revision.spec.ts
+PLAYWRIGHT_TEST_FILE=tests/e2e/customer-login-return.spec.ts
+
+Running 1 test using 1 worker
+
+(node:59472) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+LOGIN_RETURN_PROJECT_ID=6b980620-3477-4ec3-9020-85ec55d84878
+LOGIN_RETURN_PUBLICATION_ID=b92a8471-2060-48ff-9ba7-220de5ae3cc6
+LOGIN_RETURN_CROSS_PROJECT_ID=57c52188-18b3-4d99-bdd0-1eacb49a93b8
+  ok 1 tests\e2e\customer-login-return.spec.ts:33:1 › customer login returns to authorized application pages (26.5s)
+
+  1 passed (28.7s)
+PLAYWRIGHT_TEST_EXIT=tests/e2e/customer-login-return.spec.ts:0
+PLAYWRIGHT_TEST_FILE=tests/e2e/quote-response-revision.spec.ts
+
+Running 1 test using 1 worker
+
+(node:22296) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+CHECKLIST_BEFORE_RECEIVE={"status":"PENDING","receivedAt":null}
+CHECKLIST_AFTER_RECEIVE={"handoffId":"b694207c-cf5c-4aed-8447-8baf95570db5","attendanceId":"70d869e0-cd7c-416e-aa7a-4a3d97aa7ca4","requirementId":"add43287-7211-4539-b048-906490c2d39d","selectionRunId":"31f3d6c5-7716-4170-a5b4-7b1a3b75e114","label":"DEMO_MOCK 补充井道尺寸图","status":"RECEIVED","receivedAt":"2026-12-10T19:28:14.501Z"}
+QUOTE_RESPONSE_PROJECT_ID=8229a8a4-4286-4b7c-b6eb-f0f1656826ca
+QUOTE_RESPONSE_PROJECT_CODE=DEMO-MVP-630396E7
+OLD_PUBLICATION_ID=f1c4a348-fd59-4c2e-a9e8-148d3bde5233
+NEW_PUBLICATION_ID=81dfd7e0-5ff7-4977-9428-679ff2ccd339
+OLD_RESPONSE_ID=4faeb88d-bdc1-4283-9c38-b9d69b73c28d
+NEW_RESPONSE_ID=6ea46174-604d-4de5-8989-ac442751645f
+NEW_HANDOFF_ID=b694207c-cf5c-4aed-8447-8baf95570db5
+OLD_APPOINTMENT_ID=222d83f4-e357-49e4-82c8-571864488134
+RESCHEDULE_REQUEST_ID=317d77d0-9c10-461f-ae3b-5d9c5487a21c
+REVISED_APPOINTMENT_ID=df011790-b38c-46cc-94b9-84c4397b33f9
+ATTENDANCE_ID=70d869e0-cd7c-416e-aa7a-4a3d97aa7ca4
+CHECKLIST_ITEM_ID=f65243b4-69f3-440a-82be-40501df83345
+FILE_VERSION_ID=cmxhy95z00003tmcwlx8e9yh3
+EXTRACTION_ID=cmxhy95z50005tmcwpu2qzcd3
+PDF_SHA256=c623081858bba1155b51aa5becad5ebb53c8bb382294d5b269afe169d13ae91d
+FOLLOW_UP_CHECKLIST_ITEM_ID=60ddd3f0-33f4-4f91-adfb-a95ad9d2cf82
+FOLLOW_UP_FILE_VERSION_ID=cmxhy9miw000ltmcwq9mbnzlx
+FOLLOW_UP_EXTRACTION_ID=cmxhy9mj2000ntmcwckp5v043
+FOLLOW_UP_PDF_SHA256=58361789ffd8a865698be79bb0535c1d95e7c4b55f99897c77e53919c7dc6f2e
+DOCUMENT_REVIEW_V1_ID=35e3aca4-2860-4fc7-8c98-393fc04e32fa
+DOCUMENT_REVIEW_V2_ID=d5020bf2-8ba8-4621-90f1-621aad36baaa
+  ok 1 tests\e2e\quote-response-revision.spec.ts:277:1 › revised quote response, reschedule, attendance, checklist and document review stay bound (1.8m)
+
+  1 passed (1.9m)
+PLAYWRIGHT_TEST_EXIT=tests/e2e/quote-response-revision.spec.ts:0
+RUN_PHASE_PASS=BUSINESS_PLAYWRIGHT
+

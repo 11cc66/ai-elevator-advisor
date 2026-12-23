@@ -1,0 +1,21 @@
+[
+  {
+    "storageKey": "objects/09283eb6-13ad-4330-9b48-f6f9e2ae89a2",
+    "databaseChecksum": "18B24DEBCEDDBA26346C28F75824FEDEC1B4BBD48ED726135530679EB89D6BDB",
+    "fileChecksum": "18B24DEBCEDDBA26346C28F75824FEDEC1B4BBD48ED726135530679EB89D6BDB",
+    "databaseSize": 915,
+    "fileSize": 915,
+    "checksumMatch": true,
+    "sizeMatch": true
+  },
+  {
+    "storageKey": "objects/c3b38298-528e-4ac4-aa11-a44456e6857a",
+    "databaseChecksum": "58361789FFD8A865698BE79BB0535C1D95E7C4B55F99897C77E53919C7DC6F2E",
+    "fileChecksum": "58361789FFD8A865698BE79BB0535C1D95E7C4B55F99897C77E53919C7DC6F2E",
+    "databaseSize": 909,
+    "fileSize": 909,
+    "checksumMatch": true,
+    "sizeMatch": true
+  }
+]
+

@@ -1,0 +1,74 @@
+RUN_PHASE_START=INFRASTRUCTURE_PRECHECK
+tri_role_preflight_targets=owner:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_final_f65309d_20261211;web:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_final_f65309d_20261211;worker:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_final_f65309d_20261211
+worker_queue=windows-mvp-rerun-r1-final-system-jobs
+private_storage_root=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage-final
+next_dist_dir=.p13-releases/windows-mvp-rerun-r1-final
+playwright_output_dir=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\playwright-output-final
+{"event":"tri_role_database_target_verified","databaseName":"elevator_windows_mvp_rerun_r1_final_f65309d_20261211","ownerRole":"postgres","webRole":"elevator_web_runtime_v2","workerRole":"elevator_worker_runtime_v2","markerVerified":true,"webRuntimeRoleVerified":true,"workerRuntimeRoleVerified":true,"targetKey":"elevator_windows_mvp_rerun_r1_final_f65309d_20261211|127.0.0.1|55442|elevator_windows_mvp_rerun_r1_final_f65309d_20261211"}
+RUN_PHASE_START=INFRASTRUCTURE_WORKER_START
+launcherPid=59588
+databaseRole=elevator_worker_runtime_v2
+workerQueueName=windows-mvp-rerun-r1-final-system-jobs
+privateStorageRoot=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage-final
+workerReady=true
+RUN_PHASE_START=INFRASTRUCTURE_WEB_START
+baseUrl=http://127.0.0.1:3467
+bindHost=127.0.0.1
+launcherPid=59928
+listenerPid=51536
+listenerOwnedByLauncher=true
+databaseRole=elevator_web_runtime_v2
+workerQueueName=windows-mvp-rerun-r1-final-system-jobs
+privateStorageRoot=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage-final
+nextDistDir=.p13-releases/windows-mvp-rerun-r1-final
+loginReady=true
+RUN_PHASE_START=BUSINESS_PLAYWRIGHT
+PLAYWRIGHT_TEST_START=tests/e2e/quote-response-revision.spec.ts
+PLAYWRIGHT_TEST_START=tests/e2e/customer-login-return.spec.ts
+PLAYWRIGHT_TEST_FILE=tests/e2e/quote-response-revision.spec.ts
+
+Running 1 test using 1 worker
+
+(node:5888) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+CHECKLIST_BEFORE_RECEIVE={"status":"PENDING","receivedAt":null}
+CHECKLIST_AFTER_RECEIVE={"handoffId":"5e521189-b5ff-4c95-a595-53a67733d098","attendanceId":"fa55aa44-4197-4874-87b8-85cf5f1484b7","requirementId":"ca763434-2444-4a66-8395-8ae0e9172414","selectionRunId":"eb865eba-d52c-49dc-8d49-bf9cee0ea90f","label":"DEMO_MOCK 补充井道尺寸图","status":"RECEIVED","receivedAt":"2026-12-10T18:24:27.689Z"}
+QUOTE_RESPONSE_PROJECT_ID=a3d1485d-f23f-47d4-9276-ce97663378ff
+QUOTE_RESPONSE_PROJECT_CODE=DEMO-MVP-CCFE742A
+OLD_PUBLICATION_ID=d387fa83-8a85-4aca-8c16-79881b01e57c
+NEW_PUBLICATION_ID=18b5328f-5759-44c3-8a01-ad00bb90cc2f
+OLD_RESPONSE_ID=8f242c4e-fa1b-453c-bf38-ccd916f516a6
+NEW_RESPONSE_ID=15712c84-701d-4495-8b6f-9333908f3579
+NEW_HANDOFF_ID=5e521189-b5ff-4c95-a595-53a67733d098
+OLD_APPOINTMENT_ID=9f3b8aab-e1a7-42ea-9222-f7fb0b517b33
+RESCHEDULE_REQUEST_ID=3174110c-88e7-4752-b395-cf96164f6ed4
+REVISED_APPOINTMENT_ID=1039a0b0-5b6f-4459-98d0-8c05b4f74f4a
+ATTENDANCE_ID=fa55aa44-4197-4874-87b8-85cf5f1484b7
+CHECKLIST_ITEM_ID=aba20160-5922-4c6a-ba04-e9ca9d94ca26
+FILE_VERSION_ID=cmxhvz5t00003tmrkk0sjcfap
+EXTRACTION_ID=cmxhvz5t70005tmrkiww03cag
+PDF_SHA256=9d100a5dcf0768454a122419eb3c4d22d18452b6c515d52bbf217d152040e1dc
+FOLLOW_UP_CHECKLIST_ITEM_ID=a236ab00-2d65-47ee-a7a0-e2eb04054303
+FOLLOW_UP_FILE_VERSION_ID=cmxhvzld1000jtmrk2etcu7ht
+FOLLOW_UP_EXTRACTION_ID=cmxhvzld8000ltmrkhx2fyyz6
+FOLLOW_UP_PDF_SHA256=58361789ffd8a865698be79bb0535c1d95e7c4b55f99897c77e53919c7dc6f2e
+DOCUMENT_REVIEW_V1_ID=c1b69a4d-d156-436a-a3b8-25f1a6556146
+DOCUMENT_REVIEW_V2_ID=37417573-2544-4587-9cd5-48fc9467f383
+  ok 1 tests\e2e\quote-response-revision.spec.ts:277:1 › revised quote response, reschedule, attendance, checklist and document review stay bound (2.0m)
+
+  1 passed (2.1m)
+PLAYWRIGHT_TEST_EXIT=tests/e2e/quote-response-revision.spec.ts:0
+PLAYWRIGHT_TEST_FILE=tests/e2e/customer-login-return.spec.ts
+
+Running 1 test using 1 worker
+
+(node:45560) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+LOGIN_RETURN_PROJECT_ID=a3d1485d-f23f-47d4-9276-ce97663378ff
+LOGIN_RETURN_PUBLICATION_ID=18b5328f-5759-44c3-8a01-ad00bb90cc2f
+LOGIN_RETURN_CROSS_PROJECT_ID=cfed788b-af86-4519-a8a3-b84987ba3951
+  ok 1 tests\e2e\customer-login-return.spec.ts:33:1 › customer login returns to authorized application pages (20.3s)
+
+  1 passed (22.2s)
+PLAYWRIGHT_TEST_EXIT=tests/e2e/customer-login-return.spec.ts:0
+RUN_PHASE_PASS=BUSINESS_PLAYWRIGHT

@@ -1,0 +1,89 @@
+RUN_PHASE_START=INFRASTRUCTURE_PRECHECK
+tri_role_preflight_targets=owner:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_f65309d_20261211;web:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_f65309d_20261211;worker:127.0.0.1:55442/elevator_windows_mvp_rerun_r1_f65309d_20261211
+worker_queue=windows-mvp-rerun-r1-system-jobs
+private_storage_root=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage
+next_dist_dir=.p13-releases/windows-mvp-rerun-r1
+playwright_output_dir=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\playwright-output
+{"event":"tri_role_database_target_verified","databaseName":"elevator_windows_mvp_rerun_r1_f65309d_20261211","ownerRole":"postgres","webRole":"elevator_web_runtime_v2","workerRole":"elevator_worker_runtime_v2","markerVerified":true,"webRuntimeRoleVerified":true,"workerRuntimeRoleVerified":true,"targetKey":"elevator_windows_mvp_rerun_r1_f65309d_20261211|127.0.0.1|55442|elevator_windows_mvp_rerun_r1_f65309d_20261211"}
+RUN_PHASE_START=INFRASTRUCTURE_WORKER_START
+launcherPid=46376
+databaseRole=elevator_worker_runtime_v2
+workerQueueName=windows-mvp-rerun-r1-system-jobs
+privateStorageRoot=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage
+workerReady=true
+RUN_PHASE_START=INFRASTRUCTURE_WEB_START
+baseUrl=http://127.0.0.1:3467
+bindHost=127.0.0.1
+launcherPid=54724
+listenerPid=55176
+listenerOwnedByLauncher=true
+databaseRole=elevator_web_runtime_v2
+workerQueueName=windows-mvp-rerun-r1-system-jobs
+privateStorageRoot=D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\private-storage
+nextDistDir=.p13-releases/windows-mvp-rerun-r1
+loginReady=true
+RUN_PHASE_START=BUSINESS_PLAYWRIGHT
+
+Running 2 tests using 1 worker
+
+(node:23816) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  x  1 tests\e2e\customer-login-return.spec.ts:33:1 › customer login returns to authorized application pages (531ms)
+(node:55620) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+CHECKLIST_BEFORE_RECEIVE={"status":"PENDING","receivedAt":null}
+CHECKLIST_AFTER_RECEIVE={"handoffId":"f592dc09-50e5-4e18-bfac-84ecdfb4a129","attendanceId":"b1ae729d-b169-4413-9b62-a5d31d266a79","requirementId":"c7341390-a187-482c-8e75-9ef9e74c78ec","selectionRunId":"18f441b0-db6b-4141-a6e4-eb4890d6ed5b","label":"DEMO_MOCK 补充井道尺寸图","status":"RECEIVED","receivedAt":"2026-12-10T18:19:54.024Z"}
+QUOTE_RESPONSE_PROJECT_ID=1fb5cd7b-c42d-492a-ad16-b804ce741b9c
+QUOTE_RESPONSE_PROJECT_CODE=DEMO-MVP-2444AEA1
+OLD_PUBLICATION_ID=02e404d0-33e3-44d2-add0-c719f5797b26
+NEW_PUBLICATION_ID=33137108-9f38-4c25-94e6-420aa75ae16a
+OLD_RESPONSE_ID=5d67eabb-14f6-4155-9791-9470b7758d99
+NEW_RESPONSE_ID=5171ff1d-2490-4845-a0c8-61b913ddaea0
+NEW_HANDOFF_ID=f592dc09-50e5-4e18-bfac-84ecdfb4a129
+OLD_APPOINTMENT_ID=e6896110-486a-4f10-96bc-8cf212965bc4
+RESCHEDULE_REQUEST_ID=28e4cf30-33c7-457a-a3c2-1baea83f1783
+REVISED_APPOINTMENT_ID=4b6033ac-3bd0-4dcf-99d3-06bc75cd0b21
+ATTENDANCE_ID=b1ae729d-b169-4413-9b62-a5d31d266a79
+CHECKLIST_ITEM_ID=312a6985-f28b-45b1-9c3e-0e05f2318483
+FILE_VERSION_ID=cmxhvtaw00003tmkorssiux38
+EXTRACTION_ID=cmxhvtaw60005tmkoj7h8hsbq
+PDF_SHA256=f27abb11942a809887f3bed22d3285aee3d7e510cbe424ecb3ab87da5f911d5f
+FOLLOW_UP_CHECKLIST_ITEM_ID=82774ac9-8c70-4b0e-8f81-3b2b05972baf
+FOLLOW_UP_FILE_VERSION_ID=cmxhvtrfw000htmkok6r8evgl
+FOLLOW_UP_EXTRACTION_ID=cmxhvtrg2000jtmkoxg9a7f0t
+FOLLOW_UP_PDF_SHA256=58361789ffd8a865698be79bb0535c1d95e7c4b55f99897c77e53919c7dc6f2e
+DOCUMENT_REVIEW_V1_ID=21e846c9-901d-486e-8bef-0d7869aaadfa
+DOCUMENT_REVIEW_V2_ID=8c1fe3f1-a3a1-4b6a-850e-1c0a5b50d936
+  ok 2 tests\e2e\quote-response-revision.spec.ts:277:1 › revised quote response, reschedule, attendance, checklist and document review stay bound (2.0m)
+
+
+  1) tests\e2e\customer-login-return.spec.ts:33:1 › customer login returns to authorized application pages
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 0
+    Received:   0
+
+      72 |       .map((assignment) => assignment.projectId)
+      73 |       .filter((value): value is string => Boolean(value));
+    > 74 |     expect(projectIds.length).toBeGreaterThan(0);
+         |                               ^
+      75 |
+      76 |     const publication =
+      77 |       await ownerPrisma.quotationDraftPublication.findFirst({
+        at D:\thinkbook\Desktop\项目归档\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211\apps\web\tests\e2e\customer-login-return.spec.ts:74:31
+
+    Error Context: ..\..\..\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\playwright-output\customer-login-return-cust-311d2-uthorized-application-pages\error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\..\..\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\playwright-output\customer-login-return-cust-311d2-uthorized-application-pages\trace.zip
+    Usage:
+
+        pnpm exec playwright show-trace ..\..\..\ai-elevator-advisor-windows-mvp-rerun-r1-f65309d-20261211-evidence\playwright-output\customer-login-return-cust-311d2-uthorized-application-pages\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    tests\e2e\customer-login-return.spec.ts:33:1 › customer login returns to authorized application pages
+  1 passed (2.1m)
+RUN_FAILURE phase=BUSINESS_PLAYWRIGHT exitCode=1

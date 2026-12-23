@@ -26,10 +26,20 @@ export default async function AdminLayout({
     [...actor.projectPermissions.values()].some((permissions) =>
       permissions.has(PERMISSIONS.SALES_MANAGE),
     );
+  const canReviewQuotes =
+    actor.globalPermissions.has(PERMISSIONS.QUOTE_REVIEW) ||
+    [...actor.projectPermissions.values()].some((permissions) =>
+      permissions.has(PERMISSIONS.QUOTE_REVIEW),
+    );
+  const canReviewSurveyDocuments =
+    actor.globalPermissions.has(PERMISSIONS.SURVEY_REVIEW) ||
+    [...actor.projectPermissions.values()].some((permissions) =>
+      permissions.has(PERMISSIONS.SURVEY_REVIEW),
+    );
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="min-h-screen bg-slate-100 text-slate-900 print:bg-white">
+      <header className="border-b border-slate-200 bg-white print:hidden">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
           <Link className="font-semibold" href="/admin">
             AI 电梯选型顾问 · 开发后台
@@ -39,12 +49,27 @@ export default async function AdminLayout({
             <Link href="/admin/projects">项目</Link>
             {canManageCatalog ? <Link href="/admin/products">产品目录</Link> : null}
             {canViewSales ? <Link href="/admin/sales">销售跟进</Link> : null}
+            {canReviewQuotes ? (
+              <Link href="/admin/quote-reviews">报价审核</Link>
+            ) : null}
+            {canReviewQuotes ? (
+              <Link href="/admin/contract-preparation-reviews">
+                合同准备复核
+              </Link>
+            ) : null}
+            {canReviewSurveyDocuments ? (
+              <Link href="/admin/survey-document-reviews">
+                勘察资料审核
+              </Link>
+            ) : null}
             <span>{session.user.name}</span>
             <LogoutButton />
           </nav>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl px-6 py-8">{children}</main>
+      <main className="mx-auto w-full max-w-6xl px-6 py-8 print:max-w-none print:p-0">
+        {children}
+      </main>
     </div>
   );
 }

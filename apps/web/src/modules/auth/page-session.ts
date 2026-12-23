@@ -36,18 +36,11 @@ export async function requireAdminPermission(permission: PermissionCode) {
   };
 }
 
-export function safeAdminNextPath(value: string | undefined): string {
-  return value?.startsWith("/admin") ||
-    value?.startsWith("/projects/")
-    ? value
-    : "/admin";
-}
-
 export async function requireProjectPageAccess(
   projectId: string,
   permission: PermissionCode,
+  nextPath = `/projects/${projectId}/files`,
 ) {
-  const nextPath = `/projects/${projectId}/files`;
   const session = await requirePageSession(nextPath);
   const actor = await loadActor(session.user.id);
 

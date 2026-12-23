@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "db:bootstrap:pgboss": "tsx scripts/bootstrap-pgboss.ts",
+    "pgboss:acceptance:enqueue": "tsx scripts/enqueue-maintenance-check.ts",
     "build": "tsx scripts/build-secure.ts",
     "start": "node scripts/start-secure.mjs",
     "typecheck": "tsc --noEmit",

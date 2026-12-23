@@ -1,0 +1,101 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+import { FormFeedback } from "@/components/form-feedback";
+
+export function SurveyAppointmentProposalForm({
+  projectId,
+  handoffId,
+}: {
+  projectId: string;
+  handoffId: string;
+}) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [kind, setKind] = useState<"success" | "error" | "info">("info");
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submit(formData: FormData) {
+    if (pending) {
+      return;
+    }
+    const localTime = String(formData.get("proposedAt") ?? "").trim();
+    if (!localTime) {
+      setKind("error");
+      setMessage("请选择预约时间。");
+      return;
+    }
+    const proposedAt = new Date(localTime);
+    if (Number.isNaN(proposedAt.getTime())) {
+      setKind("error");
+      setMessage("预约时间格式无效。");
+      return;
+    }
+    setPending(true);
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/admin/sales/${encodeURIComponent(handoffId)}/survey-appointments`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId,
+            handoffId,
+            proposedAt: proposedAt.toISOString(),
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as
+        | { error?: { message?: string } }
+        | null;
+      setKind(response.ok ? "success" : "error");
+      setMessage(
+        response.ok
+          ? "勘察预约提案已发出，等待客户确认。"
+          : body?.error?.message ?? "预约提案保存失败。",
+      );
+      if (response.ok) {
+        router.refresh();
+      }
+    } catch (error) {
+      setKind("error");
+      setMessage(
+        error instanceof Error ? error.message : "预约提案保存失败。",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form
+      className="mt-3 flex flex-wrap items-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit(new FormData(event.currentTarget));
+      }}
+    >
+      <label className="block">
+        <span className="text-xs font-medium text-slate-700">
+          新预约时间
+        </span>
+        <input
+          className="admin-input mt-1"
+          disabled={pending}
+          name="proposedAt"
+          required
+          type="datetime-local"
+        />
+      </label>
+      <button className="admin-button-secondary" disabled={pending} type="submit">
+        {pending ? "正在提交…" : "提出勘察预约"}
+      </button>
+      <div className="basis-full">
+        <FormFeedback kind={kind} message={message} />
+      </div>
+    </form>
+  );
+}

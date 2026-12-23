@@ -6,6 +6,7 @@ import {
   loginCredentialsSchema,
   productCreateSchema,
   requirementDraftSchema,
+  requirementUpdateSchema,
   uploadIntentSchema,
 } from "../src/index.js";
 
@@ -106,12 +107,38 @@ describe("Phase 2 contracts", () => {
     ]);
   });
 
+  it("expresses optional-field clearing and optimistic version checks explicitly", () => {
+    expect(
+      requirementUpdateSchema.parse({
+        floorHeight: 3,
+        clearFields: ["buildingHeight"],
+        expectedVersion: 4,
+      }),
+    ).toMatchObject({
+      floorHeight: 3,
+      clearFields: ["buildingHeight"],
+      expectedVersion: 4,
+    });
+    expect(
+      requirementUpdateSchema.safeParse({
+        buildingHeight: 24,
+        clearFields: ["buildingHeight"],
+      }).success,
+    ).toBe(false);
+    expect(
+      requirementUpdateSchema.safeParse({
+        clearFields: ["installationScenario"],
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects impossible product price ranges", () => {
     expect(
       productCreateSchema.safeParse({
         manufacturerName: "虚构厂商",
         brandName: "虚构品牌",
         modelCode: "DEMO-1",
+        configurationCode: "CONFIG-1",
         name: "DEMO 产品",
         applicableScenarios: ["OLD_BUILDING_ADDITION"],
         verificationStatus: "DEMO_MOCK",
@@ -130,6 +157,7 @@ describe("Phase 2 contracts", () => {
       manufacturerName: "虚构厂商",
       brandName: "虚构品牌",
       modelCode: "DEMO-SOURCE",
+      configurationCode: "CONFIG-1",
       name: "DEMO 来源校验产品",
       applicableScenarios: ["OLD_BUILDING_ADDITION"],
       specification: { machineRoomType: "MRL" },

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   requirementDraftSchema,
   type InstallationScenario,
@@ -11,11 +13,20 @@ import {
   conversationBelongsToProject,
   createConversation,
   createRequirementVersion,
+  finishAdvisorRequirementTurn,
   getLatestRequirement,
   listConversations,
   listMessages,
 } from "../mvp/store";
-import { MockAIProvider } from "./mock-provider";
+import {
+  applyAdvisorRequirementFieldSources,
+  clearRequirementFields,
+} from "@/modules/files/document-requirement-fields";
+import { deriveMissingRequirementFields } from "./missing-fields";
+import {
+  getMissingFieldQuestions,
+  MockAIProvider,
+} from "./mock-provider";
 
 const provider = new MockAIProvider();
 
@@ -24,39 +35,54 @@ export async function startAdvisorConversation(input: {
   userId: string;
   installationScenario: InstallationScenario;
 }) {
+  const current = await getLatestRequirement(input.projectId);
   const conversation = await createConversation({
     projectId: input.projectId,
     userId: input.userId,
   });
-  const initialFields = requirementDraftSchema.parse({
-    installationScenario: input.installationScenario,
-    missingFields: [
-      "buildingUse",
-      "floorCount",
-      "buildingHeightOrFloorHeight",
-      "budgetMax",
-      "externalInstallationAllowed",
-    ],
-    professionalReviewRequired: true,
-    fieldSources: {},
-  });
-  await createRequirementVersion({
-    projectId: input.projectId,
-    conversationId: conversation.id,
-    installationScenario: input.installationScenario,
-    fields: initialFields,
-    missingFields: initialFields.missingFields,
-    createdById: input.userId,
-    source: "MOCK_AI",
-  });
-  await appendMessage({
-    conversationId: conversation.id,
-    role: "ASSISTANT",
-    provider: "MOCK",
-    content:
-      "您好，我是 Mock AI 电梯顾问。请描述建筑用途、楼层、层高、预算和外装条件。\n" +
-      "以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
-  });
+  if (!current) {
+    const missingFields = deriveMissingRequirementFields(
+      input.installationScenario,
+      {},
+    );
+    const initialFields = requirementDraftSchema.parse({
+      installationScenario: input.installationScenario,
+      missingFields,
+      professionalReviewRequired: true,
+      fieldSources: {},
+    });
+    await createRequirementVersion({
+      projectId: input.projectId,
+      conversationId: conversation.id,
+      installationScenario: input.installationScenario,
+      fields: initialFields,
+      missingFields: initialFields.missingFields,
+      createdById: input.userId,
+      source: "MOCK_AI",
+    });
+    const initialQuestions = getMissingFieldQuestions(
+      missingFields,
+      missingFields.length,
+    );
+    await appendMessage({
+      conversationId: conversation.id,
+      role: "ASSISTANT",
+      provider: "MOCK",
+      content:
+        "您好，我是 Mock AI 电梯顾问。当前还需要确认：\n" +
+        initialQuestions.map((question) => `· ${question}`).join("\n") +
+        "\n以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
+    });
+  } else {
+    await appendMessage({
+      conversationId: conversation.id,
+      role: "ASSISTANT",
+      provider: "MOCK",
+      content:
+        "顾问会话已建立。现有需求仍会保留，您可以继续补充或更正。\n" +
+        "以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
+    });
+  }
   return conversation;
 }
 
@@ -64,8 +90,8 @@ export async function sendAdvisorMessage(input: {
   projectId: string;
   conversationId: string;
   userId: string;
-  installationScenario: InstallationScenario;
   content: string;
+  expectedRequirementVersion?: number;
 }) {
   const belongs = await conversationBelongsToProject(
     input.conversationId,
@@ -80,56 +106,74 @@ export async function sendAdvisorMessage(input: {
   }
 
   const current = await getLatestRequirement(input.projectId);
-  const currentFields: Partial<RequirementDraft> =
-    current?.conversationId === input.conversationId
-      ? current.fields
-      : { installationScenario: input.installationScenario };
-
-  const userMessage = await appendMessage({
-    conversationId: input.conversationId,
-    role: "USER",
-    provider: "MOCK",
-    content: input.content,
-  });
+  if (!current) {
+    throw new AppError(
+      "REQUIREMENT_NOT_FOUND",
+      "需求草稿不存在。",
+      404,
+    );
+  }
+  if (
+    input.expectedRequirementVersion !== undefined &&
+    input.expectedRequirementVersion !== current.version
+  ) {
+    throw new AppError(
+      "REQUIREMENT_VERSION_CONFLICT",
+      "需求已在其他页面更新，请刷新后重新发送本次补答；页面中的未保存内容不会被清除。",
+      409,
+    );
+  }
+  const currentFields: RequirementDraft =
+    current.fields;
+  const occurredAt = new Date();
+  const userMessageId = randomUUID();
   const reply = await provider.reply({
-    installationScenario: input.installationScenario,
+    installationScenario: current.installationScenario,
     currentRequirement: currentFields,
-    userMessage: userMessage.content,
+    userMessage: input.content,
   });
 
+  const sourceAdjusted = applyAdvisorRequirementFieldSources({
+    current: currentFields,
+    fieldUpdates: reply.requirementPatch,
+    messageId: userMessageId,
+    conversationId: input.conversationId,
+    provider: reply.provider,
+    actorUserId: input.userId,
+    updatedAt: occurredAt,
+  });
+  const afterClears = clearRequirementFields({
+    current: sourceAdjusted.fields,
+    fieldsToClear: reply.requirementClears,
+  });
   const fields = requirementDraftSchema.parse({
-    ...currentFields,
-    ...reply.requirementPatch,
-    installationScenario: input.installationScenario,
+    ...afterClears,
+    installationScenario: current.installationScenario,
     missingFields: reply.missingFields,
     professionalReviewRequired: true,
-    fieldSources: {
-      ...currentFields.fieldSources,
-      ...Object.fromEntries(
-        Object.keys(reply.requirementPatch)
-          .filter((key) => key !== "installationScenario")
-          .map((key) => [key, `advisor-message:${userMessage.id}`]),
-      ),
-    },
   });
-  const requirement = await createRequirementVersion({
+  const assistantMessageId = randomUUID();
+  return finishAdvisorRequirementTurn({
     projectId: input.projectId,
     conversationId: input.conversationId,
-    installationScenario: input.installationScenario,
+    expectedRequirementId: current.id,
+    expectedRequirementVersion: current.version,
+    installationScenario: current.installationScenario,
     fields,
     missingFields: reply.missingFields,
     createdById: input.userId,
     source: "MOCK_AI",
+    occurredAt,
+    userMessage: {
+      id: userMessageId,
+      content: input.content,
+    },
+    assistantMessage: {
+      id: assistantMessageId,
+      content: reply.answerText,
+      structuredPayload: reply,
+    },
   });
-  const assistantMessage = await appendMessage({
-    conversationId: input.conversationId,
-    role: "ASSISTANT",
-    provider: reply.provider,
-    content: reply.answerText,
-    structuredPayload: reply,
-  });
-
-  return { assistantMessage, requirement };
 }
 
 export async function getAdvisorConversation(input: {

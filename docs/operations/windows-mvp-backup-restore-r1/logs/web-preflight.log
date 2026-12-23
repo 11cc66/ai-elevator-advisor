@@ -1,0 +1,7 @@
+tri_role_preflight_targets=owner:127.0.0.1:55444/elevator_windows_mvp_restore_gates_r1_20261211;web:127.0.0.1:55444/elevator_windows_mvp_restore_gates_r1_20261211;worker:127.0.0.1:55444/elevator_windows_mvp_restore_gates_r1_20261211
+worker_queue=windows-mvp-merged55-system-jobs
+private_storage_root=<LOCAL_EVIDENCE>\positive-gates-r5\restored-private-storage
+next_dist_dir=.p13-releases/restore-gates-3472
+playwright_output_dir=<LOCAL_EVIDENCE>\positive-gates-r5\restored-playwright-output
+{"event":"tri_role_database_target_verified","databaseName":"elevator_windows_mvp_restore_gates_r1_20261211","ownerRole":"temp_superuser","webRole":"elevator_web_runtime_v2","workerRole":"elevator_worker_runtime_v2","markerVerified":true,"webRuntimeRoleVerified":true,"workerRuntimeRoleVerified":true,"targetKey":"elevator_windows_mvp_restore_gates_r1_20261211|127.0.0.1|55444|elevator_windows_mvp_restore_gates_r1_20261211"}
+
