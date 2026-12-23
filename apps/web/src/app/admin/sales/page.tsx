@@ -31,6 +31,7 @@ import {
 import {
   loadSalesAssignmentInbox,
   loadSalesQualificationInbox,
+  loadSalesReassignmentInbox,
 } from "@/modules/mvp/sales-assignment";
 import { listSalesHandoffs } from "@/modules/mvp/store";
 import {
@@ -53,6 +54,7 @@ import { buildSalesWorkbenchTodos } from "@/modules/workbench/sales-workbench-to
 import { FollowUpForm } from "./follow-up-form";
 import { SalesAssignmentForm } from "./sales-assignment-form";
 import { SalesQualificationForm } from "./sales-qualification-form";
+import { SalesReassignmentForm } from "./sales-reassignment-form";
 import { SalesWorkbenchTodosPanel } from "./sales-workbench-todos-panel";
 import {
   SalesInitialScreeningSummaryPanel,
@@ -151,6 +153,10 @@ export default async function SalesPage() {
         config: commandConfig,
       })
     : await listSalesHandoffs();
+  const reassignmentInbox =
+    canAssignSales && commandConfig
+      ? await loadSalesReassignmentInbox({ handoffs: all })
+      : null;
   const quoteResponseState = commandConfig
     ? await loadSalesQuoteResponseState({
         identity: {
@@ -409,6 +415,88 @@ export default async function SalesPage() {
           ) : (
             <p className="mt-4 rounded-lg border border-dashed border-cyan-300 bg-white p-4 text-sm text-slate-600">
               当前没有满足精确上下文且尚未分配销售的交接。
+            </p>
+          )}
+        </section>
+      ) : null}
+      {canAssignSales ? (
+        <section
+          className="rounded-2xl border border-indigo-200 bg-indigo-50 p-6"
+          data-sales-reassignment-section
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-indigo-900">
+                管理员操作
+              </p>
+              <h2 className="mt-1 text-xl font-semibold">
+                销售负责人改派
+              </h2>
+              <p className="mt-1 text-sm leading-6 text-slate-600">
+                仅对当前未关闭且需求、选型上下文有效的交接改派给具备销售资格的账号。
+                保留交接、需求、选型及既有报价、草稿和复核记录；改派原因仅内部可见。
+              </p>
+            </div>
+            <StatusBadge
+              label={`${reassignmentInbox?.handoffs.length ?? 0} 条可改派交接`}
+              tone={reassignmentInbox?.handoffs.length ? "info" : "neutral"}
+            />
+          </div>
+          {!commandConfig ? (
+            <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+              销售负责人改派命令未配置，当前不会开放改派操作。
+            </p>
+          ) : reassignmentInbox?.handoffs.length ? (
+            <div className="mt-4 space-y-4">
+              {reassignmentInbox.handoffs.map((reassignable) => (
+                <article
+                  className="rounded-xl border border-indigo-200 bg-white p-4"
+                  data-sales-reassignment-card={reassignable.handoffId}
+                  data-sales-reassignment-assignment-version={
+                    reassignable.assignmentVersion ?? "LEGACY"
+                  }
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="break-words font-semibold">
+                        {reassignable.projectName}
+                      </h3>
+                      <p
+                        className="mt-1 break-words text-sm text-slate-700"
+                        data-sales-reassignment-current-owner={
+                          reassignable.assignedToId
+                        }
+                      >
+                        当前负责人：{reassignable.assignedToName}（
+                        {reassignable.assignedToUsername}）
+                      </p>
+                      <p className="mt-1 break-all text-xs text-slate-500">
+                        交接 {reassignable.handoffId} · 需求{" "}
+                        {reassignable.requirementId} · 选型{" "}
+                        {reassignable.selectionRunId}
+                      </p>
+                    </div>
+                    <StatusBadge
+                      label={getSalesStatusPresentation(reassignable.status).label}
+                      tone={getSalesStatusPresentation(reassignable.status).tone}
+                    />
+                  </div>
+                  {reassignable.summary ? (
+                    <p className="mt-2 break-words text-sm text-slate-600">
+                      {reassignable.summary}
+                    </p>
+                  ) : null}
+                  <SalesReassignmentForm
+                    candidates={reassignmentInbox.candidates}
+                    handoff={reassignable}
+                    key={`${reassignable.handoffId}:${reassignable.assignedToId}:${reassignable.assignmentVersion ?? "LEGACY"}`}
+                  />
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-4 rounded-lg border border-dashed border-indigo-300 bg-white p-4 text-sm text-slate-600">
+              当前没有可改派的已分配交接（仅列出未关闭且选型上下文有效的交接）。
             </p>
           )}
         </section>

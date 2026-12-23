@@ -26,6 +26,7 @@ import type {
   QuoteResponseType,
   QuoteRevisionCreateInput,
   SalesFollowUpInput,
+  SalesHandoffReassignInput,
   SalesHandoffReviewShareMode,
   SurveyChecklistAddInput,
   SurveyChecklistReceiveInput,
@@ -80,6 +81,9 @@ const CONTRACT_PREPARATION_REVIEW_COMMAND_NAMES = [
   "app_sales_submit_contract_preparation_review_v1",
   "app_sales_decide_contract_preparation_review_v1",
   "app_list_contract_preparation_reviews_v1",
+] as const;
+const SALES_HANDOFF_REASSIGN_COMMAND_NAMES = [
+  "app_sales_reassign_handoff_v1",
 ] as const;
 const SALES_QUOTE_RESPONSE_FOLLOW_UP_COMMAND_NAMES = [
   "app_append_sales_quote_response_followup_v1",
@@ -198,6 +202,18 @@ export interface SalesAssignmentCommandResult {
   outcome: "OK";
   handoffId: string;
   assignedUserId: string;
+  replayed: boolean;
+}
+
+export interface SalesHandoffReassignCommandResult {
+  outcome: "OK";
+  projectId: string;
+  handoffId: string;
+  previousAssigneeId: string;
+  assignedUserId: string;
+  assignmentVersion: string;
+  reason: string;
+  createdAt: Date;
   replayed: boolean;
 }
 
@@ -982,6 +998,7 @@ export interface SalesHandoffCommandReadRecord {
   boundRequirementId: string | null;
   boundSelectionRunId: string | null;
   assignedToId: string | null;
+  assignmentVersion: string | null;
   status:
     | "PENDING_FOLLOW_UP"
     | "IN_FOLLOW_UP"
@@ -1047,6 +1064,18 @@ interface SalesAssignmentCommandRow {
   outcome: string;
   handoffId: string | null;
   assignedUserId: string | null;
+  replayed: boolean;
+}
+
+interface SalesHandoffReassignCommandRow {
+  outcome: string;
+  projectId: string | null;
+  handoffId: string | null;
+  previousAssigneeId: string | null;
+  assignedUserId: string | null;
+  assignmentVersion: string | null;
+  reason: string | null;
+  createdAt: Date | null;
   replayed: boolean;
 }
 
@@ -1371,6 +1400,16 @@ export function isContractPreparationReviewCommandUnavailable(
   );
 }
 
+export function isSalesHandoffReassignCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    SALES_HANDOFF_REASSIGN_COMMAND_NAMES,
+    "SALES_HANDOFF_REASSIGN_COMMAND_UNAVAILABLE",
+  );
+}
+
 export function isSalesQuoteResponseFollowUpCommandUnavailable(
   error: unknown,
 ): boolean {
@@ -1477,6 +1516,14 @@ function contractPreparationReviewCommandUnavailable(): never {
   throw new AppError(
     "CONTRACT_PREPARATION_REVIEW_COMMAND_UNAVAILABLE",
     "合同准备内部复核命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function salesHandoffReassignCommandUnavailable(): never {
+  throw new AppError(
+    "SALES_HANDOFF_REASSIGN_COMMAND_UNAVAILABLE",
+    "销售负责人改派命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -1788,6 +1835,24 @@ export function buildSalesAssignmentPayload(input: {
   ].join("|");
 }
 
+export function buildSalesHandoffReassignPayload(
+  input: SalesHandoffReassignInput,
+): string {
+  return [
+    canonicalFieldV2("SALES_HANDOFF_REASSIGN"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2("expectedAssigneeId"),
+    canonicalFieldV2(input.expectedAssigneeId),
+    canonicalFieldV2("expectedAssignmentVersion"),
+    canonicalFieldV2(input.expectedAssignmentVersion),
+    canonicalFieldV2("newAssigneeId"),
+    canonicalFieldV2(input.salesUserId),
+    canonicalFieldV2("reason"),
+    canonicalFieldV2(input.reason.trim()),
+  ].join("|");
+}
+
 export function buildSalesQualificationPayload(input: {
   salesUserId: string;
 }): string {
@@ -2068,6 +2133,7 @@ export function signSalesActorClaim(input: {
     | "SALES_HANDOFF_REVIEW_SUMMARY"
     | "SALES_FOLLOW_UP_NOTE"
     | "SALES_ASSIGN"
+    | "SALES_HANDOFF_REASSIGN"
     | "SALES_QUALIFY"
     | "PROJECT_REVIEWER_ASSIGN"
     | "PROJECT_REVIEWER_REVOKE"
@@ -2348,6 +2414,38 @@ function mapRejectedCommand(
     throw new AppError(
       "SALES_ASSIGNMENT_CONFLICT",
       "交接已被其他销售账号分配，本次请求未生效。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SALES_HANDOFF_REASSIGN_CONFLICT") {
+    throw new AppError(
+      "SALES_HANDOFF_REASSIGN_CONFLICT",
+      "该交接的销售负责人已被其他操作更新，请刷新页面后重试。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SALES_HANDOFF_REASSIGN_VERSION_STALE") {
+    throw new AppError(
+      "SALES_HANDOFF_REASSIGN_VERSION_STALE",
+      "该交接的分配版本已更新，请刷新页面后重试。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SALES_HANDOFF_REASSIGN_UNCHANGED") {
+    throw new AppError(
+      "SALES_HANDOFF_REASSIGN_UNCHANGED",
+      "所选账号已是当前销售负责人。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SALES_HANDOFF_NOT_ASSIGNED") {
+    throw new AppError(
+      "SALES_HANDOFF_NOT_ASSIGNED",
+      "当前交接尚未分配销售负责人，请使用首次分配。",
       409,
       receipt,
     );
@@ -3007,6 +3105,60 @@ export function mapSalesAssignmentRow(
     outcome: "OK",
     handoffId: row.handoffId,
     assignedUserId: row.assignedUserId,
+    replayed: row.replayed,
+  };
+}
+
+export function mapSalesHandoffReassignRow(
+  row: SalesHandoffReassignCommandRow | undefined,
+): SalesHandoffReassignCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SALES_COMMAND_RESULT_UNKNOWN",
+      "销售负责人改派命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      projectId: row.projectId,
+      handoffId: row.handoffId,
+      previousAssigneeId: row.previousAssigneeId,
+      assignedUserId: row.assignedUserId,
+      assignmentVersion: row.assignmentVersion,
+      reason: row.reason,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    !row.projectId ||
+    !row.handoffId ||
+    !row.previousAssigneeId ||
+    !row.assignedUserId ||
+    typeof row.assignmentVersion !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(row.assignmentVersion) ||
+    typeof row.reason !== "string" ||
+    row.reason.trim().length === 0 ||
+    Array.from(row.reason).length > 500 ||
+    !(row.createdAt instanceof Date) ||
+    typeof row.replayed !== "boolean"
+  ) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "销售负责人改派命令成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    projectId: row.projectId,
+    handoffId: row.handoffId,
+    previousAssigneeId: row.previousAssigneeId,
+    assignedUserId: row.assignedUserId,
+    assignmentVersion: row.assignmentVersion,
+    reason: row.reason,
+    createdAt: row.createdAt,
     replayed: row.replayed,
   };
 }
@@ -3799,6 +3951,54 @@ export async function executeSalesAssignmentCommand(input: {
     )
   `;
   return mapSalesAssignmentRow(rows[0]);
+}
+
+export async function executeSalesHandoffReassignCommand(input: {
+  identity: SalesCommandIdentity;
+  data: SalesHandoffReassignInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesHandoffReassignCommandResult> {
+  const payloadCanonical = buildSalesHandoffReassignPayload(input.data);
+  const reason = input.data.reason.trim();
+  const signed = signSalesActorClaim({
+    operation: "SALES_HANDOFF_REASSIGN",
+    projectId: input.data.projectId,
+    objectId: input.data.handoffId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesHandoffReassignCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesHandoffReassignCommandRow[]>`
+      SELECT outcome,
+             project_id AS "projectId",
+             handoff_id AS "handoffId",
+             previous_assignee_id AS "previousAssigneeId",
+             assigned_user_id AS "assignedUserId",
+             assignment_version AS "assignmentVersion",
+             reason,
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_sales_reassign_handoff_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.expectedAssigneeId},
+        ${input.data.expectedAssignmentVersion},
+        ${input.data.salesUserId},
+        ${reason},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isSalesHandoffReassignCommandUnavailable(error)) {
+      salesHandoffReassignCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapSalesHandoffReassignRow(rows[0]);
 }
 
 export async function executeSalesQualificationCommand(input: {
@@ -8237,6 +8437,19 @@ function parseSalesHandoffReadPayload(
       503,
     );
   }
+  const rawAssignmentVersion = value.assignmentVersion;
+  if (
+    rawAssignmentVersion !== undefined &&
+    rawAssignmentVersion !== null &&
+    (typeof rawAssignmentVersion !== "string" ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(rawAssignmentVersion))
+  ) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "销售读取命令的分配版本字段无效。",
+      503,
+    );
+  }
   return {
     id: value.id,
     projectId: value.projectId,
@@ -8252,6 +8465,10 @@ function parseSalesHandoffReadPayload(
     assignedToId:
       typeof value.assignedToId === "string"
         ? value.assignedToId
+        : null,
+    assignmentVersion:
+      typeof rawAssignmentVersion === "string"
+        ? rawAssignmentVersion
         : null,
     status: value.status as SalesHandoffCommandReadRecord["status"],
     summary: typeof value.summary === "string" ? value.summary : null,

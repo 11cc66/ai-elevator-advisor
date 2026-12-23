@@ -2027,7 +2027,9 @@ SET sales_handoff.contract_evidence_sha256 = '$contractEvidenceHash';
     "53-sales-contract-preparation-item-followup-candidate.sql",
     "54-sales-contract-preparation-item-followup-verification.sql",
     "55-contract-preparation-internal-review-candidate.sql",
-    "56-contract-preparation-internal-review-verification.sql"
+    "56-contract-preparation-internal-review-verification.sql",
+    "57-sales-handoff-reassignment-candidate.sql",
+    "58-sales-handoff-reassignment-verification.sql"
   )
   $candidateCounter = 31
   foreach ($file in $candidateFiles) {
@@ -2156,6 +2158,7 @@ function Get-AcceptanceTestFiles {
     "tests/e2e-external/quote-adjustment-note-r1.spec.ts",
     "tests/e2e-external/quote-customer-facing-note-r1.spec.ts",
     "tests/e2e-external/quote-confirmation-contract-preparation-r1.spec.ts",
+    "tests/e2e-external/sales-handoff-reassignment-version-r1.spec.ts",
     "tests/e2e-external/project-list-quote-pending-r1.spec.ts",
     "tests/e2e-external/old-building-mvp-preview-smoke.spec.ts"
   )

@@ -88,6 +88,7 @@ export interface SalesHandoffRecord {
   boundRequirementId: string | null;
   boundSelectionRunId: string | null;
   assignedToId: string | null;
+  assignmentVersion?: string | null;
   createdAt: Date;
   updatedAt: Date;
   requirement: RequirementRecord | null;

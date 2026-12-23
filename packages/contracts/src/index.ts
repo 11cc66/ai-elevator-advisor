@@ -804,6 +804,32 @@ export const salesAssignmentSchema = z.object({
   salesUserId: z.string().trim().min(1).max(128),
 });
 
+export const SALES_HANDOFF_REASSIGN_REASON_MAX_LENGTH = 500;
+
+export const salesHandoffReassignSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    expectedAssigneeId: z.string().trim().min(1).max(128),
+    expectedAssignmentVersion: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .nullable(),
+    salesUserId: z.string().trim().min(1).max(128),
+    reason: z
+      .string()
+      .trim()
+      .min(1, "请填写改派原因")
+      .max(
+        SALES_HANDOFF_REASSIGN_REASON_MAX_LENGTH,
+        "改派原因不能超过 500 个字符",
+      ),
+  })
+  .strict();
+
 export const salesQualificationSchema = z.object({
   salesUserId: z.string().trim().min(1).max(128),
 });
@@ -1227,6 +1253,9 @@ export type SalesHandoffReviewShareMode = z.infer<
 export type SalesFollowUpInput = z.infer<typeof salesFollowUpSchema>;
 export type SalesAssignmentInput = z.infer<
   typeof salesAssignmentSchema
+>;
+export type SalesHandoffReassignInput = z.infer<
+  typeof salesHandoffReassignSchema
 >;
 export type SalesQualificationInput = z.infer<
   typeof salesQualificationSchema
