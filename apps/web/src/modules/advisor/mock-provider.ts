@@ -13,7 +13,7 @@ export interface AdvisorReply {
   clarificationFields: RequirementMissingFieldKey[];
   missingFields: RequirementMissingFieldKey[];
   nextQuestions: string[];
-  provider: "MOCK";
+  provider: "MOCK" | "REAL_PROVIDER";
   requiresProfessionalReview: true;
 }
 

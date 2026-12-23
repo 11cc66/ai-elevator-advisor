@@ -24,8 +24,13 @@ import {
 } from "@/modules/files/document-requirement-fields";
 import { deriveMissingRequirementFields } from "./missing-fields";
 import {
+  isDeepSeekAdvisorEnabled,
+  requestDeepSeekAdvisorTurn,
+} from "./deepseek-advisor";
+import {
   getMissingFieldQuestions,
   MockAIProvider,
+  type AdvisorReply,
 } from "./mock-provider";
 
 const provider = new MockAIProvider();
@@ -127,11 +132,30 @@ export async function sendAdvisorMessage(input: {
     current.fields;
   const occurredAt = new Date();
   const userMessageId = randomUUID();
-  const reply = await provider.reply({
-    installationScenario: current.installationScenario,
-    currentRequirement: currentFields,
-    userMessage: input.content,
-  });
+  let reply: AdvisorReply | null = null;
+  if (
+    isDeepSeekAdvisorEnabled({
+      projectId: input.projectId,
+      scenario: current.installationScenario,
+    })
+  ) {
+    const deepSeekTurn = await requestDeepSeekAdvisorTurn({
+      apiKey: process.env.DEEPSEEK_PREVIEW_API_KEY,
+      model: process.env.DEEPSEEK_ADVISOR_MODEL,
+      endpoint: process.env.DEEPSEEK_ADVISOR_ENDPOINT?.trim() || undefined,
+      scenario: current.installationScenario,
+      currentRequirement: currentFields,
+      userMessage: input.content,
+    });
+    reply = deepSeekTurn.reply;
+  }
+  if (!reply) {
+    reply = await provider.reply({
+      installationScenario: current.installationScenario,
+      currentRequirement: currentFields,
+      userMessage: input.content,
+    });
+  }
 
   const sourceAdjusted = applyAdvisorRequirementFieldSources({
     current: currentFields,
@@ -171,6 +195,7 @@ export async function sendAdvisorMessage(input: {
     assistantMessage: {
       id: assistantMessageId,
       content: reply.answerText,
+      provider: reply.provider,
       structuredPayload: reply,
     },
   });
