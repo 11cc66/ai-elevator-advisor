@@ -15,7 +15,8 @@
 | 从开头体验 | `DEMO_MOCK 广州旧楼加装·前辈演示（从头体验）` | <http://127.0.0.1:3630/projects/0642de30-d417-4b98-82b4-c8cdc16345b2/advisor> | 空项目，点「开始需求对话」即从第一条消息开始 |
 | 已走通备用 | `DEMO_MOCK 前辈演示走查 MY0LA082` | <http://127.0.0.1:3630/projects/07d45f89-7f6c-4a92-9497-62a7f417261f> | 已走完全链路，含复核通过的合同准备核对单（v1 ¥520,000.00） |
 
-两个项目都归 `accounts.customer` 账号所有；销售、审核员按各自账号登录 390px 窗口查看。
+- 「从头体验」项目归 `instance.local.json` 的 `accounts.customer` 账号；「已走通备用」项目由验收脚本创建的合成账号持有，账号与密码见实例目录内本机文件 `demo-walkthrough-accounts.local.json`（不写入仓库）。
+- 三套合成角色（客户 / 负责销售 / 审核员）均可在 390px 窗口各自登录查看同一项目。
 
 ## 3. 最短点击路径（从头体验）
 
@@ -52,6 +53,8 @@ DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING=true   # 或 DEEPSEEK_ADVISOR_DEMO_PROJ
 
 **本轮状态**：本机未提供 `DEEPSEEK_PREVIEW_API_KEY`，真实 DeepSeek 调用 **NOT RUN**；390px 走查使用 Mock provider（`E2E_EXPECT_ADVISOR_PROVIDER=MOCK`）。配置 Key 后按第 6 节命令以 `E2E_EXPECT_ADVISOR_PROVIDER=REAL_PROVIDER` 重跑，才可计为真实 AI 通过。
 
+**回环替身验证（非真实云端）**：用本机 127.0.0.1:3641 的 DeepSeek 兼容替身 + `DEEPSEEK_ADVISOR_ENDPOINT` 覆盖，按 `E2E_EXPECT_ADVISOR_PROVIDER=REAL_PROVIDER` 重跑同一 390px 用例通过（1 passed，6.0m；项目 `bf6451b8-7f4d-4c3c-985f-2be1ae7d9e6b`）。数据库可见助手消息 provider 为 `REAL_PROVIDER`，字段 provenance 为 `REAL_PROVIDER`，`advisor.deepseek.diagnostic` 全部 `PASSED`。该结果只证明代码接入路径可用，不等同于真实 DeepSeek 调用；验证后实例已恢复 Mock 配置。
+
 ## 6. 复跑验收
 
 在独立工作树 `apps/web` 下（需设置 `E2E_DATABASE_OWNER_URL`、`E2E_EXTERNAL_BASE_URL`、`E2E_ADMIN_*`、`E2E_SALES_*`、`E2E_CUSTOMER_PASSWORD`、`TRI_ROLE_*`、`E2E_SCREENSHOT_DIR`、`PLAYWRIGHT_OUTPUT_DIR` 等环境变量，取值来自 `instance.local.json`）：
@@ -67,6 +70,7 @@ pnpm exec playwright test --config playwright.external.config.ts tests/e2e-exter
 ## 7. 本轮实跑记录
 
 - 390px 全链路：`1 passed (3.0m)`，截图 13 张位于实例目录 `screenshots\elder-demo-walkthrough\`。
+- 回环 DeepSeek 路径 390px 全链路：`1 passed (6.0m)`，截图在 `screenshots\elder-demo-walkthrough-deepseek-loopback\`。
 - 走查项目：`07d45f89-7f6c-4a92-9497-62a7f417261f`（交接 `6a5279e8-…`、报价版本 `4fcc36cb-…`、客户确认 `ae0716df-…`、复核提交 `db13b90e-…`）。
 - 合同准备核对单：状态 `USABLE`，报价 v1，总额 `¥520,000.00`，4 项清单全部已核对，内部复核 `APPROVED`。
 - 定向单测与 Web `typecheck`：见 PR 描述。
