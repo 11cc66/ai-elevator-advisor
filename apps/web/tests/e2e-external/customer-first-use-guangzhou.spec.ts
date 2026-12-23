@@ -179,7 +179,7 @@ async function expectExactHandoffBinding(
   return binding;
 }
 
-test("new Guangzhou customer can complete first use on mobile", async ({
+test("new Guangzhou customer can record an en-dash budget range and complete first use on mobile", async ({
   page,
   browser,
 }) => {
@@ -331,7 +331,7 @@ test("new Guangzhou customer can complete first use on mobile", async ({
     await page
       .getByPlaceholder(/住宅旧楼加装/)
       .fill(
-        "住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑，有图纸。",
+        "住宅旧楼加装，预算 35–36 万。",
       );
     await page
       .getByRole("button", { name: "发送", exact: true })
@@ -341,15 +341,133 @@ test("new Guangzhou customer can complete first use on mobile", async ({
       messageResponse.status(),
       await messageResponse.text(),
     ).toBe(201);
+    const firstTurn = (await messageResponse.json()) as {
+      requirement: {
+        fields: {
+          buildingUse?: string;
+          budgetMin?: number;
+          budgetMax?: number;
+        };
+        missingFields: string[];
+      };
+      assistantMessage: { content: string };
+    };
+    expect(firstTurn.requirement.fields).toMatchObject({
+      buildingUse: "住宅",
+      budgetMin: 350_000,
+      budgetMax: 360_000,
+    });
+    expect(firstTurn.requirement.missingFields).toEqual([
+      "floorCount",
+      "buildingHeightOrFloorHeight",
+      "externalInstallationAllowed",
+    ]);
+    expect(firstTurn.assistantMessage.content).toContain(
+      "建筑大约有多少层",
+    );
+    expect(firstTurn.assistantMessage.content).not.toContain(
+      "客户期望的设备与安装总预算范围",
+    );
     await expect(
-      page.getByText("Mock AI 已更新结构化需求。"),
+      page.locator('input[name="budgetMin"]'),
+    ).toHaveValue("350000");
+    await expect(
+      page.locator('input[name="budgetMax"]'),
+    ).toHaveValue("360000");
+    await expect(
+      page.getByText(
+        "待补充：楼层数量、层高或建筑总高、是否允许外装",
+      ),
     ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "确认需求" }),
+    ).toBeDisabled();
+    await expect(
+      page.getByText(/建筑大约有多少层/).last(),
+    ).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-03-budget-range-missing-info.png",
+      ),
+      fullPage: true,
+    });
+
+    const advisorUrl = page.url();
+    await page.goto(`/projects/${projectId}`, {
+      waitUntil: "networkidle",
+    });
+    const incompleteAction = page.locator(
+      '[data-customer-next-action="customer-complete-requirement"]',
+    );
+    await expect(incompleteAction).toBeVisible();
+    await expect(
+      incompleteAction.locator("[data-customer-next-action-label]"),
+    ).toHaveText("补充需求信息");
+    await expect(
+      incompleteAction.getByRole("link", { name: "补充需求信息" }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "390-03a-missing-info-next-step.png",
+      ),
+      fullPage: true,
+    });
+    await page.goto(advisorUrl, { waitUntil: "networkidle" });
+
+    const followUpResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await page
+      .getByPlaceholder(/住宅旧楼加装/)
+      .fill("8层，层高约3米，外装不允许。");
+    await page
+      .getByRole("button", { name: "发送", exact: true })
+      .click();
+    const followUpResponse = await followUpResponsePromise;
+    expect(
+      followUpResponse.status(),
+      await followUpResponse.text(),
+    ).toBe(201);
+    const followUpTurn = (await followUpResponse.json()) as {
+      requirement: {
+        fields: {
+          budgetMin?: number;
+          budgetMax?: number;
+          floorCount?: number;
+          floorHeight?: number;
+          externalInstallationAllowed?: boolean;
+        };
+        missingFields: string[];
+      };
+      assistantMessage: { content: string };
+    };
+    expect(followUpTurn.requirement.fields).toMatchObject({
+      budgetMin: 350_000,
+      budgetMax: 360_000,
+      floorCount: 8,
+      floorHeight: 3,
+      externalInstallationAllowed: false,
+    });
+    expect(followUpTurn.requirement.missingFields).toEqual([]);
+    expect(followUpTurn.assistantMessage.content).toContain(
+      "需求信息已基本齐全",
+    );
+    expect(followUpTurn.assistantMessage.content).not.toContain(
+      "客户期望的设备与安装总预算范围",
+    );
+    await expect(
+      page.locator('input[name="budgetMin"]'),
+    ).toHaveValue("350000");
+    await expect(
+      page.locator('input[name="budgetMax"]'),
+    ).toHaveValue("360000");
     await expect(
       page.locator('input[name="floorCount"]'),
     ).toHaveValue("8");
-    await expect(
-      page.locator('input[name="budgetMax"]'),
-    ).toHaveValue("500000");
 
     const saveResponsePromise = page.waitForResponse(
       (response) =>
@@ -419,8 +537,43 @@ test("new Guangzhou customer can complete first use on mobile", async ({
     ).toBeVisible();
     await expect(page.getByText("演示数据").first()).toBeVisible();
     await expect(
-      page.getByText(/不替代现场勘察、结构评估/),
+      page.getByText(
+        "当前页面展示的是 DEMO_MOCK 的初步建议，不替代现场勘察、结构评估、正式技术审核或销售报价。",
+      ),
     ).toBeVisible();
+    await expect(
+      page.locator('[data-selection-basis="AVAILABLE"]').first(),
+    ).toBeVisible();
+    const comparableGroup = page.locator(
+      '[data-selection-group="comparable"]',
+    );
+    await expect(comparableGroup).toBeVisible();
+    await expect(
+      comparableGroup.locator(
+        "[data-recommendation-table-scroll] table",
+      ),
+    ).toBeVisible();
+    await expect(
+      comparableGroup.locator("[data-selection-candidate]").first(),
+    ).toBeVisible();
+    const missingMeasurement = comparableGroup
+      .locator('[data-site-status="MISSING_MEASUREMENT"]')
+      .first();
+    await expect(missingMeasurement).toBeVisible();
+    await expect(
+      missingMeasurement.getByText("可比较，待现场测量"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("尚缺信息：实际停靠站数"),
+    ).toBeVisible();
+    await comparableGroup
+      .locator("[data-recommendation-table-scroll]")
+      .screenshot({
+        path: path.join(
+          screenshotRoot,
+          "390-04a-comparable-candidates-table.png",
+        ),
+      });
     await page.screenshot({
       path: path.join(
         screenshotRoot,

@@ -29,6 +29,47 @@ describe("MockAIProvider", () => {
     expect(reply.requiresProfessionalReview).toBe(true);
   });
 
+  it("records an en-dash budget range and does not repeat the budget question", async () => {
+    const provider = new MockAIProvider();
+    const first = await provider.reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {},
+      userMessage: "住宅旧楼加装，预算 35–36 万。",
+    });
+
+    expect(first.requirementPatch).toMatchObject({
+      buildingUse: "住宅",
+      budgetMin: 350_000,
+      budgetMax: 360_000,
+    });
+    expect(first.missingFields).toEqual([
+      "floorCount",
+      "buildingHeightOrFloorHeight",
+      "externalInstallationAllowed",
+    ]);
+    expect(first.answerText).toContain("建筑大约有多少层");
+    expect(first.answerText).not.toContain(
+      "客户期望的设备与安装总预算范围",
+    );
+
+    const second = await provider.reply({
+      installationScenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: {
+        installationScenario: "OLD_BUILDING_ADDITION",
+        ...first.requirementPatch,
+      },
+      userMessage: "8层，层高约3米，外装不允许。",
+    });
+
+    expect(second.requirementPatch).toMatchObject({
+      floorCount: 8,
+      floorHeight: 3,
+      externalInstallationAllowed: false,
+    });
+    expect(second.missingFields).toEqual([]);
+    expect(second.answerText).not.toContain("总预算范围");
+  });
+
   it("records actual stops separately from floor count without asking the customer to choose load or speed", async () => {
     const reply = await new MockAIProvider().reply({
       installationScenario: "OLD_BUILDING_ADDITION",
