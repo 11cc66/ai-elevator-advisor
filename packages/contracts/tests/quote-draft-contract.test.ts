@@ -305,16 +305,19 @@ describe("quote confirmation and contract preparation contracts", () => {
   });
 
   it("validates contract preparation item status and optional internal note", () => {
-    expect(
-      quoteContractPreparationItemUpdateSchema.parse({
-        projectId: "project-1",
-        handoffId: "handoff-1",
-        preparationId: "preparation-1",
-        itemId: "item-1",
-        status: "VERIFIED",
-        internalNote: "  已核对授权联系人。  ",
-      }).internalNote,
-    ).toBe("已核对授权联系人。");
+    const parsed = quoteContractPreparationItemUpdateSchema.parse({
+      projectId: "project-1",
+      handoffId: "handoff-1",
+      preparationId: "preparation-1",
+      itemId: "item-1",
+      status: "VERIFIED",
+      expectedLatestFollowupId: "  DEMO-previous-followup  ",
+      internalNote: "  已核对授权联系人。  ",
+    });
+    expect(parsed.expectedLatestFollowupId).toBe(
+      "DEMO-previous-followup",
+    );
+    expect(parsed.internalNote).toBe("已核对授权联系人。");
     expect(
       quoteContractPreparationItemUpdateSchema.parse({
         projectId: "project-1",
@@ -322,6 +325,7 @@ describe("quote confirmation and contract preparation contracts", () => {
         preparationId: "preparation-1",
         itemId: "item-1",
         status: "PENDING",
+        expectedLatestFollowupId: null,
         internalNote: null,
       }),
     ).toEqual({
@@ -330,6 +334,7 @@ describe("quote confirmation and contract preparation contracts", () => {
       preparationId: "preparation-1",
       itemId: "item-1",
       status: "PENDING",
+      expectedLatestFollowupId: null,
     });
     expect(
       quoteContractPreparationItemUpdateSchema.safeParse({
@@ -338,6 +343,7 @@ describe("quote confirmation and contract preparation contracts", () => {
         preparationId: "preparation-1",
         itemId: "item-1",
         status: "COMPLETE",
+        expectedLatestFollowupId: null,
       }).success,
     ).toBe(false);
     expect(
@@ -347,6 +353,7 @@ describe("quote confirmation and contract preparation contracts", () => {
         preparationId: "preparation-1",
         itemId: "item-1",
         status: "VERIFIED",
+        expectedLatestFollowupId: null,
         internalNote: "说".repeat(4_001),
       }).success,
     ).toBe(false);
@@ -357,8 +364,28 @@ describe("quote confirmation and contract preparation contracts", () => {
         preparationId: "preparation-1",
         itemId: "item-1",
         status: "VERIFIED",
+        expectedLatestFollowupId: null,
         internalNote: "备注",
         quoteVersionId: "forged",
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteContractPreparationItemUpdateSchema.safeParse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        itemId: "item-1",
+        status: "VERIFIED",
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteContractPreparationItemUpdateSchema.safeParse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        itemId: "item-1",
+        status: "VERIFIED",
+        expectedLatestFollowupId: "   ",
       }).success,
     ).toBe(false);
   });

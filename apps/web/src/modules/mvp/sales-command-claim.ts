@@ -348,6 +348,7 @@ export interface ContractPreparationPendingMaterial {
   label: string;
   sortOrder: number;
   status: "PENDING" | "VERIFIED";
+  latestFollowupId: string | null;
   internalNote: string | null;
   updatedAt: Date | null;
   updatedByName: string | null;
@@ -1732,6 +1733,8 @@ export function buildContractPreparationItemFollowupPayload(
     canonicalFieldV2(input.preparationId),
     canonicalFieldV2(input.itemId),
     canonicalFieldV2(input.status),
+    canonicalFieldV2("expectedLatestFollowupId"),
+    canonicalFieldV2(input.expectedLatestFollowupId),
   ];
   const internalNote = input.internalNote?.trim();
   if (internalNote) {
@@ -2280,6 +2283,14 @@ function mapRejectedCommand(
     throw new AppError(
       "CONTRACT_PREPARATION_PROGRESS_STALE",
       "报价已换版或确认上下文已变化，旧合同准备清单进度仅保留只读。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_ITEM_CONFLICT") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_ITEM_CONFLICT",
+      "该合同准备清单项已被其他操作更新，请刷新后重新核对。",
       409,
       receipt,
     );
@@ -4782,6 +4793,13 @@ function parseContractPreparationSnapshot(
             Array.from(item.internalNote).length <= 4000
           ? item.internalNote
           : undefined;
+    const latestFollowupId =
+      item.latestFollowupId === undefined || item.latestFollowupId === null
+        ? null
+        : typeof item.latestFollowupId === "string" &&
+            item.latestFollowupId.trim().length > 0
+          ? item.latestFollowupId
+          : undefined;
     const updatedAt =
       item.updatedAt === undefined || item.updatedAt === null
         ? null
@@ -4804,6 +4822,7 @@ function parseContractPreparationSnapshot(
       item.sortOrder <= 0 ||
       status === undefined ||
       internalNote === undefined ||
+      latestFollowupId === undefined ||
       updatedAt === undefined ||
       (updatedAt !== null &&
         !Number.isFinite(updatedAt.getTime())) ||
@@ -4820,6 +4839,7 @@ function parseContractPreparationSnapshot(
       label: item.label,
       sortOrder: item.sortOrder,
       status,
+      latestFollowupId,
       internalNote,
       updatedAt,
       updatedByName,
@@ -5161,7 +5181,7 @@ export function mapContractPreparationItemFollowupRow(
   if (row.outcome !== "OK") {
     return mapRejectedCommand(row.outcome, null, {
       outcome: row.outcome,
-      replayed: false,
+      replayed: row.replayed,
     });
   }
   const status = quoteContractPreparationItemStatusSchema.safeParse(
@@ -5233,6 +5253,7 @@ export async function executeContractPreparationItemFollowupCommand(input: {
         ${input.data.handoffId},
         ${input.data.preparationId},
         ${input.data.itemId},
+        ${input.data.expectedLatestFollowupId}::text,
         ${input.data.status},
         ${internalNote}::text,
         ${payloadCanonical}

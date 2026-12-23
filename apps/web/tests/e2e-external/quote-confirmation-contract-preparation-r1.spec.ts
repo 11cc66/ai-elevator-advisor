@@ -1356,19 +1356,37 @@ test("contract preparation checklist follow-up persists, completes, and becomes 
 
     const itemPath = (itemId: string) =>
       `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/items/${itemId}`;
-    const itemBody = (itemId: string, status: "PENDING" | "VERIFIED", note?: string) => ({
+    const latestFollowupIdFor = async (itemId: string) => {
+      const latest =
+        await ownerPrisma.quotationContractPreparationItemFollowup.findFirst({
+          where: {
+            preparationId: preparation.preparationId,
+            itemId,
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true },
+        });
+      return latest?.id ?? null;
+    };
+    const itemBody = (
+      itemId: string,
+      status: "PENDING" | "VERIFIED",
+      expectedLatestFollowupId: string | null,
+      note?: string,
+    ) => ({
       projectId: base.fixture.projectId,
       handoffId: base.fixture.handoffId,
       preparationId: preparation.preparationId,
       itemId,
       status,
+      expectedLatestFollowupId,
       ...(note ? { internalNote: note } : {}),
     });
     const deniedAttempt = await otherSalesContext.request.post(
       itemPath(item1.id),
       {
         headers: { "X-Request-Id": randomUUID() },
-        data: itemBody(item1.id, "VERIFIED"),
+        data: itemBody(item1.id, "VERIFIED", null),
       },
     );
     expect(
@@ -1797,7 +1815,12 @@ test("contract preparation checklist follow-up persists, completes, and becomes 
       itemPath(item1.id),
       {
         headers: { "X-Request-Id": randomUUID() },
-        data: itemBody(item1.id, "PENDING", "不应写入旧版本"),
+        data: itemBody(
+          item1.id,
+          "PENDING",
+          await latestFollowupIdFor(item1.id),
+          "不应写入旧版本",
+        ),
       },
     );
     expect(staleAttempt.status(), await staleAttempt.text()).toBe(409);
@@ -1859,7 +1882,12 @@ test("contract preparation checklist follow-up persists, completes, and becomes 
       itemPath(item1.id),
       {
         headers: { "X-Request-Id": randomUUID() },
-        data: itemBody(item1.id, "PENDING", "不应写入已关闭交接"),
+        data: itemBody(
+          item1.id,
+          "PENDING",
+          await latestFollowupIdFor(item1.id),
+          "不应写入已关闭交接",
+        ),
       },
     );
     expect(closedAttempt.status(), await closedAttempt.text()).toBe(409);
@@ -1889,6 +1917,420 @@ test("contract preparation checklist follow-up persists, completes, and becomes 
         closedStatus: closedAttempt.status(),
         finalVerifiedCount: 3,
         finalPendingCount: 0,
+      }),
+    );
+  } finally {
+    await Promise.all(
+      contexts.map((context) => context.close().catch(() => undefined)),
+    );
+    await ownerPrisma.$disconnect();
+  }
+});
+
+test("contract preparation checklist rejects stale two-tab submissions and allows refresh at 390px", async ({
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      "test-results/contract-preparation-checklist-concurrency-r1",
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+  const suffix = `${Date.now().toString(36).toLowerCase()}t`;
+  const projectName =
+    `DEMO_MOCK 合同准备并发保护 ${suffix.toUpperCase()}`;
+  const scope = `DEMO_MOCK 合同准备并发范围 ${suffix}`;
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+  const contexts: BrowserContext[] = [];
+
+  try {
+    const base = await prepareConfirmationRegressionBase({
+      browser,
+      ownerPrisma,
+      contexts,
+      suffix,
+      projectName,
+      adminUsername,
+      adminPassword,
+      customerPassword,
+      salesPassword,
+    });
+    const v1 = await saveQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      scope,
+      selectedProductId: base.productAId,
+      equipmentAmountYuan: "410000.00",
+      installationAmountYuan: "60000.00",
+    });
+    await submitQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      versionId: v1.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: base.fixture.projectId,
+      versionId: v1.versionId,
+    });
+    const publication = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        versionId: v1.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    const confirmResponse = await base.customerContext.request.post(
+      `/api/projects/${base.fixture.projectId}/quote-confirmations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          publicationId: publication.publicationId,
+        },
+      },
+    );
+    expect(
+      confirmResponse.status(),
+      await confirmResponse.text(),
+    ).toBe(201);
+    const confirmation = (await confirmResponse.json()) as {
+      confirmationId: string;
+      publicationId: string;
+      versionId: string;
+    };
+    const preparationResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          quoteConfirmationId: confirmation.confirmationId,
+          quotePublicationId: publication.publicationId,
+        },
+      },
+    );
+    expect(
+      preparationResponse.status(),
+      await preparationResponse.text(),
+    ).toBe(201);
+    const preparation = (await preparationResponse.json()) as {
+      preparationId: string;
+    };
+    const initialDraft =
+      await ownerPrisma.quotationContractPreparationDraft.findUniqueOrThrow(
+        {
+          where: { id: preparation.preparationId },
+          include: {
+            pendingMaterials: { orderBy: { sortOrder: "asc" } },
+          },
+        },
+      );
+    const [item1, item2] = initialDraft.pendingMaterials;
+    if (!item1 || !item2) {
+      throw new Error("expected at least two contract preparation items");
+    }
+
+    const itemPath = (itemId: string) =>
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/items/${itemId}`;
+    const quotePageUrl =
+      `/admin/sales/${base.fixture.handoffId}/quote` +
+      `?projectId=${base.fixture.projectId}` +
+      `&quoteConfirmationId=${confirmation.confirmationId}`;
+
+    const pageA = base.salesPage;
+    const pageB = await base.salesContext.newPage();
+    pageB.setDefaultTimeout(30_000);
+    pageB.setDefaultNavigationTimeout(30_000);
+    await Promise.all([
+      pageA.goto(quotePageUrl, { waitUntil: "networkidle" }),
+      pageB.goto(quotePageUrl, { waitUntil: "networkidle" }),
+    ]);
+    const panelA = pageA.locator("#contract-preparation");
+    const panelB = pageB.locator("#contract-preparation");
+    await expect(panelA).toBeVisible();
+    await expect(panelB).toBeVisible();
+    const item1A = panelA.locator(
+      `[data-contract-preparation-item][data-item-id="${item1.id}"]`,
+    );
+    const item1B = panelB.locator(
+      `[data-contract-preparation-item][data-item-id="${item1.id}"]`,
+    );
+    await expect(item1A).toHaveAttribute("data-item-status", "PENDING");
+    await expect(item1B).toHaveAttribute("data-item-status", "PENDING");
+    await expect(
+      item1A.locator('textarea[name="internalNote"]'),
+    ).toHaveValue("");
+    await expect(
+      item1B.locator('textarea[name="internalNote"]'),
+    ).toHaveValue("");
+
+    const noteA = "DEMO_MOCK A 页已核对授权联系人。";
+    await item1A
+      .locator('textarea[name="internalNote"]')
+      .fill(noteA);
+    const requestAPromise = pageA.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === itemPath(item1.id),
+    );
+    const responseAPromise = pageA.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === itemPath(item1.id),
+    );
+    await item1A
+      .getByRole("button", { name: "标记已核对" })
+      .click();
+    const requestA = await requestAPromise;
+    const responseA = await responseAPromise;
+    expect(responseA.status(), await responseA.text()).toBe(201);
+    const followupA = (await responseA.json()) as {
+      followupId: string;
+      status: string;
+      replayed: boolean;
+    };
+    expect(followupA).toMatchObject({
+      status: "VERIFIED",
+      replayed: false,
+    });
+    const requestABody = requestA.postDataJSON() as Record<
+      string,
+      unknown
+    >;
+    const requestAId = requestA.headers()["x-request-id"] ?? "";
+    expect(requestABody.expectedLatestFollowupId).toBeNull();
+    expect(requestAId.length).toBeGreaterThanOrEqual(16);
+    await expect(item1A).toHaveAttribute(
+      "data-item-status",
+      "VERIFIED",
+    );
+    await expect(
+      item1A.locator("[data-contract-preparation-item-note]"),
+    ).toContainText(noteA);
+    const rowsAfterA =
+      await ownerPrisma.quotationContractPreparationItemFollowup.findMany(
+        {
+          where: {
+            preparationId: preparation.preparationId,
+            itemId: item1.id,
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        },
+      );
+    expect(rowsAfterA).toHaveLength(1);
+    expect(rowsAfterA[0]).toMatchObject({
+      id: followupA.followupId,
+      status: "VERIFIED",
+      internalNote: noteA,
+    });
+
+    const staleNote = "DEMO_MOCK B 页过期提交不应覆盖。";
+    await item1B
+      .locator('textarea[name="internalNote"]')
+      .fill(staleNote);
+    const requestBPromise = pageB.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === itemPath(item1.id),
+    );
+    const responseBPromise = pageB.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === itemPath(item1.id),
+    );
+    await item1B
+      .getByRole("button", { name: "标记已核对" })
+      .click();
+    const requestB = await requestBPromise;
+    const responseB = await responseBPromise;
+    expect(responseB.status(), await responseB.text()).toBe(409);
+    await expect(responseB.json()).resolves.toMatchObject({
+      error: { code: "CONTRACT_PREPARATION_ITEM_CONFLICT" },
+    });
+    const requestBBody = requestB.postDataJSON() as Record<
+      string,
+      unknown
+    >;
+    expect(requestBBody.expectedLatestFollowupId).toBeNull();
+    await expect(item1B).toContainText(
+      "该清单项已被其他操作更新，请刷新后重新核对。",
+    );
+    await expect(
+      item1B.getByRole("button", { name: "刷新页面" }),
+    ).toBeVisible();
+    await expect(item1B).toHaveAttribute("data-item-status", "PENDING");
+    await panelB.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "08-contract-preparation-checklist-conflict-390.png",
+      ),
+    });
+    const rowsAfterConflict =
+      await ownerPrisma.quotationContractPreparationItemFollowup.findMany(
+        {
+          where: {
+            preparationId: preparation.preparationId,
+            itemId: item1.id,
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        },
+      );
+    expect(rowsAfterConflict).toHaveLength(1);
+    expect(rowsAfterConflict[0]).toMatchObject({
+      id: followupA.followupId,
+      status: "VERIFIED",
+      internalNote: noteA,
+    });
+
+    await item1B.getByRole("button", { name: "刷新页面" }).click();
+    await expect(item1B).toHaveAttribute("data-item-status", "VERIFIED");
+    await expect(
+      item1B.locator('textarea[name="internalNote"]'),
+    ).toHaveValue(noteA);
+    const refreshedNote = "DEMO_MOCK B 页刷新后恢复待补。";
+    await item1B
+      .locator('textarea[name="internalNote"]')
+      .fill(refreshedNote);
+    const responseB2Promise = pageB.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === itemPath(item1.id),
+    );
+    await item1B.getByRole("button", { name: "恢复待补" }).click();
+    const responseB2 = await responseB2Promise;
+    expect(responseB2.status(), await responseB2.text()).toBe(201);
+    const followupB = (await responseB2.json()) as {
+      followupId: string;
+      status: string;
+      replayed: boolean;
+    };
+    expect(followupB).toMatchObject({
+      status: "PENDING",
+      replayed: false,
+    });
+    expect(followupB.followupId).not.toBe(followupA.followupId);
+    await expect(
+      item1B.locator("[data-contract-preparation-item-note]"),
+    ).toContainText(refreshedNote);
+
+    const replayResponse = await base.salesContext.request.post(
+      itemPath(item1.id),
+      {
+        headers: { "X-Request-Id": requestAId },
+        data: requestABody,
+      },
+    );
+    expect(replayResponse.status(), await replayResponse.text()).toBe(200);
+    await expect(replayResponse.json()).resolves.toMatchObject({
+      followupId: followupA.followupId,
+      status: "VERIFIED",
+      replayed: true,
+    });
+    const rowsAfterReplay =
+      await ownerPrisma.quotationContractPreparationItemFollowup.findMany(
+        {
+          where: {
+            preparationId: preparation.preparationId,
+            itemId: item1.id,
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        },
+      );
+    expect(rowsAfterReplay).toHaveLength(2);
+    expect(rowsAfterReplay[0]).toMatchObject({
+      id: followupB.followupId,
+      status: "PENDING",
+      internalNote: refreshedNote,
+    });
+
+    const concurrentNote1 = "DEMO_MOCK 并发 A 页说明。";
+    const concurrentNote2 = "DEMO_MOCK 并发 B 页说明。";
+    const raceResponses = await Promise.all([
+      base.salesContext.request.post(itemPath(item2.id), {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          preparationId: preparation.preparationId,
+          itemId: item2.id,
+          status: "VERIFIED",
+          expectedLatestFollowupId: null,
+          internalNote: concurrentNote1,
+        },
+      }),
+      base.salesContext.request.post(itemPath(item2.id), {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          preparationId: preparation.preparationId,
+          itemId: item2.id,
+          status: "VERIFIED",
+          expectedLatestFollowupId: null,
+          internalNote: concurrentNote2,
+        },
+      }),
+    ]);
+    const racePayloads = await Promise.all(
+      raceResponses.map(async (response) => ({
+        status: response.status(),
+        body: (await response.json()) as Record<string, unknown>,
+      })),
+    );
+    const raceStatuses = racePayloads
+      .map((payload) => payload.status)
+      .sort((left, right) => left - right);
+    expect(raceStatuses).toEqual([201, 409]);
+    const raceConflict = racePayloads.find(
+      (payload) => payload.status === 409,
+    );
+    expect(raceConflict?.body).toMatchObject({
+      error: { code: "CONTRACT_PREPARATION_ITEM_CONFLICT" },
+    });
+    const item2Rows =
+      await ownerPrisma.quotationContractPreparationItemFollowup.findMany(
+        {
+          where: {
+            preparationId: preparation.preparationId,
+            itemId: item2.id,
+          },
+        },
+      );
+    expect(item2Rows).toHaveLength(1);
+    expect(item2Rows[0]?.status).toBe("VERIFIED");
+    expect([
+      concurrentNote1,
+      concurrentNote2,
+    ]).toContain(item2Rows[0]?.internalNote);
+
+    console.log(
+      JSON.stringify({
+        event:
+          "CONTRACT_PREPARATION_CHECKLIST_CONCURRENCY_R1_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        confirmationId: confirmation.confirmationId,
+        preparationId: preparation.preparationId,
+        followupA: followupA.followupId,
+        followupB: followupB.followupId,
+        staleStatus: responseB.status(),
+        refreshedStatus: responseB2.status(),
+        replayStatus: replayResponse.status(),
+        concurrentStatuses: raceStatuses,
       }),
     );
   } finally {

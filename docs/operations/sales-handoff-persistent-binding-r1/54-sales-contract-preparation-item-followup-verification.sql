@@ -91,13 +91,21 @@ BEGIN
   END IF;
 
   IF to_regprocedure(
-       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text)'
+       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text,text)'
      ) IS NULL
      OR to_regprocedure(
        'sales_command.app_list_sales_quote_confirmations_v1(jsonb,bytea,text)'
      ) IS NULL THEN
     RAISE EXCEPTION
       'contract preparation item follow-up or confirmation list command is missing'
+      USING ERRCODE = '42883';
+  END IF;
+
+  IF to_regprocedure(
+       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text)'
+     ) IS NOT NULL THEN
+    RAISE EXCEPTION
+      'legacy contract preparation item follow-up command overload is still installed'
       USING ERRCODE = '42883';
   END IF;
 
@@ -141,7 +149,7 @@ BEGIN
 
   IF NOT has_function_privilege(
        'elevator_web_runtime_v2',
-       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text)',
+       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text,text)',
        'EXECUTE'
      )
      OR NOT has_function_privilege(
@@ -213,7 +221,7 @@ BEGIN
   END IF;
 
   SELECT pg_get_functiondef(
-    'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text)'::regprocedure
+    'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text,text)'::regprocedure
   )
   INTO v_definition;
   v_normalized := regexp_replace(v_definition, '\s+', ' ', 'g');
@@ -227,6 +235,9 @@ BEGIN
      OR position('CONTRACT_PREPARATION_PROGRESS_STALE' IN v_normalized) = 0
      OR position('quotation_contract_preparation_item_followup' IN v_normalized) = 0
      OR position('CONTRACT_PREPARATION_ITEM_NOT_FOUND' IN v_normalized) = 0
+     OR position('p_expected_latest_followup_id' IN v_normalized) = 0
+     OR position('v_current."id" IS DISTINCT FROM p_expected_latest_followup_id' IN v_normalized) = 0
+     OR position('CONTRACT_PREPARATION_ITEM_CONFLICT' IN v_normalized) = 0
      OR position('v_current."status"::text = p_status' IN v_normalized) = 0
      OR position('append_r2_audit_event_v3' IN v_normalized) = 0
      OR position('FROM public."product"' IN v_normalized) > 0
@@ -244,6 +255,14 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
+  IF position('v_current."id" IS DISTINCT FROM p_expected_latest_followup_id' IN v_normalized) = 0
+     OR position('v_current."id" IS DISTINCT FROM p_expected_latest_followup_id' IN v_normalized)
+        > position('v_current."status"::text = p_status' IN v_normalized) THEN
+    RAISE EXCEPTION
+      'contract preparation item follow-up lost expected-id conflict ordering'
+      USING ERRCODE = '23514';
+  END IF;
+
   SELECT pg_get_functiondef(
     'sales_command.app_list_sales_quote_confirmations_v1(jsonb,bytea,text)'::regprocedure
   )
@@ -253,6 +272,9 @@ BEGIN
      OR position('actor_has_permission_v2( v_actor,''sales.manage''' IN v_normalized) = 0
      OR position('quotation_contract_preparation_item_followup' IN v_normalized) = 0
      OR position('internalNote' IN v_normalized) = 0
+     OR position('latestFollowupId' IN v_normalized) = 0
+     OR position('latest."id"' IN v_normalized) = 0
+     OR position('f."id"' IN v_normalized) = 0
      OR position('updatedByName' IN v_normalized) = 0
      OR position('verified_count' IN v_normalized) = 0
      OR position('pending_count' IN v_normalized) = 0

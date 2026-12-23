@@ -51,7 +51,7 @@ function missingCommandError(
       meta: {
         code: "42883",
         message:
-          `ERROR: function sales_command.${commandName}(jsonb, bytea, text, text, text, text, text, text, text) does not exist\n` +
+          `ERROR: function sales_command.${commandName}(jsonb, bytea, text, text, text, text, text, text, text, text) does not exist\n` +
           "HINT: No function matches the given name and argument types.",
       },
     },
@@ -114,6 +114,7 @@ describe("contract preparation item follow-up payloads", () => {
         preparationId,
         itemId,
         status: "VERIFIED",
+        expectedLatestFollowupId: null,
       }),
     ).toBe(
       [
@@ -123,6 +124,8 @@ describe("contract preparation item follow-up payloads", () => {
         canonicalFieldV2(preparationId),
         canonicalFieldV2(itemId),
         canonicalFieldV2("VERIFIED"),
+        canonicalFieldV2("expectedLatestFollowupId"),
+        canonicalFieldV2(null),
       ].join("|"),
     );
     expect(
@@ -132,6 +135,7 @@ describe("contract preparation item follow-up payloads", () => {
         preparationId,
         itemId,
         status: "VERIFIED",
+        expectedLatestFollowupId: "DEMO-previous-followup",
         internalNote: "  已核对授权联系人。  ",
       }),
     ).toBe(
@@ -142,18 +146,21 @@ describe("contract preparation item follow-up payloads", () => {
         canonicalFieldV2(preparationId),
         canonicalFieldV2(itemId),
         canonicalFieldV2("VERIFIED"),
+        canonicalFieldV2("expectedLatestFollowupId"),
+        canonicalFieldV2("DEMO-previous-followup"),
         canonicalFieldV2("internalNote"),
         canonicalFieldV2("已核对授权联系人。"),
       ].join("|"),
     );
   });
 
-  it("distinguishes status changes from optional internal-note changes", () => {
+  it("distinguishes status, expected follow-up ID, and optional internal-note changes", () => {
     const base = {
       projectId,
       handoffId,
       preparationId,
       itemId,
+      expectedLatestFollowupId: null,
     };
     expect(
       buildContractPreparationItemFollowupPayload({
@@ -177,6 +184,34 @@ describe("contract preparation item follow-up payloads", () => {
         ...base,
         status: "VERIFIED",
         internalNote: "说明 B",
+      }),
+    );
+    expect(
+      buildContractPreparationItemFollowupPayload({
+        ...base,
+        status: "VERIFIED",
+        expectedLatestFollowupId: null,
+      }),
+    ).not.toBe(
+      buildContractPreparationItemFollowupPayload({
+        ...base,
+        status: "VERIFIED",
+        expectedLatestFollowupId: "DEMO-followup-1",
+      }),
+    );
+    expect(
+      buildContractPreparationItemFollowupPayload({
+        ...base,
+        status: "VERIFIED",
+        expectedLatestFollowupId: "DEMO-followup-1",
+        internalNote: "说明 A",
+      }),
+    ).not.toBe(
+      buildContractPreparationItemFollowupPayload({
+        ...base,
+        status: "VERIFIED",
+        expectedLatestFollowupId: "DEMO-followup-2",
+        internalNote: "说明 A",
       }),
     );
   });
@@ -207,6 +242,7 @@ describe("contract preparation item follow-up command", () => {
       preparationId,
       itemId,
       status: "VERIFIED" as const,
+      expectedLatestFollowupId: "DEMO-previous-followup",
       internalNote: "  已核对授权联系人。  ",
     };
     await expect(
@@ -226,10 +262,11 @@ describe("contract preparation item follow-up command", () => {
       replayed: true,
     });
     const args = mocks.queryRaw.mock.calls[0] as unknown[];
-    expect(args.at(-7)).toBe(projectId);
-    expect(args.at(-6)).toBe(handoffId);
-    expect(args.at(-5)).toBe(preparationId);
-    expect(args.at(-4)).toBe(itemId);
+    expect(args.at(-8)).toBe(projectId);
+    expect(args.at(-7)).toBe(handoffId);
+    expect(args.at(-6)).toBe(preparationId);
+    expect(args.at(-5)).toBe(itemId);
+    expect(args.at(-4)).toBe("DEMO-previous-followup");
     expect(args.at(-3)).toBe("VERIFIED");
     expect(args.at(-2)).toBe("已核对授权联系人。");
     expect(args.at(-1)).toBe(
@@ -237,7 +274,7 @@ describe("contract preparation item follow-up command", () => {
     );
   });
 
-  it("maps closed, stale, forbidden, and item-not-found outcomes", () => {
+  it("maps closed, stale, conflict, forbidden, and item-not-found outcomes", () => {
     expect(() =>
       mapContractPreparationItemFollowupRow({
         outcome: "CLOSED",
@@ -269,6 +306,23 @@ describe("contract preparation item follow-up command", () => {
     ).toThrowError(
       expect.objectContaining({
         code: "CONTRACT_PREPARATION_PROGRESS_STALE",
+        status: 409,
+      }),
+    );
+    expect(() =>
+      mapContractPreparationItemFollowupRow({
+        outcome: "CONTRACT_PREPARATION_ITEM_CONFLICT",
+        followupId: null,
+        preparationId: null,
+        itemId: null,
+        status: null,
+        internalNote: null,
+        createdAt: null,
+        replayed: false,
+      }),
+    ).toThrowError(
+      expect.objectContaining({
+        code: "CONTRACT_PREPARATION_ITEM_CONFLICT",
         status: 409,
       }),
     );
@@ -323,6 +377,7 @@ describe("contract preparation item follow-up command", () => {
           preparationId,
           itemId,
           status: "VERIFIED",
+          expectedLatestFollowupId: null,
         },
         config,
       }),
@@ -352,6 +407,7 @@ describe("contract preparation progress reads", () => {
               label: "合同主体、授权联系人与签署信息（系统尚未登记）",
               sortOrder: 1,
               status: "VERIFIED",
+              latestFollowupId: "DEMO-followup-item-1",
               internalNote: "DEMO_MOCK 内部说明",
               updatedAt: "2026-12-23T02:10:00.000Z",
               updatedByName: "DEMO 销售",
@@ -361,6 +417,7 @@ describe("contract preparation progress reads", () => {
               label: "付款节点、开票信息与工期约定（系统尚未登记）",
               sortOrder: 2,
               status: "PENDING",
+              latestFollowupId: null,
               internalNote: null,
               updatedAt: null,
               updatedByName: null,
@@ -386,6 +443,7 @@ describe("contract preparation progress reads", () => {
         label: "合同主体、授权联系人与签署信息（系统尚未登记）",
         sortOrder: 1,
         status: "VERIFIED",
+        latestFollowupId: "DEMO-followup-item-1",
         internalNote: "DEMO_MOCK 内部说明",
         updatedAt: new Date("2026-12-23T02:10:00.000Z"),
         updatedByName: "DEMO 销售",
@@ -395,6 +453,7 @@ describe("contract preparation progress reads", () => {
         label: "付款节点、开票信息与工期约定（系统尚未登记）",
         sortOrder: 2,
         status: "PENDING",
+        latestFollowupId: null,
         internalNote: null,
         updatedAt: null,
         updatedByName: null,
@@ -439,6 +498,7 @@ describe("contract preparation progress reads", () => {
         label: "旧草稿待补资料一",
         sortOrder: 1,
         status: "PENDING",
+        latestFollowupId: null,
         internalNote: null,
         updatedAt: null,
         updatedByName: null,
@@ -448,6 +508,7 @@ describe("contract preparation progress reads", () => {
         label: "旧草稿待补资料二",
         sortOrder: 2,
         status: "PENDING",
+        latestFollowupId: null,
         internalNote: null,
         updatedAt: null,
         updatedByName: null,
@@ -531,6 +592,12 @@ describe("contract preparation follow-up migration, SQL, and UI boundaries", () 
     );
     expect(sql).toContain("CONTRACT_PREPARATION_PROGRESS_STALE");
     expect(sql).toContain("CONTRACT_PREPARATION_ITEM_NOT_FOUND");
+    expect(sql).toContain("p_expected_latest_followup_id");
+    expect(sql).toContain(
+      'v_current."id" IS DISTINCT FROM p_expected_latest_followup_id',
+    );
+    expect(sql).toContain("CONTRACT_PREPARATION_ITEM_CONFLICT");
+    expect(sql).toContain("DROP FUNCTION IF EXISTS");
     expect(sql).toContain(
       'INSERT INTO public."quotation_contract_preparation_item_followup"',
     );
@@ -539,8 +606,22 @@ describe("contract preparation follow-up migration, SQL, and UI boundaries", () 
       "IF v_claim.outcome IN ('REPLAY','REQUEST_REPLAY')",
     );
     const closedIndex = sql.indexOf("IF v_handoff.status = 'CLOSED'");
+    const conflictIndex = sql.indexOf(
+      'IF v_current."id" IS DISTINCT FROM p_expected_latest_followup_id',
+    );
+    const sameStateIndex = sql.indexOf(
+      'IF v_current."id" IS NOT NULL',
+    );
     expect(replayIndex).toBeGreaterThan(-1);
     expect(closedIndex).toBeGreaterThan(replayIndex);
+    expect(conflictIndex).toBeGreaterThan(closedIndex);
+    expect(sameStateIndex).toBeGreaterThan(conflictIndex);
+    expect(verification).toContain(
+      "legacy contract preparation item follow-up command overload is still installed",
+    );
+    expect(verification).toContain(
+      "expected-id conflict ordering",
+    );
     expect(sql).not.toContain('FROM public."product"');
     expect(sql).not.toContain(
       'UPDATE public."quotation_contract_preparation_draft"',
@@ -554,6 +635,7 @@ describe("contract preparation follow-up migration, SQL, and UI boundaries", () 
     expect(sql).toContain("canUpdateProgress");
     expect(sql).toContain("internalNote");
     expect(sql).toContain("updatedByName");
+    expect(sql).toContain("'latestFollowupId',latest.\"id\"");
     expect(sql).toContain(
       'ORDER BY f."createdAt" DESC, f."id" DESC',
     );
@@ -569,6 +651,7 @@ describe("contract preparation follow-up migration, SQL, and UI boundaries", () 
     expect(verification).toContain(
       "customer quote read exposes internal contract preparation follow-up data",
     );
+    expect(verification).toContain("latestFollowupId");
   });
 
   it("wires the 41st migration and SQL 53-54 into the isolated preview", () => {
@@ -610,5 +693,14 @@ describe("contract preparation follow-up migration, SQL, and UI boundaries", () 
       "/quote/contract-preparations/${encodeURIComponent(preparationId)}/items/${encodeURIComponent(itemId)}",
     );
     expect(form).toContain("QUOTE_CONTRACT_PREPARATION_ITEM_NOTE_MAX_LENGTH");
+    expect(form).toContain(
+      "expectedLatestFollowupId: latestFollowupId",
+    );
+    expect(form).toContain("CONTRACT_PREPARATION_ITEM_CONFLICT");
+    expect(form).toContain("请刷新后重新核对");
+    expect(panel).toContain(
+      "latestFollowupId={item.latestFollowupId}",
+    );
+    expect(panel).toContain("item.latestFollowupId ?? \"none\"");
   });
 });

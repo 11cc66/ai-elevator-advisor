@@ -10,6 +10,7 @@ import { FormFeedback } from "@/components/form-feedback";
 const refreshRequiredCodes = new Set([
   "SALES_HANDOFF_CLOSED",
   "CONTRACT_PREPARATION_PROGRESS_STALE",
+  "CONTRACT_PREPARATION_ITEM_CONFLICT",
   "CONTRACT_PREPARATION_NOT_FOUND",
   "CONTRACT_PREPARATION_ITEM_NOT_FOUND",
 ]);
@@ -25,6 +26,7 @@ export function ContractPreparationItemFollowupForm({
   itemId,
   currentStatus,
   currentInternalNote,
+  latestFollowupId,
 }: {
   projectId: string;
   handoffId: string;
@@ -32,6 +34,7 @@ export function ContractPreparationItemFollowupForm({
   itemId: string;
   currentStatus: "PENDING" | "VERIFIED";
   currentInternalNote: string | null;
+  latestFollowupId: string | null;
 }) {
   const router = useRouter();
   const nextStatus = currentStatus === "VERIFIED" ? "PENDING" : "VERIFIED";
@@ -73,6 +76,7 @@ export function ContractPreparationItemFollowupForm({
             preparationId,
             itemId,
             status: nextStatus,
+            expectedLatestFollowupId: latestFollowupId,
             ...(trimmedNote ? { internalNote: trimmedNote } : {}),
           }),
         },
@@ -92,7 +96,9 @@ export function ContractPreparationItemFollowupForm({
         ) {
           setRefreshRequired(true);
           setMessage(
-            "当前交接或报价状态已变化，请刷新后查看只读进度。",
+            body.error.code === "CONTRACT_PREPARATION_ITEM_CONFLICT"
+              ? "该清单项已被其他操作更新，请刷新后重新核对。"
+              : "当前交接或报价状态已变化，请刷新后查看只读进度。",
           );
         } else {
           setMessage(body?.error?.message ?? "清单项进度保存失败，请重试。");

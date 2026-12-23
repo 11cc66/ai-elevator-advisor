@@ -86,6 +86,11 @@ ALTER TABLE sales_security.r2_audit_event
     )
   );
 
+DROP FUNCTION IF EXISTS
+  sales_command.app_sales_record_contract_preparation_item_followup_v1(
+    jsonb, bytea, text, text, text, text, text, text, text
+  );
+
 CREATE OR REPLACE FUNCTION
   sales_command.app_sales_record_contract_preparation_item_followup_v1(
     p_claim jsonb,
@@ -94,6 +99,7 @@ CREATE OR REPLACE FUNCTION
     p_handoff_id text,
     p_preparation_id text,
     p_item_id text,
+    p_expected_latest_followup_id text,
     p_status text,
     p_internal_note text,
     p_payload_canonical text
@@ -141,6 +147,10 @@ BEGIN
      OR p_handoff_id !~ '^[A-Za-z0-9_-]{1,128}$'
      OR p_preparation_id !~ '^[A-Za-z0-9_-]{1,128}$'
      OR p_item_id !~ '^[A-Za-z0-9_-]{1,128}$'
+     OR (
+       p_expected_latest_followup_id IS NOT NULL
+       AND p_expected_latest_followup_id !~ '^[A-Za-z0-9_-]{1,128}$'
+     )
      OR p_status NOT IN ('PENDING','VERIFIED') THEN
     RETURN QUERY SELECT 'INVALID_ARGUMENT',NULL::text,NULL::text,
       NULL::text,NULL::text,NULL::text,NULL::timestamptz,false;
@@ -164,7 +174,9 @@ BEGIN
     sales_security.canonical_field_v2(p_handoff_id),
     sales_security.canonical_field_v2(p_preparation_id),
     sales_security.canonical_field_v2(p_item_id),
-    sales_security.canonical_field_v2(p_status)
+    sales_security.canonical_field_v2(p_status),
+    sales_security.canonical_field_v2('expectedLatestFollowupId'),
+    sales_security.canonical_field_v2(p_expected_latest_followup_id)
   );
   IF v_internal_note IS NOT NULL THEN
     v_canonical := concat_ws('|',
@@ -441,7 +453,22 @@ BEGIN
     AND f."itemId" = v_item."id"
   ORDER BY f."createdAt" DESC, f."id" DESC
   LIMIT 1;
-  IF FOUND
+  IF v_current."id" IS DISTINCT FROM p_expected_latest_followup_id THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED',
+      'CONTRACT_PREPARATION_ITEM_FOLLOWUP',v_item."id",
+      jsonb_build_object(
+        'outcome','CONTRACT_PREPARATION_ITEM_CONFLICT',
+        'expectedLatestFollowupId',p_expected_latest_followup_id,
+        'actualLatestFollowupId',v_current."id",
+        'replayed',false
+      )
+    );
+    RETURN QUERY SELECT 'CONTRACT_PREPARATION_ITEM_CONFLICT',NULL::text,
+      v_draft."id",v_item."id",NULL::text,NULL::text,NULL::timestamptz,false;
+    RETURN;
+  END IF;
+  IF v_current."id" IS NOT NULL
      AND v_current."status"::text = p_status
      AND v_current."internalNote" IS NOT DISTINCT FROM v_internal_note THEN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
@@ -743,6 +770,7 @@ BEGIN
             'label',item.label,
             'sortOrder',item."sortOrder",
             'status',coalesce(latest.status::text,'PENDING'),
+            'latestFollowupId',latest."id",
             'internalNote',latest."internalNote",
             'updatedAt',latest."createdAt",
             'updatedByName',latest."reviewerName"
@@ -760,6 +788,7 @@ BEGIN
     FROM public."quotation_contract_preparation_item" AS item
     LEFT JOIN LATERAL (
       SELECT
+        f."id",
         f."status",
         f."internalNote",
         f."createdAt",
@@ -800,7 +829,7 @@ $fn$;
 
 ALTER FUNCTION
   sales_command.app_sales_record_contract_preparation_item_followup_v1(
-    jsonb, bytea, text, text, text, text, text, text, text
+    jsonb, bytea, text, text, text, text, text, text, text, text
   ) OWNER TO "elevator_sales_definer";
 ALTER FUNCTION
   sales_command.app_list_sales_quote_confirmations_v1(
@@ -818,7 +847,7 @@ TO "elevator_sales_definer";
 
 REVOKE ALL ON FUNCTION
   sales_command.app_sales_record_contract_preparation_item_followup_v1(
-    jsonb, bytea, text, text, text, text, text, text, text
+    jsonb, bytea, text, text, text, text, text, text, text, text
   ),
   sales_command.app_list_sales_quote_confirmations_v1(
     jsonb, bytea, text
@@ -828,7 +857,7 @@ FROM PUBLIC, "elevator_web_runtime_v2", "elevator_worker_runtime_v2",
 
 GRANT EXECUTE ON FUNCTION
   sales_command.app_sales_record_contract_preparation_item_followup_v1(
-    jsonb, bytea, text, text, text, text, text, text, text
+    jsonb, bytea, text, text, text, text, text, text, text, text
   ),
   sales_command.app_list_sales_quote_confirmations_v1(
     jsonb, bytea, text
@@ -837,6 +866,14 @@ TO "elevator_web_runtime_v2";
 
 DO $postcheck$
 BEGIN
+  IF to_regprocedure(
+       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text)'
+     ) IS NOT NULL THEN
+    RAISE EXCEPTION
+      'legacy contract preparation follow-up command overload still exists'
+      USING ERRCODE = '42883';
+  END IF;
+
   IF EXISTS (
     SELECT 1
     FROM pg_proc AS p
@@ -877,7 +914,7 @@ BEGIN
 
   IF NOT has_function_privilege(
        'elevator_web_runtime_v2',
-       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text)',
+       'sales_command.app_sales_record_contract_preparation_item_followup_v1(jsonb,bytea,text,text,text,text,text,text,text,text)',
        'EXECUTE'
      )
      OR NOT has_function_privilege(

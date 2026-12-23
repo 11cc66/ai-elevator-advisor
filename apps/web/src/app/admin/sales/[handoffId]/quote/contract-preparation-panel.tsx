@@ -360,9 +360,10 @@ export function ContractPreparationPanel({
                                 currentStatus={item.status}
                                 handoffId={handoffId}
                                 itemId={item.id}
-                                key={`${item.id}:${item.status}:${
+                                key={`${item.id}:${item.latestFollowupId ?? "none"}:${item.status}:${
                                   item.updatedAt?.toISOString() ?? "none"
                                 }:${item.internalNote ?? ""}`}
+                                latestFollowupId={item.latestFollowupId}
                                 preparationId={preparationId}
                                 projectId={projectId}
                               />

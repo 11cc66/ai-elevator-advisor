@@ -1011,6 +1011,12 @@ export const quoteContractPreparationItemUpdateSchema = z
     preparationId: z.string().trim().min(1).max(128),
     itemId: z.string().trim().min(1).max(128),
     status: quoteContractPreparationItemStatusSchema,
+    expectedLatestFollowupId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .nullable(),
     internalNote: z.preprocess(
       (value) => {
         if (value === null || value === undefined) {
