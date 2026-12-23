@@ -38,8 +38,8 @@ export default async function AdminLayout({
     );
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="min-h-screen bg-slate-100 text-slate-900 print:bg-white">
+      <header className="border-b border-slate-200 bg-white print:hidden">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
           <Link className="font-semibold" href="/admin">
             AI 电梯选型顾问 · 开发后台
@@ -67,7 +67,9 @@ export default async function AdminLayout({
           </nav>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl px-6 py-8">{children}</main>
+      <main className="mx-auto w-full max-w-6xl px-6 py-8 print:max-w-none print:p-0">
+        {children}
+      </main>
     </div>
   );
 }

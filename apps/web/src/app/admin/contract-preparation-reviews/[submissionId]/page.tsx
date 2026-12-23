@@ -133,16 +133,27 @@ export default async function ContractPreparationReviewDetailPage({
             {formatBusinessDateTimeLabel(submission.createdAt)}
           </p>
         </div>
-        <StatusBadge
-          label={decisionLabel}
-          tone={
-            submission.decision === "APPROVED"
-              ? "success"
-              : submission.decision === "RETURNED"
-                ? "danger"
-                : "warning"
-          }
-        />
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          <StatusBadge
+            label={decisionLabel}
+            tone={
+              submission.decision === "APPROVED"
+                ? "success"
+                : submission.decision === "RETURNED"
+                  ? "danger"
+                  : "warning"
+            }
+          />
+          <Link
+            className="admin-button-secondary inline-flex"
+            data-contract-preparation-review-sheet-link={submissionId}
+            href={`/admin/contract-preparation-reviews/${encodeURIComponent(
+              submissionId,
+            )}/sheet?projectId=${encodeURIComponent(submission.projectId)}`}
+          >
+            查看合同准备核对单
+          </Link>
+        </div>
       </header>
 
       {submission.contextState !== "CURRENT" ? (
