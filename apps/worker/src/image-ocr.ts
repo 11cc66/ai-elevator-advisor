@@ -32,6 +32,41 @@ export interface ImageOcrInput {
   timeoutMs?: number;
 }
 
+export interface ImageOcrModeEnv {
+  platform?: NodeJS.Platform;
+  nodeEnv?: string;
+  fileAccessMode?: string;
+  testDatabaseName?: string;
+  testDatabaseMarker?: string;
+}
+
+/**
+ * WinRT OCR 只在现有 Windows 本机隔离演示模式运行：
+ * win32 + 非生产 + FILE_ACCESS_MODE=test + 受控测试库标识（runner 注入）。
+ * 普通 Worker（生产式配置、enforce 文件访问模式）不会启动 OCR。
+ */
+export function isWindowsLocalDemoImageOcrEnabled(
+  input: ImageOcrModeEnv,
+): boolean {
+  const platform = input.platform ?? process.platform;
+  if (platform !== "win32") {
+    return false;
+  }
+  if (input.nodeEnv === "production") {
+    return false;
+  }
+  if (input.fileAccessMode !== "test") {
+    return false;
+  }
+  if (
+    !input.testDatabaseName?.trim() ||
+    !input.testDatabaseMarker?.trim()
+  ) {
+    return false;
+  }
+  return true;
+}
+
 const ocrResultSchema = z.object({
   language: z.string().min(1).max(40),
   lines: z.array(

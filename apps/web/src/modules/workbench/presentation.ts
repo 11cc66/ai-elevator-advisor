@@ -513,7 +513,7 @@ export function getAdvisorProviderSourcePresentation(input: {
     case "DEEPSEEK_LOOPBACK":
       return {
         key: source,
-        label: "真实模型 · 本机回环替身",
+        label: "本机回环替身",
         description: "本次回复来自本机回环替身端点，不是官方云端调用。",
         tone: "info",
       };

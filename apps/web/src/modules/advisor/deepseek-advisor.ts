@@ -19,11 +19,19 @@ export const DEEPSEEK_ADVISOR_ENDPOINT =
   "https://api.deepseek.com/chat/completions";
 export const DEEPSEEK_ADVISOR_DEFAULT_MODEL = "deepseek-chat";
 const REQUEST_TIMEOUT_MS = 20_000;
+const LOOPBACK_HOSTNAMES = new Set([
+  "127.0.0.1",
+  "localhost",
+  "::1",
+  "[::1]",
+]);
 
 export type DeepSeekAdvisorFailureStage =
   | "SKIPPED_DISABLED"
   | "SKIPPED_MISSING_KEY"
   | "SKIPPED_SCENARIO_UNSUPPORTED"
+  | "ENDPOINT_REJECTED"
+  | "LOOPBACK_KEY_REJECTED"
   | "NETWORK_ERROR"
   | "TIMEOUT"
   | "UPSTREAM_HTTP_ERROR"
@@ -37,7 +45,7 @@ export type DeepSeekAdvisorFailureStage =
 export interface DeepSeekAdvisorDiagnostic {
   event: "advisor.deepseek.diagnostic";
   model: string;
-  endpointKind: "OFFICIAL" | "LOOPBACK";
+  endpointKind: "OFFICIAL" | "LOOPBACK" | "REJECTED";
   triggered: boolean;
   upstreamResponded: boolean;
   httpStatus: number | null;
@@ -47,7 +55,12 @@ export interface DeepSeekAdvisorDiagnostic {
 }
 
 export interface DeepSeekAdvisorTurnInput {
+  /** 官方 DeepSeek API Key（只用于官方 HTTPS 端点）。 */
   apiKey: string | undefined;
+  /** 本机回环替身专用占位凭据（不得与官方 Key 相同）。 */
+  loopbackApiKey?: string;
+  /** 只有显式开启时才允许使用本机回环替身地址。 */
+  allowLoopback?: boolean;
   model?: string;
   scenario: InstallationScenario;
   currentRequirement: RequirementDraft;
@@ -59,6 +72,66 @@ export interface DeepSeekAdvisorTurnInput {
 export interface DeepSeekAdvisorTurnResult {
   reply: AdvisorReply | null;
   diagnostic: DeepSeekAdvisorDiagnostic;
+}
+
+export type DeepSeekEndpointResolution =
+  | { kind: "OFFICIAL"; endpoint: string; apiKey: string }
+  | { kind: "LOOPBACK"; endpoint: string; apiKey: string }
+  | { kind: "REJECTED"; reason: string };
+
+/**
+ * 只允许两种目标：官方 HTTPS 端点，或显式开启的本机回环测试地址。
+ * 回环必须使用独立的占位凭据，绝不读取或发送官方 Key。
+ */
+export function resolveDeepSeekAdvisorTarget(input: {
+  endpoint?: string;
+  officialApiKey?: string;
+  loopbackApiKey?: string;
+  allowLoopback?: boolean;
+}): DeepSeekEndpointResolution {
+  const rawEndpoint =
+    input.endpoint?.trim() || DEEPSEEK_ADVISOR_ENDPOINT;
+  const officialKey = input.officialApiKey?.trim() ?? "";
+  if (rawEndpoint === DEEPSEEK_ADVISOR_ENDPOINT) {
+    return officialKey
+      ? {
+          kind: "OFFICIAL",
+          endpoint: DEEPSEEK_ADVISOR_ENDPOINT,
+          apiKey: officialKey,
+        }
+      : { kind: "REJECTED", reason: "OFFICIAL_KEY_MISSING" };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawEndpoint);
+  } catch {
+    return { kind: "REJECTED", reason: "ENDPOINT_INVALID" };
+  }
+  if (
+    parsed.protocol !== "http:" ||
+    !LOOPBACK_HOSTNAMES.has(parsed.hostname)
+  ) {
+    return { kind: "REJECTED", reason: "ENDPOINT_NOT_ALLOWED" };
+  }
+  if (input.allowLoopback !== true) {
+    return { kind: "REJECTED", reason: "LOOPBACK_NOT_ENABLED" };
+  }
+  const loopbackKey = input.loopbackApiKey?.trim() ?? "";
+  if (!loopbackKey) {
+    return { kind: "REJECTED", reason: "LOOPBACK_KEY_MISSING" };
+  }
+  if (officialKey && loopbackKey === officialKey) {
+    return {
+      kind: "REJECTED",
+      reason: "LOOPBACK_KEY_REUSES_OFFICIAL_KEY",
+    };
+  }
+  return {
+    kind: "LOOPBACK",
+    endpoint: rawEndpoint,
+    apiKey: loopbackKey,
+  };
 }
 
 const ordinaryFieldKeys = [
@@ -159,7 +232,7 @@ const diagnosticLogger = pino({
 
 function buildDiagnostic(input: {
   model: string;
-  endpointKind: "OFFICIAL" | "LOOPBACK";
+  endpointKind: "OFFICIAL" | "LOOPBACK" | "REJECTED";
   triggered: boolean;
   upstreamResponded: boolean;
   httpStatus: number | null;
@@ -203,10 +276,16 @@ export function isDeepSeekAdvisorEnabled(input: {
   if (env.NODE_ENV !== "development" && env.NODE_ENV !== "test") {
     return false;
   }
-  if (!env.DEEPSEEK_PREVIEW_API_KEY?.trim()) {
+  if (input.scenario !== "OLD_BUILDING_ADDITION") {
     return false;
   }
-  if (input.scenario !== "OLD_BUILDING_ADDITION") {
+  const target = resolveDeepSeekAdvisorTarget({
+    endpoint: env.DEEPSEEK_ADVISOR_ENDPOINT,
+    officialApiKey: env.DEEPSEEK_PREVIEW_API_KEY,
+    loopbackApiKey: env.DEEPSEEK_ADVISOR_LOOPBACK_API_KEY,
+    allowLoopback: env.DEEPSEEK_ADVISOR_ALLOW_LOOPBACK === "true",
+  });
+  if (target.kind === "REJECTED") {
     return false;
   }
   if (env.DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING === "true") {
@@ -261,10 +340,15 @@ export async function requestDeepSeekAdvisorTurn(
   input: DeepSeekAdvisorTurnInput,
 ): Promise<DeepSeekAdvisorTurnResult> {
   const model = input.model?.trim() || DEEPSEEK_ADVISOR_DEFAULT_MODEL;
-  const endpoint =
-    input.endpoint?.trim() || DEEPSEEK_ADVISOR_ENDPOINT;
-  const endpointKind: "OFFICIAL" | "LOOPBACK" =
-    endpoint === DEEPSEEK_ADVISOR_ENDPOINT ? "OFFICIAL" : "LOOPBACK";
+  const target = resolveDeepSeekAdvisorTarget({
+    endpoint: input.endpoint,
+    officialApiKey: input.apiKey,
+    loopbackApiKey: input.loopbackApiKey,
+    allowLoopback: input.allowLoopback,
+  });
+  const endpointKind: "OFFICIAL" | "LOOPBACK" | "REJECTED" =
+    target.kind === "REJECTED" ? "REJECTED" : target.kind;
+  const endpoint = target.kind === "REJECTED" ? "" : target.endpoint;
   const startedAt = performance.now();
   const finish = (
     reply: AdvisorReply | null,
@@ -287,10 +371,16 @@ export async function requestDeepSeekAdvisorTurn(
     return { reply, diagnostic };
   };
 
-  const apiKey = input.apiKey?.trim();
-  if (!apiKey) {
-    return finish(null, "SKIPPED_MISSING_KEY");
+  if (target.kind === "REJECTED") {
+    const stage: DeepSeekAdvisorFailureStage =
+      target.reason === "OFFICIAL_KEY_MISSING"
+        ? "SKIPPED_MISSING_KEY"
+        : target.reason.startsWith("LOOPBACK_")
+          ? "LOOPBACK_KEY_REJECTED"
+          : "ENDPOINT_REJECTED";
+    return finish(null, stage);
   }
+  const apiKey = target.apiKey;
   if (input.scenario !== "OLD_BUILDING_ADDITION") {
     return finish(null, "SKIPPED_SCENARIO_UNSUPPORTED");
   }

@@ -140,6 +140,9 @@ export async function sendAdvisorMessage(input: {
   if (deepSeekEnabled) {
     const deepSeekTurn = await requestDeepSeekAdvisorTurn({
       apiKey: process.env.DEEPSEEK_PREVIEW_API_KEY,
+      loopbackApiKey: process.env.DEEPSEEK_ADVISOR_LOOPBACK_API_KEY,
+      allowLoopback:
+        process.env.DEEPSEEK_ADVISOR_ALLOW_LOOPBACK === "true",
       model: process.env.DEEPSEEK_ADVISOR_MODEL,
       endpoint: process.env.DEEPSEEK_ADVISOR_ENDPOINT?.trim() || undefined,
       scenario: current.installationScenario,

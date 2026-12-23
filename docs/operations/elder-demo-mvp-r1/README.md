@@ -37,7 +37,7 @@
 - 选型对比中的「可比较，待现场测量」与专业字段「待专业人员核实」表示未知尺寸、工程参数与安装可行性结论不会被自动填入或自动判定。
 - 界面、金额与配置都来自已保存版本快照；客户看不到草稿、审核中内容与内部说明。
 - 本轮未接入真实对象存储（TOS 保持 NOT RUN）、未部署、未合并到 main。
-- 现场照片在 Windows 本机由 WinRT OCR 读取图片里的文字（不依据文件名）：可读的楼栋标识/楼层导视会被解析为普通资料字段（如 建筑用途、楼层数量、层高），需客户确认或修正后才进入需求；模糊照片识别为 0 字段并提示人工补充。工程尺寸（井道、底坑、顶层等）不会从照片自动填入，仍需现场勘察与专业核实。
+- 现场照片在 Windows 本机由 WinRT OCR 读取图片里的文字（不依据文件名）：可读的楼栋标识/楼层导视会被解析为普通资料字段（如 建筑用途、楼层数量、层高），需客户确认或修正后才进入需求；模糊照片识别为 0 字段并提示人工补充。工程尺寸（井道、底坑、顶层等）不会从照片自动填入，仍需现场勘察与专业核实。OCR 只在**现有 Windows 本机隔离演示模式**（win32 + `FILE_ACCESS_MODE=test` + 受控测试库标记，非 production）启用；普通 Worker 配置不启动 OCR，仍只读取图片元数据。
 
 ## 5. 真实 AI（DeepSeek）顾问
 
@@ -47,8 +47,14 @@
 DEEPSEEK_PREVIEW_API_KEY=<只放本机进程环境，不写仓库/日志>
 DEEPSEEK_ADVISOR_MODEL=deepseek-chat
 DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING=true   # 或 DEEPSEEK_ADVISOR_DEMO_PROJECT_ID=<项目ID,逗号分隔>
-# 可选：DEEPSEEK_ADVISOR_ENDPOINT=<仅本机联调/回环替身地址>
+# 官方端点（默认 https://api.deepseek.com/chat/completions）无需设置 ENDPOINT。
+# 本机回环替身：必须显式开启并使用独立占位凭据（不得复用官方 Key）：
+#   DEEPSEEK_ADVISOR_ALLOW_LOOPBACK=true
+#   DEEPSEEK_ADVISOR_LOOPBACK_API_KEY=<占位凭据>
+#   DEEPSEEK_ADVISOR_ENDPOINT=http://127.0.0.1:<端口>/chat/completions
 ```
+
+端点守卫：只允许官方 HTTPS 地址，或显式开启的本机回环地址（`127.0.0.1` / `localhost` / `[::1]`，http）。其他地址（含其它域名、内网 IP、官方域名的伪造子域）在发请求前直接拒绝并回退 Mock；回环请求只使用 `DEEPSEEK_ADVISOR_LOOPBACK_API_KEY`，不读取或发送官方 `DEEPSEEK_PREVIEW_API_KEY`。
 
 启用后，同一句 `住宅旧楼加装，预算 35–36 万。` 会发给 DeepSeek 做结构化需求整理：模型只返回严格 JSON（`patch` / `clears` / `clarifications` / `assistantMessage`），应用侧校验字段白名单与取值范围，追问由应用按缺失或冲突字段拼接；网络失败、超时、限流或结构不合格时回退 Mock，并在 Web 日志记录 `advisor.deepseek.diagnostic`（只含模型名、状态、耗时、失败阶段，不含 Key、请求头或客户原文）。
 
@@ -58,12 +64,14 @@ DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING=true   # 或 DEEPSEEK_ADVISOR_DEMO_PROJ
 |---|---|---|
 | `MOCK` | Mock AI · 未启用真实模型 | 未配置/未启用真实模型，确定性演示回复 |
 | `MOCK_FALLBACK` | Mock AI · 回退 | 已启用真实模型但调用失败/超时/结构不合格，回退 Mock |
-| `DEEPSEEK_LOOPBACK` | 真实模型 · 本机回环替身 | 请求发往本机回环替身端点（`DEEPSEEK_ADVISOR_ENDPOINT` 覆盖），非官方云端 |
+| `DEEPSEEK_LOOPBACK` | 本机回环替身 | 请求发往显式开启的本机回环端点，非官方云端 |
 | `DEEPSEEK_OFFICIAL` | 真实模型 · DeepSeek 官方 API | 请求发往官方 `https://api.deepseek.com/chat/completions` 且结构校验通过 |
 
 验收脚本通过 `E2E_EXPECT_ADVISOR_PROVIDER`（`MOCK`/`REAL_PROVIDER`）与 `E2E_EXPECT_ADVISOR_PROVIDER_SOURCE` 同时断言消息记录（`structuredPayload.providerSource`）与页面徽标。
 
-**本轮状态**：本机未提供 `DEEPSEEK_PREVIEW_API_KEY`，真实 DeepSeek 调用 **NOT RUN**；390px 走查使用 Mock provider（`E2E_EXPECT_ADVISOR_PROVIDER=MOCK`）。配置 Key 后按第 6 节命令以 `E2E_EXPECT_ADVISOR_PROVIDER=REAL_PROVIDER` 重跑，才可计为真实 AI 通过。
+**本轮状态**：本机未提供 `DEEPSEEK_PREVIEW_API_KEY`，真实 DeepSeek 官方调用 **NOT RUN**；390px 走查使用 Mock provider（`E2E_EXPECT_ADVISOR_PROVIDER=MOCK`、`E2E_EXPECT_ADVISOR_PROVIDER_SOURCE=MOCK`）。
+
+**官方验收要求**：配置官方 `DEEPSEEK_PREVIEW_API_KEY`（不设置 `DEEPSEEK_ADVISOR_ENDPOINT`）后，以 `E2E_EXPECT_ADVISOR_PROVIDER=REAL_PROVIDER` **且 `E2E_EXPECT_ADVISOR_PROVIDER_SOURCE=DEEPSEEK_OFFICIAL`** 重跑第 6 节命令，同时核对响应与页面徽标为官方 API、且没有任何回退，才可计为真实 AI 通过。
 
 **回环替身验证（非真实云端）**：用本机 127.0.0.1:3641 的 DeepSeek 兼容替身 + `DEEPSEEK_ADVISOR_ENDPOINT` 覆盖，按 `E2E_EXPECT_ADVISOR_PROVIDER=REAL_PROVIDER` 重跑同一 390px 用例通过（1 passed，6.0m；项目 `bf6451b8-7f4d-4c3c-985f-2be1ae7d9e6b`）。数据库可见助手消息 provider 为 `REAL_PROVIDER`，字段 provenance 为 `REAL_PROVIDER`，`advisor.deepseek.diagnostic` 全部 `PASSED`。该结果只证明代码接入路径可用，不等同于真实 DeepSeek 调用；验证后实例已恢复 Mock 配置。
 
@@ -91,7 +99,7 @@ pnpm exec playwright test --config playwright.external.config.ts tests/e2e-exter
 
 - 390px 全链路：`1 passed (1.7m)`（加入来源徽标断言后重跑），截图在实例目录 `screenshots\elder-demo-walkthrough\`。
 - 照片 OCR 正向验收：`1 passed (42.2s)`，截图 3 张在 `screenshots\elder-demo-photo-ocr\`（OCR 字段页、选型快照、模糊照片 0 字段）。
-- 照片 OCR 正向验收（回环替身配置）：`1 passed (42.0s)`，`provider=REAL_PROVIDER`、`providerSource=DEEPSEEK_LOOPBACK`，页面徽标“真实模型 · 本机回环替身”；截图在 `screenshots\elder-demo-photo-ocr-loopback\`。验证后实例已移除 DeepSeek 环境变量并重启恢复 Mock。
+- 照片 OCR 正向验收（回环替身配置）：`1 passed (42.0s)`，`provider=REAL_PROVIDER`、`providerSource=DEEPSEEK_LOOPBACK`，页面徽标“本机回环替身”；截图在 `screenshots\elder-demo-photo-ocr-loopback\`。验证后实例已移除 DeepSeek 环境变量并重启恢复 Mock。
 - 回环 DeepSeek 路径 390px 全链路：`1 passed (6.0m)`（首次，早于来源徽标改动）。
 - 走查项目：`07d45f89-7f6c-4a92-9497-62a7f417261f`（交接 `6a5279e8-…`、报价版本 `4fcc36cb-…`、客户确认 `ae0716df-…`、复核提交 `db13b90e-…`）。
 - 合同准备核对单：状态 `USABLE`，报价 v1，总额 `¥520,000.00`，4 项清单全部已核对，内部复核 `APPROVED`。

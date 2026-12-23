@@ -5,6 +5,7 @@ import type { RequirementDraft } from "@elevator/contracts";
 import {
   isDeepSeekAdvisorEnabled,
   requestDeepSeekAdvisorTurn,
+  resolveDeepSeekAdvisorTarget,
 } from "@/modules/advisor/deepseek-advisor";
 
 function completion(content: unknown): Response {
@@ -100,6 +101,46 @@ describe("isDeepSeekAdvisorEnabled", () => {
         env: {
           ...baseEnv,
           DEEPSEEK_PREVIEW_API_KEY: "   ",
+          DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING: "true",
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("allows an enabled loopback target with its own placeholder credential only", () => {
+    const loopbackBase = {
+      NODE_ENV: "test",
+      DEEPSEEK_ADVISOR_ENDPOINT: "http://127.0.0.1:3641/chat/completions",
+      DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING: "true",
+    } as NodeJS.ProcessEnv;
+    expect(
+      isDeepSeekAdvisorEnabled({
+        projectId: "any-project",
+        scenario: "OLD_BUILDING_ADDITION",
+        env: {
+          ...loopbackBase,
+          DEEPSEEK_ADVISOR_ALLOW_LOOPBACK: "true",
+          DEEPSEEK_ADVISOR_LOOPBACK_API_KEY: "loopback-key",
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isDeepSeekAdvisorEnabled({
+        projectId: "any-project",
+        scenario: "OLD_BUILDING_ADDITION",
+        env: {
+          ...loopbackBase,
+          DEEPSEEK_ADVISOR_LOOPBACK_API_KEY: "loopback-key",
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isDeepSeekAdvisorEnabled({
+        projectId: "any-project",
+        scenario: "OLD_BUILDING_ADDITION",
+        env: {
+          ...baseEnv,
+          DEEPSEEK_ADVISOR_ENDPOINT: "https://example.com/chat/completions",
           DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING: "true",
         },
       }),
@@ -342,29 +383,152 @@ describe("requestDeepSeekAdvisorTurn", () => {
     expect(network.diagnostic.failureStage).toBe("NETWORK_ERROR");
   });
 
-  it("marks a non-official endpoint reply as loopback instead of official", async () => {
+  it("uses only the loopback placeholder credential for a loopback endpoint", async () => {
+    const calls: Array<{
+      url: string;
+      authorization: string | undefined;
+    }> = [];
+    const request = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({
+        url: String(url),
+        authorization: headers.Authorization,
+      });
+      return completion({
+        patch: {
+          buildingUse: "住宅",
+          budgetMin: 350_000,
+          budgetMax: 360_000,
+        },
+        clears: [],
+        clarifications: [],
+        assistantMessage: "已记录建筑用途与预算范围。",
+      });
+    }) as unknown as typeof fetch;
+
     const result = await requestDeepSeekAdvisorTurn({
-      apiKey: "test-key",
+      apiKey: "official-key-must-not-be-sent",
+      loopbackApiKey: "loopback-placeholder-key",
+      allowLoopback: true,
       scenario: "OLD_BUILDING_ADDITION",
       currentRequirement: requirement(),
       userMessage: "住宅旧楼加装，预算 35–36 万。",
       endpoint: "http://127.0.0.1:3641/chat/completions",
-      request: deepSeekRequest(
-        completion({
-          patch: {
-            buildingUse: "住宅",
-            budgetMin: 350_000,
-            budgetMax: 360_000,
-          },
-          clears: [],
-          clarifications: [],
-          assistantMessage: "已记录建筑用途与预算范围。",
-        }),
-      ),
+      request,
     });
     expect(result.diagnostic.failureStage).toBe("PASSED");
     expect(result.diagnostic.endpointKind).toBe("LOOPBACK");
     expect(result.reply?.provider).toBe("REAL_PROVIDER");
     expect(result.reply?.providerSource).toBe("DEEPSEEK_LOOPBACK");
+    expect(calls[0]?.url).toBe("http://127.0.0.1:3641/chat/completions");
+    expect(calls[0]?.authorization).toBe(
+      "Bearer loopback-placeholder-key",
+    );
+    expect(calls[0]?.authorization ?? "").not.toContain(
+      "official-key-must-not-be-sent",
+    );
+  });
+});
+
+describe("DeepSeek endpoint restrictions", () => {
+  const baseInput = {
+    scenario: "OLD_BUILDING_ADDITION" as const,
+    currentRequirement: requirement(),
+    userMessage: "住宅旧楼加装，预算 35–36 万。",
+  };
+
+  it("rejects non-official remote endpoints before any request is made", async () => {
+    for (const endpoint of [
+      "https://example.com/chat/completions",
+      "http://api.deepseek.com/chat/completions",
+      "https://api.deepseek.com.evil.example/chat/completions",
+      "http://10.0.0.5/chat/completions",
+    ]) {
+      const request = vi.fn(async () => completion({}));
+      const result = await requestDeepSeekAdvisorTurn({
+        ...baseInput,
+        apiKey: "official-key",
+        endpoint,
+        request: request as unknown as typeof fetch,
+      });
+      expect(result.reply).toBeNull();
+      expect(result.diagnostic.failureStage).toBe("ENDPOINT_REJECTED");
+      expect(result.diagnostic.endpointKind).toBe("REJECTED");
+      expect(request).not.toHaveBeenCalled();
+    }
+  });
+
+  it("requires explicit loopback enablement and a separate placeholder credential", async () => {
+    const loopbackEndpoint = "http://127.0.0.1:3641/chat/completions";
+    const cases: Array<{
+      allowLoopback: boolean;
+      loopbackApiKey?: string;
+      apiKey?: string;
+    }> = [
+      { allowLoopback: false, loopbackApiKey: "loopback-key" },
+      { allowLoopback: true },
+      { allowLoopback: true, loopbackApiKey: "official-key" },
+    ];
+    for (const entry of cases) {
+      const request = vi.fn(async () => completion({}));
+      const result = await requestDeepSeekAdvisorTurn({
+        ...baseInput,
+        apiKey: "official-key",
+        loopbackApiKey: entry.loopbackApiKey,
+        allowLoopback: entry.allowLoopback,
+        endpoint: loopbackEndpoint,
+        request: request as unknown as typeof fetch,
+      });
+      expect(result.reply).toBeNull();
+      expect(result.diagnostic.failureStage).toBe(
+        "LOOPBACK_KEY_REJECTED",
+      );
+      expect(request).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps the official endpoint rejected when the official key is missing", async () => {
+    const request = vi.fn(async () => completion({}));
+    const result = await requestDeepSeekAdvisorTurn({
+      ...baseInput,
+      apiKey: undefined,
+      request: request as unknown as typeof fetch,
+    });
+    expect(result.reply).toBeNull();
+    expect(result.diagnostic.failureStage).toBe("SKIPPED_MISSING_KEY");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("resolves only official HTTPS or enabled loopback targets", () => {
+    expect(
+      resolveDeepSeekAdvisorTarget({ officialApiKey: "official-key" }),
+    ).toMatchObject({ kind: "OFFICIAL" });
+    expect(
+      resolveDeepSeekAdvisorTarget({
+        endpoint: "http://localhost:3641/chat/completions",
+        allowLoopback: true,
+        loopbackApiKey: "loopback-key",
+      }),
+    ).toMatchObject({ kind: "LOOPBACK" });
+    expect(
+      resolveDeepSeekAdvisorTarget({
+        endpoint: "http://[::1]:3641/chat/completions",
+        allowLoopback: true,
+        loopbackApiKey: "loopback-key",
+      }),
+    ).toMatchObject({ kind: "LOOPBACK" });
+    expect(
+      resolveDeepSeekAdvisorTarget({
+        endpoint: "https://api.deepseek.com/v1/chat/completions",
+        officialApiKey: "official-key",
+      }).kind,
+    ).toBe("REJECTED");
+    expect(
+      resolveDeepSeekAdvisorTarget({
+        endpoint: "http://192.168.1.10:3641/chat/completions",
+        allowLoopback: true,
+        loopbackApiKey: "loopback-key",
+      }).kind,
+    ).toBe("REJECTED");
   });
 });

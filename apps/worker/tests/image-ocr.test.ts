@@ -1,7 +1,10 @@
 import { deriveDocumentExtractionFields } from "@elevator/contracts";
 import { describe, expect, it } from "vitest";
 
-import { buildImageOcrBlocks } from "../src/image-ocr.js";
+import {
+  buildImageOcrBlocks,
+  isWindowsLocalDemoImageOcrEnabled,
+} from "../src/image-ocr.js";
 
 describe("buildImageOcrBlocks", () => {
   it("maps OCR lines into positioned blocks, skips blank lines, and feeds ordinary fields", () => {
@@ -58,6 +61,53 @@ describe("buildImageOcrBlocks", () => {
     });
     expect(
       fields.some((field) => field.fieldKey === "shaftWidthMm"),
+    ).toBe(false);
+  });
+});
+
+describe("isWindowsLocalDemoImageOcrEnabled", () => {
+  const demoEnv = {
+    platform: "win32" as NodeJS.Platform,
+    nodeEnv: "test",
+    fileAccessMode: "test",
+    testDatabaseName: "elevator_mvp_preview_demo",
+    testDatabaseMarker: "MVP_PREVIEW_R1_MARKER_0123456789ABCDEF",
+  };
+
+  it("enables OCR only in the Windows isolated demo mode", () => {
+    expect(isWindowsLocalDemoImageOcrEnabled(demoEnv)).toBe(true);
+  });
+
+  it("does not start OCR in an ordinary worker configuration", () => {
+    expect(
+      isWindowsLocalDemoImageOcrEnabled({
+        ...demoEnv,
+        fileAccessMode: "enforce",
+      }),
+    ).toBe(false);
+    expect(
+      isWindowsLocalDemoImageOcrEnabled({
+        ...demoEnv,
+        testDatabaseName: undefined,
+      }),
+    ).toBe(false);
+    expect(
+      isWindowsLocalDemoImageOcrEnabled({
+        ...demoEnv,
+        testDatabaseMarker: "",
+      }),
+    ).toBe(false);
+    expect(
+      isWindowsLocalDemoImageOcrEnabled({
+        ...demoEnv,
+        nodeEnv: "production",
+      }),
+    ).toBe(false);
+    expect(
+      isWindowsLocalDemoImageOcrEnabled({
+        ...demoEnv,
+        platform: "linux",
+      }),
     ).toBe(false);
   });
 });
