@@ -22,6 +22,9 @@ BEGIN
        'sales_command.app_resolve_current_completed_selection_v2(text)'
      ) IS NULL
      OR to_regprocedure(
+       'sales_command.app_list_sales_handoffs_v2(jsonb,bytea,text,integer,integer)'
+     ) IS NULL
+     OR to_regprocedure(
        'sales_security.guard_sales_handoff_context_v3()'
      ) IS NULL
      OR to_regrole('elevator_sales_definer') IS NULL
@@ -195,12 +198,157 @@ BEGIN
 END;
 $fn$;
 
+DROP FUNCTION IF EXISTS sales_command.app_sales_reassign_handoff_v1(
+  jsonb, bytea, text, text, text, text, text, text
+);
+
+CREATE OR REPLACE FUNCTION sales_command.app_list_sales_handoffs_v2(
+  p_claim jsonb,
+  p_signature bytea,
+  p_search text,
+  p_offset integer,
+  p_page_size integer
+)
+RETURNS TABLE (outcome text, payload jsonb)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $fn$
+DECLARE
+  v_claim record;
+  v_actor text := p_claim->>'actorUserId';
+  v_canonical text;
+  v_payload jsonb;
+  v_digest text;
+BEGIN
+  IF p_claim IS NULL OR p_signature IS NULL OR p_search IS NULL
+     OR length(p_search)>160 OR p_offset IS NULL OR p_offset<0
+     OR p_offset>1000000 OR p_page_size IS NULL
+     OR p_page_size<1 OR p_page_size>100 THEN
+    RETURN QUERY SELECT 'INVALID_ARGUMENT',NULL::jsonb;
+    RETURN;
+  END IF;
+  v_canonical:=concat_ws('|',
+    sales_security.canonical_field_v2('SALES_LIST'),
+    sales_security.canonical_field_v2(NULL),
+    sales_security.canonical_field_v2('SALES_LIST'),
+    sales_security.canonical_field_v2(p_search),
+    p_offset::text,p_page_size::text);
+  SELECT * INTO v_claim FROM sales_security.consume_sales_actor_claim_v3(
+    p_claim,p_signature,'SALES_LIST',NULL,'SALES_LIST',v_canonical);
+  IF v_claim.outcome IN ('REPLAY','REQUEST_REPLAY') THEN
+    RETURN QUERY SELECT 'READ_REPLAY_REQUIRES_NEW_CLAIM',NULL::jsonb;
+    RETURN;
+  END IF;
+  IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
+    RETURN QUERY SELECT v_claim.outcome,NULL::jsonb;
+    RETURN;
+  END IF;
+  WITH authorized AS (
+    SELECT
+      h.*,
+      p.name AS project_name,
+      r.outcome AS resolver_outcome,
+      r.requirement_id AS current_requirement_id,
+      r.selection_run_id AS current_selection_run_id,
+      r.selection_status AS current_selection_status
+    FROM public."sales_handoff" AS h
+    JOIN public."project" AS p ON p.id=h."projectId"
+    CROSS JOIN LATERAL
+      sales_command.app_resolve_current_completed_selection_v2(h."projectId")
+      AS r
+    WHERE sales_security.actor_has_permission_v2(
+        v_actor,'sales.manage',h."projectId"
+      )
+      AND (
+        sales_security.actor_has_permission_v2(
+          v_actor,'project.manage',NULL
+        )
+        OR h."assignedToId"=v_actor
+      )
+      AND (
+        p_search=''
+        OR coalesce(h.summary,'') ILIKE '%'||p_search||'%'
+        OR coalesce(h."budgetConcern",'') ILIKE '%'||p_search||'%'
+        OR p.name ILIKE '%'||p_search||'%'
+      )
+  ),
+  counted AS (SELECT count(*) AS total_count FROM authorized),
+  paged AS (
+    SELECT * FROM authorized
+    ORDER BY "updatedAt" DESC,id DESC
+    OFFSET p_offset LIMIT p_page_size
+  )
+  SELECT jsonb_build_object(
+    'total',(SELECT total_count FROM counted),
+    'handoffs',coalesce((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id',p.id,
+        'projectId',p."projectId",
+        'projectName',p.project_name,
+        'boundRequirementId',p."boundRequirementId",
+        'boundSelectionRunId',p."boundSelectionRunId",
+        'assignedToId',p."assignedToId",
+        'assignmentVersion',(
+          SELECT a.id
+          FROM sales_security.r2_audit_event AS a
+          WHERE a.project_id=p."projectId"
+            AND a.object_id=p.id
+            AND a.operation IN ('SALES_ASSIGN','SALES_HANDOFF_REASSIGN')
+          ORDER BY a.created_at DESC,a.id DESC
+          LIMIT 1
+        ),
+        'status',p.status::text,
+        'summary',p.summary,
+        'budgetConcern',p."budgetConcern",
+        'createdAt',p."createdAt",
+        'updatedAt',p."updatedAt",
+        'currentSelectionStatus',p.current_selection_status::text,
+        'notes',coalesce((
+          SELECT jsonb_agg(jsonb_build_object(
+            'id',n.id,
+            'contactStatus',n."contactStatus",
+            'note',n.note,
+            'statusAfter',n."statusAfter"::text,
+            'createdAt',n."createdAt")
+            ORDER BY n."createdAt" DESC,n.id DESC)
+          FROM public."sales_follow_up_note" AS n
+          WHERE n."handoffId"=p.id),'[]'::jsonb),
+        'contextState',CASE
+          WHEN p."boundRequirementId" IS NULL THEN 'LEGACY_UNBOUND'
+          WHEN p.status='CLOSED' THEN 'CLOSED'
+          WHEN p.resolver_outcome='CURRENT'
+            AND p."boundRequirementId"=p.current_requirement_id
+            AND p."boundSelectionRunId"=p.current_selection_run_id
+            THEN 'ACTIONABLE'
+          WHEN p.resolver_outcome='CURRENT' THEN 'HISTORICAL'
+          ELSE p.resolver_outcome END,
+        'currentRequirementId',p.current_requirement_id,
+        'currentSelectionRunId',p.current_selection_run_id)
+        ORDER BY p."updatedAt" DESC,p.id DESC)
+      FROM paged AS p),'[]'::jsonb)
+  ) INTO v_payload;
+  v_digest:=encode(
+    sales_security.digest(convert_to(v_payload::text,'UTF8'),'sha256'),
+    'hex');
+  PERFORM sales_security.finalize_sales_actor_claim_v3(
+    v_claim.claim_hash,'COMPLETED','SALES_LIST',NULL,
+    jsonb_build_object(
+      'outcome','OK',
+      'resultDigest',v_digest,
+      'recordCount',coalesce((v_payload->>'total')::integer,0)));
+  RETURN QUERY SELECT 'OK',v_payload;
+END;
+$fn$;
+
 CREATE OR REPLACE FUNCTION sales_command.app_sales_reassign_handoff_v1(
   p_claim jsonb,
   p_signature bytea,
   p_project_id text,
   p_handoff_id text,
   p_expected_assignee_id text,
+  p_expected_assignment_version text,
   p_sales_user_id text,
   p_reason text,
   p_payload_canonical text
@@ -211,6 +359,7 @@ RETURNS TABLE (
   handoff_id text,
   previous_assignee_id text,
   assigned_user_id text,
+  assignment_version text,
   reason text,
   created_at timestamptz,
   replayed boolean
@@ -231,6 +380,8 @@ DECLARE
   v_handoff public."sales_handoff"%ROWTYPE;
   v_sales_role_id text;
   v_assignment_id text;
+  v_current_assignment_version text;
+  v_audit_id text;
   v_target_qualified boolean;
   v_updated integer;
   v_created_at timestamptz;
@@ -246,11 +397,16 @@ BEGIN
      OR p_project_id !~ '^[A-Za-z0-9_-]{1,128}$'
      OR p_handoff_id !~ '^[A-Za-z0-9_-]{1,128}$'
      OR p_expected_assignee_id !~ '^[A-Za-z0-9_-]{1,128}$'
+     OR (
+       p_expected_assignment_version IS NOT NULL
+       AND p_expected_assignment_version !~ '^[A-Za-z0-9_-]{1,128}$'
+     )
      OR p_sales_user_id !~ '^[A-Za-z0-9_-]{1,128}$'
      OR char_length(v_reason) = 0
      OR char_length(v_reason) > 500 THEN
     RETURN QUERY SELECT 'INVALID_ARGUMENT', NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::text, NULL::timestamptz, false;
+      NULL::text, NULL::text, NULL::text, NULL::text,
+      NULL::timestamptz, false;
     RETURN;
   END IF;
 
@@ -261,6 +417,8 @@ BEGIN
     sales_security.canonical_field_v2(p_handoff_id),
     sales_security.canonical_field_v2('expectedAssigneeId'),
     sales_security.canonical_field_v2(p_expected_assignee_id),
+    sales_security.canonical_field_v2('expectedAssignmentVersion'),
+    sales_security.canonical_field_v2(p_expected_assignment_version),
     sales_security.canonical_field_v2('newAssigneeId'),
     sales_security.canonical_field_v2(p_sales_user_id),
     sales_security.canonical_field_v2('reason'),
@@ -268,7 +426,8 @@ BEGIN
   );
   IF v_canonical IS DISTINCT FROM p_payload_canonical THEN
     RETURN QUERY SELECT 'INVALID_REQUEST', NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::text, NULL::timestamptz, false;
+      NULL::text, NULL::text, NULL::text, NULL::text,
+      NULL::timestamptz, false;
     RETURN;
   END IF;
 
@@ -290,7 +449,8 @@ BEGIN
       NULL
     ) THEN
       RETURN QUERY SELECT 'FORBIDDEN', NULL::text, NULL::text,
-        NULL::text, NULL::text, NULL::text, NULL::timestamptz, false;
+        NULL::text, NULL::text, NULL::text, NULL::text,
+        NULL::timestamptz, false;
       RETURN;
     END IF;
     RETURN QUERY SELECT
@@ -299,6 +459,7 @@ BEGIN
       v_claim.response_payload->>'handoffId',
       v_claim.response_payload->>'previousAssigneeId',
       v_claim.response_payload->>'assignedUserId',
+      v_claim.response_payload->>'assignmentVersion',
       v_claim.response_payload->>'reason',
       (v_claim.response_payload->>'createdAt')::timestamptz,
       true;
@@ -307,7 +468,8 @@ BEGIN
 
   IF v_claim.outcome IS DISTINCT FROM 'CONSUMED' THEN
     RETURN QUERY SELECT v_claim.outcome, NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::text, NULL::timestamptz, false;
+      NULL::text, NULL::text, NULL::text, NULL::text,
+      NULL::timestamptz, false;
     RETURN;
   END IF;
 
@@ -337,7 +499,8 @@ BEGIN
       )
     );
     RETURN QUERY SELECT 'FORBIDDEN', NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::text, NULL::timestamptz, false;
+      NULL::text, NULL::text, NULL::text, NULL::text,
+      NULL::timestamptz, false;
     RETURN;
   END IF;
 
@@ -365,7 +528,8 @@ BEGIN
       )
     );
     RETURN QUERY SELECT 'NOT_FOUND', NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::text, NULL::timestamptz, false;
+      NULL::text, NULL::text, NULL::text, NULL::text,
+      NULL::timestamptz, false;
     RETURN;
   END IF;
 
@@ -387,7 +551,7 @@ BEGIN
       )
     );
     RETURN QUERY SELECT 'CLOSED', p_project_id, v_handoff.id,
-      v_handoff."assignedToId", NULL::text, NULL::text,
+      v_handoff."assignedToId", NULL::text, NULL::text, NULL::text,
       NULL::timestamptz, false;
     RETURN;
   END IF;
@@ -411,7 +575,7 @@ BEGIN
       )
     );
     RETURN QUERY SELECT 'LEGACY_UNBOUND', p_project_id, v_handoff.id,
-      v_handoff."assignedToId", NULL::text, NULL::text,
+      v_handoff."assignedToId", NULL::text, NULL::text, NULL::text,
       NULL::timestamptz, false;
     RETURN;
   END IF;
@@ -449,7 +613,7 @@ BEGIN
       )
     );
     RETURN QUERY SELECT 'CONTEXT_STALE', p_project_id, v_handoff.id,
-      v_handoff."assignedToId", NULL::text, NULL::text,
+      v_handoff."assignedToId", NULL::text, NULL::text, NULL::text,
       NULL::timestamptz, false;
     RETURN;
   END IF;
@@ -473,6 +637,7 @@ BEGIN
     );
     RETURN QUERY SELECT 'SALES_HANDOFF_NOT_ASSIGNED',
       p_project_id, v_handoff.id, NULL::text, NULL::text, NULL::text,
+      NULL::text,
       NULL::timestamptz, false;
     RETURN;
   END IF;
@@ -497,7 +662,41 @@ BEGIN
     );
     RETURN QUERY SELECT 'SALES_HANDOFF_REASSIGN_CONFLICT',
       p_project_id, v_handoff.id, v_handoff."assignedToId",
-      NULL::text, NULL::text, NULL::timestamptz, false;
+      NULL::text, NULL::text, NULL::text, NULL::timestamptz, false;
+    RETURN;
+  END IF;
+
+  SELECT a.id
+  INTO v_current_assignment_version
+  FROM sales_security.r2_audit_event AS a
+  WHERE a.project_id = p_project_id
+    AND a.object_id = p_handoff_id
+    AND a.operation IN ('SALES_ASSIGN','SALES_HANDOFF_REASSIGN')
+  ORDER BY a.created_at DESC, a.id DESC
+  LIMIT 1;
+  IF v_current_assignment_version IS DISTINCT FROM
+       p_expected_assignment_version THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,
+      'REJECTED',
+      'SALES_HANDOFF_REASSIGN',
+      v_handoff.id,
+      jsonb_build_object(
+        'outcome', 'SALES_HANDOFF_REASSIGN_VERSION_STALE',
+        'projectId', p_project_id,
+        'handoffId', v_handoff.id,
+        'previousAssigneeId', v_handoff."assignedToId",
+        'assignedUserId', NULL,
+        'assignmentVersion', NULL,
+        'reason', NULL,
+        'createdAt', NULL,
+        'replayed', false
+      )
+    );
+    RETURN QUERY SELECT 'SALES_HANDOFF_REASSIGN_VERSION_STALE',
+      p_project_id, v_handoff.id, v_handoff."assignedToId",
+      NULL::text, NULL::text, NULL::text,
+      NULL::timestamptz, false;
     RETURN;
   END IF;
 
@@ -520,7 +719,8 @@ BEGIN
     );
     RETURN QUERY SELECT 'SALES_HANDOFF_REASSIGN_UNCHANGED',
       p_project_id, v_handoff.id, v_handoff."assignedToId",
-      p_sales_user_id, NULL::text, NULL::timestamptz, false;
+      p_sales_user_id, NULL::text, NULL::text,
+      NULL::timestamptz, false;
     RETURN;
   END IF;
 
@@ -566,6 +766,7 @@ BEGIN
     );
     RETURN QUERY SELECT 'INVALID_SALES_USER', p_project_id,
       v_handoff.id, v_handoff."assignedToId", NULL::text, NULL::text,
+      NULL::text,
       NULL::timestamptz, false;
     RETURN;
   END IF;
@@ -637,7 +838,7 @@ BEGIN
     END IF;
   END IF;
 
-  PERFORM sales_security.append_r2_audit_event_v3(
+  v_audit_id := sales_security.append_r2_audit_event_v3(
     v_claim.claim_hash,
     p_project_id,
     v_actor,
@@ -679,6 +880,7 @@ BEGIN
       'handoffId', p_handoff_id,
       'previousAssigneeId', v_handoff."assignedToId",
       'assignedUserId', p_sales_user_id,
+      'assignmentVersion', v_audit_id,
       'reason', v_reason,
       'createdAt', v_created_at,
       'replayed', false
@@ -690,6 +892,7 @@ BEGIN
     p_handoff_id,
     v_handoff."assignedToId",
     p_sales_user_id,
+    v_audit_id,
     v_reason,
     v_created_at,
     false;
@@ -697,7 +900,7 @@ END;
 $fn$;
 
 ALTER FUNCTION sales_command.app_sales_reassign_handoff_v1(
-  jsonb, bytea, text, text, text, text, text, text
+  jsonb, bytea, text, text, text, text, text, text, text
 ) OWNER TO "elevator_sales_definer";
 
 ALTER FUNCTION sales_security.guard_sales_handoff_context_v3()
@@ -705,7 +908,7 @@ ALTER FUNCTION sales_security.guard_sales_handoff_context_v3()
 
 REVOKE ALL ON FUNCTION
   sales_command.app_sales_reassign_handoff_v1(
-    jsonb, bytea, text, text, text, text, text, text
+    jsonb, bytea, text, text, text, text, text, text, text
   )
 FROM PUBLIC,
      "elevator_web_runtime_v2",
@@ -714,7 +917,7 @@ FROM PUBLIC,
 
 GRANT EXECUTE ON FUNCTION
   sales_command.app_sales_reassign_handoff_v1(
-    jsonb, bytea, text, text, text, text, text, text
+    jsonb, bytea, text, text, text, text, text, text, text
   )
 TO "elevator_web_runtime_v2";
 
@@ -725,11 +928,19 @@ DECLARE
   v_normalized text;
 BEGIN
   v_function_oid := to_regprocedure(
-    'sales_command.app_sales_reassign_handoff_v1(jsonb,bytea,text,text,text,text,text,text)'
+    'sales_command.app_sales_reassign_handoff_v1(jsonb,bytea,text,text,text,text,text,text,text)'
   );
   IF v_function_oid IS NULL THEN
     RAISE EXCEPTION
       'sales handoff reassignment command is missing'
+      USING ERRCODE = '42883';
+  END IF;
+
+  IF to_regprocedure(
+       'sales_command.app_sales_reassign_handoff_v1(jsonb,bytea,text,text,text,text,text,text)'
+     ) IS NOT NULL THEN
+    RAISE EXCEPTION
+      'legacy sales handoff reassignment command signature remains'
       USING ERRCODE = '42883';
   END IF;
 
@@ -879,6 +1090,34 @@ BEGIN
     RAISE EXCEPTION
       'sales handoff context guard trigger is missing or disabled'
       USING ERRCODE = '42501';
+  END IF;
+
+  SELECT pg_get_functiondef(v_function_oid)
+  INTO v_definition;
+  v_normalized := regexp_replace(v_definition, '\s+', ' ', 'g');
+  IF position('p_expected_assignment_version' IN v_normalized) = 0
+     OR position('sales_security.r2_audit_event' IN v_normalized) = 0
+     OR position('SALES_HANDOFF_REASSIGN_VERSION_STALE' IN v_normalized) = 0
+     OR position('v_audit_id' IN v_normalized) = 0 THEN
+    RAISE EXCEPTION
+      'sales handoff reassignment command lost assignment version validation'
+      USING ERRCODE = '23514';
+  END IF;
+
+  SELECT pg_get_functiondef(
+    'sales_command.app_list_sales_handoffs_v2(jsonb,bytea,text,integer,integer)'::regprocedure
+  )
+  INTO v_definition;
+  v_normalized := regexp_replace(v_definition, '\s+', ' ', 'g');
+  IF position('assignmentVersion' IN v_normalized) = 0
+     OR position('sales_security.r2_audit_event' IN v_normalized) = 0
+     OR position(
+       'a.operation IN (''SALES_ASSIGN'',''SALES_HANDOFF_REASSIGN'')'
+       IN v_normalized
+     ) = 0 THEN
+    RAISE EXCEPTION
+      'sales handoff list does not expose latest assignment version'
+      USING ERRCODE = '23514';
   END IF;
 END;
 $postcheck$;

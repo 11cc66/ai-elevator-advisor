@@ -811,6 +811,13 @@ export const salesHandoffReassignSchema = z
     projectId: z.string().trim().min(1).max(128),
     handoffId: z.string().trim().min(1).max(128),
     expectedAssigneeId: z.string().trim().min(1).max(128),
+    expectedAssignmentVersion: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .nullable(),
     salesUserId: z.string().trim().min(1).max(128),
     reason: z
       .string()

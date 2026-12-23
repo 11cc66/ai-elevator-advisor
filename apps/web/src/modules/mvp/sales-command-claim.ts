@@ -211,6 +211,7 @@ export interface SalesHandoffReassignCommandResult {
   handoffId: string;
   previousAssigneeId: string;
   assignedUserId: string;
+  assignmentVersion: string;
   reason: string;
   createdAt: Date;
   replayed: boolean;
@@ -997,6 +998,7 @@ export interface SalesHandoffCommandReadRecord {
   boundRequirementId: string | null;
   boundSelectionRunId: string | null;
   assignedToId: string | null;
+  assignmentVersion: string | null;
   status:
     | "PENDING_FOLLOW_UP"
     | "IN_FOLLOW_UP"
@@ -1071,6 +1073,7 @@ interface SalesHandoffReassignCommandRow {
   handoffId: string | null;
   previousAssigneeId: string | null;
   assignedUserId: string | null;
+  assignmentVersion: string | null;
   reason: string | null;
   createdAt: Date | null;
   replayed: boolean;
@@ -1841,6 +1844,8 @@ export function buildSalesHandoffReassignPayload(
     canonicalFieldV2(input.handoffId),
     canonicalFieldV2("expectedAssigneeId"),
     canonicalFieldV2(input.expectedAssigneeId),
+    canonicalFieldV2("expectedAssignmentVersion"),
+    canonicalFieldV2(input.expectedAssignmentVersion),
     canonicalFieldV2("newAssigneeId"),
     canonicalFieldV2(input.salesUserId),
     canonicalFieldV2("reason"),
@@ -2417,6 +2422,14 @@ function mapRejectedCommand(
     throw new AppError(
       "SALES_HANDOFF_REASSIGN_CONFLICT",
       "该交接的销售负责人已被其他操作更新，请刷新页面后重试。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "SALES_HANDOFF_REASSIGN_VERSION_STALE") {
+    throw new AppError(
+      "SALES_HANDOFF_REASSIGN_VERSION_STALE",
+      "该交接的分配版本已更新，请刷新页面后重试。",
       409,
       receipt,
     );
@@ -3113,6 +3126,7 @@ export function mapSalesHandoffReassignRow(
       handoffId: row.handoffId,
       previousAssigneeId: row.previousAssigneeId,
       assignedUserId: row.assignedUserId,
+      assignmentVersion: row.assignmentVersion,
       reason: row.reason,
       replayed: row.replayed,
     });
@@ -3122,6 +3136,8 @@ export function mapSalesHandoffReassignRow(
     !row.handoffId ||
     !row.previousAssigneeId ||
     !row.assignedUserId ||
+    typeof row.assignmentVersion !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(row.assignmentVersion) ||
     typeof row.reason !== "string" ||
     row.reason.trim().length === 0 ||
     Array.from(row.reason).length > 500 ||
@@ -3140,6 +3156,7 @@ export function mapSalesHandoffReassignRow(
     handoffId: row.handoffId,
     previousAssigneeId: row.previousAssigneeId,
     assignedUserId: row.assignedUserId,
+    assignmentVersion: row.assignmentVersion,
     reason: row.reason,
     createdAt: row.createdAt,
     replayed: row.replayed,
@@ -3959,6 +3976,7 @@ export async function executeSalesHandoffReassignCommand(input: {
              handoff_id AS "handoffId",
              previous_assignee_id AS "previousAssigneeId",
              assigned_user_id AS "assignedUserId",
+             assignment_version AS "assignmentVersion",
              reason,
              created_at AS "createdAt",
              replayed
@@ -3968,6 +3986,7 @@ export async function executeSalesHandoffReassignCommand(input: {
         ${input.data.projectId},
         ${input.data.handoffId},
         ${input.data.expectedAssigneeId},
+        ${input.data.expectedAssignmentVersion},
         ${input.data.salesUserId},
         ${reason},
         ${payloadCanonical}
@@ -8418,6 +8437,19 @@ function parseSalesHandoffReadPayload(
       503,
     );
   }
+  const rawAssignmentVersion = value.assignmentVersion;
+  if (
+    rawAssignmentVersion !== undefined &&
+    rawAssignmentVersion !== null &&
+    (typeof rawAssignmentVersion !== "string" ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(rawAssignmentVersion))
+  ) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "销售读取命令的分配版本字段无效。",
+      503,
+    );
+  }
   return {
     id: value.id,
     projectId: value.projectId,
@@ -8433,6 +8465,10 @@ function parseSalesHandoffReadPayload(
     assignedToId:
       typeof value.assignedToId === "string"
         ? value.assignedToId
+        : null,
+    assignmentVersion:
+      typeof rawAssignmentVersion === "string"
+        ? rawAssignmentVersion
         : null,
     status: value.status as SalesHandoffCommandReadRecord["status"],
     summary: typeof value.summary === "string" ? value.summary : null,

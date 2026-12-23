@@ -13,6 +13,7 @@ import type {
 
 const refreshRequiredCodes = new Set([
   "SALES_HANDOFF_REASSIGN_CONFLICT",
+  "SALES_HANDOFF_REASSIGN_VERSION_STALE",
   "SALES_HANDOFF_CLOSED",
 ]);
 
@@ -75,6 +76,7 @@ export function SalesReassignmentForm({
             projectId: handoff.projectId,
             handoffId: handoff.handoffId,
             expectedAssigneeId: handoff.assignedToId,
+            expectedAssignmentVersion: handoff.assignmentVersion,
             salesUserId,
             reason,
           }),

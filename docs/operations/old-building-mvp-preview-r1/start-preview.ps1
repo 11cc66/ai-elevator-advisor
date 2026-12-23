@@ -2158,6 +2158,7 @@ function Get-AcceptanceTestFiles {
     "tests/e2e-external/quote-adjustment-note-r1.spec.ts",
     "tests/e2e-external/quote-customer-facing-note-r1.spec.ts",
     "tests/e2e-external/quote-confirmation-contract-preparation-r1.spec.ts",
+    "tests/e2e-external/sales-handoff-reassignment-version-r1.spec.ts",
     "tests/e2e-external/project-list-quote-pending-r1.spec.ts",
     "tests/e2e-external/old-building-mvp-preview-smoke.spec.ts"
   )

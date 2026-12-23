@@ -54,6 +54,7 @@ export interface ReassignableSalesHandoff {
   requirementId: string;
   selectionRunId: string;
   assignedToId: string;
+  assignmentVersion: string | null;
   assignedToName: string;
   assignedToUsername: string;
   updatedAt: Date;
@@ -377,6 +378,7 @@ export async function loadSalesReassignmentInbox(input: {
         requirementId: handoff.boundRequirementId,
         selectionRunId: handoff.boundSelectionRunId,
         assignedToId: handoff.assignedToId,
+        assignmentVersion: handoff.assignmentVersion ?? null,
         assignedToName: owner?.name ?? "未知账号",
         assignedToUsername:
           owner?.displayUsername ?? owner?.username ?? handoff.assignedToId,

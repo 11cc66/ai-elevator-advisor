@@ -3,11 +3,19 @@ DECLARE
   v_definition text;
   v_normalized text;
   v_command text :=
-    'sales_command.app_sales_reassign_handoff_v1(jsonb,bytea,text,text,text,text,text,text)';
+    'sales_command.app_sales_reassign_handoff_v1(jsonb,bytea,text,text,text,text,text,text,text)';
 BEGIN
   IF to_regprocedure(v_command) IS NULL THEN
     RAISE EXCEPTION
       'sales handoff reassignment command is missing'
+      USING ERRCODE = '42883';
+  END IF;
+
+  IF to_regprocedure(
+       'sales_command.app_sales_reassign_handoff_v1(jsonb,bytea,text,text,text,text,text,text)'
+     ) IS NOT NULL THEN
+    RAISE EXCEPTION
+      'legacy sales handoff reassignment signature remains executable'
       USING ERRCODE = '42883';
   END IF;
 
@@ -198,13 +206,23 @@ BEGIN
   IF position('actor_has_permission_v2( v_actor, ''project.manage'', NULL' IN v_normalized) = 0
      OR position('FOR UPDATE' IN v_normalized) = 0
      OR position('v_handoff."assignedToId" IS DISTINCT FROM p_expected_assignee_id' IN v_normalized) = 0
+     OR position('p_expected_assignment_version' IN v_normalized) = 0
+     OR position('v_current_assignment_version' IN v_normalized) = 0
+     OR position('sales_security.r2_audit_event' IN v_normalized) = 0
+     OR position(
+       'a.operation IN (''SALES_ASSIGN'',''SALES_HANDOFF_REASSIGN'')'
+       IN v_normalized
+     ) = 0
      OR position('SALES_HANDOFF_REASSIGN_CONFLICT' IN v_normalized) = 0
+     OR position('SALES_HANDOFF_REASSIGN_VERSION_STALE' IN v_normalized) = 0
      OR position('SALES_HANDOFF_NOT_ASSIGNED' IN v_normalized) = 0
      OR position('SALES_HANDOFF_REASSIGN_UNCHANGED' IN v_normalized) = 0
      OR position('INVALID_SALES_USER' IN v_normalized) = 0
      OR position('qualification_role.code = ''SALES_QUALIFIED''' IN v_normalized) = 0
      OR position('UPDATE public."sales_handoff"' IN v_normalized) = 0
      OR position('append_r2_audit_event_v3' IN v_normalized) = 0
+     OR position('v_audit_id' IN v_normalized) = 0
+     OR position('assignmentVersion' IN v_normalized) = 0
      OR position('SALES_HANDOFF_REASSIGN' IN v_normalized) = 0
      OR position('FROM public."product"' IN v_normalized) > 0 THEN
     RAISE EXCEPTION
@@ -219,6 +237,24 @@ BEGIN
         ) > position('v_handoff.status = ''CLOSED''' IN v_normalized) THEN
     RAISE EXCEPTION
       'sales handoff reassignment command lost replay-before-closed ordering'
+      USING ERRCODE = '23514';
+  END IF;
+
+  SELECT pg_get_functiondef(
+    'sales_command.app_list_sales_handoffs_v2(jsonb,bytea,text,integer,integer)'::regprocedure
+  )
+  INTO v_definition;
+  v_normalized := regexp_replace(v_definition, '\s+', ' ', 'g');
+  IF position('assignmentVersion' IN v_normalized) = 0
+     OR position('sales_security.r2_audit_event' IN v_normalized) = 0
+     OR position(
+       'a.operation IN (''SALES_ASSIGN'',''SALES_HANDOFF_REASSIGN'')'
+       IN v_normalized
+     ) = 0
+     OR position('h."assignedToId"=v_actor' IN v_normalized) = 0
+     OR position('actor_has_permission_v2( v_actor,''sales.manage''' IN v_normalized) = 0 THEN
+    RAISE EXCEPTION
+      'sales handoff list lost assignment version or existing authorization filters'
       USING ERRCODE = '23514';
   END IF;
 END;

@@ -452,6 +452,9 @@ export default async function SalesPage() {
                 <article
                   className="rounded-xl border border-indigo-200 bg-white p-4"
                   data-sales-reassignment-card={reassignable.handoffId}
+                  data-sales-reassignment-assignment-version={
+                    reassignable.assignmentVersion ?? "LEGACY"
+                  }
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
@@ -486,7 +489,7 @@ export default async function SalesPage() {
                   <SalesReassignmentForm
                     candidates={reassignmentInbox.candidates}
                     handoff={reassignable}
-                    key={`${reassignable.handoffId}:${reassignable.assignedToId}`}
+                    key={`${reassignable.handoffId}:${reassignable.assignedToId}:${reassignable.assignmentVersion ?? "LEGACY"}`}
                   />
                 </article>
               ))}

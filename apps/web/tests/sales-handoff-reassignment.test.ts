@@ -21,6 +21,7 @@ vi.mock("@/server/prisma", () => ({
 import { AppError } from "../src/server/http/errors";
 import {
   buildSalesHandoffReassignPayload,
+  executeSalesListCommand,
   executeSalesHandoffReassignCommand,
   isSalesHandoffReassignCommandUnavailable,
   mapSalesHandoffReassignRow,
@@ -78,6 +79,7 @@ const validInput = {
   projectId: "DEMO-project",
   handoffId: "DEMO-handoff",
   expectedAssigneeId: "DEMO-sales-a",
+  expectedAssignmentVersion: "DEMO-assignment-v1",
   salesUserId: "DEMO-sales-b",
   reason: "  原负责人调整，由新负责人接手后续销售与报价跟进。  ",
 };
@@ -85,6 +87,10 @@ const normalizedInput = {
   ...validInput,
   reason: "原负责人调整，由新负责人接手后续销售与报价跟进。",
 };
+
+beforeEach(() => {
+  mocks.queryRaw.mockReset();
+});
 
 function missingCommandError(): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError(
@@ -95,7 +101,7 @@ function missingCommandError(): Prisma.PrismaClientKnownRequestError {
       meta: {
         code: "42883",
         message:
-          "ERROR: function sales_command.app_sales_reassign_handoff_v1(jsonb, bytea, text, text, text, text, text, text) does not exist\n" +
+          "ERROR: function sales_command.app_sales_reassign_handoff_v1(jsonb, bytea, text, text, text, text, text, text, text) does not exist\n" +
           "HINT: No function matches the given name and argument types.",
       },
     },
@@ -103,9 +109,27 @@ function missingCommandError(): Prisma.PrismaClientKnownRequestError {
 }
 
 describe("sales handoff reassignment contract", () => {
-  it("requires the page-observed owner, target sales user, and bounded reason", () => {
+  it("requires the page-observed owner, assignment version, target sales user, and bounded reason", () => {
     const parsed = salesHandoffReassignSchema.parse(validInput);
     expect(parsed).toEqual(normalizedInput);
+    expect(
+      salesHandoffReassignSchema.safeParse({
+        ...validInput,
+        expectedAssignmentVersion: undefined,
+      }).success,
+    ).toBe(false);
+    expect(
+      salesHandoffReassignSchema.safeParse({
+        ...validInput,
+        expectedAssignmentVersion: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      salesHandoffReassignSchema.safeParse({
+        ...validInput,
+        expectedAssignmentVersion: "bad version!",
+      }).success,
+    ).toBe(false);
     expect(
       salesHandoffReassignSchema.safeParse({
         ...validInput,
@@ -126,16 +150,23 @@ describe("sales handoff reassignment contract", () => {
     ).toBe(false);
   });
 
-  it("binds expected owner, target, and reason into the signed payload", () => {
+  it("binds expected owner, assignment version, target, and reason into the signed payload", () => {
     const first = buildSalesHandoffReassignPayload(normalizedInput);
     const second = buildSalesHandoffReassignPayload({
       ...normalizedInput,
       expectedAssigneeId: "DEMO-sales-stale",
     });
+    const third = buildSalesHandoffReassignPayload({
+      ...normalizedInput,
+      expectedAssignmentVersion: "DEMO-assignment-stale",
+    });
     expect(first).not.toBe(second);
+    expect(first).not.toBe(third);
     expect(first).toContain("SALES_HANDOFF_REASSIGN");
     expect(first).toContain("expectedAssigneeId");
     expect(first).toContain("DEMO-sales-a");
+    expect(first).toContain("expectedAssignmentVersion");
+    expect(first).toContain("DEMO-assignment-v1");
     expect(first).toContain("newAssigneeId");
     expect(first).toContain("DEMO-sales-b");
     expect(first).toContain("reason");
@@ -164,6 +195,7 @@ describe("sales handoff reassignment contract", () => {
         handoffId: normalizedInput.handoffId,
         previousAssigneeId: normalizedInput.expectedAssigneeId,
         assignedUserId: normalizedInput.salesUserId,
+        assignmentVersion: "DEMO-reassign-audit-v1",
         reason: normalizedInput.reason,
         createdAt,
         replayed: true,
@@ -174,6 +206,7 @@ describe("sales handoff reassignment contract", () => {
       handoffId: normalizedInput.handoffId,
       previousAssigneeId: normalizedInput.expectedAssigneeId,
       assignedUserId: normalizedInput.salesUserId,
+      assignmentVersion: "DEMO-reassign-audit-v1",
       reason: normalizedInput.reason,
       createdAt,
       replayed: true,
@@ -191,6 +224,7 @@ describe("sales handoff reassignment contract", () => {
           handoffId: normalizedInput.handoffId,
           previousAssigneeId: normalizedInput.expectedAssigneeId,
           assignedUserId: null,
+          assignmentVersion: null,
           reason: null,
           createdAt: null,
           replayed: false,
@@ -205,6 +239,11 @@ describe("sales handoff reassignment contract", () => {
     expectError(
       "SALES_HANDOFF_REASSIGN_CONFLICT",
       "SALES_HANDOFF_REASSIGN_CONFLICT",
+      409,
+    );
+    expectError(
+      "SALES_HANDOFF_REASSIGN_VERSION_STALE",
+      "SALES_HANDOFF_REASSIGN_VERSION_STALE",
       409,
     );
     expectError("CLOSED", "SALES_HANDOFF_CLOSED", 409);
@@ -229,6 +268,7 @@ describe("sales handoff reassignment contract", () => {
         handoffId: normalizedInput.handoffId,
         previousAssigneeId: normalizedInput.expectedAssigneeId,
         assignedUserId: normalizedInput.salesUserId,
+        assignmentVersion: "DEMO-reassign-audit-v1",
         reason: normalizedInput.reason,
         createdAt,
         replayed: false,
@@ -245,6 +285,7 @@ describe("sales handoff reassignment contract", () => {
       handoffId: normalizedInput.handoffId,
       previousAssigneeId: normalizedInput.expectedAssigneeId,
       assignedUserId: normalizedInput.salesUserId,
+      assignmentVersion: "DEMO-reassign-audit-v1",
       reason: normalizedInput.reason,
       createdAt,
       replayed: false,
@@ -253,6 +294,7 @@ describe("sales handoff reassignment contract", () => {
     expect(args).toContain(normalizedInput.projectId);
     expect(args).toContain(normalizedInput.handoffId);
     expect(args).toContain(normalizedInput.expectedAssigneeId);
+    expect(args).toContain(normalizedInput.expectedAssignmentVersion);
     expect(args).toContain(normalizedInput.salesUserId);
     expect(args).toContain(normalizedInput.reason);
 
@@ -270,6 +312,48 @@ describe("sales handoff reassignment contract", () => {
     expect(
       isSalesHandoffReassignCommandUnavailable(missingCommandError()),
     ).toBe(true);
+  });
+
+  it("reads the latest assignment version from the controlled sales list", async () => {
+    mocks.queryRaw.mockResolvedValueOnce([
+      {
+        outcome: "OK",
+        payload: {
+          total: 1,
+          handoffs: [
+            {
+              id: normalizedInput.handoffId,
+              projectId: normalizedInput.projectId,
+              projectName: "DEMO_MOCK 分配版本项目",
+              boundRequirementId: "DEMO-requirement",
+              boundSelectionRunId: "DEMO-selection",
+              assignedToId: normalizedInput.expectedAssigneeId,
+              assignmentVersion: normalizedInput.expectedAssignmentVersion,
+              status: "PENDING_FOLLOW_UP",
+              summary: null,
+              budgetConcern: null,
+              createdAt: "2026-12-24T03:00:00.000Z",
+              updatedAt: "2026-12-24T03:00:00.000Z",
+              currentSelectionStatus: "COMPLETED",
+              notes: [],
+              contextState: "ACTIONABLE",
+              currentRequirementId: "DEMO-requirement",
+              currentSelectionRunId: "DEMO-selection",
+            },
+          ],
+        },
+      },
+    ]);
+    const result = await executeSalesListCommand({
+      identity,
+      search: "",
+      offset: 0,
+      pageSize: 100,
+      config,
+    });
+    expect(result.handoffs[0]?.assignmentVersion).toBe(
+      normalizedInput.expectedAssignmentVersion,
+    );
   });
 });
 
@@ -294,11 +378,20 @@ describe("sales handoff reassignment boundaries", () => {
     expect(page).toContain(
       "data-sales-reassignment-current-owner={",
     );
+    expect(page).toContain(
+      "data-sales-reassignment-assignment-version={",
+    );
     const form = fs.readFileSync(formPath, "utf8");
     expect(form).toContain(
       "expectedAssigneeId: handoff.assignedToId",
     );
+    expect(form).toContain(
+      "expectedAssignmentVersion: handoff.assignmentVersion",
+    );
     expect(form).toContain("SALES_HANDOFF_REASSIGN_CONFLICT");
+    expect(form).toContain(
+      "SALES_HANDOFF_REASSIGN_VERSION_STALE",
+    );
     expect(form).toContain("刷新页面");
     const customerPage = fs.readFileSync(customerPagePath, "utf8");
     expect(customerPage).not.toContain("SALES_HANDOFF_REASSIGN");
@@ -318,7 +411,12 @@ describe("sales handoff reassignment boundaries", () => {
     expect(sql).toContain(
       "IS DISTINCT FROM p_expected_assignee_id",
     );
+    expect(sql).toContain("p_expected_assignment_version");
+    expect(sql).toContain("v_current_assignment_version");
+    expect(sql).toContain("sales_security.r2_audit_event");
+    expect(sql).toContain("'SALES_ASSIGN','SALES_HANDOFF_REASSIGN'");
     expect(sql).toContain("SALES_HANDOFF_REASSIGN_CONFLICT");
+    expect(sql).toContain("SALES_HANDOFF_REASSIGN_VERSION_STALE");
     expect(sql).toContain("SALES_HANDOFF_REASSIGN_UNCHANGED");
     expect(sql).toContain("SALES_HANDOFF_NOT_ASSIGNED");
     expect(sql).toContain("INVALID_SALES_USER");
@@ -326,6 +424,9 @@ describe("sales handoff reassignment boundaries", () => {
     expect(sql).toContain('UPDATE public."sales_handoff"');
     expect(sql).toContain('INSERT INTO public."user_role"');
     expect(sql).toContain("append_r2_audit_event_v3");
+    expect(sql).toContain("v_audit_id");
+    expect(sql).toContain("app_list_sales_handoffs_v2");
+    expect(sql).toContain("assignmentVersion");
     expect(sql).toContain("'SALES_HANDOFF_REASSIGN'");
     expect(sql).toContain("actor_claim_consumption");
     expect(sql).toContain("state = 'PENDING'");
@@ -357,6 +458,11 @@ describe("sales handoff reassignment boundaries", () => {
       "elevator_maintenance_runtime_v2",
     );
     expect(verification).toContain("SALES_HANDOFF_REASSIGN_CONFLICT");
+    expect(verification).toContain(
+      "SALES_HANDOFF_REASSIGN_VERSION_STALE",
+    );
+    expect(verification).toContain("p_expected_assignment_version");
+    expect(verification).toContain("assignmentVersion");
     expect(verification).toContain("append_r2_audit_event_v3");
     expect(verification).toContain("has_table_privilege");
 
