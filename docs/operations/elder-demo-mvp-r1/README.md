@@ -91,7 +91,8 @@ pnpm exec playwright test --config playwright.external.config.ts tests/e2e-exter
 
 - 390px 全链路：`1 passed (1.7m)`（加入来源徽标断言后重跑），截图在实例目录 `screenshots\elder-demo-walkthrough\`。
 - 照片 OCR 正向验收：`1 passed (42.2s)`，截图 3 张在 `screenshots\elder-demo-photo-ocr\`（OCR 字段页、选型快照、模糊照片 0 字段）。
-- 回环 DeepSeek 路径 390px 全链路：`1 passed (6.0m)`（首次）；来源徽标 `DEEPSEEK_LOOPBACK` 另见下方记录。
+- 照片 OCR 正向验收（回环替身配置）：`1 passed (42.0s)`，`provider=REAL_PROVIDER`、`providerSource=DEEPSEEK_LOOPBACK`，页面徽标“真实模型 · 本机回环替身”；截图在 `screenshots\elder-demo-photo-ocr-loopback\`。验证后实例已移除 DeepSeek 环境变量并重启恢复 Mock。
+- 回环 DeepSeek 路径 390px 全链路：`1 passed (6.0m)`（首次，早于来源徽标改动）。
 - 走查项目：`07d45f89-7f6c-4a92-9497-62a7f417261f`（交接 `6a5279e8-…`、报价版本 `4fcc36cb-…`、客户确认 `ae0716df-…`、复核提交 `db13b90e-…`）。
 - 合同准备核对单：状态 `USABLE`，报价 v1，总额 `¥520,000.00`，4 项清单全部已核对，内部复核 `APPROVED`。
 - 定向单测与 Web `typecheck`：见 PR 描述。
