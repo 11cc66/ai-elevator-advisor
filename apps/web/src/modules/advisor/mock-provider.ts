@@ -300,7 +300,7 @@ function parseBudgetAmounts(text: string): {
   values: number[];
 } {
   const range = text.match(
-    /(\d+(?:\.\d+)?)\s*[-至到]\s*(\d+(?:\.\d+)?)\s*万/,
+    /(\d+(?:\.\d+)?)\s*(?:-|–|—|−|至|到|~|～|〜)\s*(\d+(?:\.\d+)?)\s*万/,
   );
   if (range?.[1] && range[2]) {
     const minimum = parseChineseNumber(range[1]);
