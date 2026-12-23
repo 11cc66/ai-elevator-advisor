@@ -1,5 +1,6 @@
 import type {
   ContractPreparationDraftCreateInput,
+  QuoteContractPreparationItemUpdateInput,
   QuoteConfirmationCreateInput,
   QuotePublishInput,
   QuoteDraftSaveInput,
@@ -22,6 +23,7 @@ import {
   executeCreateQuoteResponseCommand,
   executeCreateQuoteConfirmationCommand,
   executeContractPreparationDraftCreateCommand,
+  executeContractPreparationItemFollowupCommand,
   executeSalesQuoteResponseListCommand,
   executeSalesQuoteConfirmationListCommand,
   isContractPreparationCommandUnavailable,
@@ -38,6 +40,7 @@ import {
   type QuoteResponseCommandResult,
   type QuoteConfirmationCommandResult,
   type ContractPreparationDraftCreateCommandResult,
+  type ContractPreparationItemFollowupCommandResult,
   type SalesQuoteResponseRecord,
   type SalesQuoteConfirmationRecord,
   type SalesCommandIdentity,
@@ -184,6 +187,14 @@ export async function createContractPreparationDraft(input: {
   config: SalesCommandSigningConfig;
 }): Promise<ContractPreparationDraftCreateCommandResult> {
   return executeContractPreparationDraftCreateCommand(input);
+}
+
+export async function updateContractPreparationItem(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteContractPreparationItemUpdateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationItemFollowupCommandResult> {
+  return executeContractPreparationItemFollowupCommand(input);
 }
 
 export type SalesQuoteResponseReadState =

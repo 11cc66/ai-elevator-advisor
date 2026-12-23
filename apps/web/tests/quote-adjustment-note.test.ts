@@ -365,7 +365,7 @@ describe("quote adjustment note database and UI boundaries", () => {
   });
 
   it("wires the migration and SQL verification into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=40");
+    expect(startPreview).toContain("expected_migration_count=41");
     expect(startPreview).toContain(
       "45-customer-quote-adjustment-note-candidate.sql",
     );

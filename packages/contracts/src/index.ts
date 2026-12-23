@@ -997,6 +997,44 @@ export const contractPreparationDraftCreateSchema = z
   })
   .strict();
 
+export const QUOTE_CONTRACT_PREPARATION_ITEM_NOTE_MAX_LENGTH = 4_000;
+
+export const quoteContractPreparationItemStatusSchema = z.enum([
+  "PENDING",
+  "VERIFIED",
+]);
+
+export const quoteContractPreparationItemUpdateSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    preparationId: z.string().trim().min(1).max(128),
+    itemId: z.string().trim().min(1).max(128),
+    status: quoteContractPreparationItemStatusSchema,
+    internalNote: z.preprocess(
+      (value) => {
+        if (value === null || value === undefined) {
+          return undefined;
+        }
+        if (typeof value !== "string") {
+          return value;
+        }
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+      },
+      z
+        .string()
+        .refine(
+          (value) =>
+            Array.from(value).length <=
+            QUOTE_CONTRACT_PREPARATION_ITEM_NOTE_MAX_LENGTH,
+          "内部说明不能超过 4000 个字符",
+        )
+        .optional(),
+    ),
+  })
+  .strict();
+
 export const quoteRevisionCreateSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
@@ -1175,6 +1213,12 @@ export type QuoteConfirmationCreateInput = z.infer<
 >;
 export type ContractPreparationDraftCreateInput = z.infer<
   typeof contractPreparationDraftCreateSchema
+>;
+export type QuoteContractPreparationItemStatus = z.infer<
+  typeof quoteContractPreparationItemStatusSchema
+>;
+export type QuoteContractPreparationItemUpdateInput = z.infer<
+  typeof quoteContractPreparationItemUpdateSchema
 >;
 export type QuoteRevisionCreateInput = z.infer<
   typeof quoteRevisionCreateSchema

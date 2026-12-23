@@ -8,10 +8,12 @@ import {
 import {
   QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH,
   QUOTE_RESPONSE_ADJUSTMENT_NOTE_MAX_LENGTH,
+  quoteContractPreparationItemStatusSchema,
   quoteResponseTypeSchema,
 } from "@elevator/contracts";
 import type {
   ContractPreparationDraftCreateInput,
+  QuoteContractPreparationItemUpdateInput,
   QuotePublishInput,
   ProjectReviewerRole,
   QuoteDraftSaveInput,
@@ -67,6 +69,9 @@ const QUOTE_CONFIRMATION_COMMAND_NAMES = [
 ] as const;
 const CONTRACT_PREPARATION_COMMAND_NAMES = [
   "app_sales_create_contract_preparation_draft_v1",
+] as const;
+const CONTRACT_PREPARATION_ITEM_COMMAND_NAMES = [
+  "app_sales_record_contract_preparation_item_followup_v1",
 ] as const;
 const SALES_QUOTE_RESPONSE_FOLLOW_UP_COMMAND_NAMES = [
   "app_append_sales_quote_response_followup_v1",
@@ -342,6 +347,10 @@ export interface ContractPreparationPendingMaterial {
   id: string;
   label: string;
   sortOrder: number;
+  status: "PENDING" | "VERIFIED";
+  internalNote: string | null;
+  updatedAt: Date | null;
+  updatedByName: string | null;
 }
 
 export interface ContractPreparationDraftSnapshot {
@@ -355,6 +364,9 @@ export interface ContractPreparationDraftSnapshot {
   totalAmountMinor: number;
   selectedConfiguration: QuoteSelectedConfiguration | null;
   lines: QuoteVersionLine[];
+  canUpdateProgress: boolean;
+  verifiedCount: number;
+  pendingCount: number;
   pendingMaterials: ContractPreparationPendingMaterial[];
 }
 
@@ -391,6 +403,17 @@ export interface ContractPreparationDraftCreateCommandResult {
   publicationId: string;
   versionId: string;
   version: number;
+  createdAt: Date;
+  replayed: boolean;
+}
+
+export interface ContractPreparationItemFollowupCommandResult {
+  outcome: "OK";
+  followupId: string;
+  preparationId: string;
+  itemId: string;
+  status: "PENDING" | "VERIFIED";
+  internalNote: string | null;
   createdAt: Date;
   replayed: boolean;
 }
@@ -928,6 +951,17 @@ interface ContractPreparationDraftCreateCommandRow {
   replayed: boolean;
 }
 
+interface ContractPreparationItemFollowupCommandRow {
+  outcome: string;
+  followupId: string | null;
+  preparationId: string | null;
+  itemId: string | null;
+  status: string | null;
+  internalNote: string | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
 interface SurveyAppointmentProposalRow {
   outcome: string;
   appointmentId: string | null;
@@ -1096,6 +1130,16 @@ export function isContractPreparationCommandUnavailable(
   );
 }
 
+export function isContractPreparationItemCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    CONTRACT_PREPARATION_ITEM_COMMAND_NAMES,
+    "CONTRACT_PREPARATION_ITEM_COMMAND_UNAVAILABLE",
+  );
+}
+
 export function isSalesQuoteResponseFollowUpCommandUnavailable(
   error: unknown,
 ): boolean {
@@ -1186,6 +1230,14 @@ function contractPreparationCommandUnavailable(): never {
   throw new AppError(
     "CONTRACT_PREPARATION_COMMAND_UNAVAILABLE",
     "合同准备草稿命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function contractPreparationItemCommandUnavailable(): never {
+  throw new AppError(
+    "CONTRACT_PREPARATION_ITEM_COMMAND_UNAVAILABLE",
+    "合同准备清单跟进命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -1670,6 +1722,27 @@ export function buildContractPreparationDraftCreatePayload(
   ].join("|");
 }
 
+export function buildContractPreparationItemFollowupPayload(
+  input: QuoteContractPreparationItemUpdateInput,
+): string {
+  const fields = [
+    canonicalFieldV2("CONTRACT_PREPARATION_ITEM_FOLLOWUP"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.preparationId),
+    canonicalFieldV2(input.itemId),
+    canonicalFieldV2(input.status),
+  ];
+  const internalNote = input.internalNote?.trim();
+  if (internalNote) {
+    fields.push(
+      canonicalFieldV2("internalNote"),
+      canonicalFieldV2(internalNote),
+    );
+  }
+  return fields.join("|");
+}
+
 export function buildCustomerQuotePendingListPayload(): string {
   return [
     canonicalFieldV2("CUSTOMER_QUOTE_PENDING_LIST"),
@@ -1742,6 +1815,7 @@ export function signSalesActorClaim(input: {
     | "QUOTE_CONFIRMATION_CREATE"
     | "SALES_QUOTE_CONFIRMATION_LIST"
     | "CONTRACT_PREPARATION_CREATE"
+    | "CONTRACT_PREPARATION_ITEM_FOLLOWUP"
     | "SURVEY_APPOINTMENT_CREATE"
     | "SURVEY_APPOINTMENT_RESPOND"
     | "SURVEY_APPOINTMENT_LIST"
@@ -2182,6 +2256,30 @@ function mapRejectedCommand(
     throw new AppError(
       "CONTRACT_PREPARATION_CONTEXT_STALE",
       "该报价版本已不是当前发布版本，不能新建合同准备草稿，请客户确认最新版本。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_NOT_FOUND") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_NOT_FOUND",
+      "合同准备草稿不存在或不属于当前项目与交接。",
+      404,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_ITEM_NOT_FOUND") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_ITEM_NOT_FOUND",
+      "待补资料项不存在或不属于该合同准备草稿。",
+      404,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_PROGRESS_STALE") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_PROGRESS_STALE",
+      "报价已换版或确认上下文已变化，旧合同准备清单进度仅保留只读。",
       409,
       receipt,
     );
@@ -4670,13 +4768,46 @@ function parseContractPreparationSnapshot(
       );
     }
     const item = entry as Record<string, unknown>;
+    const status: "PENDING" | "VERIFIED" | undefined =
+      item.status === "PENDING" || item.status === "VERIFIED"
+        ? item.status
+        : item.status === undefined || item.status === null
+          ? "PENDING"
+          : undefined;
+    const internalNote =
+      item.internalNote === undefined || item.internalNote === null
+        ? null
+        : typeof item.internalNote === "string" &&
+            item.internalNote.trim().length > 0 &&
+            Array.from(item.internalNote).length <= 4000
+          ? item.internalNote
+          : undefined;
+    const updatedAt =
+      item.updatedAt === undefined || item.updatedAt === null
+        ? null
+        : typeof item.updatedAt === "string"
+          ? new Date(item.updatedAt)
+          : undefined;
+    const updatedByName =
+      item.updatedByName === undefined || item.updatedByName === null
+        ? null
+        : typeof item.updatedByName === "string" &&
+            item.updatedByName.trim().length > 0
+          ? item.updatedByName
+          : undefined;
     if (
       typeof item.id !== "string" ||
       typeof item.label !== "string" ||
       item.label.trim().length === 0 ||
       typeof item.sortOrder !== "number" ||
       !Number.isSafeInteger(item.sortOrder) ||
-      item.sortOrder <= 0
+      item.sortOrder <= 0 ||
+      status === undefined ||
+      internalNote === undefined ||
+      updatedAt === undefined ||
+      (updatedAt !== null &&
+        !Number.isFinite(updatedAt.getTime())) ||
+      updatedByName === undefined
     ) {
       throw new AppError(
         "QUOTE_CONFIRMATION_READ_INVALID",
@@ -4688,8 +4819,51 @@ function parseContractPreparationSnapshot(
       id: item.id,
       label: item.label,
       sortOrder: item.sortOrder,
+      status,
+      internalNote,
+      updatedAt,
+      updatedByName,
     };
   });
+  const derivedVerifiedCount = pendingMaterials.filter(
+    (item) => item.status === "VERIFIED",
+  ).length;
+  const derivedPendingCount =
+    pendingMaterials.length - derivedVerifiedCount;
+  const verifiedCount =
+    snapshot.verifiedCount === undefined
+      ? derivedVerifiedCount
+      : typeof snapshot.verifiedCount === "number" &&
+          Number.isSafeInteger(snapshot.verifiedCount) &&
+          snapshot.verifiedCount >= 0
+        ? snapshot.verifiedCount
+        : undefined;
+  const pendingCount =
+    snapshot.pendingCount === undefined
+      ? derivedPendingCount
+      : typeof snapshot.pendingCount === "number" &&
+          Number.isSafeInteger(snapshot.pendingCount) &&
+          snapshot.pendingCount >= 0
+        ? snapshot.pendingCount
+        : undefined;
+  const canUpdateProgress =
+    snapshot.canUpdateProgress === undefined
+      ? false
+      : typeof snapshot.canUpdateProgress === "boolean"
+        ? snapshot.canUpdateProgress
+        : undefined;
+  if (
+    verifiedCount === undefined ||
+    pendingCount === undefined ||
+    canUpdateProgress === undefined ||
+    verifiedCount + pendingCount !== pendingMaterials.length
+  ) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_READ_INVALID",
+      "合同准备清单进度字段不完整。",
+      503,
+    );
+  }
   return {
     id: snapshot.id,
     createdAt,
@@ -4708,6 +4882,9 @@ function parseContractPreparationSnapshot(
       "QUOTE_CONFIRMATION_READ_INVALID",
       "合同准备费用快照回执不完整。",
     ),
+    canUpdateProgress,
+    verifiedCount,
+    pendingCount,
     pendingMaterials,
   };
 }
@@ -4969,6 +5146,105 @@ export async function executeContractPreparationDraftCreateCommand(input: {
     throw error;
   }
   return mapContractPreparationDraftCreateRow(rows[0]);
+}
+
+export function mapContractPreparationItemFollowupRow(
+  row: ContractPreparationItemFollowupCommandRow | undefined,
+): ContractPreparationItemFollowupCommandResult {
+  if (!row) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_ITEM_RESULT_UNKNOWN",
+      "合同准备清单跟进命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  const status = quoteContractPreparationItemStatusSchema.safeParse(
+    row.status,
+  );
+  if (
+    typeof row.followupId !== "string" ||
+    typeof row.preparationId !== "string" ||
+    typeof row.itemId !== "string" ||
+    !status.success ||
+    (row.internalNote !== null &&
+      (typeof row.internalNote !== "string" ||
+        row.internalNote.trim().length === 0 ||
+        Array.from(row.internalNote).length > 4000)) ||
+    !(row.createdAt instanceof Date) ||
+    typeof row.replayed !== "boolean"
+  ) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_ITEM_RECEIPT_INVALID",
+      "合同准备清单跟进命令回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    followupId: row.followupId,
+    preparationId: row.preparationId,
+    itemId: row.itemId,
+    status: status.data,
+    internalNote: row.internalNote,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeContractPreparationItemFollowupCommand(input: {
+  identity: SalesCommandIdentity;
+  data: QuoteContractPreparationItemUpdateInput;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationItemFollowupCommandResult> {
+  const payloadCanonical =
+    buildContractPreparationItemFollowupPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "CONTRACT_PREPARATION_ITEM_FOLLOWUP",
+    projectId: input.data.projectId,
+    objectId: input.data.preparationId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const internalNote = input.data.internalNote?.trim() || null;
+  let rows: ContractPreparationItemFollowupCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<
+      ContractPreparationItemFollowupCommandRow[]
+    >`
+      SELECT outcome,
+             followup_id AS "followupId",
+             preparation_id AS "preparationId",
+             item_id AS "itemId",
+             status,
+             internal_note AS "internalNote",
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_sales_record_contract_preparation_item_followup_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.preparationId},
+        ${input.data.itemId},
+        ${input.data.status},
+        ${internalNote}::text,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isContractPreparationItemCommandUnavailable(error)) {
+      contractPreparationItemCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapContractPreparationItemFollowupRow(rows[0]);
 }
 
 export function mapSurveyAppointmentProposalRow(

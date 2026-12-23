@@ -5,6 +5,7 @@ import {
   quoteConfirmationCreateSchema,
   quoteDraftSaveSchema,
   quoteDraftSubmitSchema,
+  quoteContractPreparationItemUpdateSchema,
   quoteResponseSchema,
 } from "../src/index";
 
@@ -299,6 +300,65 @@ describe("quote confirmation and contract preparation contracts", () => {
         quoteConfirmationId: "confirmation-1",
         quotePublicationId: "publication-1",
         totalAmountMinor: 1,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates contract preparation item status and optional internal note", () => {
+    expect(
+      quoteContractPreparationItemUpdateSchema.parse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        itemId: "item-1",
+        status: "VERIFIED",
+        internalNote: "  已核对授权联系人。  ",
+      }).internalNote,
+    ).toBe("已核对授权联系人。");
+    expect(
+      quoteContractPreparationItemUpdateSchema.parse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        itemId: "item-1",
+        status: "PENDING",
+        internalNote: null,
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      handoffId: "handoff-1",
+      preparationId: "preparation-1",
+      itemId: "item-1",
+      status: "PENDING",
+    });
+    expect(
+      quoteContractPreparationItemUpdateSchema.safeParse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        itemId: "item-1",
+        status: "COMPLETE",
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteContractPreparationItemUpdateSchema.safeParse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        itemId: "item-1",
+        status: "VERIFIED",
+        internalNote: "说".repeat(4_001),
+      }).success,
+    ).toBe(false);
+    expect(
+      quoteContractPreparationItemUpdateSchema.safeParse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        itemId: "item-1",
+        status: "VERIFIED",
+        internalNote: "备注",
+        quoteVersionId: "forged",
       }).success,
     ).toBe(false);
   });
