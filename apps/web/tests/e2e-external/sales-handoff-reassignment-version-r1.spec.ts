@@ -255,6 +255,9 @@ test("stale assignment version cannot reassign after A to B to A at 390px", asyn
       attendanceResponse.status(),
       await attendanceResponse.text(),
     ).toBe(201);
+    const attendance = (await attendanceResponse.json()) as {
+      attendanceId: string;
+    };
 
     const oldPage = await adminOldContext.newPage();
     const otherPage = await adminOtherContext.newPage();
@@ -271,6 +274,11 @@ test("stale assignment version cannot reassign after A to B to A at 390px", asyn
     const otherCard = cardFor(otherPage);
     await expect(oldCard).toBeVisible();
     await expect(otherCard).toBeVisible();
+    await expect(
+      oldPage
+        .locator(`#sales-handoff-${fixture.handoffId}`)
+        .getByText("已到场", { exact: true }),
+    ).toBeVisible();
     await expect(
       oldCard.locator("[data-sales-reassignment-current-owner]"),
     ).toHaveAttribute(
@@ -366,11 +374,27 @@ test("stale assignment version cannot reassign after A to B to A at 390px", asyn
     salesBPage.setDefaultTimeout(30_000);
     salesBPage.setDefaultNavigationTimeout(30_000);
     await salesBPage.goto("/admin/sales", { waitUntil: "networkidle" });
+    const salesBHandoff = salesBPage.locator(
+      `#sales-handoff-${fixture.handoffId}`,
+    );
+    await expect(salesBHandoff).toBeVisible();
     await expect(
-      salesBPage.locator(`#sales-handoff-${fixture.handoffId}`),
+      salesBHandoff.getByText("已到场", { exact: true }),
     ).toBeVisible();
     await expect(
-      salesBPage.getByText("已到场", { exact: true }),
+      salesBPage.locator('[id^="sales-handoff-"]'),
+    ).toHaveCount(1);
+    const customerPage = await customerContext.newPage();
+    customerPage.setDefaultTimeout(30_000);
+    customerPage.setDefaultNavigationTimeout(30_000);
+    await customerPage.goto(
+      `/projects/${fixture.projectId}#survey-attendance`,
+      { waitUntil: "networkidle" },
+    );
+    await expect(
+      customerPage
+        .locator("#survey-attendance")
+        .getByText("已到场", { exact: true }),
     ).toBeVisible();
     const formerSalesPage = await salesAContext.newPage();
     await formerSalesPage.goto("/admin/sales", {
@@ -522,6 +546,12 @@ test("stale assignment version cannot reassign after A to B to A at 390px", asyn
         viewport: "390x844",
         projectId: fixture.projectId,
         handoffId: fixture.handoffId,
+        appointmentId,
+        attendanceId: attendance.attendanceId,
+        customerUserId,
+        salesAUserId,
+        salesBUserId,
+        salesCUserId,
         initialVersion,
         versionAfterB,
         versionAfterReturn,

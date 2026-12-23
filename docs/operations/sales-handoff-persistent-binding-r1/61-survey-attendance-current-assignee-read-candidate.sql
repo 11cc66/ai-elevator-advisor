@@ -45,6 +45,7 @@ DECLARE
   v_latest_id text;
   v_record public."survey_attendance_record"%ROWTYPE;
   v_payload jsonb;
+  v_authorized boolean;
 BEGIN
   IF p_claim IS NULL OR p_signature IS NULL
      OR p_project_id IS NULL OR p_appointment_id IS NULL
@@ -94,25 +95,29 @@ BEGIN
   FROM public."sales_handoff" h
   WHERE h.id=v_appointment."handoffId"
     AND h."projectId"=p_project_id;
-  IF NOT FOUND OR NOT (
-    (
-      sales_security.actor_has_permission_v2(
-        v_actor,'sales.manage',p_project_id
+  v_authorized := FALSE;
+  IF FOUND THEN
+    v_authorized := (
+      (
+        sales_security.actor_has_permission_v2(
+          v_actor,'sales.manage',p_project_id
+        )
+        AND v_handoff."assignedToId"=v_actor
       )
-      AND v_handoff."assignedToId"=v_actor
-    )
-    OR (
-      sales_security.actor_has_permission_v2(
-        v_actor,'project.read',p_project_id
+      OR (
+        sales_security.actor_has_permission_v2(
+          v_actor,'project.read',p_project_id
+        )
+        AND sales_security.actor_has_permission_v2(
+          v_actor,'survey.appointment.respond',p_project_id
+        )
       )
-      AND sales_security.actor_has_permission_v2(
-        v_actor,'survey.appointment.respond',p_project_id
+      OR sales_security.actor_has_permission_v2(
+        v_actor,'project.manage',p_project_id
       )
-    )
-    OR sales_security.actor_has_permission_v2(
-      v_actor,'project.manage',p_project_id
-    )
-  ) THEN
+    );
+  END IF;
+  IF v_authorized IS NOT TRUE THEN
     PERFORM sales_security.finalize_sales_actor_claim_v3(
       v_claim.claim_hash,'REJECTED','SURVEY_ATTENDANCE_LIST',
       p_appointment_id,
@@ -223,6 +228,8 @@ TO "elevator_web_runtime_v2";
 DO $postcheck$
 DECLARE
   v_function_oid regprocedure;
+  v_definition text;
+  v_normalized text;
 BEGIN
   v_function_oid := to_regprocedure(
     'sales_command.app_get_survey_attendance_v1(jsonb,bytea,text,text,text)'
@@ -271,6 +278,16 @@ BEGIN
      ) THEN
     RAISE EXCEPTION
       'Web cannot execute survey attendance read function'
+      USING ERRCODE = '42501';
+  END IF;
+  SELECT pg_get_functiondef(v_function_oid)
+  INTO v_definition;
+  v_normalized := regexp_replace(v_definition, '\s+', ' ', 'g');
+  IF position('v_authorized boolean;' IN v_normalized) = 0
+     OR position('v_authorized IS NOT TRUE' IN v_normalized) = 0
+     OR position('v_handoff."assignedToId"=v_actor' IN v_normalized) = 0 THEN
+    RAISE EXCEPTION
+      'survey attendance read function does not fail closed on non-TRUE authorization'
       USING ERRCODE = '42501';
   END IF;
 END;

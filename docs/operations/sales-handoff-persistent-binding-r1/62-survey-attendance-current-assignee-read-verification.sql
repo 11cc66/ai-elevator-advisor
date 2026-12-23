@@ -57,7 +57,9 @@ BEGIN
   SELECT pg_get_functiondef(to_regprocedure(v_command))
   INTO v_definition;
   v_normalized := regexp_replace(v_definition, '\s+', ' ', 'g');
-  IF position('v_handoff."assignedToId"=v_actor' IN v_normalized) = 0
+  IF position('v_authorized boolean;' IN v_normalized) = 0
+     OR position('v_authorized IS NOT TRUE' IN v_normalized) = 0
+     OR position('v_handoff."assignedToId"=v_actor' IN v_normalized) = 0
      OR position('v_appointment."salesUserId"' IN v_normalized) > 0
      OR position('actor_has_permission_v2( v_actor,''sales.manage''' IN v_normalized) = 0
      OR position('actor_has_permission_v2( v_actor,''project.read''' IN v_normalized) = 0

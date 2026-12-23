@@ -494,6 +494,10 @@ describe("sales handoff reassignment boundaries", () => {
       attendanceReadCandidateSqlPath,
       "utf8",
     );
+    expect(candidate).toContain("v_authorized boolean;");
+    expect(candidate).toContain("v_authorized := FALSE;");
+    expect(candidate).toContain("v_authorized IS NOT TRUE");
+    expect(candidate).not.toContain("IF NOT FOUND OR NOT (");
     expect(candidate).toContain(
       'v_handoff."assignedToId"=v_actor',
     );
@@ -518,6 +522,12 @@ describe("sales handoff reassignment boundaries", () => {
     expect(verification).toContain("elevator_web_runtime_v2");
     expect(verification).toContain("elevator_worker_runtime_v2");
     expect(verification).toContain("elevator_maintenance_runtime_v2");
+    expect(verification).toContain(
+      "position('v_authorized boolean;' IN v_normalized) = 0",
+    );
+    expect(verification).toContain(
+      "position('v_authorized IS NOT TRUE' IN v_normalized) = 0",
+    );
     expect(verification).toContain(
       'position(\'v_appointment."salesUserId"\' IN v_normalized) > 0',
     );
