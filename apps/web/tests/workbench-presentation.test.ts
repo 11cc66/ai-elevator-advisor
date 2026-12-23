@@ -5,6 +5,7 @@ import {
   buildProjectWorkbench,
   getAdvisorConversationStatusPresentation,
   getAdvisorProviderPresentation,
+  getAdvisorProviderSourcePresentation,
   getCustomerSalesProgressPresentation,
   getMissingFieldLabels,
   getProjectRecordStatusLabel,
@@ -115,6 +116,38 @@ describe("workbench presentation", () => {
     expect(getAdvisorConversationStatusPresentation("ACTIVE").label).toBe(
       "会话进行中",
     );
+  });
+
+  it("distinguishes official, loopback, fallback and disabled advisor sources", () => {
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "REAL_PROVIDER",
+        structuredPayload: { providerSource: "DEEPSEEK_OFFICIAL" },
+      }).key,
+    ).toBe("DEEPSEEK_OFFICIAL");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "REAL_PROVIDER",
+        structuredPayload: { providerSource: "DEEPSEEK_LOOPBACK" },
+      }).label,
+    ).toContain("本机回环替身");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "MOCK",
+        structuredPayload: { providerSource: "MOCK_FALLBACK" },
+      }).key,
+    ).toBe("MOCK_FALLBACK");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "MOCK",
+        structuredPayload: { providerSource: "MOCK" },
+      }).key,
+    ).toBe("MOCK");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "MOCK",
+      }).label,
+    ).toBe("Mock AI");
   });
 
   it("maps known missing field keys to Chinese labels", () => {

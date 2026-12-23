@@ -37,6 +37,7 @@ export type DeepSeekAdvisorFailureStage =
 export interface DeepSeekAdvisorDiagnostic {
   event: "advisor.deepseek.diagnostic";
   model: string;
+  endpointKind: "OFFICIAL" | "LOOPBACK";
   triggered: boolean;
   upstreamResponded: boolean;
   httpStatus: number | null;
@@ -158,6 +159,7 @@ const diagnosticLogger = pino({
 
 function buildDiagnostic(input: {
   model: string;
+  endpointKind: "OFFICIAL" | "LOOPBACK";
   triggered: boolean;
   upstreamResponded: boolean;
   httpStatus: number | null;
@@ -168,6 +170,7 @@ function buildDiagnostic(input: {
   return {
     event: "advisor.deepseek.diagnostic",
     model: input.model,
+    endpointKind: input.endpointKind,
     triggered: input.triggered,
     upstreamResponded: input.upstreamResponded,
     httpStatus: input.httpStatus,
@@ -258,6 +261,10 @@ export async function requestDeepSeekAdvisorTurn(
   input: DeepSeekAdvisorTurnInput,
 ): Promise<DeepSeekAdvisorTurnResult> {
   const model = input.model?.trim() || DEEPSEEK_ADVISOR_DEFAULT_MODEL;
+  const endpoint =
+    input.endpoint?.trim() || DEEPSEEK_ADVISOR_ENDPOINT;
+  const endpointKind: "OFFICIAL" | "LOOPBACK" =
+    endpoint === DEEPSEEK_ADVISOR_ENDPOINT ? "OFFICIAL" : "LOOPBACK";
   const startedAt = performance.now();
   const finish = (
     reply: AdvisorReply | null,
@@ -267,6 +274,7 @@ export async function requestDeepSeekAdvisorTurn(
     const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
     const diagnostic = buildDiagnostic({
       model,
+      endpointKind,
       triggered: true,
       upstreamResponded: extra?.upstreamResponded === true,
       httpStatus:
@@ -297,7 +305,7 @@ export async function requestDeepSeekAdvisorTurn(
   let httpStatus: number | null = null;
   try {
     const response = await request(
-      input.endpoint ?? DEEPSEEK_ADVISOR_ENDPOINT,
+      endpoint,
       {
         method: "POST",
         headers: {
@@ -446,6 +454,10 @@ export async function requestDeepSeekAdvisorTurn(
       missingFields,
       nextQuestions: getMissingFieldQuestions(missingFields),
       provider: "REAL_PROVIDER",
+      providerSource:
+        endpointKind === "OFFICIAL"
+          ? "DEEPSEEK_OFFICIAL"
+          : "DEEPSEEK_LOOPBACK",
       requiresProfessionalReview: true,
     };
     return finish(reply, "PASSED", { upstreamResponded, httpStatus });

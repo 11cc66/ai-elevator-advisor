@@ -6,6 +6,12 @@ import type {
 
 import { deriveMissingRequirementFields } from "./missing-fields";
 
+export type AdvisorProviderSource =
+  | "MOCK"
+  | "MOCK_FALLBACK"
+  | "DEEPSEEK_OFFICIAL"
+  | "DEEPSEEK_LOOPBACK";
+
 export interface AdvisorReply {
   answerText: string;
   requirementPatch: Partial<RequirementDraft>;
@@ -14,6 +20,7 @@ export interface AdvisorReply {
   missingFields: RequirementMissingFieldKey[];
   nextQuestions: string[];
   provider: "MOCK" | "REAL_PROVIDER";
+  providerSource?: AdvisorProviderSource;
   requiresProfessionalReview: true;
 }
 

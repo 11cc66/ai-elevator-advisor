@@ -37,6 +37,7 @@
 - 选型对比中的「可比较，待现场测量」与专业字段「待专业人员核实」表示未知尺寸、工程参数与安装可行性结论不会被自动填入或自动判定。
 - 界面、金额与配置都来自已保存版本快照；客户看不到草稿、审核中内容与内部说明。
 - 本轮未接入真实对象存储（TOS 保持 NOT RUN）、未部署、未合并到 main。
+- 现场照片在 Windows 本机由 WinRT OCR 读取图片里的文字（不依据文件名）：可读的楼栋标识/楼层导视会被解析为普通资料字段（如 建筑用途、楼层数量、层高），需客户确认或修正后才进入需求；模糊照片识别为 0 字段并提示人工补充。工程尺寸（井道、底坑、顶层等）不会从照片自动填入，仍需现场勘察与专业核实。
 
 ## 5. 真实 AI（DeepSeek）顾问
 
@@ -50,6 +51,17 @@ DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING=true   # 或 DEEPSEEK_ADVISOR_DEMO_PROJ
 ```
 
 启用后，同一句 `住宅旧楼加装，预算 35–36 万。` 会发给 DeepSeek 做结构化需求整理：模型只返回严格 JSON（`patch` / `clears` / `clarifications` / `assistantMessage`），应用侧校验字段白名单与取值范围，追问由应用按缺失或冲突字段拼接；网络失败、超时、限流或结构不合格时回退 Mock，并在 Web 日志记录 `advisor.deepseek.diagnostic`（只含模型名、状态、耗时、失败阶段，不含 Key、请求头或客户原文）。
+
+对话消息会标注本次回复的来源（`data-advisor-provider-source`）：
+
+| 来源标识 | 页面文案 | 含义 |
+|---|---|---|
+| `MOCK` | Mock AI · 未启用真实模型 | 未配置/未启用真实模型，确定性演示回复 |
+| `MOCK_FALLBACK` | Mock AI · 回退 | 已启用真实模型但调用失败/超时/结构不合格，回退 Mock |
+| `DEEPSEEK_LOOPBACK` | 真实模型 · 本机回环替身 | 请求发往本机回环替身端点（`DEEPSEEK_ADVISOR_ENDPOINT` 覆盖），非官方云端 |
+| `DEEPSEEK_OFFICIAL` | 真实模型 · DeepSeek 官方 API | 请求发往官方 `https://api.deepseek.com/chat/completions` 且结构校验通过 |
+
+验收脚本通过 `E2E_EXPECT_ADVISOR_PROVIDER`（`MOCK`/`REAL_PROVIDER`）与 `E2E_EXPECT_ADVISOR_PROVIDER_SOURCE` 同时断言消息记录（`structuredPayload.providerSource`）与页面徽标。
 
 **本轮状态**：本机未提供 `DEEPSEEK_PREVIEW_API_KEY`，真实 DeepSeek 调用 **NOT RUN**；390px 走查使用 Mock provider（`E2E_EXPECT_ADVISOR_PROVIDER=MOCK`）。配置 Key 后按第 6 节命令以 `E2E_EXPECT_ADVISOR_PROVIDER=REAL_PROVIDER` 重跑，才可计为真实 AI 通过。
 
@@ -65,12 +77,21 @@ pnpm exec playwright test --config playwright.external.config.ts tests/e2e-exter
 
 覆盖：AI 对话（预算范围 → 楼层/停站 → 层高/外装）→ 合成现场照片（无字段提示、不自动编造）→ 合成补充 PDF（确认普通字段、专业字段待核实、生成需求草稿、`DOCUMENT_CONFIRMED` 来源）→ 选型对比 → 提交销售交接 → 销售提出勘察预约 → 客户确认 → 到场登记 / 待补清单 / 客户补充资料 / 资料审核 → 报价草稿 / 审核 / 发布 → 客户确认报价 → 合同准备草稿与清单核对 → 独立复核 → 合同准备核对单打印。
 
+照片 OCR 正向用例（新）：
+
+```powershell
+pnpm exec playwright test --config playwright.external.config.ts tests/e2e-external/elder-demo-photo-ocr-r1.spec.ts
+```
+
+它上传一张由 `tests/support/create-synthetic-signage-photo.ps1` 生成、含清晰楼栋标识/楼层导视文字的合成照片，核对本机 OCR 提取 建筑用途/楼层数量/层高（普通资料）、来源原文与 `image:ocr:line:N` 坐标、受控下载原图、确认两项并纠正层高（3.0 → 3.2）后生成需求草稿（`DOCUMENT_CONFIRMED`）、补齐预算/外装后确认需求并生成选型，最后核对选型快照 `confirmedFields`（含 3.2 层高、不含 `shaftWidthMm`）；并保留模糊照片 0 字段验收。
+
 定向单测：`pnpm exec vitest run tests/advisor-deepseek.test.ts tests/advisor-mock-provider.test.ts tests/advisor-service.test.ts`。
 
 ## 7. 本轮实跑记录
 
-- 390px 全链路：`1 passed (3.0m)`，截图 13 张位于实例目录 `screenshots\elder-demo-walkthrough\`。
-- 回环 DeepSeek 路径 390px 全链路：`1 passed (6.0m)`，截图在 `screenshots\elder-demo-walkthrough-deepseek-loopback\`。
+- 390px 全链路：`1 passed (1.7m)`（加入来源徽标断言后重跑），截图在实例目录 `screenshots\elder-demo-walkthrough\`。
+- 照片 OCR 正向验收：`1 passed (42.2s)`，截图 3 张在 `screenshots\elder-demo-photo-ocr\`（OCR 字段页、选型快照、模糊照片 0 字段）。
+- 回环 DeepSeek 路径 390px 全链路：`1 passed (6.0m)`（首次）；来源徽标 `DEEPSEEK_LOOPBACK` 另见下方记录。
 - 走查项目：`07d45f89-7f6c-4a92-9497-62a7f417261f`（交接 `6a5279e8-…`、报价版本 `4fcc36cb-…`、客户确认 `ae0716df-…`、复核提交 `db13b90e-…`）。
 - 合同准备核对单：状态 `USABLE`，报价 v1，总额 `¥520,000.00`，4 项清单全部已核对，内部复核 `APPROVED`。
 - 定向单测与 Web `typecheck`：见 PR 描述。

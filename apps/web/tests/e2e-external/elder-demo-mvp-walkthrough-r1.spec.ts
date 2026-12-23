@@ -229,6 +229,8 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
   const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
   const expectedAdvisorProvider =
     process.env.E2E_EXPECT_ADVISOR_PROVIDER?.trim() || "MOCK";
+  const expectedAdvisorProviderSource =
+    process.env.E2E_EXPECT_ADVISOR_PROVIDER_SOURCE?.trim() || "MOCK";
   const screenshotRoot = path.resolve(
     process.env.E2E_SCREENSHOT_DIR ??
       "test-results/elder-demo-mvp-walkthrough-r1",
@@ -365,7 +367,7 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
         .click();
       const response = await messagePromise;
       expect(response.status(), await response.text()).toBe(201);
-      return (await response.json()) as {
+      const body = (await response.json()) as {
         requirement: {
           version: number;
           fields: Record<string, unknown>;
@@ -374,8 +376,16 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
         assistantMessage: {
           content: string;
           provider: "MOCK" | "REAL_PROVIDER";
+          structuredPayload?: { providerSource?: string };
         };
       };
+      expect(body.assistantMessage.provider).toBe(
+        expectedAdvisorProvider,
+      );
+      expect(body.assistantMessage.structuredPayload?.providerSource).toBe(
+        expectedAdvisorProviderSource,
+      );
+      return body;
     }
 
     const firstTurn = await sendAdvisorMessage(
@@ -399,6 +409,23 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
     );
     expect(firstTurn.assistantMessage.provider).toBe(
       expectedAdvisorProvider,
+    );
+    const providerSourceBadges = customerPage.locator(
+      `[data-advisor-provider-source="${expectedAdvisorProviderSource}"]`,
+    );
+    await expect(providerSourceBadges.first()).toBeVisible();
+    await expect(providerSourceBadges.first()).toHaveAttribute(
+      "data-advisor-provider",
+      expectedAdvisorProvider,
+    );
+    await expect(providerSourceBadges.first()).toContainText(
+      expectedAdvisorProviderSource === "DEEPSEEK_OFFICIAL"
+        ? "DeepSeek 官方 API"
+        : expectedAdvisorProviderSource === "DEEPSEEK_LOOPBACK"
+          ? "本机回环替身"
+          : expectedAdvisorProviderSource === "MOCK_FALLBACK"
+            ? "回退"
+            : "未启用真实模型",
     );
     await expect(
       customerPage.locator('input[name="budgetMin"]'),

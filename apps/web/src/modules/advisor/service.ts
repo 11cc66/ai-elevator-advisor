@@ -132,13 +132,12 @@ export async function sendAdvisorMessage(input: {
     current.fields;
   const occurredAt = new Date();
   const userMessageId = randomUUID();
+  const deepSeekEnabled = isDeepSeekAdvisorEnabled({
+    projectId: input.projectId,
+    scenario: current.installationScenario,
+  });
   let reply: AdvisorReply | null = null;
-  if (
-    isDeepSeekAdvisorEnabled({
-      projectId: input.projectId,
-      scenario: current.installationScenario,
-    })
-  ) {
+  if (deepSeekEnabled) {
     const deepSeekTurn = await requestDeepSeekAdvisorTurn({
       apiKey: process.env.DEEPSEEK_PREVIEW_API_KEY,
       model: process.env.DEEPSEEK_ADVISOR_MODEL,
@@ -155,6 +154,9 @@ export async function sendAdvisorMessage(input: {
       currentRequirement: currentFields,
       userMessage: input.content,
     });
+    reply.providerSource = deepSeekEnabled
+      ? "MOCK_FALLBACK"
+      : "MOCK";
   }
 
   const sourceAdjusted = applyAdvisorRequirementFieldSources({

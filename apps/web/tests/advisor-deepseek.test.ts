@@ -129,6 +129,8 @@ describe("requestDeepSeekAdvisorTurn", () => {
     });
     expect(first.diagnostic.failureStage).toBe("PASSED");
     expect(first.reply?.provider).toBe("REAL_PROVIDER");
+    expect(first.reply?.providerSource).toBe("DEEPSEEK_OFFICIAL");
+    expect(first.diagnostic.endpointKind).toBe("OFFICIAL");
     expect(first.reply?.requirementPatch).toMatchObject({
       buildingUse: "住宅",
       budgetMin: 350_000,
@@ -338,5 +340,31 @@ describe("requestDeepSeekAdvisorTurn", () => {
     });
     expect(network.reply).toBeNull();
     expect(network.diagnostic.failureStage).toBe("NETWORK_ERROR");
+  });
+
+  it("marks a non-official endpoint reply as loopback instead of official", async () => {
+    const result = await requestDeepSeekAdvisorTurn({
+      apiKey: "test-key",
+      scenario: "OLD_BUILDING_ADDITION",
+      currentRequirement: requirement(),
+      userMessage: "住宅旧楼加装，预算 35–36 万。",
+      endpoint: "http://127.0.0.1:3641/chat/completions",
+      request: deepSeekRequest(
+        completion({
+          patch: {
+            buildingUse: "住宅",
+            budgetMin: 350_000,
+            budgetMax: 360_000,
+          },
+          clears: [],
+          clarifications: [],
+          assistantMessage: "已记录建筑用途与预算范围。",
+        }),
+      ),
+    });
+    expect(result.diagnostic.failureStage).toBe("PASSED");
+    expect(result.diagnostic.endpointKind).toBe("LOOPBACK");
+    expect(result.reply?.provider).toBe("REAL_PROVIDER");
+    expect(result.reply?.providerSource).toBe("DEEPSEEK_LOOPBACK");
   });
 });

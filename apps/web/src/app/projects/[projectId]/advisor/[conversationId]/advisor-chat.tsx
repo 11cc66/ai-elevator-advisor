@@ -20,6 +20,7 @@ import {
 } from "@/modules/advisor/form-validation";
 import {
   getAdvisorProviderPresentation,
+  getAdvisorProviderSourcePresentation,
   getMissingFieldLabels,
   getRequirementFieldLabel,
   getRequirementStatusPresentation,
@@ -31,6 +32,7 @@ interface Message {
   role: "USER" | "ASSISTANT" | "SYSTEM";
   content: string;
   provider: "MOCK" | "REAL_PROVIDER";
+  structuredPayload?: unknown;
   createdAt: string;
 }
 
@@ -427,9 +429,24 @@ export function AdvisorChat({
             >
               <p className="whitespace-pre-wrap text-sm leading-7">{message.content}</p>
               {message.role === "ASSISTANT" ? (
-                <p className="mt-2 text-[11px] uppercase tracking-wide opacity-60">
-                  {getAdvisorProviderPresentation(message.provider).label}
-                </p>
+                (() => {
+                  const source = getAdvisorProviderSourcePresentation({
+                    provider: message.provider,
+                    structuredPayload: message.structuredPayload,
+                  });
+                  return (
+                    <p
+                      className="mt-2 text-[11px] tracking-wide opacity-70"
+                      data-advisor-provider={message.provider}
+                      data-advisor-provider-source={
+                        source.key ?? "UNSPECIFIED"
+                      }
+                      title={source.description}
+                    >
+                      {source.label}
+                    </p>
+                  );
+                })()
               ) : null}
             </div>
           ))}

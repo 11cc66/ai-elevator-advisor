@@ -255,3 +255,106 @@ describe("sendAdvisorMessage version barrier", () => {
     );
   });
 });
+
+describe("sendAdvisorMessage provider source", () => {
+  const current = {
+    id: "requirement-v7",
+    projectId: "project-1",
+    conversationId: "conversation-1",
+    installationScenario: "OLD_BUILDING_ADDITION" as const,
+    status: "DRAFT" as const,
+    version: 7,
+    fields: {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      missingFields: [
+        "buildingUse",
+        "floorCount",
+        "buildingHeightOrFloorHeight",
+        "budgetMax",
+        "externalInstallationAllowed",
+      ],
+      professionalReviewRequired: true,
+    },
+    missingFields: [
+      "buildingUse",
+      "floorCount",
+      "buildingHeightOrFloorHeight",
+      "budgetMax",
+      "externalInstallationAllowed",
+    ],
+    professionalReviewRequired: true,
+    updatedAt: new Date("2026-12-24T00:00:00.000Z"),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.conversationBelongsToProject.mockResolvedValue(true);
+    mocks.getLatestRequirement.mockResolvedValue(current);
+    mocks.finishAdvisorRequirementTurn.mockResolvedValue({
+      assistantMessage: { id: "assistant-1" },
+      requirement: current,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  function lastAssistantMessage() {
+    const call = mocks.finishAdvisorRequirementTurn.mock.calls.at(-1)?.[0] as
+      | {
+          assistantMessage: {
+            provider: "MOCK" | "REAL_PROVIDER";
+            structuredPayload: { providerSource?: string };
+          };
+        }
+      | undefined;
+    expect(call).toBeDefined();
+    return call!.assistantMessage;
+  }
+
+  it("labels the deterministic path as MOCK and never calls fetch when disabled", async () => {
+    const previousKey = process.env.DEEPSEEK_PREVIEW_API_KEY;
+    delete process.env.DEEPSEEK_PREVIEW_API_KEY;
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      await sendAdvisorMessage({
+        projectId: "project-1",
+        conversationId: "conversation-1",
+        userId: "customer-1",
+        content: "住宅旧楼加装，预算 35–36 万。",
+      });
+      const message = lastAssistantMessage();
+      expect(message.provider).toBe("MOCK");
+      expect(message.structuredPayload.providerSource).toBe("MOCK");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      if (previousKey !== undefined) {
+        process.env.DEEPSEEK_PREVIEW_API_KEY = previousKey;
+      }
+    }
+  });
+
+  it("labels a failed gated DeepSeek call as MOCK_FALLBACK", async () => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("DEEPSEEK_PREVIEW_API_KEY", "test-key");
+    vi.stubEnv("DEEPSEEK_ADVISOR_DEMO_ALLOW_OLD_BUILDING", "true");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("busy", { status: 429 })),
+    );
+    await sendAdvisorMessage({
+      projectId: "project-1",
+      conversationId: "conversation-1",
+      userId: "customer-1",
+      content: "住宅旧楼加装，预算 35–36 万。",
+    });
+    const message = lastAssistantMessage();
+    expect(message.provider).toBe("MOCK");
+    expect(message.structuredPayload.providerSource).toBe(
+      "MOCK_FALLBACK",
+    );
+  });
+});

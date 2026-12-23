@@ -467,6 +467,82 @@ export function getAdvisorProviderPresentation(code: string) {
   return resolve(ADVISOR_PROVIDER, code, "顾问服务");
 }
 
+export const ADVISOR_PROVIDER_SOURCES = [
+  "MOCK",
+  "MOCK_FALLBACK",
+  "DEEPSEEK_OFFICIAL",
+  "DEEPSEEK_LOOPBACK",
+] as const;
+
+export type AdvisorProviderSourceValue =
+  (typeof ADVISOR_PROVIDER_SOURCES)[number];
+
+export function readAdvisorProviderSource(
+  structuredPayload: unknown,
+): AdvisorProviderSourceValue | null {
+  if (typeof structuredPayload !== "object" || structuredPayload === null) {
+    return null;
+  }
+  const value = (
+    structuredPayload as { providerSource?: unknown }
+  ).providerSource;
+  return typeof value === "string" &&
+    (ADVISOR_PROVIDER_SOURCES as readonly string[]).includes(value)
+    ? (value as AdvisorProviderSourceValue)
+    : null;
+}
+
+export function getAdvisorProviderSourcePresentation(input: {
+  provider: string;
+  structuredPayload?: unknown;
+}): {
+  key: AdvisorProviderSourceValue | null;
+  label: string;
+  description: string;
+  tone: BadgeTone;
+} {
+  const source = readAdvisorProviderSource(input.structuredPayload);
+  switch (source) {
+    case "DEEPSEEK_OFFICIAL":
+      return {
+        key: source,
+        label: "真实模型 · DeepSeek 官方 API",
+        description: "本次回复来自官方 DeepSeek 端点的结构化结果。",
+        tone: "success",
+      };
+    case "DEEPSEEK_LOOPBACK":
+      return {
+        key: source,
+        label: "真实模型 · 本机回环替身",
+        description: "本次回复来自本机回环替身端点，不是官方云端调用。",
+        tone: "info",
+      };
+    case "MOCK_FALLBACK":
+      return {
+        key: source,
+        label: "Mock AI · 回退",
+        description: "真实模型调用失败后回退到确定性 Mock 回复。",
+        tone: "warning",
+      };
+    case "MOCK":
+      return {
+        key: source,
+        label: "Mock AI · 未启用真实模型",
+        description: "未配置或未启用真实模型，使用确定性演示回复。",
+        tone: "warning",
+      };
+    default: {
+      const base = getAdvisorProviderPresentation(input.provider);
+      return {
+        key: null,
+        label: base.label,
+        description: base.description,
+        tone: base.tone,
+      };
+    }
+  }
+}
+
 export function getMissingFieldLabels(
   missingFields: readonly string[],
 ): string[] {

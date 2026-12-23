@@ -47,6 +47,10 @@ import {
   type ProcessingSecurityEventEvidence,
 } from "./file-processing-state.js";
 import { extractImageMetadata } from "./image-metadata.js";
+import {
+  buildImageOcrBlocks,
+  recognizeImageText,
+} from "./image-ocr.js";
 import { logger } from "./logger.js";
 import { PdfParserError, parsePdfInWorker } from "./pdf-parser-client.js";
 import {
@@ -71,6 +75,7 @@ export interface FileProcessingDependencies {
   storage?: StorageReadCapability;
   objectStorage?: ObjectStorageReadCapability;
   parsePdf?: typeof parsePdfInWorker;
+  recognizeImage?: typeof recognizeImageText;
   readObject?: (
     storage: StorageReadCapability,
     storageKey: string,
@@ -765,8 +770,32 @@ export async function processFileRecognitionJob(
         runtime.env.IMAGE_MAX_PIXELS,
       );
       parserVersion = IMAGE_PROVIDER_VERSION;
-      safetyNotes =
-        "当前版本尚未进行图片文字提取或 AI 图像识别。图片仅完成基础文件校验和元数据读取，不构成现场情况、结构、尺寸或工程可行性判断。";
+      const ocr = await (dependencies.recognizeImage ?? recognizeImageText)({
+        bytes: objectBytes,
+        mimeType: detected.mimeType,
+        timeoutMs: runtime.env.IMAGE_OCR_TIMEOUT_MS,
+      });
+      if (ocr.status === "RECOGNIZED") {
+        blocks = buildImageOcrBlocks(ocr.lines);
+        extractedText = blocks.map((block) => block.text).join("\n");
+        outputCharacterCount = extractedText.length;
+        pageCount = blocks.length > 0 ? 1 : null;
+        providerMetadata = {
+          ...(providerMetadata as Record<string, unknown>),
+          ocr: {
+            engine: "WINRT_OCR",
+            language: ocr.language,
+            lineCount: blocks.length,
+          },
+        };
+        safetyNotes =
+          blocks.length > 0
+            ? "图片文字来自本机 OCR 识别，仅作资料字段提取与人工确认依据，需客户确认或修正；不构成现场尺寸、结构或工程可行性结论。"
+            : "图片中未识别到可读文字；仅完成基础文件校验和元数据读取，不构成现场情况、结构、尺寸或工程可行性判断。";
+      } else {
+        safetyNotes =
+          "当前环境未启用或无法执行本机图片文字识别；图片仅完成基础文件校验和元数据读取，不构成现场情况、结构、尺寸或工程可行性判断。";
+      }
     }
     await lease.assertHeld();
     await runCheckpoint(dependencies, "AFTER_PARSE");
