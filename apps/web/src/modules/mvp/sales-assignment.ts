@@ -1,14 +1,19 @@
 import { prisma } from "@/server/prisma";
 
+import type { SalesHandoffReassignInput } from "@elevator/contracts";
+
 import {
   executeSalesAssignmentCommand,
+  executeSalesHandoffReassignCommand,
   executeSalesQualificationCommand,
   type SalesAssignmentCommandResult,
   type SalesCommandIdentity,
   type SalesCommandSigningConfig,
+  type SalesHandoffReassignCommandResult,
   type SalesQualificationCommandResult,
 } from "./sales-command-claim";
 import { loadControlledSalesHandoffs } from "./sales-command-read";
+import type { SalesHandoffRecord } from "./types";
 
 export interface EligibleSalesUser {
   id: string;
@@ -37,6 +42,25 @@ export interface PendingSalesAssignment {
 
 export interface SalesAssignmentInbox {
   pending: PendingSalesAssignment[];
+  candidates: EligibleSalesUser[];
+}
+
+export interface ReassignableSalesHandoff {
+  handoffId: string;
+  projectId: string;
+  projectName: string;
+  status: "PENDING_FOLLOW_UP" | "IN_FOLLOW_UP" | "CUSTOMER_RESPONDED";
+  summary: string | null;
+  requirementId: string;
+  selectionRunId: string;
+  assignedToId: string;
+  assignedToName: string;
+  assignedToUsername: string;
+  updatedAt: Date;
+}
+
+export interface SalesReassignmentInbox {
+  handoffs: ReassignableSalesHandoff[];
   candidates: EligibleSalesUser[];
 }
 
@@ -302,6 +326,71 @@ export async function loadSalesAssignmentInbox(input: {
   };
 }
 
+export async function loadSalesReassignmentInbox(input: {
+  handoffs: ReadonlyArray<SalesHandoffRecord>;
+}): Promise<SalesReassignmentInbox> {
+  const eligible = input.handoffs.filter(
+    (
+      handoff,
+    ): handoff is SalesHandoffRecord & {
+      assignedToId: string;
+      boundRequirementId: string;
+      boundSelectionRunId: string;
+      status:
+        | "PENDING_FOLLOW_UP"
+        | "IN_FOLLOW_UP"
+        | "CUSTOMER_RESPONDED";
+    } =>
+      handoff.status !== "CLOSED" &&
+      handoff.assignedToId !== null &&
+      handoff.boundRequirementId !== null &&
+      handoff.boundSelectionRunId !== null &&
+      handoff.selectionState === "CURRENT_COMPLETED",
+  );
+  const ownerIds = [
+    ...new Set(eligible.map((handoff) => handoff.assignedToId)),
+  ];
+  const [owners, candidates] = await Promise.all([
+    ownerIds.length > 0
+      ? prisma.user.findMany({
+          where: { id: { in: ownerIds } },
+          select: {
+            id: true,
+            name: true,
+            username: true,
+            displayUsername: true,
+          },
+        })
+      : Promise.resolve([]),
+    listEligibleSalesUsers(),
+  ]);
+  const ownerById = new Map(owners.map((owner) => [owner.id, owner]));
+  const handoffs = eligible
+    .map((handoff): ReassignableSalesHandoff => {
+      const owner = ownerById.get(handoff.assignedToId);
+      return {
+        handoffId: handoff.id,
+        projectId: handoff.projectId,
+        projectName: handoff.projectName,
+        status: handoff.status,
+        summary: handoff.summary,
+        requirementId: handoff.boundRequirementId,
+        selectionRunId: handoff.boundSelectionRunId,
+        assignedToId: handoff.assignedToId,
+        assignedToName: owner?.name ?? "未知账号",
+        assignedToUsername:
+          owner?.displayUsername ?? owner?.username ?? handoff.assignedToId,
+        updatedAt: handoff.updatedAt,
+      };
+    })
+    .sort(
+      (left, right) =>
+        right.updatedAt.getTime() - left.updatedAt.getTime() ||
+        left.handoffId.localeCompare(right.handoffId),
+    );
+  return { handoffs, candidates };
+}
+
 export async function assignSalesHandoff(input: {
   identity: SalesCommandIdentity;
   projectId: string;
@@ -310,6 +399,14 @@ export async function assignSalesHandoff(input: {
   config: SalesCommandSigningConfig;
 }): Promise<SalesAssignmentCommandResult> {
   return executeSalesAssignmentCommand(input);
+}
+
+export async function reassignSalesHandoff(input: {
+  identity: SalesCommandIdentity;
+  data: SalesHandoffReassignInput;
+  config: SalesCommandSigningConfig;
+}): Promise<SalesHandoffReassignCommandResult> {
+  return executeSalesHandoffReassignCommand(input);
 }
 
 export async function grantSalesQualification(input: {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -15,6 +16,8 @@ import {
 import {
   assignGlobalRole,
   createSyntheticUser,
+  expectBindingPreserved,
+  readBindingSnapshot,
   requiredEnv,
   signIn,
   verifyIsolatedTarget,
@@ -2125,6 +2128,1250 @@ test("contract preparation internal review enforces snapshots and supports retur
         closedSubmitStatus: closedSubmit.status(),
         submissionCount: submissions.length,
         decisionCount: decisions.length,
+      }),
+    );
+  } finally {
+    await Promise.all(
+      contexts.map((context) => context.close().catch(() => undefined)),
+    );
+    await ownerPrisma.$disconnect();
+  }
+});
+
+test("administrator reassigns a sales handoff during contract preparation and preserves review independence at 390px", async ({
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
+  await verifyIsolatedTarget(ownerDatabaseUrl);
+  const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
+  const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
+  const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
+  const salesPassword = requiredEnv("E2E_SALES_PASSWORD");
+  const screenshotRoot = path.resolve(
+    process.env.E2E_SCREENSHOT_DIR ??
+      "test-results/sales-handoff-reassignment-r1",
+  );
+  fs.mkdirSync(screenshotRoot, { recursive: true });
+
+  const suffix = `${Date.now().toString(36).toLowerCase()}r`;
+  const projectName = `DEMO_MOCK 销售负责人改派 ${suffix.toUpperCase()}`;
+  const scope = `DEMO_MOCK 销售负责人改派范围 ${suffix}`;
+  const reassignmentReason = `DEMO_MOCK 管理员改派原因 ${suffix}`;
+  const concurrentReasonA = `DEMO_MOCK 并发改派页面 A ${suffix}`;
+  const concurrentReasonB = `DEMO_MOCK 并发改派页面 B ${suffix}`;
+  const ownerPrisma = new PrismaClient({
+    datasources: { db: { url: ownerDatabaseUrl } },
+  });
+  const contexts: BrowserContext[] = [];
+  const jsonRecord = (value: unknown): Record<string, unknown> => {
+    if (typeof value === "string") {
+      return JSON.parse(value) as Record<string, unknown>;
+    }
+    if (value && typeof value === "object") {
+      return value as Record<string, unknown>;
+    }
+    return {};
+  };
+
+  try {
+    const base = await prepareConfirmationRegressionBase({
+      browser,
+      ownerPrisma,
+      contexts,
+      suffix,
+      projectName,
+      adminUsername,
+      adminPassword,
+      customerPassword,
+      salesPassword,
+    });
+    const createContext = async () => {
+      const context = await browser.newContext({
+        baseURL,
+        viewport: { width: 390, height: 844 },
+        extraHTTPHeaders: { Origin: baseURL },
+      });
+      contexts.push(context);
+      return context;
+    };
+    const adminContext = await createContext();
+    await signIn(adminContext, adminUsername, adminPassword);
+    const adminPage = await adminContext.newPage();
+    adminPage.setDefaultTimeout(30_000);
+    adminPage.setDefaultNavigationTimeout(30_000);
+    const databaseUrl = new URL(ownerDatabaseUrl);
+    const psqlPath = path.join(
+      requiredEnv("E2E_POSTGRES_BIN"),
+      process.platform === "win32" ? "psql.exe" : "psql",
+    );
+    const queryIsolatedAsPostgres = (
+      sql: string,
+      variables: Record<string, string> = {},
+    ): string => {
+      const args = [
+        "-h",
+        databaseUrl.hostname,
+        "-p",
+        databaseUrl.port,
+        "-d",
+        decodeURIComponent(databaseUrl.pathname.replace(/^\//, "")),
+        "-U",
+        "postgres",
+        "-w",
+        "-X",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-At",
+        "-F",
+        "|",
+      ];
+      for (const [key, value] of Object.entries(variables)) {
+        args.push("-v", `${key}=${value}`);
+      }
+      args.push("-f", "-");
+      try {
+        return execFileSync(psqlPath, args, {
+          encoding: "utf8",
+          input: sql,
+          stdio: ["pipe", "pipe", "pipe"],
+        }).trim();
+      } catch {
+        throw new Error(
+          "DEMO_MOCK isolated PostgreSQL verification query failed",
+        );
+      }
+    };
+
+    const adminUser = await ownerPrisma.user.findUniqueOrThrow({
+      where: { username: adminUsername },
+      select: { id: true },
+    });
+    const salesAUser = await ownerPrisma.user.findUniqueOrThrow({
+      where: {
+        username: `quote_confirm_reg_sales_${suffix}`,
+      },
+      select: { id: true },
+    });
+    const reviewerUser = await ownerPrisma.user.findUniqueOrThrow({
+      where: {
+        username: `quote_confirm_reg_reviewer_${suffix}`,
+      },
+      select: { id: true, name: true },
+    });
+
+    const salesBUsername = `quote_confirm_reg_sales_b_${suffix}`;
+    const salesBUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 接手销售乙",
+      password: salesPassword,
+      username: salesBUsername,
+    });
+    await qualifySales(adminContext.request, salesBUserId);
+
+    const unqualifiedUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 无销售资格目标",
+      password: salesPassword,
+      username: `quote_confirm_reg_unqualified_${suffix}`,
+    });
+
+    const salesCUsername = `quote_confirm_reg_sales_c_${suffix}`;
+    const salesCUserId = await createSyntheticUser(ownerPrisma, {
+      name: "DEMO_MOCK 并发改派销售丙",
+      password: salesPassword,
+      username: salesCUsername,
+    });
+    await qualifySales(adminContext.request, salesCUserId);
+    const salesCContext = await createContext();
+    await signIn(salesCContext, salesCUsername, salesPassword);
+
+    const v1 = await saveQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      scope,
+      selectedProductId: base.productAId,
+      equipmentAmountYuan: "410000.00",
+      installationAmountYuan: "60000.00",
+    });
+    await submitQuote(base.salesContext.request, {
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      versionId: v1.versionId,
+    });
+    await approveQuote(base.reviewerContext.request, {
+      projectId: base.fixture.projectId,
+      versionId: v1.versionId,
+    });
+    const publication = await publishQuoteByApi(
+      base.salesContext.request,
+      {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        versionId: v1.versionId,
+        validUntil: isoAfterDays(14),
+      },
+    );
+    const confirmResponse = await base.customerContext.request.post(
+      `/api/projects/${base.fixture.projectId}/quote-confirmations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          publicationId: publication.publicationId,
+        },
+      },
+    );
+    expect(
+      confirmResponse.status(),
+      await confirmResponse.text(),
+    ).toBe(201);
+    const confirmation = (await confirmResponse.json()) as {
+      confirmationId: string;
+      publicationId: string;
+      versionId: string;
+    };
+    const preparationResponse = await base.salesContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          quoteConfirmationId: confirmation.confirmationId,
+          quotePublicationId: publication.publicationId,
+        },
+      },
+    );
+    expect(
+      preparationResponse.status(),
+      await preparationResponse.text(),
+    ).toBe(201);
+    const preparation = (await preparationResponse.json()) as {
+      preparationId: string;
+    };
+    const initialDraft =
+      await ownerPrisma.quotationContractPreparationDraft.findUniqueOrThrow(
+        {
+          where: { id: preparation.preparationId },
+          include: {
+            pendingMaterials: { orderBy: { sortOrder: "asc" } },
+          },
+        },
+      );
+    const initialItems = initialDraft.pendingMaterials;
+    expect(initialItems).toHaveLength(3);
+    expect(initialDraft.createdById).toBe(salesAUser.id);
+
+    const beforeBinding = await readBindingSnapshot(
+      ownerPrisma,
+      base.fixture.projectId,
+      base.fixture.handoffId,
+    );
+    const beforeHandoff =
+      await ownerPrisma.salesHandoff.findUniqueOrThrow({
+        where: { id: base.fixture.handoffId },
+      });
+    const beforeRequirement =
+      await ownerPrisma.buildingRequirement.findUniqueOrThrow({
+        where: { id: base.fixture.requirementId },
+      });
+    const beforeSelectionRun =
+      await ownerPrisma.selectionRun.findUniqueOrThrow({
+        where: { id: base.fixture.selectionRunId },
+      });
+    const beforeDraft = await ownerPrisma.quotationDraft.findFirstOrThrow({
+      where: {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+      },
+    });
+    const beforeVersion =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: v1.versionId },
+      });
+    const beforePublication =
+      await ownerPrisma.quotationDraftPublication.findUniqueOrThrow({
+        where: { id: publication.publicationId },
+      });
+    const beforeConfirmation =
+      await ownerPrisma.quotationDraftPublicationConfirmation.findUniqueOrThrow(
+        {
+          where: { id: confirmation.confirmationId },
+        },
+      );
+    const beforePreparation =
+      await ownerPrisma.quotationContractPreparationDraft.findUniqueOrThrow(
+        {
+          where: { id: preparation.preparationId },
+        },
+      );
+    expect(beforeHandoff.assignedToId).toBe(salesAUser.id);
+    expect(beforeHandoff.status).not.toBe("CLOSED");
+
+    const quotePageUrl =
+      `/admin/sales/${base.fixture.handoffId}/quote` +
+      `?projectId=${base.fixture.projectId}` +
+      `&quoteConfirmationId=${confirmation.confirmationId}` +
+      `#contract-preparation`;
+    const itemPath = (itemId: string) =>
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/items/${itemId}`;
+    const reviewSubmitPath =
+      `/api/admin/sales/${base.fixture.handoffId}/quote/contract-preparations/${preparation.preparationId}/review-submissions`;
+
+    const oldSalesAPage = await base.salesContext.newPage();
+    oldSalesAPage.setDefaultTimeout(30_000);
+    oldSalesAPage.setDefaultNavigationTimeout(30_000);
+    await oldSalesAPage.goto(quotePageUrl, { waitUntil: "networkidle" });
+    const firstItem = initialItems[0];
+    if (!firstItem) {
+      throw new Error("expected at least one contract preparation item");
+    }
+    const oldItem = oldSalesAPage.locator(
+      `[data-contract-preparation-item][data-item-id="${firstItem.id}"]`,
+    );
+    await expect(oldItem).toBeVisible();
+    await expect(
+      oldItem.locator(
+        `[data-contract-preparation-item-form="${firstItem.id}"]`,
+      ),
+    ).toBeVisible();
+
+    const reassignPath =
+      `/api/admin/sales/${base.fixture.handoffId}/reassignments`;
+    await adminPage.goto("/admin/sales", { waitUntil: "networkidle" });
+    let adminCard = adminPage.locator(
+      `[data-sales-reassignment-card="${base.fixture.handoffId}"]`,
+    );
+    await expect(adminCard).toBeVisible();
+    expect(
+      await adminCard.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth + 1,
+      ),
+    ).toBe(true);
+    await expect(
+      adminCard.locator("[data-sales-reassignment-current-owner]"),
+    ).toHaveAttribute(
+      "data-sales-reassignment-current-owner",
+      salesAUser.id,
+    );
+    await adminCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "01-admin-reassignment-before-390.png",
+      ),
+    });
+    let adminForm = adminCard.locator(
+      `[data-sales-reassignment-form="${base.fixture.handoffId}"]`,
+    );
+    await adminForm
+      .locator('select[name="salesUserId"]')
+      .selectOption(salesBUserId);
+    await adminForm
+      .locator('textarea[name="reason"]')
+      .fill(reassignmentReason);
+    const reassignRequestPromise = adminPage.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === reassignPath,
+    );
+    const reassignResponsePromise = adminPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === reassignPath,
+    );
+    await adminForm
+      .locator(
+        `[data-sales-reassignment-submit="${base.fixture.handoffId}"]`,
+      )
+      .click();
+    const reassignRequest = await reassignRequestPromise;
+    const reassignResponse = await reassignResponsePromise;
+    expect(
+      reassignResponse.status(),
+      await reassignResponse.text(),
+    ).toBe(201);
+    const reassignment = (await reassignResponse.json()) as {
+      outcome: string;
+      projectId: string;
+      handoffId: string;
+      previousAssigneeId: string;
+      assignedUserId: string;
+      reason: string;
+      createdAt: string;
+      replayed: boolean;
+    };
+    expect(reassignment).toMatchObject({
+      outcome: "OK",
+      projectId: base.fixture.projectId,
+      handoffId: base.fixture.handoffId,
+      previousAssigneeId: salesAUser.id,
+      assignedUserId: salesBUserId,
+      reason: reassignmentReason,
+      replayed: false,
+    });
+    const reassignRequestId =
+      reassignRequest.headers()["x-request-id"] ?? "";
+    const reassignBody =
+      reassignRequest.postDataJSON() as Record<string, unknown>;
+    expect(reassignRequestId.length).toBeGreaterThanOrEqual(16);
+
+    adminCard = adminPage.locator(
+      `[data-sales-reassignment-card="${base.fixture.handoffId}"]`,
+    );
+    await expect(
+      adminCard.locator("[data-sales-reassignment-current-owner]"),
+    ).toHaveAttribute(
+      "data-sales-reassignment-current-owner",
+      salesBUserId,
+    );
+    expect(
+      await adminCard.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth + 1,
+      ),
+    ).toBe(true);
+    await adminCard.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "02-admin-reassigned-to-b-390.png",
+      ),
+    });
+
+    const loadReassignmentAudits = () => {
+      const output = queryIsolatedAsPostgres(
+        `
+        SELECT coalesce(
+          jsonb_agg(
+            jsonb_build_object(
+              'id', id,
+              'actor_user_id', actor_user_id,
+              'operation', operation,
+              'object_type', object_type,
+              'object_id', object_id,
+              'reason', reason,
+              'old_value', old_value,
+              'new_value', new_value,
+              'created_at', created_at
+            )
+            ORDER BY created_at ASC, id ASC
+          ),
+          '[]'::jsonb
+        )::text
+        FROM sales_security.r2_audit_event
+        WHERE project_id = :'projectId'
+          AND operation = 'SALES_HANDOFF_REASSIGN'
+        `,
+        { projectId: base.fixture.projectId },
+      );
+      return JSON.parse(output) as Array<{
+        id: string;
+        actor_user_id: string;
+        operation: string;
+        object_type: string;
+        object_id: string;
+        reason: string | null;
+        old_value: unknown;
+        new_value: unknown;
+        created_at: string;
+      }>;
+    };
+
+    let reassignmentAudits = await loadReassignmentAudits();
+    expect(reassignmentAudits).toHaveLength(1);
+    const firstAudit = reassignmentAudits[0];
+    if (!firstAudit) {
+      throw new Error("expected reassignment audit record");
+    }
+    expect(firstAudit.actor_user_id).toBe(adminUser.id);
+    expect(firstAudit.object_type).toBe("SalesHandoff");
+    expect(firstAudit.object_id).toBe(base.fixture.handoffId);
+    expect(firstAudit.reason).toBe(reassignmentReason);
+    expect(jsonRecord(firstAudit.old_value).assignedToId).toBe(
+      salesAUser.id,
+    );
+    expect(jsonRecord(firstAudit.new_value)).toMatchObject({
+      assignedToId: salesBUserId,
+      previousAssigneeId: salesAUser.id,
+      reason: reassignmentReason,
+      requirementId: base.fixture.requirementId,
+      selectionRunId: base.fixture.selectionRunId,
+    });
+
+    const replayResponse = await adminContext.request.post(reassignPath, {
+      headers: { "X-Request-Id": reassignRequestId },
+      data: reassignBody,
+    });
+    expect(
+      replayResponse.status(),
+      await replayResponse.text(),
+    ).toBe(200);
+    const replay = (await replayResponse.json()) as {
+      assignedUserId: string;
+      previousAssigneeId: string;
+      createdAt: string;
+      replayed: boolean;
+    };
+    expect(replay).toMatchObject({
+      previousAssigneeId: salesAUser.id,
+      assignedUserId: salesBUserId,
+      replayed: true,
+    });
+    expect(new Date(replay.createdAt).toISOString()).toBe(
+      new Date(reassignment.createdAt).toISOString(),
+    );
+    reassignmentAudits = await loadReassignmentAudits();
+    expect(reassignmentAudits).toHaveLength(1);
+
+    let directUpdateAllowed = false;
+    try {
+      await ownerPrisma.$executeRawUnsafe(
+        'UPDATE public."sales_handoff" SET "assignedToId" = $1 WHERE id = $2',
+        salesCUserId,
+        base.fixture.handoffId,
+      );
+      directUpdateAllowed = true;
+    } catch (error) {
+      expect(String(error)).toMatch(/assignee is immutable/i);
+    }
+    expect(directUpdateAllowed).toBe(false);
+    expect(
+      (
+        await ownerPrisma.salesHandoff.findUniqueOrThrow({
+          where: { id: base.fixture.handoffId },
+          select: { assignedToId: true },
+        })
+      ).assignedToId,
+    ).toBe(salesBUserId);
+
+    const oldItemForm = oldItem.locator(
+      `[data-contract-preparation-item-form="${firstItem.id}"]`,
+    );
+    await oldItemForm
+      .locator('textarea[name="internalNote"]')
+      .fill("DEMO_MOCK 原负责人旧标签页尝试更新");
+    const oldAttemptResponsePromise = oldSalesAPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === itemPath(firstItem.id),
+    );
+    await oldItemForm
+      .locator('[data-contract-preparation-item-action="VERIFY"]')
+      .click();
+    const oldAttemptResponse = await oldAttemptResponsePromise;
+    expect(
+      oldAttemptResponse.status(),
+      await oldAttemptResponse.text(),
+    ).toBe(403);
+    await expect(oldItemForm).toContainText("没有销售命令权限");
+    expect(
+      await ownerPrisma.quotationContractPreparationItemFollowup.count({
+        where: { preparationId: preparation.preparationId },
+      }),
+    ).toBe(0);
+
+    const salesBContext = await createContext();
+    await signIn(salesBContext, salesBUsername, salesPassword);
+    const salesBPage = await salesBContext.newPage();
+    salesBPage.setDefaultTimeout(30_000);
+    salesBPage.setDefaultNavigationTimeout(30_000);
+    await salesBPage.goto("/admin/sales", { waitUntil: "networkidle" });
+    const salesBHandoffCard = salesBPage.locator(
+      `[id="sales-handoff-${base.fixture.handoffId}"]`,
+    );
+    await expect(salesBHandoffCard).toBeVisible();
+    await expect(salesBHandoffCard).toContainText(projectName);
+    await salesBPage.goto(quotePageUrl, { waitUntil: "networkidle" });
+    await expect(
+      salesBPage.locator("#contract-preparation"),
+    ).toBeVisible();
+
+    for (const [index, item] of initialItems.entries()) {
+      const itemLocator = salesBPage.locator(
+        `[data-contract-preparation-item][data-item-id="${item.id}"]`,
+      );
+      await expect(itemLocator).toHaveAttribute(
+        "data-item-status",
+        "PENDING",
+      );
+      const itemForm = itemLocator.locator(
+        `[data-contract-preparation-item-form="${item.id}"]`,
+      );
+      await itemForm
+        .locator('textarea[name="internalNote"]')
+        .fill(`DEMO_MOCK 乙接手后核对说明 ${index + 1}`);
+      const itemResponsePromise = salesBPage.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === itemPath(item.id),
+      );
+      await itemForm
+        .locator('[data-contract-preparation-item-action="VERIFY"]')
+        .click();
+      const itemResponse = await itemResponsePromise;
+      expect(
+        itemResponse.status(),
+        await itemResponse.text(),
+      ).toBe(201);
+      await expect(itemResponse.json()).resolves.toMatchObject({
+        status: "VERIFIED",
+        replayed: false,
+      });
+      await expect(
+        salesBPage.locator(
+          `[data-contract-preparation-item][data-item-id="${item.id}"]`,
+        ),
+      ).toHaveAttribute("data-item-status", "VERIFIED");
+    }
+    await expect(
+      salesBPage.locator("[data-contract-preparation-complete]"),
+    ).toBeVisible();
+
+    const reviewSectionB = salesBPage.locator(
+      "[data-contract-preparation-review]",
+    );
+    await expect(reviewSectionB).toHaveAttribute(
+      "data-review-state",
+      "NONE",
+    );
+    const reviewSubmitResponsePromise = salesBPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === reviewSubmitPath,
+    );
+    await reviewSectionB
+      .locator("[data-contract-preparation-review-submit-button]")
+      .click();
+    const reviewSubmitResponse = await reviewSubmitResponsePromise;
+    expect(
+      reviewSubmitResponse.status(),
+      await reviewSubmitResponse.text(),
+    ).toBe(201);
+    const submission = (await reviewSubmitResponse.json()) as {
+      submissionId: string;
+      replayed: boolean;
+    };
+    expect(submission.replayed).toBe(false);
+    await expect(reviewSectionB).toHaveAttribute(
+      "data-review-state",
+      "PENDING",
+    );
+    await reviewSectionB.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "03-sales-b-review-submitted-390.png",
+      ),
+    });
+    const storedSubmission =
+      await ownerPrisma.quotationContractPreparationReviewSubmission.findUniqueOrThrow(
+        {
+          where: { id: submission.submissionId },
+        },
+      );
+    expect(storedSubmission.submittedById).toBe(salesBUserId);
+    expect(storedSubmission.preparationId).toBe(
+      preparation.preparationId,
+    );
+    expect(storedSubmission.handoffId).toBe(base.fixture.handoffId);
+    expect(storedSubmission.publicationId).toBe(
+      publication.publicationId,
+    );
+
+    const assignAReviewer = await adminContext.request.post(
+      `/api/admin/projects/${base.fixture.projectId}/reviewers`,
+      {
+        data: {
+          reviewerRole: "QUOTE_REVIEWER",
+          userId: salesAUser.id,
+        },
+      },
+    );
+    expect(
+      [200, 201],
+      await assignAReviewer.text(),
+    ).toContain(assignAReviewer.status());
+
+    const salesAReviewerPage = await base.salesContext.newPage();
+    salesAReviewerPage.setDefaultTimeout(30_000);
+    salesAReviewerPage.setDefaultNavigationTimeout(30_000);
+    await salesAReviewerPage.goto(
+      "/admin/contract-preparation-reviews",
+      { waitUntil: "networkidle" },
+    );
+    const selfReviewCard = salesAReviewerPage.locator(
+      `[data-contract-preparation-review-card="${submission.submissionId}"]`,
+    );
+    await expect(selfReviewCard).toBeVisible();
+    await expect(selfReviewCard).toHaveAttribute(
+      "data-review-card-self",
+      "true",
+    );
+    await expect(selfReviewCard).toContainText(
+      "本人创建或提交，不可复核",
+    );
+
+    const reviewDetailPath =
+      `/admin/contract-preparation-reviews/${encodeURIComponent(
+        submission.submissionId,
+      )}?projectId=${encodeURIComponent(base.fixture.projectId)}`;
+    await salesAReviewerPage.goto(reviewDetailPath, {
+      waitUntil: "networkidle",
+    });
+    const selfReviewDetail = salesAReviewerPage.locator(
+      "[data-contract-preparation-review-detail]",
+    );
+    await expect(selfReviewDetail).toHaveAttribute(
+      "data-review-self",
+      "true",
+    );
+    await expect(
+      selfReviewDetail.locator(
+        "[data-contract-preparation-review-decision-form]",
+      ),
+    ).toHaveCount(0);
+    await expect(
+      selfReviewDetail.locator(
+        "[data-contract-preparation-review-approve]",
+      ),
+    ).toHaveCount(0);
+    await expect(
+      selfReviewDetail.locator(
+        "[data-contract-preparation-review-return]",
+      ),
+    ).toHaveCount(0);
+    await selfReviewDetail.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "04-sales-a-self-review-readonly-390.png",
+      ),
+    });
+
+    const decisionPath =
+      `/api/admin/contract-preparation-reviews/${submission.submissionId}`;
+    for (const decision of ["APPROVED", "RETURNED"] as const) {
+      const attempt = await base.salesContext.request.post(decisionPath, {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          submissionId: submission.submissionId,
+          decision,
+          ...(decision === "RETURNED"
+            ? { reason: "DEMO_MOCK 自审尝试不应写入" }
+            : {}),
+        },
+      });
+      expect(attempt.status(), await attempt.text()).toBe(403);
+      await expect(attempt.json()).resolves.toMatchObject({
+        error: {
+          code: "CONTRACT_PREPARATION_SELF_REVIEW_FORBIDDEN",
+        },
+      });
+    }
+    expect(
+      await ownerPrisma.quotationContractPreparationReviewDecision.count({
+        where: { submissionId: submission.submissionId },
+      }),
+    ).toBe(0);
+
+    const independentReviewerPage =
+      await base.reviewerContext.newPage();
+    independentReviewerPage.setDefaultTimeout(30_000);
+    independentReviewerPage.setDefaultNavigationTimeout(30_000);
+    await independentReviewerPage.goto(
+      "/admin/contract-preparation-reviews",
+      { waitUntil: "networkidle" },
+    );
+    const independentReviewerCard = independentReviewerPage.locator(
+      `[data-contract-preparation-review-card="${submission.submissionId}"]`,
+    );
+    await expect(independentReviewerCard).toBeVisible();
+    await expect(independentReviewerCard).toHaveAttribute(
+      "data-review-card-self",
+      "false",
+    );
+    await independentReviewerPage.goto(reviewDetailPath, {
+      waitUntil: "networkidle",
+    });
+    const independentReviewerDetail = independentReviewerPage.locator(
+      "[data-contract-preparation-review-detail]",
+    );
+    await expect(independentReviewerDetail).toHaveAttribute(
+      "data-review-self",
+      "false",
+    );
+    const approveResponsePromise = independentReviewerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === decisionPath,
+    );
+    await independentReviewerPage
+      .locator("[data-contract-preparation-review-approve]")
+      .click();
+    const approveResponse = await approveResponsePromise;
+    expect(
+      approveResponse.status(),
+      await approveResponse.text(),
+    ).toBe(201);
+    const approval = (await approveResponse.json()) as {
+      decisionId: string;
+      decision: string;
+    };
+    expect(approval.decision).toBe("APPROVED");
+    const decisionRow =
+      await ownerPrisma.quotationContractPreparationReviewDecision.findUniqueOrThrow(
+        {
+          where: { submissionId: submission.submissionId },
+        },
+      );
+    expect(decisionRow.id).toBe(approval.decisionId);
+    expect(decisionRow.reviewerUserId).toBe(reviewerUser.id);
+    expect(decisionRow.reviewerUserId).not.toBe(salesAUser.id);
+    expect(decisionRow.reviewerUserId).not.toBe(salesBUserId);
+
+    const afterBinding = await readBindingSnapshot(
+      ownerPrisma,
+      base.fixture.projectId,
+      base.fixture.handoffId,
+    );
+    expectBindingPreserved(
+      beforeBinding,
+      afterBinding,
+      beforeBinding.followUpNoteCount,
+    );
+    const afterHandoff =
+      await ownerPrisma.salesHandoff.findUniqueOrThrow({
+        where: { id: base.fixture.handoffId },
+      });
+    expect(afterHandoff.id).toBe(beforeHandoff.id);
+    expect(afterHandoff.assignedToId).toBe(salesBUserId);
+    expect(afterHandoff.boundRequirementId).toBe(
+      beforeHandoff.boundRequirementId,
+    );
+    expect(afterHandoff.boundSelectionRunId).toBe(
+      beforeHandoff.boundSelectionRunId,
+    );
+    expect(afterHandoff.requirementProjectId).toBe(
+      beforeHandoff.requirementProjectId,
+    );
+    expect(afterHandoff.selectionRunProjectId).toBe(
+      beforeHandoff.selectionRunProjectId,
+    );
+    expect(afterHandoff.selectionRunRequirementId).toBe(
+      beforeHandoff.selectionRunRequirementId,
+    );
+    expect(afterHandoff.createdAt.toISOString()).toBe(
+      beforeHandoff.createdAt.toISOString(),
+    );
+
+    const afterRequirement =
+      await ownerPrisma.buildingRequirement.findUniqueOrThrow({
+        where: { id: base.fixture.requirementId },
+      });
+    expect(afterRequirement.id).toBe(beforeRequirement.id);
+    expect(afterRequirement.createdAt.toISOString()).toBe(
+      beforeRequirement.createdAt.toISOString(),
+    );
+    expect(afterRequirement.version).toBe(beforeRequirement.version);
+    expect(afterRequirement.status).toBe(beforeRequirement.status);
+
+    const afterSelectionRun =
+      await ownerPrisma.selectionRun.findUniqueOrThrow({
+        where: { id: base.fixture.selectionRunId },
+      });
+    expect(afterSelectionRun.id).toBe(beforeSelectionRun.id);
+    expect(afterSelectionRun.createdAt.toISOString()).toBe(
+      beforeSelectionRun.createdAt.toISOString(),
+    );
+
+    const afterDraft = await ownerPrisma.quotationDraft.findUniqueOrThrow({
+      where: { id: beforeDraft.id },
+    });
+    expect(afterDraft.createdAt.toISOString()).toBe(
+      beforeDraft.createdAt.toISOString(),
+    );
+    expect(afterDraft.handoffId).toBe(base.fixture.handoffId);
+    expect(afterDraft.requirementId).toBe(base.fixture.requirementId);
+    expect(afterDraft.selectionRunId).toBe(base.fixture.selectionRunId);
+
+    const afterVersion =
+      await ownerPrisma.quotationDraftVersion.findUniqueOrThrow({
+        where: { id: v1.versionId },
+      });
+    expect(afterVersion.createdAt.toISOString()).toBe(
+      beforeVersion.createdAt.toISOString(),
+    );
+    expect(afterVersion.submittedAt?.toISOString()).toBe(
+      beforeVersion.submittedAt?.toISOString(),
+    );
+    expect(afterVersion.status).toBe(beforeVersion.status);
+    expect(afterVersion.totalAmountMinor).toBe(
+      beforeVersion.totalAmountMinor,
+    );
+
+    const afterPublication =
+      await ownerPrisma.quotationDraftPublication.findUniqueOrThrow({
+        where: { id: publication.publicationId },
+      });
+    expect(afterPublication.publishedAt.toISOString()).toBe(
+      beforePublication.publishedAt.toISOString(),
+    );
+    expect(afterPublication.handoffId).toBe(base.fixture.handoffId);
+    expect(afterPublication.versionId).toBe(v1.versionId);
+
+    const afterConfirmation =
+      await ownerPrisma.quotationDraftPublicationConfirmation.findUniqueOrThrow(
+        {
+          where: { id: confirmation.confirmationId },
+        },
+      );
+    expect(afterConfirmation.createdAt.toISOString()).toBe(
+      beforeConfirmation.createdAt.toISOString(),
+    );
+    expect(afterConfirmation.handoffId).toBe(base.fixture.handoffId);
+    expect(afterConfirmation.publicationId).toBe(
+      publication.publicationId,
+    );
+
+    const afterPreparation =
+      await ownerPrisma.quotationContractPreparationDraft.findUniqueOrThrow(
+        {
+          where: { id: preparation.preparationId },
+        },
+      );
+    expect(afterPreparation.createdAt.toISOString()).toBe(
+      beforePreparation.createdAt.toISOString(),
+    );
+    expect(afterPreparation.createdById).toBe(salesAUser.id);
+    expect(afterPreparation.handoffId).toBe(base.fixture.handoffId);
+    expect(afterPreparation.publicationId).toBe(
+      publication.publicationId,
+    );
+    expect(afterPreparation.totalAmountMinor).toBe(
+      beforePreparation.totalAmountMinor,
+    );
+
+    const invalidTarget = await adminContext.request.post(reassignPath, {
+      headers: { "X-Request-Id": randomUUID() },
+      data: {
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        expectedAssigneeId: salesBUserId,
+        salesUserId: unqualifiedUserId,
+        reason: "DEMO_MOCK 无资格目标应被拒绝",
+      },
+    });
+    expect(
+      invalidTarget.status(),
+      await invalidTarget.text(),
+    ).toBe(409);
+    await expect(invalidTarget.json()).resolves.toMatchObject({
+      error: { code: "SALES_ASSIGNMENT_TARGET_INVALID" },
+    });
+
+    const unauthorizedReassign = await base.salesContext.request.post(
+      reassignPath,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          handoffId: base.fixture.handoffId,
+          expectedAssigneeId: salesBUserId,
+          salesUserId: salesCUserId,
+          reason: "DEMO_MOCK 非管理员不得改派",
+        },
+      },
+    );
+    expect(
+      unauthorizedReassign.status(),
+      await unauthorizedReassign.text(),
+    ).toBe(403);
+    await expect(unauthorizedReassign.json()).resolves.toMatchObject({
+      error: { code: "FORBIDDEN" },
+    });
+    expect(
+      await loadReassignmentAudits(),
+    ).toHaveLength(1);
+
+    const concurrentPageA = await adminContext.newPage();
+    const concurrentPageB = await adminContext.newPage();
+    for (const page of [concurrentPageA, concurrentPageB]) {
+      page.setDefaultTimeout(30_000);
+      page.setDefaultNavigationTimeout(30_000);
+      await page.goto("/admin/sales", { waitUntil: "networkidle" });
+      const card = page.locator(
+        `[data-sales-reassignment-card="${base.fixture.handoffId}"]`,
+      );
+      await expect(card).toBeVisible();
+      await expect(
+        card.locator("[data-sales-reassignment-current-owner]"),
+      ).toHaveAttribute(
+        "data-sales-reassignment-current-owner",
+        salesBUserId,
+      );
+    }
+    const concurrentFormA = concurrentPageA
+      .locator(
+        `[data-sales-reassignment-card="${base.fixture.handoffId}"]`,
+      )
+      .locator(
+        `[data-sales-reassignment-form="${base.fixture.handoffId}"]`,
+      );
+    const concurrentFormB = concurrentPageB
+      .locator(
+        `[data-sales-reassignment-card="${base.fixture.handoffId}"]`,
+      )
+      .locator(
+        `[data-sales-reassignment-form="${base.fixture.handoffId}"]`,
+      );
+    await concurrentFormA
+      .locator('select[name="salesUserId"]')
+      .selectOption(salesCUserId);
+    await concurrentFormA
+      .locator('textarea[name="reason"]')
+      .fill(concurrentReasonA);
+    await concurrentFormB
+      .locator('select[name="salesUserId"]')
+      .selectOption(salesAUser.id);
+    await concurrentFormB
+      .locator('textarea[name="reason"]')
+      .fill(concurrentReasonB);
+    const concurrentResponseAPromise =
+      concurrentPageA.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === reassignPath,
+      );
+    const concurrentResponseBPromise =
+      concurrentPageB.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === reassignPath,
+      );
+    await Promise.all([
+      concurrentFormA
+        .locator(
+          `[data-sales-reassignment-submit="${base.fixture.handoffId}"]`,
+        )
+        .click(),
+      concurrentFormB
+        .locator(
+          `[data-sales-reassignment-submit="${base.fixture.handoffId}"]`,
+        )
+        .click(),
+    ]);
+    const [concurrentResponseA, concurrentResponseB] = await Promise.all([
+      concurrentResponseAPromise,
+      concurrentResponseBPromise,
+    ]);
+    const concurrentStatuses = [
+      concurrentResponseA.status(),
+      concurrentResponseB.status(),
+    ].sort((left, right) => left - right);
+    expect(concurrentStatuses).toEqual([201, 409]);
+    const conflictResponse =
+      concurrentResponseA.status() === 409
+        ? concurrentResponseA
+        : concurrentResponseB;
+    const conflictPage =
+      concurrentResponseA.status() === 409
+        ? concurrentPageA
+        : concurrentPageB;
+    await expect(conflictResponse.json()).resolves.toMatchObject({
+      error: {
+        code: "SALES_HANDOFF_REASSIGN_CONFLICT",
+      },
+    });
+    await expect(
+      conflictPage.locator(
+        `[data-sales-reassignment-refresh="${base.fixture.handoffId}"]`,
+      ),
+    ).toBeVisible();
+    await conflictPage
+      .locator(
+        `[data-sales-reassignment-card="${base.fixture.handoffId}"]`,
+      )
+      .screenshot({
+        path: path.join(
+          screenshotRoot,
+          "05-admin-concurrent-conflict-refresh-390.png",
+        ),
+      });
+    const winningResponse =
+      concurrentResponseA.status() === 201
+        ? concurrentResponseA
+        : concurrentResponseB;
+    const winningReassignment = (await winningResponse.json()) as {
+      assignedUserId: string;
+    };
+    const winningOwnerId = winningReassignment.assignedUserId;
+    expect([salesAUser.id, salesCUserId]).toContain(winningOwnerId);
+    const afterConcurrentHandoff =
+      await ownerPrisma.salesHandoff.findUniqueOrThrow({
+        where: { id: base.fixture.handoffId },
+      });
+    expect(afterConcurrentHandoff.assignedToId).toBe(winningOwnerId);
+    reassignmentAudits = await loadReassignmentAudits();
+    expect(reassignmentAudits).toHaveLength(2);
+    const secondAudit = reassignmentAudits[1];
+    if (!secondAudit) {
+      throw new Error("expected second reassignment audit record");
+    }
+    expect(jsonRecord(secondAudit.old_value).assignedToId).toBe(
+      salesBUserId,
+    );
+    expect(jsonRecord(secondAudit.new_value).assignedToId).toBe(
+      winningOwnerId,
+    );
+
+    const closingAdminPage = await adminContext.newPage();
+    closingAdminPage.setDefaultTimeout(30_000);
+    closingAdminPage.setDefaultNavigationTimeout(30_000);
+    await closingAdminPage.goto("/admin/sales", {
+      waitUntil: "networkidle",
+    });
+    const closingCard = closingAdminPage.locator(
+      `[data-sales-reassignment-card="${base.fixture.handoffId}"]`,
+    );
+    await expect(closingCard).toBeVisible();
+    await expect(
+      closingCard.locator("[data-sales-reassignment-current-owner]"),
+    ).toHaveAttribute(
+      "data-sales-reassignment-current-owner",
+      winningOwnerId,
+    );
+    const currentOwnerContext =
+      winningOwnerId === salesAUser.id
+        ? base.salesContext
+        : salesCContext;
+    const closeResponse = await currentOwnerContext.request.post(
+      `/api/admin/sales/${base.fixture.handoffId}/notes`,
+      {
+        headers: { "X-Request-Id": randomUUID() },
+        data: {
+          projectId: base.fixture.projectId,
+          status: "CLOSED",
+          contactStatus: "DEMO_MOCK 验收关闭交接",
+          note: "DEMO_MOCK 销售负责人改派验收完成后关闭交接。",
+        },
+      },
+    );
+    expect(
+      closeResponse.status(),
+      await closeResponse.text(),
+    ).toBe(201);
+    await expect(closeResponse.json()).resolves.toMatchObject({
+      statusAfter: "CLOSED",
+    });
+    const closingForm = closingCard.locator(
+      `[data-sales-reassignment-form="${base.fixture.handoffId}"]`,
+    );
+    await closingForm
+      .locator('select[name="salesUserId"]')
+      .selectOption(
+        winningOwnerId === salesAUser.id
+          ? salesCUserId
+          : salesAUser.id,
+      );
+    await closingForm
+      .locator('textarea[name="reason"]')
+      .fill("DEMO_MOCK 已关闭交接不得再改派");
+    const closedResponsePromise = closingAdminPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === reassignPath,
+    );
+    await closingForm
+      .locator(
+        `[data-sales-reassignment-submit="${base.fixture.handoffId}"]`,
+      )
+      .click();
+    const closedResponse = await closedResponsePromise;
+    expect(
+      closedResponse.status(),
+      await closedResponse.text(),
+    ).toBe(409);
+    await expect(closedResponse.json()).resolves.toMatchObject({
+      error: { code: "SALES_HANDOFF_CLOSED" },
+    });
+    await expect(
+      closingAdminPage.locator(
+        `[data-sales-reassignment-refresh="${base.fixture.handoffId}"]`,
+      ),
+    ).toBeVisible();
+    const closedHandoff =
+      await ownerPrisma.salesHandoff.findUniqueOrThrow({
+        where: { id: base.fixture.handoffId },
+      });
+    expect(closedHandoff.status).toBe("CLOSED");
+    expect(closedHandoff.assignedToId).toBe(winningOwnerId);
+    expect(await loadReassignmentAudits()).toHaveLength(2);
+
+    const triggerRows = JSON.parse(
+      queryIsolatedAsPostgres(`
+        SELECT coalesce(
+          jsonb_agg(
+            jsonb_build_object(
+              'tgname', tgname,
+              'tgenabled', tgenabled::text
+            )
+            ORDER BY tgname
+          ),
+          '[]'::jsonb
+        )::text
+        FROM pg_trigger
+        WHERE tgrelid = 'public."sales_handoff"'::regclass
+          AND tgname IN (
+            'sales_handoff_context_guard',
+            'sales_handoff_truncate_guard'
+          )
+          AND NOT tgisinternal
+      `),
+    ) as Array<{ tgname: string; tgenabled: string }>;
+    expect(triggerRows).toHaveLength(2);
+    expect(triggerRows.every((row) => row.tgenabled !== "D")).toBe(true);
+
+    const customerPage = await base.customerContext.newPage();
+    customerPage.setDefaultTimeout(30_000);
+    customerPage.setDefaultNavigationTimeout(30_000);
+    await customerPage.goto(
+      `/projects/${base.fixture.projectId}#published-quote`,
+      { waitUntil: "networkidle" },
+    );
+    const publishedQuote = customerPage.locator("#published-quote");
+    await expect(publishedQuote).toBeVisible();
+    await expect(publishedQuote).toContainText("¥510,000.00");
+    const customerBody = await customerPage.locator("body").innerText();
+    expect(customerBody).not.toContain(reassignmentReason);
+    expect(customerBody).not.toContain(concurrentReasonA);
+    expect(customerBody).not.toContain(concurrentReasonB);
+    expect(customerBody).not.toContain("改派原因");
+    expect(customerBody).not.toContain("乙接手后核对说明");
+    await publishedQuote.screenshot({
+      path: path.join(
+        screenshotRoot,
+        "06-customer-published-quote-after-reassignment-390.png",
+      ),
+    });
+
+    console.log(
+      JSON.stringify({
+        event: "SALES_HANDOFF_REASSIGNMENT_R1_RESULT",
+        status: "PASS",
+        viewport: "390x844",
+        projectId: base.fixture.projectId,
+        handoffId: base.fixture.handoffId,
+        requirementId: base.fixture.requirementId,
+        selectionRunId: base.fixture.selectionRunId,
+        publicationId: publication.publicationId,
+        preparationId: preparation.preparationId,
+        submissionId: submission.submissionId,
+        decisionId: approval.decisionId,
+        reassignmentAuditCount: 2,
+        oldOwnerWriteStatus: 403,
+        unauthorizedReassignStatus: 403,
+        unqualifiedTargetStatus: 409,
+        concurrentStatuses,
+        closedHandoffStatus: 409,
+        triggerEnabled: true,
+        independentReviewer: reviewerUser.name,
       }),
     );
   } finally {
