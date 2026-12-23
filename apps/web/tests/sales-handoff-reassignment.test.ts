@@ -43,6 +43,14 @@ const verificationSqlPath = path.join(
   opsRoot,
   "58-sales-handoff-reassignment-verification.sql",
 );
+const attendanceReadCandidateSqlPath = path.join(
+  opsRoot,
+  "61-survey-attendance-current-assignee-read-candidate.sql",
+);
+const attendanceReadVerificationSqlPath = path.join(
+  opsRoot,
+  "62-survey-attendance-current-assignee-read-verification.sql",
+);
 const routePath = path.join(
   repositoryRoot,
   "apps/web/src/app/api/admin/sales/[handoffId]/reassignments/route.ts",
@@ -479,5 +487,63 @@ describe("sales handoff reassignment boundaries", () => {
     expect(index56).toBeGreaterThanOrEqual(0);
     expect(index57).toBeGreaterThan(index56);
     expect(index58).toBeGreaterThan(index57);
+  });
+
+  it("lets the current handoff owner read attendance after reassignment without widening ACLs", () => {
+    const candidate = fs.readFileSync(
+      attendanceReadCandidateSqlPath,
+      "utf8",
+    );
+    expect(candidate).toContain("v_authorized boolean;");
+    expect(candidate).toContain("v_authorized := FALSE;");
+    expect(candidate).toContain("v_authorized IS NOT TRUE");
+    expect(candidate).not.toContain("IF NOT FOUND OR NOT (");
+    expect(candidate).toContain(
+      'v_handoff."assignedToId"=v_actor',
+    );
+    expect(candidate).not.toContain(
+      'v_appointment."salesUserId"',
+    );
+    expect(candidate).toContain("'sales.manage'");
+    expect(candidate).toContain("'project.read'");
+    expect(candidate).toContain("'survey.appointment.respond'");
+    expect(candidate).toContain("'project.manage'");
+    expect(candidate).toContain("REVOKE ALL ON FUNCTION");
+    expect(candidate).toContain("GRANT EXECUTE ON FUNCTION");
+    expect(candidate).not.toMatch(
+      /GRANT\s+(?:INSERT|UPDATE|DELETE|ALL)\s+ON\s+(?:TABLE\s+)?/i,
+    );
+
+    const verification = fs.readFileSync(
+      attendanceReadVerificationSqlPath,
+      "utf8",
+    );
+    expect(verification).toContain("elevator_sales_definer");
+    expect(verification).toContain("elevator_web_runtime_v2");
+    expect(verification).toContain("elevator_worker_runtime_v2");
+    expect(verification).toContain("elevator_maintenance_runtime_v2");
+    expect(verification).toContain(
+      "position('v_authorized boolean;' IN v_normalized) = 0",
+    );
+    expect(verification).toContain(
+      "position('v_authorized IS NOT TRUE' IN v_normalized) = 0",
+    );
+    expect(verification).toContain(
+      'position(\'v_appointment."salesUserId"\' IN v_normalized) > 0',
+    );
+
+    const preview = fs.readFileSync(previewScriptPath, "utf8");
+    const index60 = preview.indexOf(
+      "60-contract-preparation-review-sheet-read-verification.sql",
+    );
+    const index61 = preview.indexOf(
+      "61-survey-attendance-current-assignee-read-candidate.sql",
+    );
+    const index62 = preview.indexOf(
+      "62-survey-attendance-current-assignee-read-verification.sql",
+    );
+    expect(index60).toBeGreaterThanOrEqual(0);
+    expect(index61).toBeGreaterThan(index60);
+    expect(index62).toBeGreaterThan(index61);
   });
 });
