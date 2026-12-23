@@ -83,6 +83,11 @@ export const DEFAULT_DELETE_ALLOWLIST: readonly DeleteAllowlistEntry[] = [
     marker: "fs-rm",
     classification: "SCANNER_TEMP",
   },
+  {
+    relativePath: "apps/worker/src/image-ocr.ts",
+    marker: "fs-rm",
+    classification: "SCANNER_TEMP",
+  },
 ];
 
 export type DeleteMarker =
