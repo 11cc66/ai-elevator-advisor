@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { StatusBadge } from "@/components/status-badge";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
 import {
@@ -605,6 +607,17 @@ function ContractPreparationReviewSection({
                       : "历史只读"}
                   </p>
                 ) : null}
+                <Link
+                  className="mt-1 inline-flex font-medium text-cyan-800 underline underline-offset-4"
+                  data-contract-preparation-review-sheet-link={
+                    submission.submissionId
+                  }
+                  href={`/admin/contract-preparation-reviews/${encodeURIComponent(
+                    submission.submissionId,
+                  )}/sheet?projectId=${encodeURIComponent(projectId)}`}
+                >
+                  查看合同准备核对单
+                </Link>
               </li>
             ))}
           </ol>

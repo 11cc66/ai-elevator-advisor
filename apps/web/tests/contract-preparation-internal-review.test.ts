@@ -115,6 +115,7 @@ function reviewSubmission(overrides: Record<string, unknown> = {}) {
       },
     ],
     createdAt: "2026-12-23T02:30:00.000Z",
+    confirmedAt: "2026-12-23T01:00:00.000Z",
     decision: null,
     decisionReason: null,
     decidedAt: null,
@@ -266,6 +267,7 @@ function parsedReviewSubmission(
       },
     ],
     createdAt: new Date("2026-12-23T02:30:00.000Z"),
+    confirmedAt: new Date("2026-12-23T01:00:00.000Z"),
     decision: null,
     decisionReason: null,
     decidedAt: null,
@@ -524,6 +526,9 @@ describe("contract preparation review reads and summaries", () => {
     });
     expect(submission?.createdAt).toEqual(
       new Date("2026-12-23T02:30:00.000Z"),
+    );
+    expect(submission?.confirmedAt).toEqual(
+      new Date("2026-12-23T01:00:00.000Z"),
     );
     expect(submission?.quoteSnapshot.lines).toHaveLength(1);
     expect(submission?.checklistSnapshot).toEqual([

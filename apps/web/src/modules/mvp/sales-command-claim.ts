@@ -500,6 +500,7 @@ export interface ContractPreparationReviewSubmission {
   quoteSnapshot: ContractPreparationReviewQuoteSnapshot;
   checklistSnapshot: ContractPreparationReviewChecklistItem[];
   createdAt: Date;
+  confirmedAt: Date | null;
   decision: ContractPreparationReviewDecision | null;
   decisionReason: string | null;
   decidedAt: Date | null;
@@ -5354,6 +5355,10 @@ function parseContractPreparationReviewSubmission(
     submission.createdAt,
     "合同准备复核提交时间无效。",
   );
+  const confirmedAt = readOptionalDate(
+    submission.confirmedAt,
+    "合同准备复核客户确认时间无效。",
+  );
   const decision =
     submission.decision === null || submission.decision === undefined
       ? null
@@ -5588,6 +5593,7 @@ function parseContractPreparationReviewSubmission(
     },
     checklistSnapshot,
     createdAt,
+    confirmedAt,
     decision,
     decisionReason: decisionReasonRaw,
     decidedAt,
