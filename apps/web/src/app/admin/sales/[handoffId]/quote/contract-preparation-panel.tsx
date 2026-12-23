@@ -6,6 +6,7 @@ import type {
 } from "@/modules/mvp/sales-command-claim";
 import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 
+import { ContractPreparationItemFollowupForm } from "./contract-preparation-item-followup-form";
 import { ContractPreparationDraftCreateForm } from "./contract-preparation-draft-create-form";
 
 const categoryLabels = {
@@ -264,22 +265,112 @@ export function ContractPreparationPanel({
                     </table>
                   </div>
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
-                    <p className="text-sm font-medium text-amber-950">
-                      待补资料
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-medium text-amber-950">
+                        待补资料
+                      </p>
+                      <p
+                        className="text-xs font-medium text-amber-900"
+                        data-contract-preparation-progress
+                      >
+                        已核对 {confirmation.contractPreparation.verifiedCount} 项 · 剩余{" "}
+                        {confirmation.contractPreparation.pendingCount} 项
+                      </p>
+                    </div>
+                    {confirmation.contractPreparation.pendingMaterials.length >
+                      0 &&
+                    confirmation.contractPreparation.pendingCount === 0 ? (
+                      <div
+                        className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3"
+                        data-contract-preparation-complete
+                      >
+                        <p className="text-sm font-semibold text-emerald-950">
+                          资料核对完成
+                        </p>
+                        <p className="mt-1 text-xs leading-5 text-emerald-900">
+                          仅表示内部资料清单已核对，不自动签约或触发下一阶段。
+                        </p>
+                      </div>
+                    ) : null}
                     <p className="mt-1 text-xs leading-5 text-amber-900">
                       以下为系统尚未登记的合同准备资料提示，不构成正式合同条款或审批清单。
                     </p>
-                    <ol className="mt-2 space-y-1 text-sm leading-6 text-amber-950">
+                    <ol className="mt-2 space-y-3 text-sm leading-6 text-amber-950">
                       {confirmation.contractPreparation.pendingMaterials.map(
-                        (item) => (
-                          <li
+                        (item) => {
+                          const preparation =
+                            confirmation.contractPreparation;
+                          const canUpdateProgress =
+                            preparation?.canUpdateProgress === true &&
+                            confirmation.handoffStatus !== "CLOSED" &&
+                            confirmation.contextState === "CURRENT";
+                          const preparationId = preparation?.id ?? null;
+                          return (
+                            <li
+                            className="rounded-lg border border-amber-200 bg-white p-3"
+                            data-contract-preparation-item
                             data-contract-preparation-pending-item
+                            data-item-id={item.id}
+                            data-item-status={item.status}
                             key={item.id}
                           >
-                            {item.sortOrder}. {item.label}
-                          </li>
-                        ),
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-sm leading-6 text-slate-900">
+                                <span className="font-medium">
+                                  {item.sortOrder}.
+                                </span>{" "}
+                                {item.label}
+                              </p>
+                              <div className="shrink-0">
+                                <StatusBadge
+                                  label={
+                                    item.status === "VERIFIED"
+                                      ? "已核对"
+                                      : "待补"
+                                  }
+                                  tone={
+                                    item.status === "VERIFIED"
+                                      ? "success"
+                                      : "warning"
+                                  }
+                                />
+                              </div>
+                            </div>
+                            {item.updatedAt ? (
+                              <p
+                                className="mt-2 text-xs text-slate-500"
+                                data-contract-preparation-item-updated
+                              >
+                                最近操作：
+                                {item.updatedByName ?? "销售"} ·{" "}
+                                {formatBusinessDateTimeLabel(item.updatedAt)}
+                              </p>
+                            ) : null}
+                            {item.internalNote ? (
+                              <p
+                                className="mt-2 whitespace-pre-wrap break-words rounded-md bg-slate-50 p-2 text-sm leading-6 text-slate-700"
+                                data-contract-preparation-item-note
+                              >
+                                内部说明：{item.internalNote}
+                              </p>
+                            ) : null}
+                            {canUpdateProgress && preparationId ? (
+                              <ContractPreparationItemFollowupForm
+                                currentInternalNote={item.internalNote}
+                                currentStatus={item.status}
+                                handoffId={handoffId}
+                                itemId={item.id}
+                                key={`${item.id}:${item.latestFollowupId ?? "none"}:${item.status}:${
+                                  item.updatedAt?.toISOString() ?? "none"
+                                }:${item.internalNote ?? ""}`}
+                                latestFollowupId={item.latestFollowupId}
+                                preparationId={preparationId}
+                                projectId={projectId}
+                              />
+                            ) : null}
+                            </li>
+                          );
+                        },
                       )}
                     </ol>
                   </div>

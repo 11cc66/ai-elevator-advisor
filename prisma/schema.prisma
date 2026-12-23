@@ -67,6 +67,7 @@ model User {
   quotationPublicationResponses QuotationDraftPublicationResponse[] @relation("QuotationPublicationResponseCustomer")
   quotationPublicationConfirmations QuotationDraftPublicationConfirmation[] @relation("QuotationPublicationConfirmationCustomer")
   quotationContractPreparationDraftsCreated QuotationContractPreparationDraft[] @relation("QuotationContractPreparationDraftCreatedBy")
+  quotationContractPreparationItemFollowups QuotationContractPreparationItemFollowup[] @relation("QuotationContractPreparationItemFollowupCreatedBy")
   documentDiffManualReviews     DocumentDiffManualReview[]          @relation("DocumentDiffManualReviewActor")
 
   @@map("user")
@@ -1545,6 +1546,11 @@ enum QuotationDraftPublicationResponseType {
   ADJUSTMENT_REQUESTED
 }
 
+enum QuotationContractPreparationItemFollowupStatus {
+  PENDING
+  VERIFIED
+}
+
 model QuotationDraft {
   id                        String   @id @default(cuid())
   projectId                 String
@@ -1794,10 +1800,33 @@ model QuotationContractPreparationItem {
   sortOrder     Int
 
   preparation QuotationContractPreparationDraft @relation(fields: [preparationId], references: [id], onDelete: Restrict)
+  followups   QuotationContractPreparationItemFollowup[]
 
+  @@unique([preparationId, id], map: "quotation_contract_preparation_item_preparation_item_key")
   @@unique([preparationId, sortOrder], map: "quotation_contract_preparation_item_sort_key")
   @@unique([preparationId, label], map: "quotation_contract_preparation_item_label_key")
   @@map("quotation_contract_preparation_item")
+}
+
+model QuotationContractPreparationItemFollowup {
+  id              String                                        @id @default(cuid())
+  preparationId   String
+  itemId          String
+  status          QuotationContractPreparationItemFollowupStatus
+  internalNote    String?                                       @db.VarChar(4000)
+  createdById     String
+  requestKey      String                                        @db.VarChar(100)
+  operationType   String                                        @default("CONTRACT_PREPARATION_ITEM_FOLLOWUP") @db.VarChar(64)
+  protocolVersion Int                                           @default(2)
+  requestPayload  Json
+  createdAt       DateTime                                      @default(now()) @db.Timestamptz(6)
+
+  item      QuotationContractPreparationItem @relation(fields: [preparationId, itemId], references: [preparationId, id], onDelete: Restrict)
+  createdBy User                             @relation("QuotationContractPreparationItemFollowupCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([createdById, requestKey], map: "quotation_contract_prep_item_followup_creator_request_key")
+  @@index([preparationId, itemId, createdAt, id], map: "quotation_contract_prep_item_followup_item_created_idx")
+  @@map("quotation_contract_preparation_item_followup")
 }
 
 model QuotationDraftRevision {

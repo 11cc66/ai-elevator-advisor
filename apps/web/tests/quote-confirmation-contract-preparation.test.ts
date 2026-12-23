@@ -167,16 +167,27 @@ function salesConfirmationPayload(
           totalAmountMinor: 58_000_000,
           selectedConfiguration,
           lines,
+          canUpdateProgress: true,
+          verifiedCount: 0,
+          pendingCount: 2,
           pendingMaterials: [
             {
               id: "DEMO-item-1",
               label: "合同主体、授权联系人与签署信息（系统尚未登记）",
               sortOrder: 1,
+              status: "PENDING",
+              internalNote: null,
+              updatedAt: null,
+              updatedByName: null,
             },
             {
               id: "DEMO-item-2",
               label: "付款节点、开票信息与工期约定（系统尚未登记）",
               sortOrder: 2,
+              status: "PENDING",
+              internalNote: null,
+              updatedAt: null,
+              updatedByName: null,
             },
           ],
         },
@@ -330,6 +341,9 @@ describe("quote confirmation commands and reads", () => {
         id: "DEMO-preparation",
         quotationVersion: 1,
         totalAmountMinor: 58_000_000,
+        canUpdateProgress: true,
+        verifiedCount: 0,
+        pendingCount: 2,
         selectedConfiguration,
         lines,
         pendingMaterials: [
@@ -641,10 +655,14 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
       "h.\"assignedToId\" = v_actor",
     );
     expect(confirmationSql).toContain("'sales.manage'");
-    const confirmationDefinitionStart = confirmationSql.indexOf(
+    const normalizedConfirmationSql = confirmationSql.replace(
+      /\r\n/g,
+      "\n",
+    );
+    const confirmationDefinitionStart = normalizedConfirmationSql.indexOf(
       "CREATE OR REPLACE FUNCTION\n  sales_command.app_create_customer_quote_confirmation_v1",
     );
-    const confirmationDefinitionEnd = confirmationSql.indexOf(
+    const confirmationDefinitionEnd = normalizedConfirmationSql.indexOf(
       "CREATE OR REPLACE FUNCTION\n  sales_command.app_list_sales_quote_confirmations_v1",
       confirmationDefinitionStart,
     );
@@ -653,7 +671,7 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
       confirmationDefinitionStart,
     );
     expect(
-      confirmationSql.slice(
+      normalizedConfirmationSql.slice(
         confirmationDefinitionStart,
         confirmationDefinitionEnd,
       ),
@@ -750,8 +768,8 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
     expect(verificationSql).toContain("pendingMaterials");
   });
 
-  it("wires the 40th migration and SQL 50-52 into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=40");
+  it("wires the 41st migration and SQL 50-52 into the isolated preview", () => {
+    expect(startPreview).toContain("expected_migration_count=41");
     expect(startPreview).toContain(
       "50-customer-quote-confirmation-candidate.sql",
     );
@@ -764,7 +782,7 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
     expect(startPreview).toContain(
       "tests/e2e-external/quote-confirmation-contract-preparation-r1.spec.ts",
     );
-    expect(previewReadme).toContain("Prisma 迁移（40 条）");
+    expect(previewReadme).toContain("Prisma 迁移（41 条）");
     expect(previewReadme).toContain(
       "50-customer-quote-confirmation-candidate.sql",
     );
