@@ -68,6 +68,8 @@ model User {
   quotationPublicationConfirmations QuotationDraftPublicationConfirmation[] @relation("QuotationPublicationConfirmationCustomer")
   quotationContractPreparationDraftsCreated QuotationContractPreparationDraft[] @relation("QuotationContractPreparationDraftCreatedBy")
   quotationContractPreparationItemFollowups QuotationContractPreparationItemFollowup[] @relation("QuotationContractPreparationItemFollowupCreatedBy")
+  quotationContractPreparationReviewSubmissions QuotationContractPreparationReviewSubmission[] @relation("QuotationContractPreparationReviewSubmittedBy")
+  quotationContractPreparationReviewDecisions QuotationContractPreparationReviewDecision[] @relation("QuotationContractPreparationReviewDecidedBy")
   documentDiffManualReviews     DocumentDiffManualReview[]          @relation("DocumentDiffManualReviewActor")
 
   @@map("user")
@@ -1551,6 +1553,11 @@ enum QuotationContractPreparationItemFollowupStatus {
   VERIFIED
 }
 
+enum QuotationContractPreparationReviewOutcome {
+  APPROVED
+  RETURNED
+}
+
 model QuotationDraft {
   id                        String   @id @default(cuid())
   projectId                 String
@@ -1771,9 +1778,11 @@ model QuotationContractPreparationDraft {
   createdBy    User                                  @relation("QuotationContractPreparationDraftCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   lines        QuotationContractPreparationLine[]
   pendingMaterials QuotationContractPreparationItem[]
+  reviewSubmissions QuotationContractPreparationReviewSubmission[]
 
   @@unique([confirmationId], map: "quotation_contract_preparation_draft_confirmation_key")
   @@unique([createdById, requestKey], map: "quotation_contract_preparation_draft_creator_request_key")
+  @@unique([id, projectId, handoffId, confirmationId, publicationId, versionId, requirementId, selectionRunId], map: "quotation_contract_preparation_draft_review_binding_key")
   @@index([projectId, createdAt], map: "quotation_contract_preparation_draft_project_created_idx")
   @@index([handoffId, createdAt], map: "quotation_contract_preparation_draft_handoff_created_idx")
   @@map("quotation_contract_preparation_draft")
@@ -1823,10 +1832,89 @@ model QuotationContractPreparationItemFollowup {
 
   item      QuotationContractPreparationItem @relation(fields: [preparationId, itemId], references: [preparationId, id], onDelete: Restrict)
   createdBy User                             @relation("QuotationContractPreparationItemFollowupCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewSubmissionItems QuotationContractPreparationReviewSubmissionItem[]
 
   @@unique([createdById, requestKey], map: "quotation_contract_prep_item_followup_creator_request_key")
+  @@unique([preparationId, itemId, id], map: "quotation_contract_preparation_item_followup_binding_key")
   @@index([preparationId, itemId, createdAt, id], map: "quotation_contract_prep_item_followup_item_created_idx")
   @@map("quotation_contract_preparation_item_followup")
+}
+
+model QuotationContractPreparationReviewSubmission {
+  id                String                                @id @default(cuid())
+  projectId         String
+  handoffId         String
+  preparationId     String
+  confirmationId    String
+  publicationId     String
+  versionId         String
+  requirementId     String
+  selectionRunId    String
+  submittedById     String
+  quotationVersion  Int
+  quoteSnapshot     Json
+  checklistSnapshot Json
+  requestKey        String                                @db.VarChar(100)
+  operationType     String                                @default("CONTRACT_PREPARATION_REVIEW_SUBMIT") @db.VarChar(64)
+  protocolVersion   Int                                   @default(2)
+  requestPayload    Json
+  createdAt         DateTime                              @default(now()) @db.Timestamptz(6)
+
+  submittedBy User                                              @relation("QuotationContractPreparationReviewSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  draft       QuotationContractPreparationDraft                @relation(fields: [preparationId, projectId, handoffId, confirmationId, publicationId, versionId, requirementId, selectionRunId], references: [id, projectId, handoffId, confirmationId, publicationId, versionId, requirementId, selectionRunId], onDelete: Restrict)
+  items       QuotationContractPreparationReviewSubmissionItem[]
+  decision    QuotationContractPreparationReviewDecision?
+
+  @@unique([id, preparationId], map: "quotation_contract_prep_review_submission_item_binding_key")
+  @@unique([submittedById, requestKey], map: "quotation_contract_prep_review_submission_submitter_req_key")
+  @@index([projectId, createdAt], map: "quotation_contract_prep_review_submission_project_created_idx")
+  @@index([preparationId, createdAt], map: "quotation_contract_prep_review_submission_prep_created_idx")
+  @@index([handoffId, createdAt], map: "quotation_contract_prep_review_submission_handoff_created_idx")
+  @@map("quotation_contract_preparation_review_submission")
+}
+
+model QuotationContractPreparationReviewSubmissionItem {
+  submissionId     String
+  preparationId    String
+  itemId           String
+  latestFollowupId String
+  label            String                                        @db.VarChar(300)
+  sortOrder        Int
+  status           QuotationContractPreparationItemFollowupStatus
+  internalNote     String?                                       @db.VarChar(4000)
+  updatedAt        DateTime                                      @db.Timestamptz(6)
+  updatedByName    String                                        @db.VarChar(120)
+
+  submission QuotationContractPreparationReviewSubmission @relation(fields: [submissionId, preparationId], references: [id, preparationId], onDelete: Restrict)
+  followup   QuotationContractPreparationItemFollowup     @relation(fields: [preparationId, itemId, latestFollowupId], references: [preparationId, itemId, id], onDelete: Restrict)
+
+  @@id([submissionId, itemId])
+  @@unique([submissionId, sortOrder], map: "quotation_contract_prep_review_submission_item_sort_key")
+  @@map("quotation_contract_preparation_review_submission_item")
+}
+
+model QuotationContractPreparationReviewDecision {
+  id              String                                    @id @default(cuid())
+  submissionId    String                                    @unique
+  projectId       String
+  handoffId       String
+  preparationId   String
+  reviewerUserId  String
+  decision        QuotationContractPreparationReviewOutcome
+  reason          String?                                   @db.Text
+  requestKey      String                                    @db.VarChar(100)
+  operationType   String                                    @default("CONTRACT_PREPARATION_REVIEW_DECIDE") @db.VarChar(64)
+  protocolVersion Int                                       @default(2)
+  requestPayload  Json
+  createdAt       DateTime                                  @default(now()) @db.Timestamptz(6)
+
+  submission QuotationContractPreparationReviewSubmission @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  reviewer   User                                         @relation("QuotationContractPreparationReviewDecidedBy", fields: [reviewerUserId], references: [id], onDelete: Restrict)
+
+  @@unique([reviewerUserId, requestKey], map: "quotation_contract_prep_review_decision_reviewer_request_key")
+  @@index([projectId, createdAt], map: "quotation_contract_prep_review_decision_project_created_idx")
+  @@index([preparationId, createdAt], map: "quotation_contract_prep_review_decision_prep_created_idx")
+  @@map("quotation_contract_preparation_review_decision")
 }
 
 model QuotationDraftRevision {

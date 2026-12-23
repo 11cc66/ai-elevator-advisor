@@ -1,13 +1,17 @@
 import { StatusBadge } from "@/components/status-badge";
 import { formatMinorAsYuan } from "@/modules/mvp/quote-draft-presentation";
-import type {
-  QuoteSelectedConfiguration,
-  SalesQuoteConfirmationRecord,
+import {
+  summarizeContractPreparationReview,
+  type ContractPreparationDraftSnapshot,
+  type ContractPreparationReviewState,
+  type QuoteSelectedConfiguration,
+  type SalesQuoteConfirmationRecord,
 } from "@/modules/mvp/sales-command-claim";
 import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 
 import { ContractPreparationItemFollowupForm } from "./contract-preparation-item-followup-form";
 import { ContractPreparationDraftCreateForm } from "./contract-preparation-draft-create-form";
+import { ContractPreparationReviewSubmitForm } from "./contract-preparation-review-submit-form";
 
 const categoryLabels = {
   EQUIPMENT: "设备费用",
@@ -374,6 +378,13 @@ export function ContractPreparationPanel({
                       )}
                     </ol>
                   </div>
+                  <ContractPreparationReviewSection
+                    contextState={confirmation.contextState}
+                    handoffId={handoffId}
+                    handoffStatus={confirmation.handoffStatus}
+                    preparation={confirmation.contractPreparation}
+                    projectId={projectId}
+                  />
                   <p className="mt-3 text-xs leading-5 text-slate-600">
                     本草稿为只读快照；后续产品目录或新版报价变化不会改写本草稿。
                     本流程不生成正式合同、不签约、不触发支付。
@@ -413,5 +424,192 @@ export function ContractPreparationPanel({
         </div>
       )}
     </section>
+  );
+}
+
+function reviewStateBadge(state: ContractPreparationReviewState): {
+  label: string;
+  tone: "neutral" | "info" | "success" | "warning" | "danger";
+} {
+  switch (state) {
+    case "NONE":
+      return { label: "未提交复核", tone: "neutral" };
+    case "PENDING":
+      return { label: "待内部复核", tone: "warning" };
+    case "RETURNED":
+      return { label: "已退回", tone: "danger" };
+    case "APPROVED":
+      return { label: "复核通过", tone: "success" };
+    case "STALE":
+      return { label: "需重新提交复核", tone: "warning" };
+    case "CLOSED":
+      return { label: "交接已关闭", tone: "neutral" };
+    case "HISTORICAL":
+      return { label: "历史只读", tone: "neutral" };
+  }
+}
+
+function ContractPreparationReviewSection({
+  projectId,
+  handoffId,
+  preparation,
+  contextState,
+  handoffStatus,
+}: {
+  projectId: string;
+  handoffId: string;
+  preparation: ContractPreparationDraftSnapshot;
+  contextState: SalesQuoteConfirmationRecord["contextState"];
+  handoffStatus: SalesQuoteConfirmationRecord["handoffStatus"];
+}) {
+  const summary = summarizeContractPreparationReview({
+    preparation,
+    contextState,
+    handoffStatus,
+  });
+  const badge = reviewStateBadge(summary.state);
+  const submissions = [...preparation.reviewSubmissions].sort(
+    (left, right) =>
+      right.createdAt.getTime() - left.createdAt.getTime() ||
+      right.submissionId.localeCompare(left.submissionId),
+  );
+  const latest = summary.latestSubmission;
+
+  return (
+    <div
+      className="mt-3 rounded-lg border border-sky-200 bg-sky-50/70 p-3"
+      data-contract-preparation-review
+      data-review-state={summary.state}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium text-sky-950">内部复核</p>
+        <StatusBadge label={badge.label} tone={badge.tone} />
+      </div>
+      <p className="mt-1 text-xs leading-5 text-sky-900">
+        仅内部工作台可见；复核通过不代表正式合同、签约或付款。
+      </p>
+      {latest ? (
+        <div
+          className="mt-2 rounded-md bg-white p-2 text-xs leading-5 text-slate-700"
+          data-contract-preparation-review-latest
+          data-review-decision={latest.decision ?? "PENDING"}
+          data-review-self={latest.selfReview ? "true" : "false"}
+        >
+          <p>
+            最近提交：报价 v{latest.quotationVersion} ·{" "}
+            {formatBusinessDateTimeLabel(latest.createdAt)}
+          </p>
+          {latest.decision ? (
+            <p className="mt-1 font-medium text-slate-900">
+              复核决定：
+              {latest.decision === "APPROVED" ? "通过" : "退回"}
+              {" · "}
+              {latest.reviewerName ?? "复核员"}
+              {latest.decidedAt
+                ? ` · ${formatBusinessDateTimeLabel(latest.decidedAt)}`
+                : ""}
+            </p>
+          ) : (
+            <p className="mt-1 text-slate-600">等待复核员处理。</p>
+          )}
+          {latest.decisionReason ? (
+            <p
+              className="mt-1 whitespace-pre-wrap break-words text-slate-700"
+              data-contract-preparation-review-reason
+            >
+              复核说明：{latest.decisionReason}
+            </p>
+          ) : null}
+          {latest.checklistState === "CHANGED" &&
+          latest.decision !== "RETURNED" ? (
+            <p
+              className="mt-1 text-amber-800"
+              data-contract-preparation-review-stale
+            >
+              清单在提交后已变化，原提交不可通过；请完成核对后重新提交。
+            </p>
+          ) : null}
+          {latest.contextState !== "CURRENT" ? (
+            <p className="mt-1 text-slate-600">
+              {latest.contextState === "CLOSED"
+                ? "交接已关闭，该次复核记录仅保留只读。"
+                : "报价已换版，该次复核记录仅保留只读。"}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {summary.canSubmitReview ? (
+        <ContractPreparationReviewSubmitForm
+          handoffId={handoffId}
+          label={latest ? "重新提交内部复核" : "提交内部复核"}
+          preparationId={preparation.id}
+          projectId={projectId}
+        />
+      ) : summary.blockedReason ? (
+        <p
+          className="mt-2 text-xs leading-5 text-slate-600"
+          data-contract-preparation-review-blocked
+        >
+          {summary.blockedReason}
+        </p>
+      ) : null}
+      {submissions.length > 0 ? (
+        <div className="mt-3 border-t border-sky-200 pt-2">
+          <p className="text-xs font-medium text-sky-950">复核记录</p>
+          <ol className="mt-1 space-y-2">
+            {submissions.map((submission) => (
+              <li
+                className="rounded-md bg-white p-2 text-xs leading-5 text-slate-700"
+                data-contract-preparation-review-submission={
+                  submission.submissionId
+                }
+                data-review-checklist-state={submission.checklistState}
+                data-review-context-state={submission.contextState}
+                data-review-decision={
+                  submission.decision ?? "PENDING"
+                }
+                data-review-self={
+                  submission.selfReview ? "true" : "false"
+                }
+                key={submission.submissionId}
+              >
+                <p>
+                  提交 v{submission.quotationVersion} ·{" "}
+                  {formatBusinessDateTimeLabel(submission.createdAt)} ·{" "}
+                  {submission.decision === "APPROVED"
+                    ? "复核通过"
+                    : submission.decision === "RETURNED"
+                      ? "已退回"
+                      : "待复核"}
+                </p>
+                {submission.decision ? (
+                  <p className="text-slate-500">
+                    {submission.reviewerName ?? "复核员"}
+                    {submission.decidedAt
+                      ? ` · ${formatBusinessDateTimeLabel(submission.decidedAt)}`
+                      : ""}
+                  </p>
+                ) : null}
+                {submission.decisionReason ? (
+                  <p className="mt-1 whitespace-pre-wrap break-words">
+                    原因：{submission.decisionReason}
+                  </p>
+                ) : null}
+                {submission.checklistState === "CHANGED" ? (
+                  <p className="text-amber-800">清单已与本提交不一致</p>
+                ) : null}
+                {submission.contextState !== "CURRENT" ? (
+                  <p className="text-slate-500">
+                    {submission.contextState === "CLOSED"
+                      ? "交接已关闭，只读"
+                      : "历史只读"}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </div>
   );
 }

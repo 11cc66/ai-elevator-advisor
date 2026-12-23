@@ -8,11 +8,14 @@ import {
 import {
   QUOTE_CUSTOMER_FACING_NOTE_MAX_LENGTH,
   QUOTE_RESPONSE_ADJUSTMENT_NOTE_MAX_LENGTH,
+  contractPreparationReviewDecisionSchema,
   quoteContractPreparationItemStatusSchema,
   quoteResponseTypeSchema,
 } from "@elevator/contracts";
 import type {
   ContractPreparationDraftCreateInput,
+  ContractPreparationReviewDecisionInput,
+  ContractPreparationReviewSubmitInput,
   QuoteContractPreparationItemUpdateInput,
   QuotePublishInput,
   ProjectReviewerRole,
@@ -72,6 +75,11 @@ const CONTRACT_PREPARATION_COMMAND_NAMES = [
 ] as const;
 const CONTRACT_PREPARATION_ITEM_COMMAND_NAMES = [
   "app_sales_record_contract_preparation_item_followup_v1",
+] as const;
+const CONTRACT_PREPARATION_REVIEW_COMMAND_NAMES = [
+  "app_sales_submit_contract_preparation_review_v1",
+  "app_sales_decide_contract_preparation_review_v1",
+  "app_list_contract_preparation_reviews_v1",
 ] as const;
 const SALES_QUOTE_RESPONSE_FOLLOW_UP_COMMAND_NAMES = [
   "app_append_sales_quote_response_followup_v1",
@@ -369,6 +377,7 @@ export interface ContractPreparationDraftSnapshot {
   verifiedCount: number;
   pendingCount: number;
   pendingMaterials: ContractPreparationPendingMaterial[];
+  reviewSubmissions: ContractPreparationReviewSubmission[];
 }
 
 export interface SalesQuoteConfirmationRecord {
@@ -417,6 +426,195 @@ export interface ContractPreparationItemFollowupCommandResult {
   internalNote: string | null;
   createdAt: Date;
   replayed: boolean;
+}
+
+export type ContractPreparationReviewDecision =
+  | "APPROVED"
+  | "RETURNED";
+
+export type ContractPreparationReviewContextState =
+  | "CURRENT"
+  | "HISTORICAL"
+  | "CLOSED";
+
+export type ContractPreparationReviewChecklistState =
+  | "MATCHED"
+  | "CHANGED";
+
+export interface ContractPreparationReviewQuoteSnapshot {
+  confirmationId: string;
+  publicationId: string;
+  versionId: string;
+  quotationVersion: number;
+  scope: string;
+  currency: string;
+  subtotalAmountMinor: number;
+  taxAmountMinor: number;
+  totalAmountMinor: number;
+  customerFacingNote: string | null;
+  selectedConfiguration: QuoteSelectedConfiguration | null;
+  lines: QuoteVersionLine[];
+}
+
+export interface ContractPreparationReviewChecklistItem {
+  itemId: string;
+  label: string;
+  sortOrder: number;
+  latestFollowupId: string;
+  status: "PENDING" | "VERIFIED";
+  internalNote: string | null;
+  updatedAt: Date;
+  updatedByName: string;
+}
+
+export interface ContractPreparationReviewSubmission {
+  submissionId: string;
+  projectId: string;
+  projectName: string;
+  handoffId: string;
+  preparationId: string;
+  confirmationId: string;
+  publicationId: string;
+  versionId: string;
+  requirementId: string;
+  selectionRunId: string;
+  submittedById: string;
+  submittedByName: string;
+  quotationVersion: number;
+  quoteSnapshot: ContractPreparationReviewQuoteSnapshot;
+  checklistSnapshot: ContractPreparationReviewChecklistItem[];
+  createdAt: Date;
+  decision: ContractPreparationReviewDecision | null;
+  decisionReason: string | null;
+  decidedAt: Date | null;
+  reviewerUserId: string | null;
+  reviewerName: string | null;
+  contextState: ContractPreparationReviewContextState;
+  checklistState: ContractPreparationReviewChecklistState;
+  selfReview: boolean;
+}
+
+export interface ContractPreparationReviewSubmitCommandResult {
+  outcome: "OK";
+  submissionId: string;
+  preparationId: string;
+  publicationId: string;
+  versionId: string;
+  quotationVersion: number;
+  createdAt: Date;
+  replayed: boolean;
+}
+
+export interface ContractPreparationReviewDecisionCommandResult {
+  outcome: "OK";
+  decisionId: string;
+  submissionId: string;
+  preparationId: string;
+  decision: ContractPreparationReviewDecision;
+  reason: string | null;
+  createdAt: Date;
+  replayed: boolean;
+}
+
+export type ContractPreparationReviewState =
+  | "NONE"
+  | "PENDING"
+  | "RETURNED"
+  | "APPROVED"
+  | "STALE"
+  | "CLOSED"
+  | "HISTORICAL";
+
+export interface ContractPreparationReviewSummary {
+  state: ContractPreparationReviewState;
+  latestSubmission: ContractPreparationReviewSubmission | null;
+  canSubmitReview: boolean;
+  blockedReason: string | null;
+}
+
+export function summarizeContractPreparationReview(input: {
+  preparation: ContractPreparationDraftSnapshot;
+  contextState: SalesQuoteConfirmationRecord["contextState"];
+  handoffStatus: SalesQuoteConfirmationRecord["handoffStatus"];
+}): ContractPreparationReviewSummary {
+  const submissions = [...input.preparation.reviewSubmissions].sort(
+    (left, right) =>
+      right.createdAt.getTime() - left.createdAt.getTime() ||
+      right.submissionId.localeCompare(left.submissionId),
+  );
+  const latest = submissions[0] ?? null;
+  if (input.handoffStatus === "CLOSED") {
+    return {
+      state: "CLOSED",
+      latestSubmission: latest,
+      canSubmitReview: false,
+      blockedReason: "交接已关闭，合同准备复核记录保持只读。",
+    };
+  }
+  if (
+    input.contextState !== "CURRENT" ||
+    (latest !== null && latest.contextState !== "CURRENT")
+  ) {
+    return {
+      state: "HISTORICAL",
+      latestSubmission: latest,
+      canSubmitReview: false,
+      blockedReason: "报价或确认上下文已变化，合同准备复核记录保持只读。",
+    };
+  }
+  const checklistReady =
+    input.preparation.pendingMaterials.length > 0 &&
+    input.preparation.pendingCount === 0;
+  const checklistBlockedReason =
+    input.preparation.pendingMaterials.length === 0
+      ? "当前没有可提交的核对项。"
+      : "请先完成全部清单项核对，再提交内部复核。";
+  if (!latest) {
+    return {
+      state: "NONE",
+      latestSubmission: null,
+      canSubmitReview: checklistReady,
+      blockedReason: checklistReady ? null : checklistBlockedReason,
+    };
+  }
+  if (latest.decision === "RETURNED") {
+    return {
+      state: "RETURNED",
+      latestSubmission: latest,
+      canSubmitReview: checklistReady,
+      blockedReason: checklistReady ? null : checklistBlockedReason,
+    };
+  }
+  if (latest.decision === "APPROVED") {
+    if (latest.checklistState === "MATCHED") {
+      return {
+        state: "APPROVED",
+        latestSubmission: latest,
+        canSubmitReview: false,
+        blockedReason: "当前清单已通过内部复核，无需重复提交。",
+      };
+    }
+    return {
+      state: "STALE",
+      latestSubmission: latest,
+      canSubmitReview: checklistReady,
+      blockedReason: checklistReady ? null : checklistBlockedReason,
+    };
+  }
+  if (latest.checklistState === "MATCHED") {
+    return {
+      state: "PENDING",
+      latestSubmission: latest,
+      canSubmitReview: false,
+      blockedReason: "已提交内部复核，等待复核员处理。",
+    };
+  }
+  return {
+    state: "STALE",
+    latestSubmission: latest,
+    canSubmitReview: checklistReady,
+    blockedReason: checklistReady ? null : checklistBlockedReason,
+  };
 }
 
 export type SurveyAppointmentStatus =
@@ -963,6 +1161,28 @@ interface ContractPreparationItemFollowupCommandRow {
   replayed: boolean;
 }
 
+interface ContractPreparationReviewSubmitCommandRow {
+  outcome: string;
+  submissionId: string | null;
+  preparationId: string | null;
+  publicationId: string | null;
+  versionId: string | null;
+  quotationVersion: number | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
+interface ContractPreparationReviewDecisionCommandRow {
+  outcome: string;
+  decisionId: string | null;
+  submissionId: string | null;
+  preparationId: string | null;
+  decision: string | null;
+  reason: string | null;
+  createdAt: Date | null;
+  replayed: boolean;
+}
+
 interface SurveyAppointmentProposalRow {
   outcome: string;
   appointmentId: string | null;
@@ -1141,6 +1361,16 @@ export function isContractPreparationItemCommandUnavailable(
   );
 }
 
+export function isContractPreparationReviewCommandUnavailable(
+  error: unknown,
+): boolean {
+  return isMissingNamedSalesCommand(
+    error,
+    CONTRACT_PREPARATION_REVIEW_COMMAND_NAMES,
+    "CONTRACT_PREPARATION_REVIEW_COMMAND_UNAVAILABLE",
+  );
+}
+
 export function isSalesQuoteResponseFollowUpCommandUnavailable(
   error: unknown,
 ): boolean {
@@ -1239,6 +1469,14 @@ function contractPreparationItemCommandUnavailable(): never {
   throw new AppError(
     "CONTRACT_PREPARATION_ITEM_COMMAND_UNAVAILABLE",
     "合同准备清单跟进命令尚未就绪，当前请求已安全拒绝。",
+    503,
+  );
+}
+
+function contractPreparationReviewCommandUnavailable(): never {
+  throw new AppError(
+    "CONTRACT_PREPARATION_REVIEW_COMMAND_UNAVAILABLE",
+    "合同准备内部复核命令尚未就绪，当前请求已安全拒绝。",
     503,
   );
 }
@@ -1746,6 +1984,38 @@ export function buildContractPreparationItemFollowupPayload(
   return fields.join("|");
 }
 
+export function buildContractPreparationReviewSubmitPayload(
+  input: ContractPreparationReviewSubmitInput,
+): string {
+  return [
+    canonicalFieldV2("CONTRACT_PREPARATION_REVIEW_SUBMIT"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.handoffId),
+    canonicalFieldV2(input.preparationId),
+  ].join("|");
+}
+
+export function buildContractPreparationReviewDecisionPayload(
+  input: ContractPreparationReviewDecisionInput,
+): string {
+  const reason = input.reason?.trim() || null;
+  return [
+    canonicalFieldV2("CONTRACT_PREPARATION_REVIEW_DECIDE"),
+    canonicalFieldV2(input.projectId),
+    canonicalFieldV2(input.submissionId),
+    canonicalFieldV2(input.decision),
+    canonicalFieldV2(reason),
+  ].join("|");
+}
+
+export function buildContractPreparationReviewListPayload(): string {
+  return [
+    canonicalFieldV2("CONTRACT_PREPARATION_REVIEW_LIST"),
+    canonicalFieldV2(null),
+    canonicalFieldV2("CONTRACT_PREPARATION_REVIEW_LIST"),
+  ].join("|");
+}
+
 export function buildCustomerQuotePendingListPayload(): string {
   return [
     canonicalFieldV2("CUSTOMER_QUOTE_PENDING_LIST"),
@@ -1819,6 +2089,9 @@ export function signSalesActorClaim(input: {
     | "SALES_QUOTE_CONFIRMATION_LIST"
     | "CONTRACT_PREPARATION_CREATE"
     | "CONTRACT_PREPARATION_ITEM_FOLLOWUP"
+    | "CONTRACT_PREPARATION_REVIEW_SUBMIT"
+    | "CONTRACT_PREPARATION_REVIEW_DECIDE"
+    | "CONTRACT_PREPARATION_REVIEW_LIST"
     | "SURVEY_APPOINTMENT_CREATE"
     | "SURVEY_APPOINTMENT_RESPOND"
     | "SURVEY_APPOINTMENT_LIST"
@@ -2292,6 +2565,54 @@ function mapRejectedCommand(
       "CONTRACT_PREPARATION_ITEM_CONFLICT",
       "该合同准备清单项已被其他操作更新，请刷新后重新核对。",
       409,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_REVIEW_NOT_READY") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_NOT_READY",
+      "请先完成全部合同准备清单项核对，再提交内部复核。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_REVIEW_CONTEXT_STALE") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_CONTEXT_STALE",
+      "报价版本、客户确认或交接上下文已变化，该复核记录仅保留只读。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_REVIEW_NOT_FOUND") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_NOT_FOUND",
+      "该合同准备复核提交不存在或无权访问。",
+      404,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_REVIEW_ALREADY_DECIDED") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_ALREADY_DECIDED",
+      "该次合同准备复核已作出决定，不能重复处理。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_REVIEW_CHECKLIST_CHANGED") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_CHECKLIST_CHANGED",
+      "清单状态或内部说明在提交后已变化，原提交不可通过；请退回或等待销售重新提交。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "CONTRACT_PREPARATION_SELF_REVIEW_FORBIDDEN") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_SELF_REVIEW_FORBIDDEN",
+      "负责销售不能复核自己提交的合同准备。",
+      403,
       receipt,
     );
   }
@@ -3729,7 +4050,8 @@ function parseQuoteSelectedConfiguration(
     | "QUOTE_COMMAND_RECEIPT_INVALID"
     | "QUOTE_REVIEW_RECEIPT_INVALID"
     | "QUOTE_PUBLICATION_RECEIPT_INVALID"
-    | "QUOTE_CONFIRMATION_READ_INVALID" =
+    | "QUOTE_CONFIRMATION_READ_INVALID"
+    | "CONTRACT_PREPARATION_REVIEW_READ_INVALID" =
     "QUOTE_COMMAND_RECEIPT_INVALID",
 ): QuoteSelectedConfiguration | null {
   if (input === null || input === undefined) {
@@ -3786,7 +4108,8 @@ function parseQuoteVersionLines(
     | "QUOTE_COMMAND_RECEIPT_INVALID"
     | "QUOTE_REVIEW_RECEIPT_INVALID"
     | "QUOTE_PUBLICATION_RECEIPT_INVALID"
-    | "QUOTE_CONFIRMATION_READ_INVALID",
+    | "QUOTE_CONFIRMATION_READ_INVALID"
+    | "CONTRACT_PREPARATION_REVIEW_READ_INVALID",
   message: string,
 ): QuoteVersionLine[] {
   if (!Array.isArray(input)) {
@@ -4724,6 +5047,358 @@ function parseCustomerQuoteConfirmation(
   };
 }
 
+function parseContractPreparationReviewSubmission(
+  value: unknown,
+): ContractPreparationReviewSubmission {
+  function invalid(message: string): never {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_READ_INVALID",
+      message,
+      503,
+    );
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    invalid("合同准备复核记录结构无效。");
+  }
+  const submission = value as Record<string, unknown>;
+  const readString = (input: unknown, message: string): string => {
+    if (typeof input !== "string" || input.trim().length === 0) {
+      return invalid(message);
+    }
+    return input;
+  };
+  const readNullableString = (
+    input: unknown,
+    message: string,
+  ): string | null => {
+    if (input === null || input === undefined) {
+      return null;
+    }
+    return readString(input, message);
+  };
+  const readDate = (input: unknown, message: string): Date => {
+    if (typeof input !== "string") {
+      return invalid(message);
+    }
+    const parsed = new Date(input);
+    if (!Number.isFinite(parsed.getTime())) {
+      return invalid(message);
+    }
+    return parsed;
+  };
+  const readOptionalDate = (
+    input: unknown,
+    message: string,
+  ): Date | null =>
+    input === null || input === undefined
+      ? null
+      : readDate(input, message);
+
+  const submissionId = readString(
+    submission.submissionId,
+    "合同准备复核提交编号无效。",
+  );
+  const projectId = readString(
+    submission.projectId,
+    "合同准备复核项目无效。",
+  );
+  const projectName = readString(
+    submission.projectName,
+    "合同准备复核项目名称无效。",
+  );
+  const handoffId = readString(
+    submission.handoffId,
+    "合同准备复核交接编号无效。",
+  );
+  const preparationId = readString(
+    submission.preparationId,
+    "合同准备复核草稿编号无效。",
+  );
+  const confirmationId = readString(
+    submission.confirmationId,
+    "合同准备复核确认编号无效。",
+  );
+  const publicationId = readString(
+    submission.publicationId,
+    "合同准备复核发布编号无效。",
+  );
+  const versionId = readString(
+    submission.versionId,
+    "合同准备复核报价版本无效。",
+  );
+  const requirementId = readString(
+    submission.requirementId,
+    "合同准备复核需求编号无效。",
+  );
+  const selectionRunId = readString(
+    submission.selectionRunId,
+    "合同准备复核选型编号无效。",
+  );
+  const submittedById = readString(
+    submission.submittedById,
+    "合同准备复核提交人无效。",
+  );
+  const submittedByName = readString(
+    submission.submittedByName,
+    "合同准备复核提交人姓名无效。",
+  );
+  const quotationVersion = submission.quotationVersion;
+  if (
+    typeof quotationVersion !== "number" ||
+    !Number.isSafeInteger(quotationVersion) ||
+    quotationVersion <= 0
+  ) {
+    invalid("合同准备复核报价版本无效。");
+  }
+  const createdAt = readDate(
+    submission.createdAt,
+    "合同准备复核提交时间无效。",
+  );
+  const decision =
+    submission.decision === null || submission.decision === undefined
+      ? null
+      : submission.decision === "APPROVED" ||
+          submission.decision === "RETURNED"
+        ? submission.decision
+        : invalid("合同准备复核决定无效。");
+  const decisionReasonRaw =
+    submission.decisionReason === null ||
+    submission.decisionReason === undefined
+      ? null
+      : readString(
+          submission.decisionReason,
+          "合同准备复核原因无效。",
+        );
+  if (
+    decisionReasonRaw !== null &&
+    Array.from(decisionReasonRaw).length > 4_000
+  ) {
+    invalid("合同准备复核原因过长。");
+  }
+  const decidedAt = readOptionalDate(
+    submission.decidedAt,
+    "合同准备复核决定时间无效。",
+  );
+  const reviewerUserId = readNullableString(
+    submission.reviewerUserId,
+    "合同准备复核员编号无效。",
+  );
+  const reviewerName = readNullableString(
+    submission.reviewerName,
+    "合同准备复核员姓名无效。",
+  );
+  if (decision === null) {
+    if (
+      decisionReasonRaw !== null ||
+      decidedAt !== null ||
+      reviewerUserId !== null ||
+      reviewerName !== null
+    ) {
+      invalid("未决定的合同准备复核不能包含复核决定信息。");
+    }
+  } else {
+    if (decidedAt === null || reviewerUserId === null || reviewerName === null) {
+      invalid("已决定的合同准备复核缺少决定信息。");
+    }
+    if (decision === "RETURNED" && decisionReasonRaw === null) {
+      invalid("退回合同准备复核必须包含原因。");
+    }
+  }
+  const contextState =
+    submission.contextState === "CURRENT" ||
+    submission.contextState === "HISTORICAL" ||
+    submission.contextState === "CLOSED"
+      ? submission.contextState
+      : invalid("合同准备复核上下文状态无效。");
+  const checklistState =
+    submission.checklistState === "MATCHED" ||
+    submission.checklistState === "CHANGED"
+      ? submission.checklistState
+      : invalid("合同准备复核清单状态无效。");
+  const selfReview = submission.selfReview;
+  if (typeof selfReview !== "boolean") {
+    invalid("合同准备复核自己提交标记无效。");
+  }
+  if (
+    !submission.quoteSnapshot ||
+    typeof submission.quoteSnapshot !== "object" ||
+    Array.isArray(submission.quoteSnapshot)
+  ) {
+    invalid("合同准备复核报价快照无效。");
+  }
+  const quoteSnapshotInput = submission.quoteSnapshot as Record<
+    string,
+    unknown
+  >;
+  const snapshotConfirmationId = readString(
+    quoteSnapshotInput.confirmationId,
+    "合同准备复核报价快照确认编号无效。",
+  );
+  const snapshotPublicationId = readString(
+    quoteSnapshotInput.publicationId,
+    "合同准备复核报价快照发布编号无效。",
+  );
+  const snapshotVersionId = readString(
+    quoteSnapshotInput.versionId,
+    "合同准备复核报价快照版本编号无效。",
+  );
+  if (
+    snapshotConfirmationId !== confirmationId ||
+    snapshotPublicationId !== publicationId ||
+    snapshotVersionId !== versionId ||
+    quoteSnapshotInput.quotationVersion !== quotationVersion
+  ) {
+    invalid("合同准备复核报价快照绑定不一致。");
+  }
+  const snapshotScope = readString(
+    quoteSnapshotInput.scope,
+    "合同准备复核报价范围无效。",
+  );
+  const snapshotCurrency = readString(
+    quoteSnapshotInput.currency,
+    "合同准备复核报价币种无效。",
+  );
+  const subtotalAmountMinor = quoteSnapshotInput.subtotalAmountMinor;
+  const taxAmountMinor = quoteSnapshotInput.taxAmountMinor;
+  const totalAmountMinor = quoteSnapshotInput.totalAmountMinor;
+  if (
+    typeof subtotalAmountMinor !== "number" ||
+    !Number.isSafeInteger(subtotalAmountMinor) ||
+    subtotalAmountMinor < 0 ||
+    typeof taxAmountMinor !== "number" ||
+    !Number.isSafeInteger(taxAmountMinor) ||
+    taxAmountMinor < 0 ||
+    typeof totalAmountMinor !== "number" ||
+    !Number.isSafeInteger(totalAmountMinor) ||
+    totalAmountMinor !== subtotalAmountMinor + taxAmountMinor
+  ) {
+    invalid("合同准备复核报价快照金额无效。");
+  }
+  const customerFacingNote = parseCustomerFacingNote(
+    quoteSnapshotInput.customerFacingNote,
+    "CONTRACT_PREPARATION_REVIEW_READ_INVALID",
+  );
+  const selectedConfiguration = parseQuoteSelectedConfiguration(
+    quoteSnapshotInput.selectedConfiguration,
+    "CONTRACT_PREPARATION_REVIEW_READ_INVALID",
+  );
+  if (!Array.isArray(quoteSnapshotInput.lines)) {
+    invalid("合同准备复核报价快照费用明细无效。");
+  }
+  const lines = parseQuoteVersionLines(
+    quoteSnapshotInput.lines,
+    "CONTRACT_PREPARATION_REVIEW_READ_INVALID",
+    "合同准备复核报价快照费用明细无效。",
+  );
+  const rawChecklistSnapshot = submission.checklistSnapshot;
+  if (
+    !Array.isArray(rawChecklistSnapshot) ||
+    rawChecklistSnapshot.length === 0
+  ) {
+    invalid("合同准备复核清单快照无效。");
+  }
+  const checklistSnapshot = rawChecklistSnapshot.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return invalid("合同准备复核清单项快照无效。");
+    }
+    const item = entry as Record<string, unknown>;
+    const itemId = readString(
+      item.itemId,
+      "合同准备复核清单项编号无效。",
+    );
+    const label = readString(
+      item.label,
+      "合同准备复核清单项名称无效。",
+    );
+    const sortOrder = item.sortOrder;
+    if (
+      typeof sortOrder !== "number" ||
+      !Number.isSafeInteger(sortOrder) ||
+      sortOrder <= 0
+    ) {
+      return invalid("合同准备复核清单项顺序无效。");
+    }
+    const latestFollowupId = readString(
+      item.latestFollowupId,
+      "合同准备复核清单项跟进记录无效。",
+    );
+    const status: "PENDING" | "VERIFIED" =
+      item.status === "PENDING" || item.status === "VERIFIED"
+        ? item.status
+        : invalid("合同准备复核清单项状态无效。");
+    const internalNoteRaw =
+      item.internalNote === null || item.internalNote === undefined
+        ? null
+        : readString(
+            item.internalNote,
+            "合同准备复核清单项内部说明无效。",
+          );
+    if (
+      internalNoteRaw !== null &&
+      Array.from(internalNoteRaw).length > 4_000
+    ) {
+      invalid("合同准备复核清单项内部说明过长。");
+    }
+    const updatedAt = readDate(
+      item.updatedAt,
+      "合同准备复核清单项时间无效。",
+    );
+    const updatedByName = readString(
+      item.updatedByName,
+      "合同准备复核清单项操作人无效。",
+    );
+    return {
+      itemId,
+      label,
+      sortOrder,
+      latestFollowupId,
+      status,
+      internalNote: internalNoteRaw,
+      updatedAt,
+      updatedByName,
+    };
+  });
+  return {
+    submissionId,
+    projectId,
+    projectName,
+    handoffId,
+    preparationId,
+    confirmationId,
+    publicationId,
+    versionId,
+    requirementId,
+    selectionRunId,
+    submittedById,
+    submittedByName,
+    quotationVersion,
+    quoteSnapshot: {
+      confirmationId: snapshotConfirmationId,
+      publicationId: snapshotPublicationId,
+      versionId: snapshotVersionId,
+      quotationVersion,
+      scope: snapshotScope,
+      currency: snapshotCurrency,
+      subtotalAmountMinor,
+      taxAmountMinor,
+      totalAmountMinor,
+      customerFacingNote,
+      selectedConfiguration,
+      lines,
+    },
+    checklistSnapshot,
+    createdAt,
+    decision,
+    decisionReason: decisionReasonRaw,
+    decidedAt,
+    reviewerUserId,
+    reviewerName,
+    contextState,
+    checklistState,
+    selfReview,
+  };
+}
+
 function parseContractPreparationSnapshot(
   value: unknown,
 ): ContractPreparationDraftSnapshot | null {
@@ -4848,6 +5523,22 @@ function parseContractPreparationSnapshot(
   const derivedVerifiedCount = pendingMaterials.filter(
     (item) => item.status === "VERIFIED",
   ).length;
+  const reviewSubmissions =
+    snapshot.reviewSubmissions === undefined ||
+    snapshot.reviewSubmissions === null
+      ? []
+      : Array.isArray(snapshot.reviewSubmissions)
+        ? snapshot.reviewSubmissions.map(
+            parseContractPreparationReviewSubmission,
+          )
+        : undefined;
+  if (reviewSubmissions === undefined) {
+    throw new AppError(
+      "QUOTE_CONFIRMATION_READ_INVALID",
+      "合同准备复核记录字段不完整。",
+      503,
+    );
+  }
   const derivedPendingCount =
     pendingMaterials.length - derivedVerifiedCount;
   const verifiedCount =
@@ -4906,6 +5597,7 @@ function parseContractPreparationSnapshot(
     verifiedCount,
     pendingCount,
     pendingMaterials,
+    reviewSubmissions,
   };
 }
 
@@ -5266,6 +5958,268 @@ export async function executeContractPreparationItemFollowupCommand(input: {
     throw error;
   }
   return mapContractPreparationItemFollowupRow(rows[0]);
+}
+
+export function mapContractPreparationReviewSubmitRow(
+  row: ContractPreparationReviewSubmitCommandRow | undefined,
+): ContractPreparationReviewSubmitCommandResult {
+  if (!row) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_RESULT_UNKNOWN",
+      "合同准备内部复核提交命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: row.replayed,
+    });
+  }
+  if (
+    typeof row.submissionId !== "string" ||
+    typeof row.preparationId !== "string" ||
+    typeof row.publicationId !== "string" ||
+    typeof row.versionId !== "string" ||
+    typeof row.quotationVersion !== "number" ||
+    !Number.isSafeInteger(row.quotationVersion) ||
+    row.quotationVersion <= 0 ||
+    !(row.createdAt instanceof Date) ||
+    typeof row.replayed !== "boolean"
+  ) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_RECEIPT_INVALID",
+      "合同准备内部复核提交回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    submissionId: row.submissionId,
+    preparationId: row.preparationId,
+    publicationId: row.publicationId,
+    versionId: row.versionId,
+    quotationVersion: row.quotationVersion,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeContractPreparationReviewSubmitCommand(
+  input: {
+    identity: SalesCommandIdentity;
+    data: ContractPreparationReviewSubmitInput;
+    config: SalesCommandSigningConfig;
+  },
+): Promise<ContractPreparationReviewSubmitCommandResult> {
+  const payloadCanonical =
+    buildContractPreparationReviewSubmitPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "CONTRACT_PREPARATION_REVIEW_SUBMIT",
+    projectId: input.data.projectId,
+    objectId: input.data.preparationId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: ContractPreparationReviewSubmitCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<
+      ContractPreparationReviewSubmitCommandRow[]
+    >`
+      SELECT outcome,
+             submission_id AS "submissionId",
+             preparation_id AS "preparationId",
+             publication_id AS "publicationId",
+             version_id AS "versionId",
+             quotation_version AS "quotationVersion",
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_sales_submit_contract_preparation_review_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.handoffId},
+        ${input.data.preparationId},
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isContractPreparationReviewCommandUnavailable(error)) {
+      contractPreparationReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapContractPreparationReviewSubmitRow(rows[0]);
+}
+
+export function mapContractPreparationReviewDecisionRow(
+  row: ContractPreparationReviewDecisionCommandRow | undefined,
+): ContractPreparationReviewDecisionCommandResult {
+  if (!row) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_RESULT_UNKNOWN",
+      "合同准备内部复核决定命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: row.replayed,
+    });
+  }
+  const decision = contractPreparationReviewDecisionSchema.safeParse(
+    row.decision,
+  );
+  if (
+    typeof row.decisionId !== "string" ||
+    typeof row.submissionId !== "string" ||
+    typeof row.preparationId !== "string" ||
+    !decision.success ||
+    (row.reason !== null &&
+      (typeof row.reason !== "string" ||
+        row.reason.trim().length === 0 ||
+        Array.from(row.reason).length > 4_000)) ||
+    (decision.data === "RETURNED" && row.reason === null) ||
+    !(row.createdAt instanceof Date) ||
+    typeof row.replayed !== "boolean"
+  ) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_RECEIPT_INVALID",
+      "合同准备内部复核决定回执不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    decisionId: row.decisionId,
+    submissionId: row.submissionId,
+    preparationId: row.preparationId,
+    decision: decision.data,
+    reason: row.reason,
+    createdAt: row.createdAt,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeContractPreparationReviewDecisionCommand(
+  input: {
+    identity: SalesCommandIdentity;
+    data: ContractPreparationReviewDecisionInput;
+    config: SalesCommandSigningConfig;
+  },
+): Promise<ContractPreparationReviewDecisionCommandResult> {
+  const payloadCanonical =
+    buildContractPreparationReviewDecisionPayload(input.data);
+  const signed = signSalesActorClaim({
+    operation: "CONTRACT_PREPARATION_REVIEW_DECIDE",
+    projectId: input.data.projectId,
+    objectId: input.data.submissionId,
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const reason = input.data.reason?.trim() || null;
+  let rows: ContractPreparationReviewDecisionCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<
+      ContractPreparationReviewDecisionCommandRow[]
+    >`
+      SELECT outcome,
+             decision_id AS "decisionId",
+             submission_id AS "submissionId",
+             preparation_id AS "preparationId",
+             decision,
+             reason,
+             created_at AS "createdAt",
+             replayed
+      FROM sales_command.app_sales_decide_contract_preparation_review_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${input.data.projectId},
+        ${input.data.submissionId},
+        ${input.data.decision},
+        ${reason}::text,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isContractPreparationReviewCommandUnavailable(error)) {
+      contractPreparationReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  return mapContractPreparationReviewDecisionRow(rows[0]);
+}
+
+export async function executeContractPreparationReviewListCommand(input: {
+  identity: SalesCommandIdentity;
+  config: SalesCommandSigningConfig;
+}): Promise<ContractPreparationReviewSubmission[]> {
+  const payloadCanonical = buildContractPreparationReviewListPayload();
+  const signed = signSalesActorClaim({
+    operation: "CONTRACT_PREPARATION_REVIEW_LIST",
+    projectId: null,
+    objectId: "CONTRACT_PREPARATION_REVIEW_LIST",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  let rows: SalesReadCommandRow[];
+  try {
+    rows = await prisma.$queryRaw<SalesReadCommandRow[]>`
+      SELECT outcome,payload
+      FROM sales_command.app_list_contract_preparation_reviews_v1(
+        ${JSON.stringify(signed.claim)}::jsonb,
+        ${signed.signature}::bytea,
+        ${payloadCanonical}
+      )
+    `;
+  } catch (error) {
+    if (isContractPreparationReviewCommandUnavailable(error)) {
+      contractPreparationReviewCommandUnavailable();
+    }
+    throw error;
+  }
+  const row = rows[0];
+  if (!row) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_LIST_RESULT_UNKNOWN",
+      "合同准备复核列表没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome === "READ_REPLAY_REQUIRES_NEW_CLAIM") {
+    throw new AppError(
+      "SALES_COMMAND_READ_REPLAY_REQUIRES_NEW_CLAIM",
+      "读取请求不能复用旧回执，请重新发起。",
+      409,
+      { outcome: row.outcome },
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      replayed: false,
+    });
+  }
+  if (!row.payload || typeof row.payload !== "object") {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_LIST_INVALID",
+      "合同准备复核列表回执不完整。",
+      503,
+    );
+  }
+  const payload = row.payload as { submissions?: unknown };
+  if (!Array.isArray(payload.submissions)) {
+    throw new AppError(
+      "CONTRACT_PREPARATION_REVIEW_LIST_INVALID",
+      "合同准备复核列表回执不完整。",
+      503,
+    );
+  }
+  return payload.submissions.map(parseContractPreparationReviewSubmission);
 }
 
 export function mapSurveyAppointmentProposalRow(

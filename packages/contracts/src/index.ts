@@ -1041,6 +1041,42 @@ export const quoteContractPreparationItemUpdateSchema = z
   })
   .strict();
 
+export const contractPreparationReviewSubmitSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    preparationId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export const contractPreparationReviewDecisionSchema = z.enum([
+  "APPROVED",
+  "RETURNED",
+]);
+
+export const contractPreparationReviewDecisionInputSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    submissionId: z.string().trim().min(1).max(128),
+    decision: contractPreparationReviewDecisionSchema,
+    reason: z
+      .string()
+      .trim()
+      .max(4_000, "复核原因不能超过 4000 个字符")
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.decision === "RETURNED" && !value.reason) {
+      context.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "退回合同准备复核时必须填写原因",
+      });
+    }
+  });
+
 export const quoteRevisionCreateSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
@@ -1225,6 +1261,15 @@ export type QuoteContractPreparationItemStatus = z.infer<
 >;
 export type QuoteContractPreparationItemUpdateInput = z.infer<
   typeof quoteContractPreparationItemUpdateSchema
+>;
+export type ContractPreparationReviewSubmitInput = z.infer<
+  typeof contractPreparationReviewSubmitSchema
+>;
+export type ContractPreparationReviewDecision = z.infer<
+  typeof contractPreparationReviewDecisionSchema
+>;
+export type ContractPreparationReviewDecisionInput = z.infer<
+  typeof contractPreparationReviewDecisionInputSchema
 >;
 export type QuoteRevisionCreateInput = z.infer<
   typeof quoteRevisionCreateSchema

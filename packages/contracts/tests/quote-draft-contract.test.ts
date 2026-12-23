@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   contractPreparationDraftCreateSchema,
+  contractPreparationReviewDecisionInputSchema,
+  contractPreparationReviewSubmitSchema,
   quoteConfirmationCreateSchema,
   quoteDraftSaveSchema,
   quoteDraftSubmitSchema,
@@ -386,6 +388,96 @@ describe("quote confirmation and contract preparation contracts", () => {
         itemId: "item-1",
         status: "VERIFIED",
         expectedLatestFollowupId: "   ",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates contract preparation internal review submit and decision payloads", () => {
+    expect(
+      contractPreparationReviewSubmitSchema.parse({
+        projectId: " project-1 ",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      handoffId: "handoff-1",
+      preparationId: "preparation-1",
+    });
+    expect(
+      contractPreparationReviewSubmitSchema.safeParse({
+        projectId: "project-1",
+        handoffId: "handoff-1",
+        preparationId: "preparation-1",
+        status: "APPROVED",
+      }).success,
+    ).toBe(false);
+    expect(
+      contractPreparationReviewDecisionInputSchema.parse({
+        projectId: "project-1",
+        submissionId: "submission-1",
+        decision: "APPROVED",
+        reason: "  内部材料一致。  ",
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      submissionId: "submission-1",
+      decision: "APPROVED",
+      reason: "内部材料一致。",
+    });
+    expect(
+      contractPreparationReviewDecisionInputSchema.parse({
+        projectId: "project-1",
+        submissionId: "submission-1",
+        decision: "APPROVED",
+        reason: "   ",
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      submissionId: "submission-1",
+      decision: "APPROVED",
+    });
+    expect(
+      contractPreparationReviewDecisionInputSchema.parse({
+        projectId: "project-1",
+        submissionId: "submission-1",
+        decision: "RETURNED",
+        reason: "  请补充授权联系人。  ",
+      }),
+    ).toEqual({
+      projectId: "project-1",
+      submissionId: "submission-1",
+      decision: "RETURNED",
+      reason: "请补充授权联系人。",
+    });
+    expect(
+      contractPreparationReviewDecisionInputSchema.safeParse({
+        projectId: "project-1",
+        submissionId: "submission-1",
+        decision: "RETURNED",
+      }).success,
+    ).toBe(false);
+    expect(
+      contractPreparationReviewDecisionInputSchema.safeParse({
+        projectId: "project-1",
+        submissionId: "submission-1",
+        decision: "RETURNED",
+        reason: "   ",
+      }).success,
+    ).toBe(false);
+    expect(
+      contractPreparationReviewDecisionInputSchema.safeParse({
+        projectId: "project-1",
+        submissionId: "submission-1",
+        decision: "APPROVED",
+        reason: "说".repeat(4_001),
+      }).success,
+    ).toBe(false);
+    expect(
+      contractPreparationReviewDecisionInputSchema.safeParse({
+        projectId: "project-1",
+        submissionId: "submission-1",
+        decision: "REJECTED",
       }).success,
     ).toBe(false);
   });
