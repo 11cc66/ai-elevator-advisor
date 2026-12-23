@@ -493,6 +493,7 @@ function ContractPreparationReviewSection({
           className="mt-2 rounded-md bg-white p-2 text-xs leading-5 text-slate-700"
           data-contract-preparation-review-latest
           data-review-decision={latest.decision ?? "PENDING"}
+          data-review-self={latest.selfReview ? "true" : "false"}
         >
           <p>
             最近提交：报价 v{latest.quotationVersion} ·{" "}
@@ -566,6 +567,9 @@ function ContractPreparationReviewSection({
                 data-review-context-state={submission.contextState}
                 data-review-decision={
                   submission.decision ?? "PENDING"
+                }
+                data-review-self={
+                  submission.selfReview ? "true" : "false"
                 }
                 key={submission.submissionId}
               >

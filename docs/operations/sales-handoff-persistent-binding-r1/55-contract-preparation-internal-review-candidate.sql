@@ -1545,7 +1545,10 @@ BEGIN
             THEN 'MATCHED'
             ELSE 'CHANGED'
           END,
-          'selfReview',s."submittedById" = v_actor
+          'selfReview',(
+            s."submittedById" = v_actor
+            OR draft."createdById" = v_actor
+          )
         )
         ORDER BY (d."id" IS NULL) DESC,
                  s."createdAt" DESC, s."id" DESC
@@ -1558,6 +1561,10 @@ BEGIN
        AND h."projectId" = s."projectId"
       JOIN public."user" AS su
         ON su."id" = s."submittedById"
+      JOIN public."quotation_contract_preparation_draft" AS draft
+        ON draft."id" = s."preparationId"
+       AND draft."projectId" = s."projectId"
+       AND draft."handoffId" = s."handoffId"
       LEFT JOIN public."quotation_contract_preparation_review_decision" AS d
         ON d."submissionId" = s."id"
       LEFT JOIN public."user" AS ru
@@ -1914,7 +1921,10 @@ BEGIN
             THEN 'MATCHED'
             ELSE 'CHANGED'
           END,
-          'selfReview',s."submittedById"=v_actor
+          'selfReview',(
+            s."submittedById"=v_actor
+            OR draft."createdById"=v_actor
+          )
         )
         ORDER BY s."createdAt" DESC, s."id" DESC
       ),

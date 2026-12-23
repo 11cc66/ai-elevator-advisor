@@ -33,7 +33,10 @@ function contextBadge(
     return { label: "已退回", tone: "danger" };
   }
   if (submission.selfReview) {
-    return { label: "本人提交，不可复核", tone: "warning" };
+    return {
+      label: "本人创建或提交，不可复核",
+      tone: "warning",
+    };
   }
   if (submission.checklistState === "CHANGED") {
     return { label: "清单已变化，不可通过", tone: "warning" };
@@ -47,6 +50,10 @@ function SubmissionCard({
   submission: ContractPreparationReviewSubmission;
 }) {
   const badge = contextBadge(submission);
+  const actionable =
+    submission.decision === null &&
+    submission.contextState === "CURRENT" &&
+    !submission.selfReview;
   return (
     <article
       className="rounded-2xl border border-slate-200 bg-white p-6"
@@ -54,6 +61,7 @@ function SubmissionCard({
       data-review-card-decision={submission.decision ?? "PENDING"}
       data-review-card-checklist-state={submission.checklistState}
       data-review-card-context-state={submission.contextState}
+      data-review-card-self={submission.selfReview ? "true" : "false"}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -101,7 +109,7 @@ function SubmissionCard({
           submission.submissionId,
         )}?projectId=${encodeURIComponent(submission.projectId)}`}
       >
-        查看快照并复核
+        {actionable ? "查看快照并复核" : "查看快照（只读）"}
       </Link>
     </article>
   );

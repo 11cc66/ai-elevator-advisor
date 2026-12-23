@@ -540,6 +540,26 @@ describe("contract preparation review reads and summaries", () => {
     ]);
 
     mocks.queryRaw.mockResolvedValue([
+      {
+        outcome: "OK",
+        payload: {
+          submissions: [
+            reviewSubmission({
+              submittedById: "DEMO-other-sales",
+              selfReview: true,
+            }),
+          ],
+        },
+      },
+    ]);
+    const [selfSubmission] =
+      await executeContractPreparationReviewListCommand({
+        identity,
+        config,
+      });
+    expect(selfSubmission?.selfReview).toBe(true);
+
+    mocks.queryRaw.mockResolvedValue([
       { outcome: "READ_REPLAY_REQUIRES_NEW_CLAIM", payload: null },
     ]);
     await expect(
@@ -566,6 +586,7 @@ describe("contract preparation review reads and summaries", () => {
               reviewerUserId: "DEMO-reviewer-user",
               reviewerName: "DEMO 复核员",
               checklistState: "CHANGED",
+              selfReview: true,
             }),
           ],
         }),
@@ -587,6 +608,7 @@ describe("contract preparation review reads and summaries", () => {
       decisionReason: "请补充付款节点。",
       reviewerName: "DEMO 复核员",
       checklistState: "CHANGED",
+      selfReview: true,
     });
 
     mocks.queryRaw.mockResolvedValue([
@@ -803,6 +825,10 @@ describe("contract preparation internal review migration, SQL, and UI boundaries
     expect(sql).toContain("app_list_contract_preparation_reviews_v1");
     expect(sql).toContain("'sales.manage'");
     expect(sql).toContain("'quote.review'");
+    expect(sql).toContain('v_submission."submittedById" = v_actor');
+    expect(sql).toContain('v_draft."createdById" = v_actor');
+    expect(sql).toContain('OR draft."createdById" = v_actor');
+    expect(sql).toContain('OR draft."createdById"=v_actor');
     expect(sql).toContain(
       'v_handoff."assignedToId" IS DISTINCT FROM v_actor',
     );
@@ -859,6 +885,15 @@ describe("contract preparation internal review migration, SQL, and UI boundaries
       "customer quote read exposes internal contract preparation review data",
     );
     expect(verification).toContain(
+      'v_draft."createdById" = v_actor',
+    );
+    expect(verification).toContain(
+      'draft."createdById" = v_actor',
+    );
+    expect(verification).toContain(
+      'draft."createdById"=v_actor',
+    );
+    expect(verification).toContain(
       "claim consumer allowlist lost existing read scopes or contract preparation review list",
     );
     expect(verification).toContain(
@@ -897,12 +932,19 @@ describe("contract preparation internal review migration, SQL, and UI boundaries
     expect(reviewerList).toContain("loadContractPreparationReviews");
     expect(reviewerList).toContain("PERMISSIONS.QUOTE_REVIEW");
     expect(reviewerList).toContain("负责销售不能复核自己的提交");
+    expect(reviewerList).toContain("data-review-card-self");
+    expect(reviewerList).toContain("本人创建或提交，不可复核");
+    expect(reviewerList).toContain("查看快照（只读）");
     expect(reviewerDetail).toContain("AdoptedConfigurationSummary");
     expect(reviewerDetail).toContain("ContractPreparationReviewDecisionForm");
     expect(reviewerDetail).toContain("data-contract-preparation-review-checklist-changed");
+    expect(reviewerDetail).toContain("data-review-self");
+    expect(reviewerDetail).toContain("创建人或复核提交人");
     expect(decisionForm).toContain("复核通过");
     expect(decisionForm).toContain("填写原因并退回");
     expect(decisionForm).toContain("/api/admin/contract-preparation-reviews/");
     expect(adminLayout).toContain("/admin/contract-preparation-reviews");
+    expect(panel).toContain("data-review-self={");
+    expect(panel).toContain("submission.selfReview");
   });
 });

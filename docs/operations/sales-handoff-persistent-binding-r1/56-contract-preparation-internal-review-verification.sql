@@ -342,6 +342,7 @@ BEGIN
   v_normalized := regexp_replace(v_definition, '\s+', ' ', 'g');
   IF position('actor_has_permission_v2( v_actor,''quote.review''' IN v_normalized) = 0
      OR position('v_submission."submittedById" = v_actor' IN v_normalized) = 0
+     OR position('v_draft."createdById" = v_actor' IN v_normalized) = 0
      OR position('v_handoff.status = ''CLOSED''' IN v_normalized) = 0
      OR position('CONTRACT_PREPARATION_REVIEW_CHECKLIST_CHANGED' IN v_normalized) = 0
      OR position('CONTRACT_PREPARATION_REVIEW_ALREADY_DECIDED' IN v_normalized) = 0
@@ -374,6 +375,8 @@ BEGIN
      OR position('contextState' IN v_normalized) = 0
      OR position('checklistState' IN v_normalized) = 0
      OR position('selfReview' IN v_normalized) = 0
+     OR position('s."submittedById" = v_actor' IN v_normalized) = 0
+     OR position('draft."createdById" = v_actor' IN v_normalized) = 0
      OR position('quotation_contract_preparation_review_decision' IN v_normalized) = 0
      OR position('quotation_contract_preparation_item_followup' IN v_normalized) = 0
      OR position('FROM public."product"' IN v_normalized) > 0 THEN
@@ -394,6 +397,9 @@ BEGIN
      OR position('checklistSnapshot' IN v_normalized) = 0
      OR position('latestFollowupId' IN v_normalized) = 0
      OR position('checklistState' IN v_normalized) = 0
+     OR position('selfReview' IN v_normalized) = 0
+     OR position('s."submittedById"=v_actor' IN v_normalized) = 0
+     OR position('draft."createdById"=v_actor' IN v_normalized) = 0
      OR position('quotation_contract_preparation_review_submission' IN v_normalized) = 0
      OR position('FROM public."product"' IN v_normalized) > 0 THEN
     RAISE EXCEPTION

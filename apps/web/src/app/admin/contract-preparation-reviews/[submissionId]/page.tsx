@@ -108,7 +108,11 @@ export default async function ContractPreparationReviewDetailPage({
         : "待内部复核";
 
   return (
-    <div className="space-y-6" data-contract-preparation-review-detail>
+    <div
+      className="space-y-6"
+      data-contract-preparation-review-detail
+      data-review-self={submission.selfReview ? "true" : "false"}
+    >
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <Link
@@ -157,7 +161,7 @@ export default async function ContractPreparationReviewDetailPage({
           className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950"
           data-contract-preparation-review-self
         >
-          当前账号是本次提交的负责销售，不能复核自己的提交。
+          当前账号是本次合同准备草稿的创建人或复核提交人，不能复核本次提交。
         </p>
       ) : null}
 
@@ -380,7 +384,7 @@ export default async function ContractPreparationReviewDetailPage({
         />
       ) : (
         <section className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-sm leading-6 text-slate-700">
-          当前提交不可复核：可能由本人提交，或报价/交接上下文已变为只读。
+          当前提交不可复核：本次草稿由本人创建或提交，或报价/交接上下文已变为只读。
         </section>
       )}
     </div>
