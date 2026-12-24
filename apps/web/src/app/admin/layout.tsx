@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { loadActor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { getDemoAdvisorDisplayName } from "@/modules/mvp/demo-survey-team";
 import { requirePageSession } from "@/modules/auth/page-session";
 
 import { LogoutButton } from "./logout-button";
@@ -62,7 +63,7 @@ export default async function AdminLayout({
                 勘察资料审核
               </Link>
             ) : null}
-            <span>{session.user.name}</span>
+            <span>{canViewSales ? getDemoAdvisorDisplayName(session.user.name) : session.user.name}</span>
             <LogoutButton />
           </nav>
         </div>

@@ -14,6 +14,26 @@ import {
   getScenarioPresentation,
 } from "../src/modules/workbench/presentation";
 
+import {
+  getDemoAdvisorDisplayName,
+  getProjectCustomerDisplayName,
+} from "../src/modules/mvp/demo-survey-team";
+
+describe("sales project display names", () => {
+  it("uses the same Chinese name as the demo customer-facing advisor card", () => {
+    expect(getDemoAdvisorDisplayName("DEMO_MOCK Preview Sales")).toBe("林嘉");
+    expect(getDemoAdvisorDisplayName("张明")).toBe("张明");
+  });
+
+  it("removes fixture markers only on demo customer records", () => {
+    const fixture = "DEMO_MOCK 退出登录验收客户（DEMO 账户）";
+    expect(getProjectCustomerDisplayName(fixture, true)).toBe("退出登录验收客户");
+    expect(getProjectCustomerDisplayName("DEMO_MOCK Preview Customer", true)).toBe("演示客户");
+    expect(getProjectCustomerDisplayName(fixture, false)).toBe(fixture);
+    expect(getProjectCustomerDisplayName("陈先生", false)).toBe("陈先生");
+  });
+});
+
 const currentRequirement = {
   id: "requirement-current",
   status: "CUSTOMER_CONFIRMED",

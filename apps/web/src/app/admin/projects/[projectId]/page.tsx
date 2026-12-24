@@ -40,6 +40,7 @@ import { AppError } from "@/server/http/errors";
 import { BuildingForm } from "./building-form";
 import { ProjectReviewerAssignmentPanel } from "./project-reviewer-assignment-panel";
 import { UnitForm } from "./unit-form";
+import { getProjectCustomerDisplayName } from "@/modules/mvp/demo-survey-team";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 import { StatusBadge } from "@/components/status-badge";
 
@@ -142,6 +143,7 @@ export default async function ProjectDetailPage({
   const classification = getDataClassificationPresentation(
     project.dataClassification,
   );
+  const isDemo = project.dataClassification === "DEMO_MOCK";
   const workbench = buildProjectWorkbench({
     projectStatus: project.status,
     requirement,
@@ -198,12 +200,12 @@ export default async function ProjectDetailPage({
           <div>
             <dt className="text-slate-500">客户</dt>
             <dd className="mt-1">
-              {project.customer.organizationName}
+              {getProjectCustomerDisplayName(project.customer.organizationName, isDemo)}
             </dd>
           </div>
           <div>
             <dt className="text-slate-500">联系人</dt>
-            <dd className="mt-1">{project.customer.contactName}</dd>
+            <dd className="mt-1">{getProjectCustomerDisplayName(project.customer.contactName, isDemo)}</dd>
           </div>
           <div>
             <dt className="text-slate-500">地址</dt>
@@ -243,6 +245,7 @@ export default async function ProjectDetailPage({
         </Link>
       </div>
       <ProjectWorkbenchSummary
+        appearance="sales"
         actionHref={actionHref}
         workbench={workbench}
       />
