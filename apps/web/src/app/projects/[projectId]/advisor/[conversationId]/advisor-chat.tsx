@@ -695,6 +695,16 @@ export function AdvisorChat({
       error: null,
     })),
   ];
+  // 引导对话进入资料核对时带上来源上下文，核对页据此可返回同一会话并保留 ?guided=1。
+  const advisorExtractionQuery = guided
+    ? "from=advisor&" +
+      `advisorConversationId=${encodeURIComponent(conversationId)}` +
+      "&guided=1"
+    : null;
+  const withAdvisorReturn = (href: string): string =>
+    advisorExtractionQuery
+      ? `${href}${href.includes("?") ? "&" : "?"}${advisorExtractionQuery}`
+      : href;
   const hasGuidedChoices = guided && requirement?.installationScenario === "OLD_BUILDING_ADDITION";
   const readyToReview = Boolean(requirement && requirement.missingFields.length === 0);
   const questions = hasGuidedChoices && requirement.status === "DRAFT"
@@ -880,7 +890,7 @@ export function AdvisorChat({
                             <Link
                               className="text-sm font-medium text-cyan-800 underline underline-offset-2"
                               data-advisor-attachment-review
-                              href={card.extractionHref}
+                              href={withAdvisorReturn(card.extractionHref)}
                             >
                               查看识别结果
                             </Link>

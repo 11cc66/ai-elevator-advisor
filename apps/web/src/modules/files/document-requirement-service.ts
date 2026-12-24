@@ -14,6 +14,7 @@ import {
 
 import {
   buildRequirementDraftFromConfirmedDocumentFields,
+  mergeConfirmedDocumentFieldsIntoRequirement,
   type ConfirmedDocumentField,
 } from "./document-requirement-fields";
 
@@ -160,12 +161,16 @@ export async function createRequirementFromExtraction(input: {
         userId: input.actorUserId,
       })
     ).id;
+  const mergedFields = mergeConfirmedDocumentFieldsIntoRequirement({
+    current: current?.fields ?? null,
+    document: built.fields,
+  });
   const requirement = await createRequirementVersion({
     projectId: input.projectId,
     conversationId,
     installationScenario: projectType,
-    fields: built.fields,
-    missingFields: built.missingFields,
+    fields: mergedFields,
+    missingFields: mergedFields.missingFields,
     createdById: input.actorUserId,
     source: "USER_EDIT",
     expectedVersion: current?.version,

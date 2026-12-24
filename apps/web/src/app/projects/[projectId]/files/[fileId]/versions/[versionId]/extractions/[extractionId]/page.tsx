@@ -118,6 +118,9 @@ export default async function ExtractionDetailPage({
     returnQ?: string | string[];
     returnStatus?: string | string[];
     projectListReturnTo?: string | string[];
+    from?: string | string[];
+    advisorConversationId?: string | string[];
+    guided?: string | string[];
   }>;
 }) {
   const { projectId, fileId, versionId, extractionId } = await params;
@@ -125,6 +128,16 @@ export default async function ExtractionDetailPage({
   const targetFieldId = Array.isArray(query.field)
     ? query.field[0]
     : query.field;
+  const fromAdvisor = firstQueryValue(query.from) === "advisor";
+  const advisorConversationId = firstQueryValue(query.advisorConversationId);
+  const advisorGuided = firstQueryValue(query.guided) === "1";
+  const advisorReturnHref =
+    fromAdvisor &&
+    advisorConversationId !== undefined &&
+    /^[A-Za-z0-9_-]+$/.test(advisorConversationId)
+      ? `/projects/${projectId}/advisor/${advisorConversationId}` +
+        (advisorGuided ? "?guided=1" : "")
+      : null;
   const returnHref = buildDocumentDiffReturnHref({
     projectId,
     baselineExtractionId: firstQueryValue(query.returnBaseline),
@@ -153,6 +166,9 @@ export default async function ExtractionDetailPage({
       "returnQ",
       "returnStatus",
       "projectListReturnTo",
+      "from",
+      "advisorConversationId",
+      "guided",
     ],
   );
   const { actor } = await requireProjectPageAccess(
@@ -225,6 +241,15 @@ export default async function ExtractionDetailPage({
         >
           ← 返回文件详情
         </Link>
+        {advisorReturnHref ? (
+          <Link
+            className="inline-flex rounded-lg bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
+            data-advisor-return="true"
+            href={advisorReturnHref}
+          >
+            ← 返回顾问对话
+          </Link>
+        ) : null}
         {returnHref ? (
           <Link
             className="inline-flex rounded-lg bg-cyan-800 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700"
@@ -461,6 +486,7 @@ export default async function ExtractionDetailPage({
           disabledReason={requirementDisabledReason}
           extractionId={extraction.id}
           fileId={fileId}
+          guided={Boolean(advisorReturnHref && advisorGuided)}
           projectId={projectId}
           versionId={versionId}
         />
