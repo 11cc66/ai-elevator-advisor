@@ -740,8 +740,20 @@ export function AdvisorChat({
       .join(" · ") || "回答顾问后，已整理的楼栋情况会出现在这里。";
 
   return (
-    <div className={guided ? "mx-auto grid max-w-2xl gap-5" : "grid gap-6 lg:grid-cols-[1.4fr_1fr]"}>
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+    <div
+      className={
+        guided
+          ? "grid w-full min-w-0 gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:items-start lg:gap-6"
+          : "grid gap-6 lg:grid-cols-[1.4fr_1fr]"
+      }
+    >
+      <section
+        className={
+          guided
+            ? "min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+            : "rounded-2xl border border-slate-200 bg-white p-5"
+        }
+      >
         {guided ? (
           <h2
             className="onboarding-step-fade mb-4 text-base font-semibold text-slate-900"
@@ -751,7 +763,7 @@ export function AdvisorChat({
           </h2>
         ) : null}
         <div
-          className={guided ? "max-h-[45vh] overflow-y-auto" : undefined}
+          className={guided ? "max-h-[45vh] overflow-y-auto lg:max-h-[58vh]" : undefined}
           data-advisor-transcript
           aria-live="polite"
           ref={transcriptRef}
@@ -967,9 +979,15 @@ export function AdvisorChat({
         </div>
       </section>
 
-      <aside className="space-y-4">
+      <aside className={guided ? "min-w-0 space-y-4" : "space-y-4"}>
         {guided ? (
-          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <section
+        className={
+          guided
+            ? "min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+            : "rounded-2xl border border-slate-200 bg-white p-5"
+        }
+      >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2
                 className="onboarding-step-fade font-semibold"
@@ -998,7 +1016,15 @@ export function AdvisorChat({
             ) : null}
           </section>
         ) : null}
-        <section className={guided && !showFields && !readyToReview ? "hidden" : "rounded-2xl border border-slate-200 bg-white p-5"}>
+        <section
+          className={
+            guided && !showFields && !readyToReview
+              ? "hidden"
+              : guided
+                ? "min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+                : "rounded-2xl border border-slate-200 bg-white p-5"
+          }
+        >
           {!guided ? <h2 className="text-lg font-semibold">结构化需求</h2> : null}
           <div className={guided && !showFields ? "hidden" : undefined} id="requirement-editor">
           {scenario ? (

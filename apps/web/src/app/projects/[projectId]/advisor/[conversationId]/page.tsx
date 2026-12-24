@@ -35,7 +35,7 @@ export default async function ConversationPage({
     : { attachments: [], totalCount: 0 };
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
+    <main className="mx-auto min-h-screen w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
       <Link className="text-sm text-cyan-800" href={`/projects/${projectId}/advisor${guided ? "?guided=1" : ""}`}>
         ← 返回顾问会话列表
       </Link>
