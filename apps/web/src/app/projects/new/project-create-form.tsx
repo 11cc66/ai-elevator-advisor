@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { FormFeedback } from "@/components/form-feedback";
 import { navigateWithOnboardingFade } from "@/components/onboarding-transition";
 
+import { MainlandAddressField } from "./mainland-address-field";
+
 interface CreateResult {
   project: { id: string };
 }
@@ -25,7 +27,7 @@ export function ProjectCreateForm({ guided = false }: { guided?: boolean }) {
     const name = String(form.get("name") ?? "").trim();
     const address = String(form.get("address") ?? "").trim();
     if (!name || !address) {
-      setError("请填写项目名称和地址。");
+      setError(guided ? "请填写楼栋名称，并选择地区或手动填写地址。" : "请填写项目名称和地址。");
       return;
     }
     setPending(true);
@@ -83,16 +85,20 @@ export function ProjectCreateForm({ guided = false }: { guided?: boolean }) {
           required
         />
       </label>
-      <label className="space-y-2 text-sm font-medium">
-        <span>{guided ? "楼栋所在地址" : "项目地址"}</span>
-        <input
-          className="admin-input"
-          disabled={pending}
-          maxLength={300}
-          name="address"
-          required
-        />
-      </label>
+      {guided ? (
+        <MainlandAddressField disabled={pending} />
+      ) : (
+        <label className="space-y-2 text-sm font-medium">
+          <span>项目地址</span>
+          <input
+            className="admin-input"
+            disabled={pending}
+            maxLength={300}
+            name="address"
+            required
+          />
+        </label>
+      )}
       {guided ? null : (
         <label className="space-y-2 text-sm font-medium">
           <span>安装场景</span>

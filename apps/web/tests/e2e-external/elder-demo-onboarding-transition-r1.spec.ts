@@ -146,8 +146,9 @@ test("new customer walks welcome to plan with 200ms fades, stable inputs, back a
 
     const nameInput = page.getByLabel("楼栋名称");
     await nameInput.fill(buildingName);
+    await page.getByRole("button", { name: "列表里找不到？手动填写" }).click();
     await page
-      .getByLabel("楼栋所在地址")
+      .getByLabel("手动填写完整地址")
       .fill("中国广东省广州市越秀区 DEMO_MOCK 引导合成地址");
     await expect(nameInput).toHaveValue(buildingName);
     await expect(page.getByLabel("安装场景")).toHaveCount(0);

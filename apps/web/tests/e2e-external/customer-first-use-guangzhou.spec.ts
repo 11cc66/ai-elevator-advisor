@@ -194,7 +194,7 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
   const otherCustomerUsername = `demo_gz_other_${suffix}`;
   const projectName = `DEMO_MOCK 广州旧楼加装首次使用 ${suffix.toUpperCase()}`;
   const projectAddress =
-    "中国广东省广州市越秀区 DEMO_MOCK 首次使用合成地址";
+    "DEMO_MOCK 首次使用合成地址";
   const screenshotRoot = path.resolve(
     process.env.E2E_SCREENSHOT_DIR ??
       "test-results/customer-first-use-guangzhou",
@@ -264,7 +264,16 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
       page.getByRole("heading", { name: "你想给哪栋楼加装电梯？" }),
     ).toBeVisible();
     await page.getByLabel("楼栋名称").fill(projectName);
-    await page.getByLabel("楼栋所在地址").fill(projectAddress);
+    await page.getByRole("button", { name: /选择所在地区/ }).click();
+    const regionPicker = page.getByRole("dialog");
+    for (const district of ["广东省", "广州市", "越秀区", "北京街道"]) {
+      await regionPicker.getByRole("button", { name: district, exact: true }).click();
+    }
+    await regionPicker.getByRole("button", { name: "确认地区", exact: true }).click();
+    await page.getByLabel("详细地址（选填）").fill(projectAddress);
+    await expect(page.locator('input[name="address"]')).toHaveValue(
+      `广东省 广州市 越秀区 北京街道 ${projectAddress}`,
+    );
     await page.screenshot({
       path: path.join(
         screenshotRoot,
