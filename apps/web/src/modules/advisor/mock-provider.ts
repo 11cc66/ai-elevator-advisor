@@ -4,6 +4,7 @@ import type {
   RequirementMissingFieldKey,
 } from "@elevator/contracts";
 
+import { buildAdvisorReviewReply, describeAdvisorFacts } from "./guided-questions";
 import { deriveMissingRequirementFields } from "./missing-fields";
 
 export type AdvisorProviderSource =
@@ -942,14 +943,13 @@ export class MockAIProvider {
       merged,
     );
     const missing = unique(detectedMissing);
-    const answeredCount =
-      Object.keys(patch).length - 1 + extracted.clears.length;
-    const acknowledgements =
-      answeredCount > 0
-        ? `已记录 ${answeredCount} 项需求信息。`
-        : "我已收到，但还没有识别出新的结构化字段。";
-    const limitation =
-      "这是 Mock AI 的确定性演示回复，不代表真实模型判断。";
+    const facts = describeAdvisorFacts(patch);
+    const hasUpdates = Object.keys(patch).length > 1 || extracted.clears.length > 0;
+    const acknowledgement = facts.length > 0
+      ? `我记下了这些信息：${facts.join("、")}。`
+      : hasUpdates
+        ? "这次的补充已更新到需求草稿。"
+        : "我收到了，暂时还没找到能填进需求的内容。";
     const clarification =
       extracted.clarifications.length > 0
         ? `以下字段存在冲突、问题或无法可靠判断陈述意图：${extracted.clarifications
@@ -958,12 +958,14 @@ export class MockAIProvider {
         : extracted.ambiguousQuestion
           ? "无法可靠判断陈述意图，请使用明确陈述或在表单中补充。"
           : "";
-    const question = missing[0]
-      ? `${clarification}为了继续，请补充：${questions[missing[0]] ?? missing[0]}`
-      : `${clarification}需求信息已基本齐全，请核对结构化需求并确认。`;
+    const answer = clarification
+      ? acknowledgement + clarification
+      : missing[0]
+        ? acknowledgement + (questions[missing[0]] ?? missing[0])
+        : hasUpdates ? buildAdvisorReviewReply(merged) : acknowledgement + "你也可以先核对已记录的需求。";
 
     return {
-      answerText: `${acknowledgements}${question}${limitation}`,
+      answerText: `${answer}（Mock AI 演示）`,
       requirementPatch: patch,
       requirementClears: extracted.clears,
       clarificationFields: extracted.clarifications,

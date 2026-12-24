@@ -317,7 +317,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       page.getByRole("button", { name: "确认需求" }),
     ).toBeDisabled();
     await expect(
-      page.getByText("需求信息已基本齐全，请核对结构化需求并确认。"),
+      page.getByText("你可以先核对，确认后就能查看初步方案。"),
     ).toBeVisible();
 
     await page.locator('input[name="floorCount"]').fill("8");

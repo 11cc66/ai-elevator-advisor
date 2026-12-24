@@ -91,3 +91,62 @@ export function getGuidedQuestions(
   }
   return active;
 }
+
+const budgetInTenThousands = new Intl.NumberFormat("zh-CN", {
+  maximumFractionDigits: 6,
+  useGrouping: false,
+});
+
+function describeBudget({ budgetMin, budgetMax }: Partial<RequirementDraft>): string | undefined {
+  if (budgetMin !== undefined && budgetMax !== undefined) {
+    return `预算 ${budgetInTenThousands.format(budgetMin / 10_000)}–${budgetInTenThousands.format(budgetMax / 10_000)} 万元`;
+  }
+  if (budgetMax !== undefined) {
+    return `预算上限 ${budgetInTenThousands.format(budgetMax / 10_000)} 万元`;
+  }
+  if (budgetMin !== undefined) {
+    return `预算下限 ${budgetInTenThousands.format(budgetMin / 10_000)} 万元`;
+  }
+}
+
+export function describeAdvisorFacts(fields: Partial<RequirementDraft>): string[] {
+  return [
+    fields.buildingUse && `用途为${fields.buildingUse}`,
+    fields.floorCount !== undefined && `建筑共 ${fields.floorCount} 层`,
+    fields.stopCount !== undefined && `预计停 ${fields.stopCount} 站`,
+    fields.floorHeight !== undefined
+      ? `层高约 ${fields.floorHeight} 米`
+      : fields.buildingHeight !== undefined && `建筑总高约 ${fields.buildingHeight} 米`,
+    describeBudget(fields),
+    fields.externalInstallationAllowed === undefined
+      ? undefined
+      : fields.externalInstallationAllowed ? "可考虑外装" : "不允许外装",
+  ].filter((fact): fact is string => Boolean(fact));
+}
+
+export function buildAdvisorReviewReply(fields: Partial<RequirementDraft>): string {
+  return `我整理好了目前的需求：${describeAdvisorFacts(fields).join("、")}。你可以先核对，确认后就能查看初步方案。具体安装条件还需要现场勘察。`;
+}
+
+export function buildGuidedChoiceReply(
+  choice: GuidedChoice,
+  fields: Partial<RequirementDraft>,
+  missingFields: readonly string[],
+): string {
+  const picked = choice.fields;
+  const location = picked.siteConditions !== undefined
+    ? `先记下你倾向的位置：${choice.label}。`
+    : "";
+  if (missingFields.length === 0) {
+    return location
+      ? `${location}\n${buildAdvisorReviewReply(fields)}`
+      : buildAdvisorReviewReply(fields);
+  }
+  if (location) return `${location}具体能否装在这里，还要现场核实。`;
+  if (picked.buildingUse) return `明白，这栋楼主要用作${picked.buildingUse}。`;
+  if (picked.floorCount !== undefined) return `楼栋层数记为 ${picked.floorCount} 层。`;
+  if (picked.floorHeight !== undefined) return `层高先按约 ${picked.floorHeight} 米记录。`;
+  if (picked.budgetMax !== undefined) return `我会按${describeBudget(picked)}来做初步比较。`;
+  if (picked.stopCount !== undefined) return `电梯预计停 ${picked.stopCount} 站，我单独记下了。`;
+  return `了解，我先记下「${choice.label}」。`;
+}

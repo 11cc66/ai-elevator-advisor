@@ -23,7 +23,10 @@ import {
   applyManualRequirementFieldSources,
   clearRequirementFields,
 } from "@/modules/files/document-requirement-fields";
-import { getGuidedQuestions } from "./guided-questions";
+import {
+  buildGuidedChoiceReply,
+  getGuidedQuestions,
+} from "./guided-questions";
 import { deriveMissingRequirementFields } from "./missing-fields";
 import {
   isDeepSeekAdvisorEnabled,
@@ -67,18 +70,12 @@ export async function startAdvisorConversation(input: {
       createdById: input.userId,
       source: "MOCK_AI",
     });
-    const initialQuestions = getMissingFieldQuestions(
-      missingFields,
-      missingFields.length,
-    );
+    const [firstQuestion] = getMissingFieldQuestions(missingFields, 1);
     await appendMessage({
       conversationId: conversation.id,
       role: "ASSISTANT",
       provider: "MOCK",
-      content:
-        "您好，我是 Mock AI 电梯顾问。当前还需要确认：\n" +
-        initialQuestions.map((question) => `· ${question}`).join("\n") +
-        "\n以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
+      content: `你好，我来帮你把电梯需求理一理。我们先了解一下这栋楼。${firstQuestion ?? ""}`,
     });
   } else {
     await appendMessage({
@@ -86,8 +83,7 @@ export async function startAdvisorConversation(input: {
       role: "ASSISTANT",
       provider: "MOCK",
       content:
-        "顾问会话已建立。现有需求仍会保留，您可以继续补充或更正。\n" +
-        "以上信息仅用于初步沟通，最终方案仍需专业现场勘察。",
+        "我们接着上次的资料聊。已经填过的信息都保留了，有变化可以直接告诉我。",
     });
   }
   return conversation;
@@ -152,7 +148,7 @@ export async function sendAdvisorMessage(input: {
       updatedAt: occurredAt,
     });
     const missingFields = deriveMissingRequirementFields(current.installationScenario, updated.fields);
-    const answerText = "已记录你的选择。";
+    const answerText = buildGuidedChoiceReply(choice, updated.fields, missingFields);
     return finishAdvisorRequirementTurn({
       projectId: input.projectId,
       conversationId: input.conversationId,

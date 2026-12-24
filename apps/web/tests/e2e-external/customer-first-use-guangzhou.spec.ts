@@ -466,7 +466,7 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
     });
     expect(followUpTurn.requirement.missingFields).toEqual([]);
     expect(followUpTurn.assistantMessage.content).toContain(
-      "需求信息已基本齐全",
+      "我整理好了目前的需求",
     );
     expect(followUpTurn.assistantMessage.content).not.toContain(
       "客户期望的设备与安装总预算范围",

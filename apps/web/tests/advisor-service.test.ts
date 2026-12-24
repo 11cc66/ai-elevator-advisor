@@ -82,17 +82,14 @@ describe("startAdvisorConversation", () => {
       expect(creation.missingFields).toEqual(
         creation.fields.missingFields,
       );
-      if (specificField) {
-        const questionFragment =
-          specificField === "drawingStatus"
-            ? "图纸"
-            : "现有电梯";
-        expect(mocks.appendMessage).toHaveBeenCalledWith(
-          expect.objectContaining({
-            content: expect.stringContaining(questionFragment),
-          }),
-        );
-      }
+      expect(mocks.appendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: "MOCK",
+          content: expect.stringMatching(/这栋建筑主要用于住宅[^？]+？$/),
+        }),
+      );
+      const welcome = mocks.appendMessage.mock.calls[0]?.[0].content;
+      expect(welcome.match(/？/g)).toHaveLength(1);
     },
   );
 });
@@ -390,6 +387,10 @@ describe("guided advisor choices", () => {
         expectedRequirementVersion: 4,
         source: "USER_EDIT",
         userMessage: expect.objectContaining({ content: "住宅" }),
+        assistantMessage: expect.objectContaining({
+          content: "明白，这栋楼主要用作住宅。",
+          structuredPayload: { guidedChoiceId: "use-0", providerSource: "GUIDED_CHOICE" },
+        }),
         fields: expect.objectContaining({
           buildingUse: "住宅",
           floorCount: 8,
@@ -401,6 +402,46 @@ describe("guided advisor choices", () => {
         }),
       }),
     );
+  });
+
+  it("summarizes recorded values when the last required answer is supplied", async () => {
+    mocks.getLatestRequirement.mockResolvedValue({
+      id: "requirement-v4",
+      version: 4,
+      status: "DRAFT",
+      installationScenario: "OLD_BUILDING_ADDITION",
+      fields: {
+        buildingUse: "住宅",
+        floorCount: 8,
+        stopCount: 7,
+        floorHeight: 3,
+        externalInstallationAllowed: false,
+      },
+    });
+
+    await sendAdvisorMessage({ ...input, guidedChoiceId: "budget-36" });
+    const turn = mocks.finishAdvisorRequirementTurn.mock.calls[0]?.[0];
+    expect(turn.missingFields).toEqual([]);
+    expect(turn.assistantMessage.content).toContain("建筑共 8 层、预计停 7 站");
+    expect(turn.assistantMessage.content).toContain("预算上限 36 万元");
+    expect(turn.assistantMessage.content).toContain("现场勘察");
+    expect(turn.assistantMessage.content).not.toContain("？");
+  });
+
+  it("acknowledges the budget without repeating the next question or guessing stops", async () => {
+    mocks.getLatestRequirement.mockResolvedValue({
+      id: "requirement-v4",
+      version: 4,
+      status: "DRAFT",
+      installationScenario: "OLD_BUILDING_ADDITION",
+      fields: { buildingUse: "住宅", floorCount: 8, floorHeight: 3 },
+    });
+
+    await sendAdvisorMessage({ ...input, guidedChoiceId: "budget-36" });
+    const turn = mocks.finishAdvisorRequirementTurn.mock.calls[0]?.[0];
+    expect(turn.missingFields).toContain("externalInstallationAllowed");
+    expect(turn.fields.stopCount).toBeUndefined();
+    expect(turn.assistantMessage.content).toBe("我会按预算上限 36 万元来做初步比较。");
   });
 
   it("rejects stale and unavailable selections without persisting a turn", async () => {
