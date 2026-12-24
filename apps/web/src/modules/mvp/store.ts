@@ -438,7 +438,7 @@ export async function finishAdvisorRequirementTurn(input: {
   fields: RequirementDraft;
   missingFields: string[];
   createdById: string;
-  source: "MOCK_AI";
+  source: "MOCK_AI" | "USER_EDIT";
   occurredAt: Date;
   userMessage: {
     id: string;

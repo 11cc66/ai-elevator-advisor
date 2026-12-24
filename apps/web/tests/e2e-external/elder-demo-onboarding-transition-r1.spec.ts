@@ -204,6 +204,18 @@ test("new customer walks welcome to plan with 200ms fades, stable inputs, back a
       ).__onboardingTextarea = element;
     });
 
+    const useQuestion = page.locator('[data-guided-question="buildingUse"]');
+    await expect(useQuestion.getByRole("button", { name: "提交选择" })).toBeDisabled();
+    const choiceResponsePromise = page.waitForResponse((response) =>
+      response.request().method() === "POST" && response.url().endsWith("/messages"),
+    );
+    await useQuestion.getByRole("radio", { name: "住宅", exact: true }).check();
+    await useQuestion.getByRole("button", { name: "提交选择" }).click();
+    const choiceResponse = await choiceResponsePromise;
+    expect(choiceResponse.status(), await choiceResponse.text()).toBe(201);
+    expect((await choiceResponse.json()).requirement.fields.buildingUse).toBe("住宅");
+    await expect(page.locator('[data-guided-question="floorCount"]')).toBeVisible();
+
     const firstMessagePromise = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&

@@ -20,8 +20,10 @@ import {
 } from "../mvp/store";
 import {
   applyAdvisorRequirementFieldSources,
+  applyManualRequirementFieldSources,
   clearRequirementFields,
 } from "@/modules/files/document-requirement-fields";
+import { getGuidedQuestions } from "./guided-questions";
 import { deriveMissingRequirementFields } from "./missing-fields";
 import {
   isDeepSeekAdvisorEnabled,
@@ -96,6 +98,7 @@ export async function sendAdvisorMessage(input: {
   conversationId: string;
   userId: string;
   content: string;
+  guidedChoiceId?: string;
   expectedRequirementVersion?: number;
 }) {
   const belongs = await conversationBelongsToProject(
@@ -132,6 +135,45 @@ export async function sendAdvisorMessage(input: {
     current.fields;
   const occurredAt = new Date();
   const userMessageId = randomUUID();
+  if (input.guidedChoiceId !== undefined) {
+    const missing = deriveMissingRequirementFields(current.installationScenario, currentFields);
+    const choice = current.installationScenario === "OLD_BUILDING_ADDITION" && current.status === "DRAFT"
+      ? getGuidedQuestions(currentFields, missing).flatMap((question) => question.choices)
+        .find((option) => option.id === input.guidedChoiceId)
+      : undefined;
+    if (!choice) {
+      throw new AppError("ADVISOR_CHOICE_UNAVAILABLE", "此选项已不适用，请查看当前问题。", 400);
+    }
+    const updated = applyManualRequirementFieldSources({
+      current: { ...currentFields, installationScenario: current.installationScenario },
+      fieldUpdates: choice.fields,
+      requestId: userMessageId,
+      actorUserId: input.userId,
+      updatedAt: occurredAt,
+    });
+    const missingFields = deriveMissingRequirementFields(current.installationScenario, updated.fields);
+    const answerText = "已记录你的选择。";
+    return finishAdvisorRequirementTurn({
+      projectId: input.projectId,
+      conversationId: input.conversationId,
+      expectedRequirementId: current.id,
+      expectedRequirementVersion: current.version,
+      installationScenario: current.installationScenario,
+      fields: requirementDraftSchema.parse({
+        ...updated.fields, missingFields, professionalReviewRequired: true,
+      }),
+      missingFields,
+      createdById: input.userId,
+      source: "USER_EDIT",
+      occurredAt,
+      userMessage: { id: userMessageId, content: choice.label },
+      assistantMessage: {
+        id: randomUUID(),
+        content: answerText,
+        structuredPayload: { guidedChoiceId: choice.id, providerSource: "GUIDED_CHOICE" },
+      },
+    });
+  }
   const deepSeekEnabled = isDeepSeekAdvisorEnabled({
     projectId: input.projectId,
     scenario: current.installationScenario,

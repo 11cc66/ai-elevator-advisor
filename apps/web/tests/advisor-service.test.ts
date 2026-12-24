@@ -358,3 +358,56 @@ describe("sendAdvisorMessage provider source", () => {
     );
   });
 });
+
+describe("guided advisor choices", () => {
+  const input = {
+    projectId: "project-1",
+    conversationId: "conversation-1",
+    userId: "customer-1",
+    content: "ignored client label",
+    expectedRequirementVersion: 4,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.conversationBelongsToProject.mockResolvedValue(true);
+    mocks.getLatestRequirement.mockResolvedValue({
+      id: "requirement-v4",
+      version: 4,
+      status: "DRAFT",
+      installationScenario: "OLD_BUILDING_ADDITION",
+      fields: { floorCount: 8, budgetMin: 350_000, budgetMax: 360_000 },
+    });
+    mocks.finishAdvisorRequirementTurn.mockImplementation(async (turn) => turn);
+  });
+
+  it("saves an actual customer choice without model parsing and leaves all other answers intact", async () => {
+    const provider = vi.spyOn(MockAIProvider.prototype, "reply");
+    await sendAdvisorMessage({ ...input, guidedChoiceId: "use-0" });
+    expect(provider).not.toHaveBeenCalled();
+    expect(mocks.finishAdvisorRequirementTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRequirementVersion: 4,
+        source: "USER_EDIT",
+        userMessage: expect.objectContaining({ content: "住宅" }),
+        fields: expect.objectContaining({
+          buildingUse: "住宅",
+          floorCount: 8,
+          budgetMin: 350_000,
+          budgetMax: 360_000,
+          fieldProvenance: expect.objectContaining({
+            buildingUse: expect.objectContaining({ kind: "MANUAL_ENTRY", value: "住宅" }),
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("rejects stale and unavailable selections without persisting a turn", async () => {
+    await expect(sendAdvisorMessage({ ...input, guidedChoiceId: "use-0", expectedRequirementVersion: 3 }))
+      .rejects.toMatchObject({ code: "REQUIREMENT_VERSION_CONFLICT" });
+    await expect(sendAdvisorMessage({ ...input, guidedChoiceId: "floors-6" }))
+      .rejects.toMatchObject({ code: "ADVISOR_CHOICE_UNAVAILABLE" });
+    expect(mocks.finishAdvisorRequirementTurn).not.toHaveBeenCalled();
+  });
+});

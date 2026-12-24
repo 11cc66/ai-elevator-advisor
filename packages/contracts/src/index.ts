@@ -501,6 +501,7 @@ export const advisorCreateSchema = z.object({
 
 export const advisorMessageRequestSchema = z.object({
   content: z.string().trim().min(1).max(4_000),
+  guidedChoiceId: z.string().min(1).max(80).optional(),
   expectedRequirementVersion: z.number().int().positive().optional(),
 });
 

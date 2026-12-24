@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { requirementMissingFieldKeySchema } from "@elevator/contracts";
 
 import { FormFeedback } from "@/components/form-feedback";
 import { navigateWithOnboardingFade } from "@/components/onboarding-transition";
@@ -16,7 +15,7 @@ import {
   type RequirementFormFieldKey,
   type RequirementFormValues,
 } from "@/modules/advisor/form-state";
-import { getMissingFieldQuestions } from "@/modules/advisor/mock-provider";
+import { getGuidedQuestions } from "@/modules/advisor/guided-questions";
 import {
   validateRequirementForm,
   type RequirementNumericField,
@@ -29,6 +28,8 @@ import {
   getRequirementStatusPresentation,
   getScenarioPresentation,
 } from "@/modules/workbench/presentation";
+
+import { GuidedQuestionCard } from "./guided-question-card";
 
 interface Message {
   id: string;
@@ -69,6 +70,9 @@ export function AdvisorChat({
   const [text, setText] = useState("");
   const [showFields, setShowFields] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const textInputRef = useRef<HTMLTextAreaElement>(null);
+  const siteConditionsInputRef = useRef<HTMLTextAreaElement>(null);
+  const [deferredQuestions, setDeferredQuestions] = useState<string[]>([]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -179,9 +183,10 @@ export function AdvisorChat({
     );
   }
 
-  async function send() {
-    if (pending || !text.trim()) return;
-    if (text.trim().length > 4_000) {
+  async function send(content = text, guidedChoiceId?: string) {
+    const submitted = content.trim();
+    if (pending || !submitted) return;
+    if (submitted.length > 4_000) {
       setErrorScope("chat");
       setError("消息不能超过 4000 个字符。");
       return;
@@ -197,7 +202,8 @@ export function AdvisorChat({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            content: text.trim(),
+            content: submitted,
+            guidedChoiceId,
             expectedRequirementVersion: requirement?.version,
           }),
         },
@@ -223,7 +229,7 @@ export function AdvisorChat({
         {
           id: `local-user-${Date.now()}`,
           role: "USER",
-          content: text.trim(),
+          content: submitted,
           provider: "MOCK",
           createdAt: new Date().toISOString(),
         },
@@ -233,11 +239,15 @@ export function AdvisorChat({
         preserveDirty: true,
       });
       setConflictFields(synchronised.reviewFields);
-      setText("");
+      if (!guidedChoiceId) setText("");
       setSuccess(
         synchronised.reviewFields.length > 0
           ? null
-          : "Mock AI 已更新结构化需求。",
+          : guidedChoiceId
+            ? "已记录选择。"
+            : body.assistantMessage.provider === "MOCK"
+              ? "Mock AI 已更新结构化需求。"
+              : "顾问已更新结构化需求。",
       );
     } catch (sendError) {
       if (
@@ -436,17 +446,23 @@ export function AdvisorChat({
     }
   }
 
-  const awaitingFirstAnswer = guided && messages.every((message) => message.role !== "USER");
+  const hasGuidedChoices = guided && requirement?.installationScenario === "OLD_BUILDING_ADDITION";
   const readyToReview = Boolean(requirement && requirement.missingFields.length === 0);
-  const firstMissingField = requirementMissingFieldKeySchema.safeParse(
-    requirement?.missingFields[0],
-  );
-  const firstQuestion = firstMissingField.success
-    ? getMissingFieldQuestions([firstMissingField.data], 1)[0]
-    : undefined;
+  const questions = hasGuidedChoices && requirement.status === "DRAFT"
+    ? getGuidedQuestions(requirement.fields, requirement.missingFields)
+    : [];
+  const activeQuestion = questions.find((question) => !deferredQuestions.includes(question.id));
+  const skippedRequired = questions.some((question) => !question.optional && deferredQuestions.includes(question.id));
+  const displayedMessages = hasGuidedChoices && messages[0]?.role === "ASSISTANT"
+    ? messages.slice(1)
+    : messages;
   const guidedSummaryText =
     [
       formValues.buildingUse,
+      formValues.externalInstallationAllowed === "true"
+        ? "可考虑外装"
+        : formValues.externalInstallationAllowed === "false" ? "不允许外装" : "",
+      formValues.siteConditions.split("\n").find((line) => line.startsWith("客户安装位置意向：")),
       formValues.floorCount ? `建筑 ${formValues.floorCount} 层` : "",
       formValues.stopCount ? `实际停 ${formValues.stopCount} 站` : "",
       formValues.floorHeight ? `层高 ${formValues.floorHeight} 米` : "",
@@ -476,13 +492,7 @@ export function AdvisorChat({
           </h2>
         ) : null}
         <div className={guided ? "max-h-[45vh] space-y-4 overflow-y-auto" : "space-y-4"} aria-live="polite" ref={transcriptRef}>
-          {awaitingFirstAnswer ? (
-            <p className="onboarding-step-fade rounded-xl bg-cyan-50 p-4 text-sm leading-7 text-slate-900">
-              {firstQuestion ?? "这栋楼目前是什么情况？"}
-              <span className="mt-1 block text-slate-700">也可以把你知道的情况一起告诉我。</span>
-            </p>
-          ) : null}
-          {(awaitingFirstAnswer ? [] : messages).map((message) => (
+          {displayedMessages.map((message) => (
             <div
               className={`rounded-xl p-4 ${guided ? "onboarding-step-fade " : ""}${
                 message.role === "USER"
@@ -498,6 +508,14 @@ export function AdvisorChat({
                     provider: message.provider,
                     structuredPayload: message.structuredPayload,
                   });
+                  if (
+                    message.structuredPayload &&
+                    typeof message.structuredPayload === "object" &&
+                    "providerSource" in message.structuredPayload &&
+                    message.structuredPayload.providerSource === "GUIDED_CHOICE"
+                  ) {
+                    return <p className="mt-2 text-xs text-slate-600">来自你的选择</p>;
+                  }
                   return (
                     <p
                       className="mt-2 text-[11px] tracking-wide opacity-70"
@@ -515,14 +533,40 @@ export function AdvisorChat({
             </div>
           ))}
         </div>
+        {activeQuestion ? (
+          <GuidedQuestionCard
+            key={activeQuestion.id}
+            question={activeQuestion}
+            pending={pending}
+            onAnswer={(id, label) => void send(label, id)}
+            onDefer={() => setDeferredQuestions([...deferredQuestions, activeQuestion.id])}
+            onCustom={() => {
+              if (activeQuestion.id === "installationPosition") {
+                setShowFields(true);
+                requestAnimationFrame(() => siteConditionsInputRef.current?.focus());
+              } else {
+                textInputRef.current?.focus();
+              }
+            }}
+          />
+        ) : null}
+        {skippedRequired ? (
+          <p className="mt-3 text-sm text-slate-700">
+            暂缓的必填信息仍待补充。
+            <button className="min-h-10 px-2 text-cyan-900 underline" type="button" onClick={() => setDeferredQuestions([])}>
+              继续补答
+            </button>
+          </p>
+        ) : null}
         <div className="mt-5 border-t border-slate-200 pt-4">
           <textarea
+            ref={textInputRef}
             aria-label="补充楼栋情况"
             className={guided ? "admin-input min-h-20" : "admin-input min-h-28"}
             disabled={pending}
             maxLength={4_000}
             onChange={(event) => setText(event.target.value)}
-            placeholder={guided ? "例如：这是一栋住宅楼。" : "例如：住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑。"}
+            placeholder={guided ? "也可以直接补充，比如：住宅楼，8 层，预算 35–36 万。" : "例如：住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑。"}
             value={text}
           />
           <div className="mt-2">
@@ -937,6 +981,7 @@ export function AdvisorChat({
                 className="admin-input mt-1 min-h-20"
                 disabled={pending}
                 maxLength={4_000}
+                ref={siteConditionsInputRef}
                 name="siteConditions"
                 onChange={(event) =>
                   updateField("siteConditions", event.target.value)
