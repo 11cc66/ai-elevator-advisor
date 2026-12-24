@@ -9,6 +9,7 @@ import {
   clearOnboardingFadeOut,
   onboardingRootElement,
   prefersReducedMotion,
+  scheduleOnboardingFadeRecovery,
 } from "./onboarding-transition";
 
 /**
@@ -78,6 +79,11 @@ export function OnboardingRouteFader() {
         // 同页锚点（如 #sales-handoff）保持原生行为，不做整页淡出。
         return;
       }
+      if (url.pathname === window.location.pathname) {
+        // 同一路径只改查询参数（如「清除筛选」/筛选跳转）：不做整页淡出，
+        // 交给 Next 路由直接更新，避免 usePathname 不变时停在淡出态。
+        return;
+      }
       const root = onboardingRootElement();
       if (!root) {
         return;
@@ -97,6 +103,7 @@ export function OnboardingRouteFader() {
       const destination = `${url.pathname}${url.search}${url.hash}`;
       window.setTimeout(() => {
         router.push(destination);
+        scheduleOnboardingFadeRecovery();
       }, ONBOARDING_FADE_OUT_MS);
     }
     document.addEventListener("click", handleClick, true);

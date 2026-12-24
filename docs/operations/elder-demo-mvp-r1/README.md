@@ -112,3 +112,4 @@ pnpm exec playwright test --config playwright.external.config.ts tests/e2e-exter
 - 已填信息保留：引导页把已记录内容汇总为一行摘要，详细表单默认折叠，点「查看或修改详细资料」展开；已填内容在换步与刷新后保持不变，不重复追问已填预算。
 - 过渡规则（仅 `/projects/**` 客户流程，`/admin/**` 不受影响）：路由切换淡入 220ms + 点击链接先淡出 180ms；引导换步（新消息、步骤标题、摘要变化）仅变化区域淡入 200ms，不重挂输入框、不丢焦点与已填内容；背景保持稳定，无位移/缩放/滑动；`prefers-reduced-motion: reduce` 时全部 `animation: none` 且客户端导航不做淡出等待。
 - 实跑（3640 实例）：`elder-demo-onboarding-transition-r1.spec.ts` `2 passed (21.6s)`（390px 全流程 + 桌面 1280 + 减少动态效果）；`customer-first-use-guangzhou.spec.ts` `1 passed`（引导路径）；`elder-demo-mvp-walkthrough-r1.spec.ts` `1 passed (2.0m)`（非引导流程）。截图 `screenshots\onboarding-transition\`（01–10），连续跳转录屏 `screenshots\onboarding-transition\video\page@5b908aa522cc677d4dea8c5f1e21932e.webm`。
+- 动画恢复（补测）：同一路径只改查询参数（如 `/projects?q=…` 点「清除筛选」）不做整页淡出，交给 Next 直接更新；跨路径淡出后若导航未完成（挂起/中断），1.5s 内自动恢复可见与可点击并重放淡入。`elder-demo-onboarding-animation-recovery-r1.spec.ts` `2 passed (15.9s)`（筛选清除 + 挂起导航恢复）。
