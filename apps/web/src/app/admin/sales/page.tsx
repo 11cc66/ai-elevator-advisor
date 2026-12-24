@@ -33,6 +33,8 @@ import {
   loadSalesQualificationInbox,
   loadSalesReassignmentInbox,
 } from "@/modules/mvp/sales-assignment";
+import { demoSurveyTeam } from "@/modules/mvp/demo-survey-team";
+import { listProjects } from "@/modules/projects/service";
 import { listSalesHandoffs } from "@/modules/mvp/store";
 import {
   buildSalesInitialScreeningSummary,
@@ -189,6 +191,11 @@ export default async function SalesPage() {
           .get(handoff.projectId)
           ?.has(PERMISSIONS.SALES_MANAGE),
       );
+  const demoOldBuildingProjectIds = new Set(
+    (handoffs.length ? await listProjects(actor) : [])
+      .filter((project) => project.dataClassification === "DEMO_MOCK" && project.projectType === "OLD_BUILDING_ADDITION")
+      .map((project) => project.id),
+  );
   const statusCounts = handoffs.reduce<Record<string, number>>(
     (counts, handoff) => {
       counts[handoff.status] = (counts[handoff.status] ?? 0) + 1;
@@ -1179,6 +1186,11 @@ export default async function SalesPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold">勘察预约</p>
+                  {demoOldBuildingProjectIds.has(handoff.projectId) ? (
+                    <a href={`#sales-follow-up-${handoff.id}`} className="text-sm font-medium text-cyan-900 underline underline-offset-4">
+                      先记录客户意向与联系结果
+                    </a>
+                  ) : null}
                   <p className="mt-1 text-xs leading-5 text-slate-600">
                     预约仅记录安排，不代表已经完成勘察或形成工程结论。
                   </p>
@@ -1205,6 +1217,9 @@ export default async function SalesPage() {
                   <p className="font-medium">
                     {latestAppointment.proposedAt.toLocaleString("zh-CN")}
                   </p>
+                  {demoOldBuildingProjectIds.has(handoff.projectId) ? (
+                    <p className="mt-1 text-sm text-slate-700">拟安排：{demoSurveyTeam.surveyorLabel}</p>
+                  ) : null}
                   <p className="mt-1 text-xs text-slate-500">
                     {appointmentPresentation?.description}
                   </p>
@@ -1254,6 +1269,7 @@ export default async function SalesPage() {
                   "RESCHEDULE_REQUESTED" ||
                 latestAppointment.status === "EXPIRED") ? (
                 <SurveyAppointmentProposalForm
+                  demoSurveyorLabel={demoOldBuildingProjectIds.has(handoff.projectId) ? demoSurveyTeam.surveyorLabel : undefined}
                   handoffId={handoff.id}
                   projectId={handoff.projectId}
                 />
@@ -1462,15 +1478,17 @@ export default async function SalesPage() {
                 </p>
               </div>
             ) : null}
-            <FollowUpForm
-              disabledReason={
-                handoff.selectionActionable && !handoffClosed
-                  ? null
-                  : selectionBlockerReason
-              }
-              handoffId={handoff.id}
-              projectId={handoff.projectId}
-            />
+            <div id={`sales-follow-up-${handoff.id}`}>
+              <FollowUpForm
+                disabledReason={
+                  handoff.selectionActionable && !handoffClosed
+                    ? null
+                    : selectionBlockerReason
+                }
+                handoffId={handoff.id}
+                projectId={handoff.projectId}
+              />
+            </div>
           </section>
           );
         })

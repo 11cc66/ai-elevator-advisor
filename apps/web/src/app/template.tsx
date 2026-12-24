@@ -12,10 +12,21 @@ export default function RouteTemplate({
   children: React.ReactNode;
 }) {
   const pathname = usePathname() ?? "";
-  const onboarding = pathname.startsWith("/projects");
+  const onboarding = pathname === "/projects" || pathname.startsWith("/projects/");
+  const customer =
+    onboarding ||
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/catalog" ||
+    pathname.startsWith("/catalog/") ||
+    pathname.startsWith("/reports/customer/");
   return (
     <div
-      className={onboarding ? "onboarding-route-fade" : undefined}
+      className={[
+        customer ? "customer-shell" : "",
+        onboarding ? "onboarding-route-fade" : "",
+      ].filter(Boolean).join(" ") || undefined}
+      data-customer-shell={customer ? "true" : undefined}
       data-onboarding-root={onboarding ? "true" : undefined}
       data-route-template="true"
     >

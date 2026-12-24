@@ -770,18 +770,9 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
       fullPage: true,
     });
 
-    await customerPage
-      .getByRole("link", { name: "填写销售交接" })
-      .click();
-    await expect(customerPage).toHaveURL(/#sales-handoff$/);
-    await customerPage
-      .locator('textarea[name="summary"]')
-      .fill(
-        "DEMO_MOCK 广州旧楼加装：客户已确认需求并查看初步方案，请销售安排勘察。",
-      );
-    await customerPage
-      .locator('textarea[name="budgetConcern"]')
-      .fill("DEMO_MOCK 请销售确认设备与安装预算口径。");
+    const advisorCard = customerPage.getByRole("complementary", { name: "加装顾问" });
+    await expect(advisorCard.getByRole("heading", { name: "林嘉 · 加装顾问" })).toBeVisible();
+    await expect(advisorCard.getByRole("link", { name: "查看勘察安排" })).toHaveCount(0);
     const handoffPromise = customerPage.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -789,9 +780,7 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
           .url()
           .endsWith(`/api/projects/${projectId}/sales-handoff`),
     );
-    await customerPage
-      .getByRole("button", { name: "提交销售交接" })
-      .click();
+    await advisorCard.getByRole("button", { name: "申请顾问联系" }).click();
     const handoffResponse = await handoffPromise;
     expect(handoffResponse.status(), await handoffResponse.text()).toBe(
       201,
@@ -799,6 +788,8 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
     const handoffId = (
       (await handoffResponse.json()) as { handoffId: string }
     ).handoffId;
+
+    await expect(advisorCard.getByRole("link", { name: "查看跟进进度" })).toBeVisible();
 
     await signIn(adminContext, adminUsername, adminPassword);
     const qualificationResponse = await adminContext.request.post(
@@ -841,6 +832,13 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
       `#sales-appointment-${handoffId}`,
     );
     await expect(appointmentSection).toBeVisible();
+    const followUp = salesPage.locator(`#sales-follow-up-${handoffId}`);
+    await followUp.locator('select[name="status"]').selectOption("CUSTOMER_RESPONDED");
+    await followUp.getByPlaceholder("联系结果").fill("DEMO_MOCK 客户表示有加装意向，愿意上门勘察");
+    await followUp.getByPlaceholder("跟进备注").fill("DEMO_MOCK 内部意向备注，不向客户展示");
+    await followUp.getByRole("button", { name: "记录跟进" }).click();
+    await expect(followUp.getByText("跟进已记录，销售状态已更新。")).toBeVisible();
+    await expect(appointmentSection.getByText("周工 · 现场勘察（演示）", { exact: false })).toBeVisible();
     const proposalForm = appointmentSection
       .locator("form")
       .filter({
@@ -884,6 +882,9 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
     await customerPage.goto(`/projects/${projectId}`, {
       waitUntil: "networkidle",
     });
+    await expect(advisorCard.getByRole("link", { name: "查看并确认勘察时间" })).toBeVisible();
+    await expect(customerPage.locator("#survey-appointment")).toContainText("周工 · 现场勘察（演示）");
+    await expect(customerPage.getByText("DEMO_MOCK 内部意向备注，不向客户展示")).toHaveCount(0);
     await customerPage
       .getByRole("button", { name: "确认时间" })
       .click();

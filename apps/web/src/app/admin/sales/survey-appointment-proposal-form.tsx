@@ -8,9 +8,11 @@ import { FormFeedback } from "@/components/form-feedback";
 export function SurveyAppointmentProposalForm({
   projectId,
   handoffId,
+  demoSurveyorLabel,
 }: {
   projectId: string;
   handoffId: string;
+  demoSurveyorLabel?: string;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -78,6 +80,12 @@ export function SurveyAppointmentProposalForm({
         void submit(new FormData(event.currentTarget));
       }}
     >
+      {demoSurveyorLabel ? (
+        <div className="basis-full text-sm text-slate-700">
+          <p><span className="font-medium">勘察人员：</span>{demoSurveyorLabel}</p>
+          <p className="mt-1">请先确认客户愿意上门勘察。提出预约后，由客户确认上门时间。</p>
+        </div>
+      ) : null}
       <label className="block">
         <span className="text-xs font-medium text-slate-700">
           新预约时间
@@ -91,7 +99,9 @@ export function SurveyAppointmentProposalForm({
         />
       </label>
       <button className="admin-button-secondary" disabled={pending} type="submit">
-        {pending ? "正在提交…" : "提出勘察预约"}
+        {pending
+          ? "正在提交…"
+          : demoSurveyorLabel ? "提出勘察预约 · 安排演示人员" : "提出勘察预约"}
       </button>
       <div className="basis-full">
         <FormFeedback kind={kind} message={message} />

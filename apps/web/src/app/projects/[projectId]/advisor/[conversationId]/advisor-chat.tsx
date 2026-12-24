@@ -500,6 +500,7 @@ export function AdvisorChat({
                   : "mr-6 bg-slate-100 text-slate-800"
               }`}
               key={message.id}
+              data-advisor-message-role={message.role}
             >
               <p className="whitespace-pre-wrap text-sm leading-7">{message.content}</p>
               {message.role === "ASSISTANT" ? (

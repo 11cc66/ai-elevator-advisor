@@ -71,6 +71,8 @@ import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility
 import { AppError } from "@/server/http/errors";
 
 import { CreateSalesHandoffForm } from "./project-actions";
+import { DemoSalesAdvisorCard } from "./demo-sales-advisor-card";
+import { demoSurveyTeam } from "@/modules/mvp/demo-survey-team";
 import { QuoteConfirmationForm } from "./quote-confirmation-form";
 import { QuoteResponseForm } from "./quote-response-form";
 import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
@@ -426,40 +428,61 @@ export default async function CustomerProjectPage({
     ? customerNextAction.href
     : actionHref;
 
+  const showDemoAdvisor =
+    !canManageSales &&
+    canCreateHandoff &&
+    project.dataClassification === "DEMO_MOCK" &&
+    project.projectType === "OLD_BUILDING_ADDITION" &&
+    (currentSelectionContext.isActionable || customerSalesProgress?.handoffId != null);
+  const hasCustomerHandoff = customerSalesProgress?.handoffId != null;
+
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
       <Link className="text-sm text-cyan-800" href={projectListHref}>← 返回项目列表</Link>
-      <header className="mt-4 rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-sm text-slate-500">{project.projectCode}</p>
-            <h1 className="mt-2 text-3xl font-semibold">{project.name}</h1>
-            <p className="mt-2 text-slate-600">{project.address}</p>
+      <header className={`mt-4 rounded-2xl border border-slate-200 bg-white p-6 ${showDemoAdvisor ? "grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]" : ""}`}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm text-slate-500">{project.projectCode}</p>
+              <h1 className="mt-2 text-3xl font-semibold">{project.name}</h1>
+              <p className="mt-2 text-slate-600">{project.address}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <StatusBadge label={scenario.label} tone={scenario.tone} />
+              <StatusBadge label={projectRecordStatus} tone="neutral" />
+              <StatusBadge
+                label={classification.label}
+                tone={classification.tone}
+              />
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <StatusBadge label={scenario.label} tone={scenario.tone} />
-            <StatusBadge label={projectRecordStatus} tone="neutral" />
-            <StatusBadge
-              label={classification.label}
-              tone={classification.tone}
-            />
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
+            {scenario.description}
+          </p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            {canUseAdvisor ? (
+              <Link className="admin-button" href={`/projects/${projectId}/advisor`}>AI 需求顾问</Link>
+            ) : null}
+            <Link className="admin-button-secondary" href={`/projects/${projectId}/files`}>项目资料</Link>
+            <Link
+              className="admin-button-secondary"
+              href={`/reports/customer/${projectId}`}
+            >
+              资料核对报告
+            </Link>
           </div>
         </div>
-        <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
-          {scenario.description}
-        </p>
-        <div className="mt-5 flex flex-wrap gap-3">
-          {canUseAdvisor ? (
-            <Link className="admin-button" href={`/projects/${projectId}/advisor`}>AI 需求顾问</Link>
-          ) : null}
-          <Link className="admin-button-secondary" href={`/projects/${projectId}/files`}>项目资料</Link>
-          <Link
-            className="admin-button-secondary"
-            href={`/reports/customer/${projectId}`}
-          >
-            资料核对报告
-          </Link>
-        </div>
+        {showDemoAdvisor ? (
+          <DemoSalesAdvisorCard
+            projectId={projectId}
+            canRequest={project.status !== "ARCHIVED" && currentSelectionContext.isActionable && !hasCustomerHandoff}
+            nextAction={latestCustomerAppointment
+              ? { href: "#survey-appointment", label: canRespondToCurrentAppointment ? "查看并确认勘察时间" : "查看勘察安排" }
+              : hasCustomerHandoff
+                ? { href: "#customer-sales-progress", label: "查看跟进进度" }
+                : null}
+          />
+        ) : null}
       </header>
 
       <div className="mt-6">
@@ -1037,6 +1060,9 @@ export default async function CustomerProjectPage({
                       latestCustomerAppointment.proposedAt,
                     )}`}
                   </p>
+                  {showDemoAdvisor ? (
+                    <p className="mt-1 text-sm text-cyan-900">拟安排：{demoSurveyTeam.surveyorLabel}</p>
+                  ) : null}
                   <p className="mt-1 text-xs text-cyan-900">
                     {`提出时间：${formatBusinessDateTimeLabel(
                       latestCustomerAppointment.createdAt,
@@ -1242,7 +1268,7 @@ export default async function CustomerProjectPage({
             </section>
           ) : null}
           {!canManageSales && canCreateHandoff && customerSalesProgress ? (
-            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <section id="customer-sales-progress" className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">销售交接进度</h2>
                 <StatusBadge

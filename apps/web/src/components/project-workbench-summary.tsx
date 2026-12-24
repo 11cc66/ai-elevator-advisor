@@ -58,6 +58,7 @@ export function ProjectWorkbenchSummary({
           <li
             className={`rounded-xl border p-4 ${STEP_CLASSES[step.state]}`}
             key={step.id}
+            data-workbench-step-state={step.state}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide opacity-70">
