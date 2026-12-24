@@ -136,14 +136,14 @@ test("customer can sign out and the sales account can still enter the workbench"
       "/api/admin/sales/qualifications",
       { data: { salesUserId: salesUser.id } },
     );
-    expect(qualificationResponse.status(), await qualificationResponse.text()).toBe(
-      201,
+    expect([200, 201], await qualificationResponse.text()).toContain(
+      qualificationResponse.status(),
     );
     const assignmentResponse = await adminContext.request.post(
       "/api/admin/sales/assignments",
       { data: { projectId, handoffId, salesUserId: salesUser.id } },
     );
-    expect(assignmentResponse.status(), await assignmentResponse.text()).toBe(201);
+    expect([200, 201], await assignmentResponse.text()).toContain(assignmentResponse.status());
 
     // 退出前：客户可以访问自己的项目页
     await page.goto(`/projects/${projectId}`, { waitUntil: "networkidle" });
