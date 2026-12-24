@@ -145,6 +145,21 @@ function fieldArticle(page: Page, label: string) {
   });
 }
 
+async function messageLabelGaps(page: Page): Promise<number[]> {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("[data-advisor-message-role]"))
+      .map((element) => {
+        const bubble = element.querySelector("[data-advisor-message-bubble]");
+        const label = element.querySelector("[data-advisor-message-sender]");
+        if (!bubble || !label) return null;
+        return (
+          bubble.getBoundingClientRect().top -
+          label.getBoundingClientRect().bottom
+        );
+      })
+      .filter((gap): gap is number => gap !== null),
+  );
+}
 function attachmentCard(page: Page, fileName: string) {
   return page.locator("[data-advisor-attachment]").filter({ hasText: fileName });
 }
@@ -265,8 +280,8 @@ test("advisor chat upload: role contrast, in-chat upload, review and restore at 
     await expect(
       advisorBubble.locator("[data-advisor-message-sender]"),
     ).toHaveText("AI 顾问");
-    await expect(userBubble).toHaveCSS("background-color", "rgb(36, 88, 197)");
-    await expect(advisorBubble).toHaveCSS("background-color", "rgb(238, 240, 242)");
+    await expect(userBubble.locator("[data-advisor-message-bubble]")).toHaveCSS("background-color", "rgb(230, 237, 252)");
+    await expect(advisorBubble.locator("[data-advisor-message-bubble]")).toHaveCSS("background-color", "rgb(238, 240, 242)");
     await expect(page.locator("[data-advisor-provider-source]").last()).toBeVisible();
 
     const alignment = await userBubble.evaluate((element) => {
@@ -289,6 +304,72 @@ test("advisor chat upload: role contrast, in-chat upload, review and restore at 
     expect(alignment.advisorLeft).toBeCloseTo(alignment.transcriptLeft ?? -1, 0);
     expect(alignment.userRight).toBeCloseTo(alignment.transcriptRight ?? -1, 0);
     expect(alignment.overflow).toBeLessThanOrEqual(0);
+
+    // 短消息收紧 + 标签在气泡上方
+    await textarea.fill("好的");
+    const shortMessagePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    const shortMessageResponse = await shortMessagePromise;
+    expect(shortMessageResponse.status(), await shortMessageResponse.text()).toBe(201);
+    const shortBubble = page.locator('[data-advisor-message-role="USER"]').last();
+    const shortMetrics = await shortBubble.evaluate((element) => {
+      const bubble = element.querySelector("[data-advisor-message-bubble]")!;
+      const label = element.querySelector("[data-advisor-message-sender]")!;
+      const transcript = element.closest("[data-advisor-transcript]")!;
+      const bubbleRect = bubble.getBoundingClientRect();
+      const labelRect = label.getBoundingClientRect();
+      return {
+        labelGap: bubbleRect.top - labelRect.bottom,
+        bubbleWidth: bubbleRect.width,
+        transcriptWidth: transcript.clientWidth,
+      };
+    });
+    expect(shortMetrics.labelGap).toBeGreaterThanOrEqual(3);
+    expect(shortMetrics.bubbleWidth).toBeLessThan(shortMetrics.transcriptWidth * 0.5);
+    const mobileLabelGaps = await messageLabelGaps(page);
+    expect(mobileLabelGaps.length).toBeGreaterThan(0);
+    for (const gap of mobileLabelGaps) {
+      expect(gap).toBeGreaterThanOrEqual(3);
+    }
+
+    // 长消息在气泡内换行
+    const longMessage = `长消息换行验证：${"旧楼加装电梯需结合现场条件与专业核实".repeat(6)}`;
+    await textarea.fill(longMessage);
+    const longMessagePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith("/messages"),
+    );
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    const longMessageResponse = await longMessagePromise;
+    expect(longMessageResponse.status(), await longMessageResponse.text()).toBe(201);
+    const longBubble = page.locator('[data-advisor-message-role="USER"]').last();
+    const longMetrics = await longBubble.evaluate((element) => {
+      const bubble = element.querySelector("[data-advisor-message-bubble]")!;
+      const text = bubble.querySelector("p")!;
+      const transcript = element.closest("[data-advisor-transcript]")!;
+      return {
+        bubbleWidth: bubble.getBoundingClientRect().width,
+        transcriptWidth: transcript.clientWidth,
+        lines: Math.round(
+          text.getBoundingClientRect().height /
+            Number.parseFloat(window.getComputedStyle(text).lineHeight),
+        ),
+        scrollWidth: bubble.scrollWidth,
+        clientWidth: bubble.clientWidth,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(longMetrics.bubbleWidth).toBeLessThanOrEqual(
+      longMetrics.transcriptWidth * 0.82 + 2,
+    );
+    expect(longMetrics.lines).toBeGreaterThan(1);
+    expect(longMetrics.scrollWidth).toBeLessThanOrEqual(longMetrics.clientWidth + 1);
+    expect(longMetrics.overflow).toBeLessThanOrEqual(0);
     await page.screenshot({
       path: path.join(screenshotRoot, "chat-01-role-colors-390.png"),
       fullPage: true,
@@ -598,18 +679,24 @@ test("advisor chat upload: role contrast, in-chat upload, review and restore at 
     const desktopAdvisor = page
       .locator('[data-advisor-message-role="ASSISTANT"]')
       .last();
-    await expect(desktopUser).toHaveCSS("background-color", "rgb(36, 88, 197)");
-    await expect(desktopAdvisor).toHaveCSS("background-color", "rgb(238, 240, 242)");
+    await expect(desktopUser.locator("[data-advisor-message-bubble]")).toHaveCSS("background-color", "rgb(230, 237, 252)");
+    await expect(desktopAdvisor.locator("[data-advisor-message-bubble]")).toHaveCSS("background-color", "rgb(238, 240, 242)");
     await expect(desktopUser.locator("[data-advisor-message-sender]")).toHaveText(
       "你",
     );
     await expect(
       desktopAdvisor.locator("[data-advisor-message-sender]"),
     ).toHaveText("AI 顾问");
+    const desktopLabelGaps = await messageLabelGaps(page);
+    expect(desktopLabelGaps.length).toBeGreaterThan(0);
+    for (const gap of desktopLabelGaps) {
+      expect(gap).toBeGreaterThanOrEqual(3);
+    }
     const desktopOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
     expect(desktopOverflow).toBeLessThanOrEqual(0);
+
     await page.screenshot({
       path: path.join(screenshotRoot, "chat-08-desktop-1440.png"),
       fullPage: true,

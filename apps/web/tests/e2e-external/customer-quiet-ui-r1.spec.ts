@@ -155,15 +155,21 @@ test("quiet customer UI: welcome, answer cards and project progress at 390px", a
 
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 844 });
-      await expect(userMessage).toHaveCSS("background-color", "rgb(36, 88, 197)");
-      await expect(advisorMessage).toHaveCSS("background-color", "rgb(238, 240, 242)");
+      await expect(userMessage.locator("[data-advisor-message-bubble]")).toHaveCSS("background-color", "rgb(230, 237, 252)");
+      await expect(advisorMessage.locator("[data-advisor-message-bubble]")).toHaveCSS("background-color", "rgb(238, 240, 242)");
       const positions = await userMessage.evaluate((element) => {
         const transcript = element.parentElement;
         const advisor = transcript?.querySelectorAll('[data-advisor-message-role="ASSISTANT"]');
-        const userRect = element.getBoundingClientRect();
-        const advisorRect = advisor?.[advisor.length - 1]?.getBoundingClientRect();
+        const userRect = element.querySelector("[data-advisor-message-bubble]")!.getBoundingClientRect();
+        const lastAdvisor = advisor?.[advisor.length - 1];
+        const advisorRect = lastAdvisor?.querySelector("[data-advisor-message-bubble]")?.getBoundingClientRect();
+        const advisorLabel = lastAdvisor?.querySelector("[data-advisor-message-sender]")?.getBoundingClientRect();
         return {
           userRight: userRect.right,
+          userWidth: userRect.width,
+          advisorWidth: advisorRect?.width ?? Infinity,
+          advisorLabelGap: (advisorRect?.top ?? 0) - (advisorLabel?.bottom ?? 0),
+          transcriptWidth: transcript?.clientWidth ?? 0,
           advisorLeft: advisorRect?.left,
           transcriptLeft: transcript?.getBoundingClientRect().left,
           transcriptRight: transcript ? transcript.getBoundingClientRect().left + transcript.clientWidth : undefined,
@@ -172,6 +178,9 @@ test("quiet customer UI: welcome, answer cards and project progress at 390px", a
       });
       expect(positions.advisorLeft).toBeCloseTo(positions.transcriptLeft ?? -1, 0);
       expect(positions.userRight).toBeCloseTo(positions.transcriptRight ?? -1, 0);
+      expect(positions.userWidth).toBeLessThan(positions.transcriptWidth * 0.5);
+      expect(positions.advisorLabelGap).toBeGreaterThanOrEqual(3);
+      expect(positions.advisorWidth).toBeLessThan(positions.transcriptWidth * 0.65);
       expect(positions.overflow).toBeLessThanOrEqual(0);
     }
     await page.setViewportSize({ width: 390, height: 844 });

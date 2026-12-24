@@ -68,15 +68,15 @@ interface LocalUploadCard {
 const MESSAGE_STYLES: Record<Message["role"], { label: string; bubble: string }> = {
   USER: {
     label: "你",
-    bubble: "ml-auto rounded-br-md bg-cyan-800 text-white",
+    bubble: "rounded-br-md bg-cyan-100 text-slate-900",
   },
   ASSISTANT: {
     label: "AI 顾问",
-    bubble: "mr-auto rounded-bl-md bg-slate-100 text-slate-900",
+    bubble: "rounded-bl-md bg-slate-100 text-slate-900",
   },
   SYSTEM: {
     label: "系统提示",
-    bubble: "mx-auto border border-slate-200 bg-white text-slate-700",
+    bubble: "border border-slate-200 bg-white text-slate-700",
   },
 };
 
@@ -740,47 +740,57 @@ export function AdvisorChat({
             {readyToReview ? "下一步：核对已整理的需求" : "第 2 步 · 和顾问说说楼栋情况"}
           </h2>
         ) : null}
-        <div className={guided ? "max-h-[45vh] space-y-4 overflow-y-auto" : "space-y-4"} aria-live="polite" ref={transcriptRef}>
+        <div
+          className={guided ? "max-h-[45vh] overflow-y-auto" : undefined}
+          data-advisor-transcript
+          aria-live="polite"
+          ref={transcriptRef}
+        >
           {displayedMessages.map((message) => (
             <div
-              className={`w-fit max-w-[88%] rounded-2xl px-4 py-2.5 ${guided ? "onboarding-step-fade " : ""}${MESSAGE_STYLES[message.role].bubble}`}
+              className={guided ? "onboarding-step-fade" : undefined}
               key={message.id}
               data-advisor-message-role={message.role}
             >
-              <p className="mb-1 text-xs font-semibold" data-advisor-message-sender>
+              <p className="mb-1 px-1 text-xs font-medium text-slate-600" data-advisor-message-sender>
                 {MESSAGE_STYLES[message.role].label}
               </p>
-              <p className="whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">
-                {message.content}
-              </p>
-              {message.role === "ASSISTANT" ? (
-                (() => {
-                  const source = getAdvisorProviderSourcePresentation({
-                    provider: message.provider,
-                    structuredPayload: message.structuredPayload,
-                  });
-                  if (
-                    message.structuredPayload &&
-                    typeof message.structuredPayload === "object" &&
-                    "providerSource" in message.structuredPayload &&
-                    message.structuredPayload.providerSource === "GUIDED_CHOICE"
-                  ) {
-                    return <p className="mt-2 text-xs text-slate-600">来自你的选择</p>;
-                  }
-                  return (
-                    <p
-                      className="mt-2 text-[11px] tracking-wide opacity-70"
-                      data-advisor-provider={message.provider}
-                      data-advisor-provider-source={
-                        source.key ?? "UNSPECIFIED"
-                      }
-                      title={source.description}
-                    >
-                      {source.label}
-                    </p>
-                  );
-                })()
-              ) : null}
+              <div
+                className={`w-fit max-w-full rounded-xl px-3 py-2 ${MESSAGE_STYLES[message.role].bubble}`}
+                data-advisor-message-bubble
+              >
+                <p className="whitespace-pre-wrap text-sm leading-6">
+                  {message.content}
+                </p>
+                {message.role === "ASSISTANT" ? (
+                  (() => {
+                    const source = getAdvisorProviderSourcePresentation({
+                      provider: message.provider,
+                      structuredPayload: message.structuredPayload,
+                    });
+                    if (
+                      message.structuredPayload &&
+                      typeof message.structuredPayload === "object" &&
+                      "providerSource" in message.structuredPayload &&
+                      message.structuredPayload.providerSource === "GUIDED_CHOICE"
+                    ) {
+                      return <p className="mt-2 text-xs text-slate-600">来自你的选择</p>;
+                    }
+                    return (
+                      <p
+                        className="mt-2 text-[11px] tracking-wide opacity-70"
+                        data-advisor-provider={message.provider}
+                        data-advisor-provider-source={
+                          source.key ?? "UNSPECIFIED"
+                        }
+                        title={source.description}
+                      >
+                        {source.label}
+                      </p>
+                    );
+                  })()
+                ) : null}
+              </div>
             </div>
           ))}
         </div>

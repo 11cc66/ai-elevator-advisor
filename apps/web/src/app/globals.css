@@ -96,6 +96,40 @@ body {
   }
 }
 
+[data-advisor-transcript] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+[data-advisor-transcript] > [data-advisor-message-role] {
+  flex: none;
+  inline-size: fit-content;
+  max-inline-size: min(82%, 34rem);
+  overflow-wrap: anywhere;
+}
+
+[data-advisor-transcript] > [data-advisor-message-role="USER"] {
+  align-self: flex-end;
+}
+
+[data-advisor-message-role="USER"] > [data-advisor-message-sender] {
+  text-align: end;
+}
+
+[data-advisor-message-role="USER"] > [data-advisor-message-bubble] {
+  margin-inline-start: auto;
+}
+
+[data-advisor-message-role="SYSTEM"] > [data-advisor-message-sender] {
+  text-align: center;
+}
+
+[data-advisor-transcript] > [data-advisor-message-role="SYSTEM"] {
+  align-self: center;
+}
+
 /* 客户侧只用石墨灰和一个强调色。状态保留文字，错误保留红色。 */
 body:has([data-customer-shell]) {
   background: #f6f7f8;
