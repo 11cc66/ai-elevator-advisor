@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { requirementMissingFieldKeySchema } from "@elevator/contracts";
 
 import { FormFeedback } from "@/components/form-feedback";
+import { navigateWithOnboardingFade } from "@/components/onboarding-transition";
 import { StatusBadge } from "@/components/status-badge";
 import {
   applyServerRequirementToDraft,
@@ -14,6 +16,7 @@ import {
   type RequirementFormFieldKey,
   type RequirementFormValues,
 } from "@/modules/advisor/form-state";
+import { getMissingFieldQuestions } from "@/modules/advisor/mock-provider";
 import {
   validateRequirementForm,
   type RequirementNumericField,
@@ -41,11 +44,13 @@ export function AdvisorChat({
   conversationId,
   initialMessages,
   initialRequirement,
+  guided = false,
 }: {
   projectId: string;
   conversationId: string;
   initialMessages: Message[];
   initialRequirement: AdvisorRequirementSnapshot | null;
+  guided?: boolean;
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
@@ -62,6 +67,15 @@ export function AdvisorChat({
     RequirementFormFieldKey[]
   >([]);
   const [text, setText] = useState("");
+  const [showFields, setShowFields] = useState(false);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (guided && transcript) {
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+  }, [guided, messages]);
   const [error, setError] = useState<string | null>(null);
   const [errorScope, setErrorScope] = useState<"chat" | "form" | null>(
     null,
@@ -407,20 +421,70 @@ export function AdvisorChat({
       if (!response.ok) {
         throw new Error(body?.error?.message ?? "选型失败。");
       }
-      router.push(`/projects/${projectId}`);
-      router.refresh();
+      if (guided) {
+        await navigateWithOnboardingFade(
+          router,
+          `/projects/${projectId}`,
+          { refresh: true },
+        );
+      } else {
+        router.push(`/projects/${projectId}`);
+        router.refresh();
+      }
     } finally {
       setOperation("idle");
     }
   }
 
+  const awaitingFirstAnswer = guided && messages.every((message) => message.role !== "USER");
+  const readyToReview = Boolean(requirement && requirement.missingFields.length === 0);
+  const firstMissingField = requirementMissingFieldKeySchema.safeParse(
+    requirement?.missingFields[0],
+  );
+  const firstQuestion = firstMissingField.success
+    ? getMissingFieldQuestions([firstMissingField.data], 1)[0]
+    : undefined;
+  const guidedSummaryText =
+    [
+      formValues.buildingUse,
+      formValues.floorCount ? `建筑 ${formValues.floorCount} 层` : "",
+      formValues.stopCount ? `实际停 ${formValues.stopCount} 站` : "",
+      formValues.floorHeight ? `层高 ${formValues.floorHeight} 米` : "",
+      formValues.buildingHeight
+        ? `建筑总高 ${formValues.buildingHeight} 米`
+        : "",
+      formValues.budgetMin && formValues.budgetMax
+        ? `预算 ${formValues.budgetMin}–${formValues.budgetMax} 元`
+        : formValues.budgetMax
+          ? `预算上限 ${formValues.budgetMax} 元`
+          : formValues.budgetMin
+            ? `预算下限 ${formValues.budgetMin} 元`
+            : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || "回答顾问后，已整理的楼栋情况会出现在这里。";
+
   return (
-    <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+    <div className={guided ? "mx-auto grid max-w-2xl gap-5" : "grid gap-6 lg:grid-cols-[1.4fr_1fr]"}>
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="space-y-4">
-          {messages.map((message) => (
+        {guided ? (
+          <h2
+            className="onboarding-step-fade mb-4 text-base font-semibold text-slate-900"
+            key={readyToReview ? "guided-review" : "guided-collect"}
+          >
+            {readyToReview ? "下一步：核对已整理的需求" : "第 2 步 · 和顾问说说楼栋情况"}
+          </h2>
+        ) : null}
+        <div className={guided ? "max-h-[45vh] space-y-4 overflow-y-auto" : "space-y-4"} aria-live="polite" ref={transcriptRef}>
+          {awaitingFirstAnswer ? (
+            <p className="onboarding-step-fade rounded-xl bg-cyan-50 p-4 text-sm leading-7 text-slate-900">
+              {firstQuestion ?? "这栋楼目前是什么情况？"}
+              <span className="mt-1 block text-slate-700">也可以把你知道的情况一起告诉我。</span>
+            </p>
+          ) : null}
+          {(awaitingFirstAnswer ? [] : messages).map((message) => (
             <div
-              className={`rounded-xl p-4 ${
+              className={`rounded-xl p-4 ${guided ? "onboarding-step-fade " : ""}${
                 message.role === "USER"
                   ? "ml-10 bg-cyan-800 text-white"
                   : "mr-6 bg-slate-100 text-slate-800"
@@ -453,11 +517,12 @@ export function AdvisorChat({
         </div>
         <div className="mt-5 border-t border-slate-200 pt-4">
           <textarea
-            className="admin-input min-h-28"
+            aria-label="补充楼栋情况"
+            className={guided ? "admin-input min-h-20" : "admin-input min-h-28"}
             disabled={pending}
             maxLength={4_000}
             onChange={(event) => setText(event.target.value)}
-            placeholder="例如：住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑。"
+            placeholder={guided ? "例如：这是一栋住宅楼。" : "例如：住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑。"}
             value={text}
           />
           <div className="mt-2">
@@ -467,14 +532,45 @@ export function AdvisorChat({
             />
           </div>
           <button className="admin-button mt-3" disabled={pending} onClick={() => void send()} type="button">
-            {operation === "sending" ? "Mock AI 正在整理…" : "发送"}
+            {operation === "sending" ? "顾问正在整理…" : "发送"}
           </button>
         </div>
       </section>
 
       <aside className="space-y-4">
-        <section className="rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="text-lg font-semibold">结构化需求</h2>
+        {guided ? (
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2
+                className="onboarding-step-fade font-semibold"
+                key={readyToReview ? "step-review" : "step-collect"}
+              >
+                {readyToReview ? "第 3 步 · 核对需求" : "已记录的信息"}
+              </h2>
+              <button
+                aria-controls="requirement-editor"
+                aria-expanded={showFields}
+                className="text-sm font-medium text-cyan-900 underline underline-offset-4"
+                onClick={() => setShowFields(!showFields)}
+                type="button"
+              >
+                {showFields ? "收起详细资料" : "查看或修改详细资料"}
+              </button>
+            </div>
+            <p
+              className="onboarding-step-fade mt-2 text-sm leading-6 text-slate-700"
+              key={guidedSummaryText}
+            >
+              {guidedSummaryText}
+            </p>
+            {hasUnsavedChanges && !showFields ? (
+              <p className="mt-2 text-sm text-amber-950">有未保存的修改，请展开详细资料后保存。</p>
+            ) : null}
+          </section>
+        ) : null}
+        <section className={guided && !showFields && !readyToReview ? "hidden" : "rounded-2xl border border-slate-200 bg-white p-5"}>
+          {!guided ? <h2 className="text-lg font-semibold">结构化需求</h2> : null}
+          <div className={guided && !showFields ? "hidden" : undefined} id="requirement-editor">
           {scenario ? (
             <div className="mt-3 rounded-xl bg-slate-50 p-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -885,7 +981,13 @@ export function AdvisorChat({
               {operation === "saving" ? "正在保存…" : "保存修改"}
             </button>
           </form>
+          </div>
 
+          {guided && readyToReview && !showFields ? (
+            <p className="onboarding-step-fade text-sm leading-6 text-slate-700">
+              核对上面的摘要，或展开详细资料核对全部已填信息。确认后即可生成初步方案。
+            </p>
+          ) : null}
           {requirement?.missingFields.length ? (
             <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
               待补充：

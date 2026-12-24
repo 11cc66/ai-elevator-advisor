@@ -104,3 +104,11 @@ pnpm exec playwright test --config playwright.external.config.ts tests/e2e-exter
 - 走查项目：`07d45f89-7f6c-4a92-9497-62a7f417261f`（交接 `6a5279e8-…`、报价版本 `4fcc36cb-…`、客户确认 `ae0716df-…`、复核提交 `db13b90e-…`）。
 - 合同准备核对单：状态 `USABLE`，报价 v1，总额 `¥520,000.00`，4 项清单全部已核对，内部复核 `APPROVED`。
 - 定向单测与 Web `typecheck`：见 PR 描述。
+
+## 8. 客户引导页与过渡设计（本轮）
+
+- 新隔离实例：Web <http://127.0.0.1:3640>（PostgreSQL `55780`，实例目录 `%LOCALAPPDATA%\ai-elevator-advisor\old-building-mvp-preview-onboarding-20261224`，账号见该目录 `instance.local.json`）。3630 演示实例保持不变。
+- 登录后 `/projects` 显示欢迎页（「欢迎使用电梯选型顾问」），主按钮「开始旧楼加装选型」→ `/projects/new?guided=1`（第 1 步 · 建立项目）→ `/projects/{id}/advisor?guided=1`（「一起了解这栋楼」，第 2 步）→ 顾问对话「告诉我楼栋的情况」→ 需求齐全后「第 3 步 · 核对需求」→ 确认需求 → 生成初步方案 → 项目页方案对比。
+- 已填信息保留：引导页把已记录内容汇总为一行摘要，详细表单默认折叠，点「查看或修改详细资料」展开；已填内容在换步与刷新后保持不变，不重复追问已填预算。
+- 过渡规则（仅 `/projects/**` 客户流程，`/admin/**` 不受影响）：路由切换淡入 220ms + 点击链接先淡出 180ms；引导换步（新消息、步骤标题、摘要变化）仅变化区域淡入 200ms，不重挂输入框、不丢焦点与已填内容；背景保持稳定，无位移/缩放/滑动；`prefers-reduced-motion: reduce` 时全部 `animation: none` 且客户端导航不做淡出等待。
+- 实跑（3640 实例）：`elder-demo-onboarding-transition-r1.spec.ts` `2 passed (21.6s)`（390px 全流程 + 桌面 1280 + 减少动态效果）；`customer-first-use-guangzhou.spec.ts` `1 passed`（引导路径）；`elder-demo-mvp-walkthrough-r1.spec.ts` `1 passed (2.0m)`（非引导流程）。截图 `screenshots\onboarding-transition\`（01–10），连续跳转录屏 `screenshots\onboarding-transition\video\page@5b908aa522cc677d4dea8c5f1e21932e.webm`。

@@ -53,3 +53,45 @@ body {
     @apply rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900;
   }
 }
+
+/* 客户引导流程：统一 180–240ms 淡入淡出，背景保持稳定，不做位移或缩放。 */
+@keyframes onboarding-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes onboarding-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.onboarding-route-fade {
+  animation: onboarding-fade-in 220ms ease-out both;
+}
+
+.onboarding-route-fade-out {
+  animation: onboarding-fade-out 180ms ease-in both;
+  pointer-events: none;
+}
+
+.onboarding-step-fade {
+  animation: onboarding-fade-in 200ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-route-fade,
+  .onboarding-route-fade-out,
+  .onboarding-step-fade {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+  }
+}
