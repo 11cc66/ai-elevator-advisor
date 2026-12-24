@@ -27,6 +27,7 @@ import {
 } from "@/modules/workbench/presentation";
 
 import { StatusBadge } from "@/components/status-badge";
+import { LogoutButton } from "../admin/logout-button";
 
 export const dynamic = "force-dynamic";
 
@@ -85,7 +86,10 @@ export default async function CustomerProjectsPage({
   });
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
+    <main className="mx-auto min-h-screen w-full max-w-6xl px-6 pb-10 pt-4">
+      <div className="mb-4 flex justify-end">
+        <LogoutButton className="admin-button-secondary min-h-11" />
+      </div>
       {filters.active ? null : (
         <section className="rounded-3xl border border-cyan-200 bg-cyan-50 p-6 sm:p-10" aria-labelledby="customer-welcome">
           <h1 className="text-3xl font-semibold tracking-tight text-slate-950" id="customer-welcome">

@@ -188,6 +188,22 @@ test("quiet customer UI: welcome, answer cards and project progress at 390px", a
       path: path.join(screenshotRoot, "quiet-03-answer-cards-390.png"),
       fullPage: true,
     });
+
+    // 4) 从客户项目页退出。失败时原页面保留，重试成功后受保护页面要求登录。
+    await page.goto("/projects");
+    const logout = page.getByRole("button", { name: "退出登录", exact: true });
+    await expect(logout).toBeVisible();
+    const signOutEndpoint = "**/api/auth/sign-out";
+    await page.route(signOutEndpoint, (route) => route.fulfill({ status: 503 }));
+    await logout.click();
+    await expect(page.getByRole("alert").filter({ hasText: "退出失败，请重试。" })).toHaveText("退出失败，请重试。");
+    await expect(page).toHaveURL(/\/projects$/);
+    await expect(logout).toBeEnabled();
+    await page.unroute(signOutEndpoint);
+    await logout.click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.goto("/projects");
+    await expect(page).toHaveURL(/\/login\?next=/);
   } finally {
     await context.close().catch(() => undefined);
     await prisma.$disconnect();
