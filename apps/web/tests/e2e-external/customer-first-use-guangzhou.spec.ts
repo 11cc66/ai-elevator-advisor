@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -554,6 +555,16 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
         "当前页面展示的是 DEMO_MOCK 的初步建议，不替代现场勘察、结构评估、正式技术审核或销售报价。",
       ),
     ).toBeVisible();
+    await expect(page.getByText("首推型号", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "其他可比较型号" })).toBeVisible();
+    await expect(page.locator('[data-selection-basis="AVAILABLE"]').first()).toBeHidden();
+    const progress = page.locator("[data-customer-next-action]");
+    await expect(progress.locator('[data-workbench-step-state="COMPLETE"]')).toHaveCount(3);
+    await expect(progress.locator('[data-workbench-step-state="COMPLETE"]').first())
+      .toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(progress.getByRole("heading", { name: "已完成", exact: true })).toHaveCount(0);
+    await expect(progress.getByRole("heading", { name: "待处理", exact: true })).toHaveCount(0);
+    await openCustomerSelectionDetails(page);
     await expect(
       page.locator('[data-selection-basis="AVAILABLE"]').first(),
     ).toBeVisible();
@@ -655,7 +666,12 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
       page.getByText("已记录 3/4 个阶段"),
     ).toBeVisible();
     await expect(
-      page.getByText("已提交当前销售交接"),
+      page.locator('[data-workbench-step-state="CURRENT"][aria-current="step"]'),
+    ).toContainText("销售跟进");
+    await expect(
+      page.getByText(
+        "已提交摘要：DEMO_MOCK 广州旧楼加装客户已保存并确认需求，已查看初步方案。",
+      ),
     ).toBeVisible();
     await expectExactHandoffBinding(prisma, {
       projectId,

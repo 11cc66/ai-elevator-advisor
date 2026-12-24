@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -830,6 +831,7 @@ test("same-model configurations stay distinct through review, edit and customer 
     await customerPage.goto(`/projects/${projectId}`, {
       waitUntil: "networkidle",
     });
+    await openCustomerSelectionDetails(customerPage, finalRun.id);
     const finalRunSection = customerPage.locator(
       `[data-selection-run-id="${finalRun.id}"]`,
     );

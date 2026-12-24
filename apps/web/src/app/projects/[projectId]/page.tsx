@@ -81,6 +81,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 import { SelectionBasisSummary } from "@/components/selection-basis-summary";
+import { CustomerSelectionHighlights } from "@/components/customer-selection-highlights";
 import {
   ExcludedSelectionCandidateCard,
   SelectionComparisonCard,
@@ -543,7 +544,7 @@ export default async function CustomerProjectPage({
           </article>
 
           <article className="rounded-2xl border border-slate-200 bg-white p-6">
-            <h2 className="text-xl font-semibold">初步推荐历史</h2>
+            <h2 className="text-xl font-semibold">{canManageSales ? "初步推荐历史" : "初步推荐"}</h2>
             {!salesHandoffSelection.isActionable &&
             runs.length > 0 &&
             requirement ? (
@@ -559,7 +560,11 @@ export default async function CustomerProjectPage({
               <p className="mt-4 text-slate-500">尚无选型结果。</p>
             ) : (
               <div className="mt-4 space-y-5">
-                {runs.map((run) => {
+                {(() => {
+                  function renderRun(run: (typeof runs)[number]) {
+                  const activeRun = canManageSales ? salesHandoffSelection.run : currentSelectionContext.run;
+                  const isCurrent = run.id === activeRun?.id;
+                  const compact = !canManageSales;
                   const candidates = [
                     ...run.result.recommendations,
                     ...run.result.alternatives,
@@ -580,14 +585,10 @@ export default async function CustomerProjectPage({
                     unmetCandidates.length +
                     unknownCandidates.length +
                     excludedCandidates.length;
-                  return (
+                  const content = (
                   <section
                     className="rounded-xl bg-slate-50 p-4"
-                    data-selection-current={
-                      run.id === salesHandoffSelection.run?.id
-                        ? "true"
-                        : "false"
-                    }
+                    data-selection-current={isCurrent ? "true" : "false"}
                     data-selection-run-id={run.id}
                     key={run.id}
                   >
@@ -596,12 +597,12 @@ export default async function CustomerProjectPage({
                         <p className="font-semibold">初步匹配结果</p>
                         <StatusBadge
                           label={
-                            run.id === salesHandoffSelection.run?.id
+                            isCurrent
                               ? "当前需求选型"
                               : "历史选型"
                           }
                           tone={
-                            run.id === salesHandoffSelection.run?.id
+                            isCurrent
                               ? "success"
                               : "neutral"
                           }
@@ -613,6 +614,20 @@ export default async function CustomerProjectPage({
                       </div>
                       <span className="text-xs text-slate-500">{run.createdAt.toLocaleString("zh-CN")}</span>
                     </div>
+                    {compact && isCurrent ? (
+                      <CustomerSelectionHighlights result={run.result} />
+                    ) : null}
+                    {compact ? (
+                      <details className="mt-4 rounded-xl border border-slate-200 bg-white px-3 py-2" data-selection-technical-details>
+                        <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-cyan-800">查看全部型号和技术明细</summary>
+                        {renderTechnicalDetails()}
+                      </details>
+                    ) : renderTechnicalDetails()}
+                  </section>
+                  );
+
+                  function renderTechnicalDetails() {
+                    return <>
                     <SelectionBasisSummary run={run} />
                     {shownCandidateCount === 0 ? (
                       <p className="mt-3 text-sm text-slate-600">
@@ -795,9 +810,33 @@ export default async function CustomerProjectPage({
                     <p className="mt-3 text-xs leading-5 text-slate-500">
                       {run.result.riskWarnings.join("；")} 规则版本：{run.rulesVersion}
                     </p>
-                  </section>
+                    </>;
+                  }
+                  return compact && !isCurrent ? (
+                    <details key={run.id} className="rounded-xl border border-slate-200 px-3 py-2" data-selection-history={run.id}>
+                      <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-slate-700">历史选型 · {run.createdAt.toLocaleString("zh-CN")}</summary>
+                      {content}
+                    </details>
+                  ) : content;
+                  }
+
+                  if (canManageSales) return runs.map(renderRun);
+                  const current = currentSelectionContext.run;
+                  const past = runs.filter((run) => run.id !== current?.id);
+                  return (
+                    <>
+                      {current ? renderRun(current) : null}
+                      {past.length > 0 ? (
+                        <details className="rounded-xl border border-slate-200 p-3" data-selection-history-list>
+                          <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-slate-700">
+                            查看历史选型（{past.length}）
+                          </summary>
+                          <div className="mt-2 space-y-2">{past.map(renderRun)}</div>
+                        </details>
+                      ) : null}
+                    </>
                   );
-                })}
+                })()}
               </div>
             )}
           </article>

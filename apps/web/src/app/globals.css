@@ -188,3 +188,14 @@ body:has([data-customer-shell]) {
   border-color: var(--color-cyan-300);
   background-color: var(--customer-accent-wash);
 }
+
+.customer-shell [data-customer-workbench-step][data-workbench-step-state="COMPLETE"] {
+  background-color: #fff;
+  border-color: #b9c9eb;
+  color: var(--color-slate-900);
+}
+
+.customer-shell [data-customer-workbench-step]:is([data-workbench-step-state="PENDING"], [data-workbench-step-state="RESTRICTED"]) {
+  background-color: var(--color-slate-100);
+  color: var(--color-slate-600);
+}

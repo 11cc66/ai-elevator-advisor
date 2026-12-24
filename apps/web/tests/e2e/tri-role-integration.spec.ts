@@ -278,7 +278,7 @@ test("three-role Guangzhou project integration", async ({ page }) => {
     expect((await selectionResponsePromise).status()).toBe(201);
     await page.goto(`/projects/${projectId}`);
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
-    await expect(page.getByText("初步推荐历史")).toBeVisible();
+    await expect(page.getByText("初步推荐")).toBeVisible();
     await expectNextAction(page, "customer-submit-handoff");
     const handoffLink = page
       .locator('[data-customer-next-action="customer-submit-handoff"]')

@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -505,6 +506,7 @@ test("a synthetic signage photo is OCR-read into ordinary requirement fields and
     await expect(page).toHaveURL(
       new RegExp(`/projects/${projectId}$`),
     );
+    await openCustomerSelectionDetails(page);
     await expect(
       page.locator('[data-selection-group="comparable"]'),
     ).toBeVisible();

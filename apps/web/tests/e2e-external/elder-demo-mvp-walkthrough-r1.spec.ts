@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -723,6 +724,7 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
     await expect(customerPage).toHaveURL(
       new RegExp(`/projects/${projectId}$`),
     );
+    await openCustomerSelectionDetails(customerPage);
     const comparableGroup = customerPage.locator(
       '[data-selection-group="comparable"]',
     );
