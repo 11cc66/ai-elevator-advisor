@@ -29,9 +29,12 @@ describe("customer project upload candidate", () => {
   });
 
   it("reuses the persisted idempotency key and upload intent", () => {
-    const form = read(
-      "apps/web/src/app/projects/[projectId]/files/file-upload-form.tsx",
-    );
+    const form =
+      read(
+        "apps/web/src/app/projects/[projectId]/files/file-upload-form.tsx",
+      ) +
+      "\n" +
+      read("apps/web/src/modules/files/web-upload-client.ts");
 
     expect(form).toContain("sessionStorage");
     expect(form).toContain(
@@ -48,9 +51,12 @@ describe("customer project upload candidate", () => {
   });
 
   it("claims enqueue only from an explicit queue confirmation", () => {
-    const form = read(
-      "apps/web/src/app/projects/[projectId]/files/file-upload-form.tsx",
-    );
+    const form =
+      read(
+        "apps/web/src/app/projects/[projectId]/files/file-upload-form.tsx",
+      ) +
+      "\n" +
+      read("apps/web/src/modules/files/web-upload-client.ts");
 
     expect(form).toContain(
       'uploaded.recognitionQueue.status === "CONFIRMED"',
