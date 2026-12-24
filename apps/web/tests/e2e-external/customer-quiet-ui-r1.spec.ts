@@ -122,7 +122,7 @@ test("quiet customer UI: welcome, answer cards and project progress at 390px", a
       fullPage: true,
     });
 
-    // 3) 答题卡：用户消息使用石墨灰底色
+    // 3) 答题卡：用角色标签、底色、对齐区分用户和顾问
     await page.goto(`/projects/${projectId}/advisor?guided=1`, {
       waitUntil: "networkidle",
     });
@@ -147,16 +147,34 @@ test("quiet customer UI: welcome, answer cards and project progress at 390px", a
     const choiceResponse = await choicePromise;
     expect(choiceResponse.status(), await choiceResponse.text()).toBe(201);
 
-    const userMessage = page.locator(
-      '[data-advisor-message-role="USER"]',
-    );
-    await expect(userMessage.first()).toBeVisible();
-    expect(
-      await userMessage.first().evaluate((element) => {
-        return window.getComputedStyle(element).backgroundColor;
-      }),
-    ).toBe("rgb(238, 240, 242)");
-    await expect(page.getByText("来自你的选择").first()).toBeVisible();
+    const userMessage = page.locator('[data-advisor-message-role="USER"]').last();
+    const advisorMessage = page.locator('[data-advisor-message-role="ASSISTANT"]').last();
+    await expect(userMessage.locator("[data-advisor-message-sender]")).toHaveText("你");
+    await expect(advisorMessage.locator("[data-advisor-message-sender]")).toHaveText("AI 顾问");
+    await expect(advisorMessage.getByText("来自你的选择")).toBeVisible();
+
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(userMessage).toHaveCSS("background-color", "rgb(36, 88, 197)");
+      await expect(advisorMessage).toHaveCSS("background-color", "rgb(238, 240, 242)");
+      const positions = await userMessage.evaluate((element) => {
+        const transcript = element.parentElement;
+        const advisor = transcript?.querySelectorAll('[data-advisor-message-role="ASSISTANT"]');
+        const userRect = element.getBoundingClientRect();
+        const advisorRect = advisor?.[advisor.length - 1]?.getBoundingClientRect();
+        return {
+          userRight: userRect.right,
+          advisorLeft: advisorRect?.left,
+          transcriptLeft: transcript?.getBoundingClientRect().left,
+          transcriptRight: transcript ? transcript.getBoundingClientRect().left + transcript.clientWidth : undefined,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      expect(positions.advisorLeft).toBeCloseTo(positions.transcriptLeft ?? -1, 0);
+      expect(positions.userRight).toBeCloseTo(positions.transcriptRight ?? -1, 0);
+      expect(positions.overflow).toBeLessThanOrEqual(0);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({
       path: path.join(screenshotRoot, "quiet-03-answer-cards-390.png"),
       fullPage: true,

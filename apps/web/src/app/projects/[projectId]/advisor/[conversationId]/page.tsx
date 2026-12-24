@@ -1,8 +1,10 @@
 import Link from "next/link";
 
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { canAccessProject } from "@/modules/access/policy";
 import { requireProjectPageAccess } from "@/modules/auth/page-session";
 import { getAdvisorConversation } from "@/modules/advisor/service";
+import { listAdvisorChatAttachments } from "@/modules/files/advisor-chat-attachments";
 
 import { AdvisorChat } from "./advisor-chat";
 
@@ -17,8 +19,20 @@ export default async function ConversationPage({
 }) {
   const { projectId, conversationId } = await params;
   const guided = (await searchParams).guided === "1";
-  await requireProjectPageAccess(projectId, PERMISSIONS.ADVISOR_USE);
+  const { actor } = await requireProjectPageAccess(
+    projectId,
+    PERMISSIONS.ADVISOR_USE,
+  );
+  const canReadFiles = canAccessProject(actor, projectId, PERMISSIONS.FILE_READ);
+  const canUploadFiles = canAccessProject(
+    actor,
+    projectId,
+    PERMISSIONS.FILE_UPLOAD,
+  );
   const conversation = await getAdvisorConversation({ projectId, conversationId });
+  const attachmentList = canReadFiles
+    ? await listAdvisorChatAttachments(projectId)
+    : { attachments: [], totalCount: 0 };
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
@@ -49,6 +63,10 @@ export default async function ConversationPage({
               }
             : null
         }
+        initialAttachments={attachmentList.attachments}
+        attachmentTotalCount={attachmentList.totalCount}
+        canReadFiles={canReadFiles}
+        canUploadFiles={canUploadFiles}
         projectId={projectId}
       />
     </main>

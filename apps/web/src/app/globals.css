@@ -179,11 +179,6 @@ body:has([data-customer-shell]) {
   outline-offset: 2px;
 }
 
-.customer-shell [data-advisor-message-role="USER"] {
-  background-color: var(--color-slate-100);
-  color: var(--color-slate-900);
-}
-
 .customer-shell [data-workbench-step-state="CURRENT"] {
   border-color: var(--color-cyan-300);
   background-color: var(--customer-accent-wash);

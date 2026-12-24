@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 
 import { FormFeedback } from "@/components/form-feedback";
 import { navigateWithOnboardingFade } from "@/components/onboarding-transition";
@@ -28,6 +29,21 @@ import {
   getRequirementStatusPresentation,
   getScenarioPresentation,
 } from "@/modules/workbench/presentation";
+import {
+  getAdvisorChatAttachmentStatusPresentation,
+  type AdvisorChatAttachment,
+  type AdvisorChatAttachmentStatus,
+} from "@/modules/files/advisor-chat-attachment-presentation";
+import {
+  UploadApiError,
+  clearUploadDraft,
+  createUploadIntent,
+  declaredMimeType,
+  fileFingerprint,
+  putUpload,
+  readUploadDraft,
+  writeUploadDraft,
+} from "@/modules/files/web-upload-client";
 
 import { GuidedQuestionCard } from "./guided-question-card";
 
@@ -40,18 +56,50 @@ interface Message {
   createdAt: string;
 }
 
+interface LocalUploadCard {
+  key: string;
+  fileName: string;
+  status: AdvisorChatAttachmentStatus;
+  extractionHref: string | null;
+  error: string | null;
+  fileId: string | null;
+}
+
+const MESSAGE_STYLES: Record<Message["role"], { label: string; bubble: string }> = {
+  USER: {
+    label: "你",
+    bubble: "ml-auto rounded-br-md bg-cyan-800 text-white",
+  },
+  ASSISTANT: {
+    label: "AI 顾问",
+    bubble: "mr-auto rounded-bl-md bg-slate-100 text-slate-900",
+  },
+  SYSTEM: {
+    label: "系统提示",
+    bubble: "mx-auto border border-slate-200 bg-white text-slate-700",
+  },
+};
+
 export function AdvisorChat({
   projectId,
   conversationId,
   initialMessages,
   initialRequirement,
   guided = false,
+  initialAttachments = [],
+  attachmentTotalCount = 0,
+  canReadFiles = false,
+  canUploadFiles = false,
 }: {
   projectId: string;
   conversationId: string;
   initialMessages: Message[];
   initialRequirement: AdvisorRequirementSnapshot | null;
   guided?: boolean;
+  initialAttachments?: AdvisorChatAttachment[];
+  attachmentTotalCount?: number;
+  canReadFiles?: boolean;
+  canUploadFiles?: boolean;
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
@@ -73,13 +121,64 @@ export function AdvisorChat({
   const textInputRef = useRef<HTMLTextAreaElement>(null);
   const siteConditionsInputRef = useRef<HTMLTextAreaElement>(null);
   const [deferredQuestions, setDeferredQuestions] = useState<string[]>([]);
-
+  const [attachments, setAttachments] =
+    useState<AdvisorChatAttachment[]>(initialAttachments);
+  const [localUploads, setLocalUploads] = useState<LocalUploadCard[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const draftStorageKey = `elevator-advisor-draft:${projectId}:${conversationId}`;
   useEffect(() => {
     const transcript = transcriptRef.current;
     if (guided && transcript) {
       transcript.scrollTop = transcript.scrollHeight;
     }
   }, [guided, messages]);
+
+  useEffect(() => {
+    setAttachments(initialAttachments);
+  }, [initialAttachments]);
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(draftStorageKey);
+      if (saved) {
+        setText((current) => (current ? current : saved));
+      }
+    } catch {
+      // Ignore storage failures (private mode / quota).
+    }
+    setDraftReady(true);
+  }, [draftStorageKey]);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    try {
+      if (text) {
+        window.sessionStorage.setItem(draftStorageKey, text);
+      } else {
+        window.sessionStorage.removeItem(draftStorageKey);
+      }
+    } catch {
+      // Ignore storage failures (private mode / quota).
+    }
+  }, [draftReady, draftStorageKey, text]);
+
+  const waitingForRecognition =
+    localUploads.some(
+      (upload) =>
+        upload.status === "UPLOADING" ||
+        (upload.status === "RECOGNIZING" &&
+          (upload.fileId === null ||
+            !attachments.some(
+              (attachment) => attachment.fileId === upload.fileId,
+            ))),
+    ) || attachments.some((attachment) => attachment.status === "RECOGNIZING");
+
+  useEffect(() => {
+    if (!waitingForRecognition) return;
+    const timer = window.setInterval(() => router.refresh(), 2500);
+    return () => window.clearInterval(timer);
+  }, [router, waitingForRecognition]);
   const [error, setError] = useState<string | null>(null);
   const [errorScope, setErrorScope] = useState<"chat" | "form" | null>(
     null,
@@ -446,6 +545,156 @@ export function AdvisorChat({
     }
   }
 
+  async function uploadAttachment(file: File) {
+    const key = `local-upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setLocalUploads((current) => [
+      ...current,
+      {
+        key,
+        fileName: file.name,
+        status: "UPLOADING",
+        extractionHref: null,
+        error: null,
+        fileId: null,
+      },
+    ]);
+
+    const mimeType = declaredMimeType(file);
+    try {
+      const fingerprint = await fileFingerprint(file);
+      const storedDraft = readUploadDraft(projectId);
+      let draft =
+        storedDraft?.fingerprint === fingerprint
+          ? storedDraft
+          : {
+              version: 1 as const,
+              fingerprint,
+              idempotencyKey: `web-upload-${crypto.randomUUID()}`,
+            };
+      writeUploadDraft(projectId, draft);
+
+      if (!draft.intent) {
+        draft = {
+          ...draft,
+          intent: await createUploadIntent({
+            projectId,
+            idempotencyKey: draft.idempotencyKey,
+            file,
+            mimeType,
+          }),
+        };
+        writeUploadDraft(projectId, draft);
+      }
+
+      let uploaded;
+      try {
+        uploaded = await putUpload({
+          uploadPath: draft.intent!.uploadPath,
+          file,
+          mimeType,
+        });
+      } catch (uploadError) {
+        if (
+          !(uploadError instanceof UploadApiError) ||
+          uploadError.code !== "UPLOAD_INTENT_RESTART_REQUIRED"
+        ) {
+          throw uploadError;
+        }
+        draft = {
+          ...draft,
+          idempotencyKey: `web-upload-${crypto.randomUUID()}`,
+          intent: undefined,
+        };
+        writeUploadDraft(projectId, draft);
+        draft = {
+          ...draft,
+          intent: await createUploadIntent({
+            projectId,
+            idempotencyKey: draft.idempotencyKey,
+            file,
+            mimeType,
+          }),
+        };
+        writeUploadDraft(projectId, draft);
+        uploaded = await putUpload({
+          uploadPath: draft.intent!.uploadPath,
+          file,
+          mimeType,
+        });
+      }
+
+      clearUploadDraft(projectId);
+      const extractionHref =
+        `/projects/${projectId}/files/${uploaded.fileVersion.fileId}` +
+        `/versions/${uploaded.fileVersion.id}` +
+        `/extractions/${uploaded.extractionId}`;
+      setLocalUploads((current) =>
+        current.map((upload) =>
+          upload.key === key
+            ? {
+                ...upload,
+                status: "RECOGNIZING",
+                extractionHref,
+                fileId: uploaded.fileVersion.fileId,
+              }
+            : upload,
+        ),
+      );
+      router.refresh();
+    } catch (uploadError) {
+      setLocalUploads((current) =>
+        current.map((upload) =>
+          upload.key === key
+            ? {
+                ...upload,
+                status: "FAILED",
+                error:
+                  uploadError instanceof Error
+                    ? uploadError.message
+                    : "上传失败，请稍后重试。",
+              }
+            : upload,
+        ),
+      );
+    }
+  }
+
+  const serverAttachmentIds = new Set(
+    attachments.map((attachment) => attachment.fileId),
+  );
+  const attachmentCards: {
+    key: string;
+    fileName: string;
+    status: AdvisorChatAttachmentStatus;
+    extractionHref: string | null;
+    detailHref: string | null;
+    error: string | null;
+  }[] = [
+    ...localUploads
+      .filter(
+        (upload) =>
+          upload.status === "UPLOADING" ||
+          upload.status === "FAILED" ||
+          upload.fileId === null ||
+          !serverAttachmentIds.has(upload.fileId),
+      )
+      .map((upload) => ({
+        key: upload.key,
+        fileName: upload.fileName,
+        status: upload.status,
+        extractionHref: upload.extractionHref,
+        detailHref: null,
+        error: upload.error,
+      })),
+    ...attachments.map((attachment) => ({
+      key: attachment.fileId,
+      fileName: attachment.displayName,
+      status: attachment.status as AdvisorChatAttachmentStatus,
+      extractionHref: attachment.extractionHref,
+      detailHref: attachment.detailHref,
+      error: null,
+    })),
+  ];
   const hasGuidedChoices = guided && requirement?.installationScenario === "OLD_BUILDING_ADDITION";
   const readyToReview = Boolean(requirement && requirement.missingFields.length === 0);
   const questions = hasGuidedChoices && requirement.status === "DRAFT"
@@ -494,15 +743,16 @@ export function AdvisorChat({
         <div className={guided ? "max-h-[45vh] space-y-4 overflow-y-auto" : "space-y-4"} aria-live="polite" ref={transcriptRef}>
           {displayedMessages.map((message) => (
             <div
-              className={`rounded-xl p-4 ${guided ? "onboarding-step-fade " : ""}${
-                message.role === "USER"
-                  ? "ml-10 bg-cyan-800 text-white"
-                  : "mr-6 bg-slate-100 text-slate-800"
-              }`}
+              className={`w-fit max-w-[88%] rounded-2xl px-4 py-2.5 ${guided ? "onboarding-step-fade " : ""}${MESSAGE_STYLES[message.role].bubble}`}
               key={message.id}
               data-advisor-message-role={message.role}
             >
-              <p className="whitespace-pre-wrap text-sm leading-7">{message.content}</p>
+              <p className="mb-1 text-xs font-semibold" data-advisor-message-sender>
+                {MESSAGE_STYLES[message.role].label}
+              </p>
+              <p className="whitespace-pre-wrap text-sm leading-7 [overflow-wrap:anywhere]">
+                {message.content}
+              </p>
               {message.role === "ASSISTANT" ? (
                 (() => {
                   const source = getAdvisorProviderSourcePresentation({
@@ -560,16 +810,131 @@ export function AdvisorChat({
           </p>
         ) : null}
         <div className="mt-5 border-t border-slate-200 pt-4">
-          <textarea
-            ref={textInputRef}
-            aria-label="补充楼栋情况"
-            className={guided ? "admin-input min-h-20" : "admin-input min-h-28"}
-            disabled={pending}
-            maxLength={4_000}
-            onChange={(event) => setText(event.target.value)}
-            placeholder={guided ? "也可以直接补充，比如：住宅楼，8 层，预算 35–36 万。" : "例如：住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑。"}
-            value={text}
-          />
+          {attachmentCards.length > 0 ? (
+            <section
+              aria-label="对话中的资料"
+              className="mb-4"
+              data-advisor-attachments
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-slate-600">
+                  对话中的资料
+                </p>
+                {canReadFiles ? (
+                  <Link
+                    className="text-xs text-cyan-800 underline underline-offset-2"
+                    href={`/projects/${projectId}/files`}
+                  >
+                    项目资料
+                  </Link>
+                ) : null}
+              </div>
+              <ul className="space-y-2">
+                {attachmentCards.map((card) => {
+                  const presentation =
+                    getAdvisorChatAttachmentStatusPresentation(card.status);
+                  return (
+                    <li
+                      className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5"
+                      data-advisor-attachment
+                      data-advisor-attachment-status={card.status}
+                      key={card.key}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span
+                          className="min-w-0 break-words text-sm font-medium text-slate-900 [overflow-wrap:anywhere]"
+                          data-advisor-attachment-name
+                        >
+                          {card.fileName}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${presentation.badgeClass}`}
+                          data-advisor-attachment-status-label
+                        >
+                          {presentation.label}
+                        </span>
+                      </div>
+                      {presentation.hint ? (
+                        <p className="mt-1.5 text-xs leading-5 text-slate-600">
+                          {presentation.hint}
+                        </p>
+                      ) : null}
+                      {card.error ? (
+                        <p className="mt-1.5 text-xs leading-5 text-red-700" role="alert">
+                          {card.error}
+                        </p>
+                      ) : null}
+                      {card.extractionHref || card.detailHref ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-3">
+                          {card.extractionHref ? (
+                            <Link
+                              className="text-sm font-medium text-cyan-800 underline underline-offset-2"
+                              data-advisor-attachment-review
+                              href={card.extractionHref}
+                            >
+                              查看识别结果
+                            </Link>
+                          ) : null}
+                          {card.detailHref ? (
+                            <Link
+                              className="text-xs text-slate-500 underline underline-offset-2"
+                              href={card.detailHref}
+                            >
+                              文件详情
+                            </Link>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+              {attachmentTotalCount > attachments.length ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  还有 {attachmentTotalCount - attachments.length} 个资料，可在「项目资料」中查看。
+                </p>
+              ) : null}
+            </section>
+          ) : null}
+          <div className="flex items-end gap-2">
+            {canUploadFiles ? (
+              <>
+                <input
+                  ref={fileInputRef}
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  className="hidden"
+                  data-advisor-upload-input
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null;
+                    event.target.value = "";
+                    if (file) void uploadAttachment(file);
+                  }}
+                  tabIndex={-1}
+                  type="file"
+                />
+                <button
+                  aria-label="上传资料"
+                  className="admin-button-secondary flex size-11 shrink-0 items-center justify-center rounded-xl text-lg leading-none"
+                  data-advisor-upload-button
+                  onClick={() => fileInputRef.current?.click()}
+                  title="上传资料"
+                  type="button"
+                >
+                  ＋
+                </button>
+              </>
+            ) : null}
+            <textarea
+              ref={textInputRef}
+              aria-label="补充楼栋情况"
+              className={`${guided ? "admin-input min-h-20" : "admin-input min-h-28"} min-w-0 flex-1`}
+              disabled={pending}
+              maxLength={4_000}
+              onChange={(event) => setText(event.target.value)}
+              placeholder={guided ? "也可以直接补充，比如：住宅楼，8 层，预算 35–36 万。" : "例如：住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑。"}
+              value={text}
+            />
+          </div>
           <div className="mt-2">
             <FormFeedback
               kind="error"
