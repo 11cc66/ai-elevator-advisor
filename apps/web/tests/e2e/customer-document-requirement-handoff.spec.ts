@@ -389,7 +389,7 @@ test("customer document facts become a confirmed requirement and sales handoff",
     .click();
   await page.waitForURL(new RegExp(`/projects/${projectId}$`));
   await expect(
-    page.getByRole("heading", { name: "初步推荐历史" }),
+    page.getByRole("heading", { name: "初步推荐" }),
   ).toBeVisible();
 
   const requirementResponse = await page.request.get(

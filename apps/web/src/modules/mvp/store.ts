@@ -438,7 +438,7 @@ export async function finishAdvisorRequirementTurn(input: {
   fields: RequirementDraft;
   missingFields: string[];
   createdById: string;
-  source: "MOCK_AI";
+  source: "MOCK_AI" | "USER_EDIT";
   occurredAt: Date;
   userMessage: {
     id: string;
@@ -447,6 +447,7 @@ export async function finishAdvisorRequirementTurn(input: {
   assistantMessage: {
     id: string;
     content: string;
+    provider?: "MOCK" | "REAL_PROVIDER";
     structuredPayload: unknown;
   };
 }): Promise<{
@@ -548,7 +549,7 @@ export async function finishAdvisorRequirementTurn(input: {
         (${input.assistantMessage.id}, ${input.conversationId},
          ${assistantSequence}, 'ASSISTANT'::"AdvisorMessageRole",
          ${input.assistantMessage.content},
-         'MOCK'::"AdvisorProviderKind",
+         ${input.assistantMessage.provider ?? "MOCK"}::"AdvisorProviderKind",
          ${asJson(input.assistantMessage.structuredPayload)}::jsonb,
          ${input.occurredAt})
     `;

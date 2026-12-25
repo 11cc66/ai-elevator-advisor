@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -316,7 +317,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       page.getByRole("button", { name: "确认需求" }),
     ).toBeDisabled();
     await expect(
-      page.getByText("需求信息已基本齐全，请核对结构化需求并确认。"),
+      page.getByText("你可以先核对，确认后就能查看初步方案。"),
     ).toBeVisible();
 
     await page.locator('input[name="floorCount"]').fill("8");
@@ -406,6 +407,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       new RegExp(`/projects/${projectId}$`),
     );
 
+    await openCustomerSelectionDetails(page, firstRun.id);
     const firstRunCard = page.locator(
       `[data-selection-run-id="${firstRun.id}"]`,
     );
@@ -431,7 +433,7 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       "当前规则不根据楼层数推导最低载重或速度",
     );
     await expect(firstRunCard).toContainText(
-      "本依据来自 DEMO_MOCK 确定性规则",
+      "本依据来自已记录需求与确定性规则",
     );
     const summaryCard = page
       .locator("article")
@@ -766,6 +768,8 @@ test("missing-input follow-up and selection basis stay bound to confirmed requir
       new RegExp(`/projects/${projectId}$`),
     );
 
+    await openCustomerSelectionDetails(page, secondRun.id);
+    await openCustomerSelectionDetails(page, firstRun.id);
     const runCards = page.locator("[data-selection-run-id]");
     await expect(runCards).toHaveCount(2);
     const secondRunCard = page.locator(

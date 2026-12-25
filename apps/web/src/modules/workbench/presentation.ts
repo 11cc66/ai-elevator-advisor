@@ -467,6 +467,82 @@ export function getAdvisorProviderPresentation(code: string) {
   return resolve(ADVISOR_PROVIDER, code, "顾问服务");
 }
 
+export const ADVISOR_PROVIDER_SOURCES = [
+  "MOCK",
+  "MOCK_FALLBACK",
+  "DEEPSEEK_OFFICIAL",
+  "DEEPSEEK_LOOPBACK",
+] as const;
+
+export type AdvisorProviderSourceValue =
+  (typeof ADVISOR_PROVIDER_SOURCES)[number];
+
+export function readAdvisorProviderSource(
+  structuredPayload: unknown,
+): AdvisorProviderSourceValue | null {
+  if (typeof structuredPayload !== "object" || structuredPayload === null) {
+    return null;
+  }
+  const value = (
+    structuredPayload as { providerSource?: unknown }
+  ).providerSource;
+  return typeof value === "string" &&
+    (ADVISOR_PROVIDER_SOURCES as readonly string[]).includes(value)
+    ? (value as AdvisorProviderSourceValue)
+    : null;
+}
+
+export function getAdvisorProviderSourcePresentation(input: {
+  provider: string;
+  structuredPayload?: unknown;
+}): {
+  key: AdvisorProviderSourceValue | null;
+  label: string;
+  description: string;
+  tone: BadgeTone;
+} {
+  const source = readAdvisorProviderSource(input.structuredPayload);
+  switch (source) {
+    case "DEEPSEEK_OFFICIAL":
+      return {
+        key: source,
+        label: "真实模型 · DeepSeek 官方 API",
+        description: "本次回复来自官方 DeepSeek 端点的结构化结果。",
+        tone: "success",
+      };
+    case "DEEPSEEK_LOOPBACK":
+      return {
+        key: source,
+        label: "本机回环替身",
+        description: "本次回复来自本机回环替身端点，不是官方云端调用。",
+        tone: "info",
+      };
+    case "MOCK_FALLBACK":
+      return {
+        key: source,
+        label: "Mock AI · 回退",
+        description: "真实模型调用失败后回退到确定性 Mock 回复。",
+        tone: "warning",
+      };
+    case "MOCK":
+      return {
+        key: source,
+        label: "Mock AI · 未启用真实模型",
+        description: "未配置或未启用真实模型，使用确定性演示回复。",
+        tone: "warning",
+      };
+    default: {
+      const base = getAdvisorProviderPresentation(input.provider);
+      return {
+        key: null,
+        label: base.label,
+        description: base.description,
+        tone: base.tone,
+      };
+    }
+  }
+}
+
 export function getMissingFieldLabels(
   missingFields: readonly string[],
 ): string[] {
@@ -537,6 +613,7 @@ interface WorkbenchSalesHandoff {
 
 export function buildProjectWorkbench(input: {
   projectStatus: string;
+  audience?: "staff";
   requirement: WorkbenchRequirement | null;
   selectionRuns: readonly WorkbenchSelection[];
   salesHandoff: WorkbenchSalesHandoff | null;
@@ -549,6 +626,7 @@ export function buildProjectWorkbench(input: {
   canRequestSalesFollowUp: boolean;
 }): ProjectWorkbench {
   const requirement = input.requirement;
+  const staffView = input.audience === "staff";
   const hasRequirement = Boolean(requirement);
   const hasMissingFields = Boolean(requirement?.missingFields.length);
   const requirementConfirmed =
@@ -695,7 +773,7 @@ export function buildProjectWorkbench(input: {
                   input.salesHandoff?.status ?? "",
                 ).label
               : selectionCompleted
-                ? "可按需提交销售跟进"
+                ? staffView ? "当前方案暂无可处理的交接" : "可按需提交销售跟进"
                 : selectionHasNoMatch
                   ? "先核对匹配条件"
                   : "生成初步方案后可提交跟进",
@@ -866,17 +944,19 @@ export function buildProjectWorkbench(input: {
   } else if (!hasVisibleSalesHandoff) {
     nextAction = {
       id: "request-sales-follow-up",
-      label: "查看方案并按需联系销售",
-      description: "方案仅为初步建议，需要人工跟进预算、现场和专业条件。",
+      label: staffView ? "查看销售工作台" : "查看方案并按需联系销售",
+      description: staffView
+        ? "当前方案暂无可处理的交接。可在工作台查看分配给你的工单。"
+        : "方案仅为初步建议，需要人工跟进预算、现场和专业条件。",
       target: "sales",
-      actionLabel: input.canRequestSalesFollowUp
+      actionLabel: staffView ? "打开销售工作台" : input.canRequestSalesFollowUp
         ? "提交销售跟进"
         : null,
     };
   } else if (input.salesHandoff?.status === "PENDING_FOLLOW_UP") {
     nextAction = {
       id: "wait-for-sales",
-      label: "等待销售人员联系",
+      label: staffView ? "查看待跟进工单" : "等待销售人员联系",
       description: "销售交接已记录，可继续查看方案与后续状态。",
       target: "sales",
       actionLabel: "打开销售工作台",
@@ -884,7 +964,7 @@ export function buildProjectWorkbench(input: {
   } else if (input.salesHandoff?.status === "IN_FOLLOW_UP") {
     nextAction = {
       id: "sales-in-progress",
-      label: "销售正在跟进",
+      label: staffView ? "继续跟进客户" : "销售正在跟进",
       description: "如预算或需求变化，请通过现有需求流程补充。",
       target: "sales",
       actionLabel: "打开销售工作台",
@@ -892,7 +972,7 @@ export function buildProjectWorkbench(input: {
   } else if (input.salesHandoff?.status === "CUSTOMER_RESPONDED") {
     nextAction = {
       id: "sales-response",
-      label: "等待销售处理反馈",
+      label: staffView ? "处理客户反馈" : "等待销售处理反馈",
       description: "客户反馈已记录，方案和价格仍以正式审核结果为准。",
       target: "sales",
       actionLabel: "打开销售工作台",

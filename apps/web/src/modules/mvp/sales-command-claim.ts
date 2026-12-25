@@ -2171,7 +2171,10 @@ export function signSalesActorClaim(input: {
     | "SURVEY_DOCUMENT_REVIEW_DECIDE"
     | "SURVEY_DOCUMENT_REVIEW_READ"
     | "SURVEY_DOCUMENT_REVIEW_LIST"
-    | "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ";
+    | "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ"
+    | "SURVEY_DISPATCH_ASSIGN"
+    | "SURVEY_FIELD_REPORT_SUBMIT"
+    | "SURVEY_FIELD_REPORT_REVIEW";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;
@@ -6436,6 +6439,13 @@ export function mapSurveyAppointmentProposalRow(
       "SURVEY_APPOINTMENT_RESULT_UNKNOWN",
       "勘察预约提案命令没有返回结果。",
       503,
+    );
+  }
+  if (row.outcome === "INVALID_ARGUMENT") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_TIME_INVALID",
+      "预约时间无效，请选择晚于当前时间的预约时段。",
+      400,
     );
   }
   if (row.outcome !== "OK") {

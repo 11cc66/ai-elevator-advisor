@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   requirementUpdateSchema,
+  type RequirementDraft,
   type RequirementFieldProvenance,
 } from "@elevator/contracts";
 
@@ -10,6 +11,8 @@ import {
   applyManualRequirementFieldSources,
   buildRequirementDraftFromConfirmedDocumentFields,
   clearRequirementFields,
+  mergeConfirmedDocumentFieldsIntoRequirement,
+  type ConfirmedDocumentField,
 } from "../src/modules/files/document-requirement-fields";
 
 function documentProvenance(
@@ -391,5 +394,286 @@ describe("document-backed requirement draft", () => {
     expect(cleared.fieldSources?._documentExtractionId).toBe(
       "extraction-1",
     );
+  });
+});
+
+describe("merging confirmed document fields into the current requirement", () => {
+  function documentField(input: {
+    id: string;
+    fieldKey: string;
+    raw: unknown;
+    corrected?: unknown;
+    action?: "CONFIRM" | "CORRECT";
+  }): ConfirmedDocumentField {
+    const action = input.action ?? "CONFIRM";
+    const corrected =
+      action === "CORRECT" ? (input.corrected ?? null) : null;
+    return {
+      id: input.id,
+      fieldKey: input.fieldKey,
+      originalRawValue: input.raw,
+      originalNormalizedValue: input.raw,
+      pageNumber: 1,
+      sourceText: `source-${input.id}`,
+      sourceRefs: [
+        {
+          sourceRef: "pdf:page:1:item:1",
+          positionData: { x: 1, y: 2 },
+        },
+      ],
+      fieldClassification: "ORDINARY",
+      initialStatus: "EXTRACTED",
+      customerConfirmable: true,
+      requiresProfessionalReview: false,
+      reviews: [
+        {
+          id: `review-${input.id}`,
+          reviewSequence: 1,
+          action,
+          statusAfterReview: "CUSTOMER_CONFIRMED",
+          correctedRawValue: corrected,
+          correctedNormalizedValue: corrected,
+          note: null,
+          actorUserId: "customer-1",
+          createdAt: new Date("2026-12-25T00:00:00.000Z"),
+        },
+      ],
+    };
+  }
+
+  it("keeps advisor and manual answers with their sources while applying confirmed document fields", () => {
+    const built = buildRequirementDraftFromConfirmedDocumentFields({
+      projectType: "OLD_BUILDING_ADDITION",
+      fileId: "file-2",
+      versionId: "version-2",
+      extractionId: "extraction-2",
+      fields: [
+        documentField({ id: "f-use", fieldKey: "buildingUse", raw: "住宅" }),
+        documentField({ id: "f-floors", fieldKey: "floorCount", raw: 8 }),
+        documentField({
+          id: "f-height",
+          fieldKey: "floorHeight",
+          raw: 3,
+          corrected: 3.2,
+          action: "CORRECT",
+        }),
+      ],
+    });
+
+    const current = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      buildingUse: "住宅",
+      floorCount: 8,
+      floorHeight: 3,
+      stopCount: 7,
+      budgetMax: 360_000,
+      externalInstallationAllowed: false,
+      fieldSources: {
+        stopCount: "manual-entry:request-1:user-1",
+        budgetMax: "manual-entry:request-2:user-1",
+        externalInstallationAllowed: "advisor-message:message-1",
+      },
+      fieldProvenance: {
+        stopCount: {
+          kind: "MANUAL_ENTRY" as const,
+          value: 7,
+          requestId: "request-1",
+          updatedById: "user-1",
+          updatedAt: "2026-12-25T01:00:00.000Z",
+        },
+        budgetMax: {
+          kind: "MANUAL_ENTRY" as const,
+          value: 360_000,
+          requestId: "request-2",
+          updatedById: "user-1",
+          updatedAt: "2026-12-25T01:01:00.000Z",
+        },
+        externalInstallationAllowed: {
+          kind: "ADVISOR_MESSAGE" as const,
+          value: false,
+          messageId: "message-1",
+          conversationId: "conversation-1",
+          provider: "MOCK" as const,
+          updatedById: "user-1",
+          updatedAt: "2026-12-25T01:02:00.000Z",
+        },
+      },
+      missingFields: [],
+      professionalReviewRequired: true,
+    };
+
+    const merged = mergeConfirmedDocumentFieldsIntoRequirement({
+      current,
+      document: built.fields,
+    });
+
+    expect(merged).toMatchObject({
+      buildingUse: "住宅",
+      floorCount: 8,
+      floorHeight: 3.2,
+      stopCount: 7,
+      budgetMax: 360_000,
+      externalInstallationAllowed: false,
+      professionalReviewRequired: true,
+    });
+    expect(merged.missingFields).toEqual([]);
+    expect(merged.fieldSources?.stopCount).toBe(
+      "manual-entry:request-1:user-1",
+    );
+    expect(merged.fieldSources?.budgetMax).toBe(
+      "manual-entry:request-2:user-1",
+    );
+    expect(merged.fieldSources?.externalInstallationAllowed).toBe(
+      "advisor-message:message-1",
+    );
+    expect(merged.fieldProvenance?.budgetMax).toEqual(
+      current.fieldProvenance.budgetMax,
+    );
+    expect(merged.fieldProvenance?.stopCount).toEqual(
+      current.fieldProvenance.stopCount,
+    );
+    expect(merged.fieldProvenance?.floorHeight).toMatchObject({
+      kind: "DOCUMENT_CONFIRMED",
+      originalValue: 3,
+      confirmedValue: 3.2,
+      review: { action: "CORRECT", correctedValue: 3.2 },
+    });
+    expect(merged.fieldSources?.floorHeight).toContain(
+      "extraction:extraction-2",
+    );
+    expect(merged.fieldSources?._documentExtractionId).toBe(
+      "extraction-2",
+    );
+  });
+
+  it("does not overwrite a conflicting document value the customer has not confirmed", () => {
+    const built = buildRequirementDraftFromConfirmedDocumentFields({
+      projectType: "OLD_BUILDING_ADDITION",
+      fileId: "file-2",
+      versionId: "version-2",
+      extractionId: "extraction-2",
+      fields: [
+        documentField({ id: "f-use", fieldKey: "buildingUse", raw: "住宅" }),
+        {
+          ...documentField({
+            id: "f-height",
+            fieldKey: "floorHeight",
+            raw: 3,
+          }),
+          reviews: [],
+        },
+      ],
+    });
+    expect(built.fields.floorHeight).toBeUndefined();
+
+    const current = {
+      installationScenario: "OLD_BUILDING_ADDITION" as const,
+      buildingUse: "住宅",
+      floorCount: 8,
+      floorHeight: 3.2,
+      budgetMax: 360_000,
+      externalInstallationAllowed: false,
+      fieldSources: {
+        floorHeight: "file:file-1 · extraction:extraction-1",
+      },
+      fieldProvenance: {
+        floorHeight: documentProvenance(3.2),
+      },
+      missingFields: [],
+      professionalReviewRequired: true,
+    };
+
+    const merged = mergeConfirmedDocumentFieldsIntoRequirement({
+      current,
+      document: built.fields,
+    });
+
+    expect(merged.floorHeight).toBe(3.2);
+    expect(merged.fieldProvenance?.floorHeight).toEqual(
+      current.fieldProvenance.floorHeight,
+    );
+    expect(merged.fieldSources?.floorHeight).toBe(
+      current.fieldSources.floorHeight,
+    );
+    expect(merged.fieldSources?._documentExtractionId).toBe(
+      "extraction-2",
+    );
+  });
+
+  it("leaves professional fields pending and recomputes missing requirement fields", () => {
+    const built = buildRequirementDraftFromConfirmedDocumentFields({
+      projectType: "OLD_BUILDING_ADDITION",
+      fileId: "file-2",
+      versionId: "version-2",
+      extractionId: "extraction-2",
+      fields: [
+        documentField({ id: "f-use", fieldKey: "buildingUse", raw: "住宅" }),
+        {
+          ...documentField({
+            id: "f-shaft",
+            fieldKey: "shaftWidthMm",
+            raw: 2200,
+          }),
+          fieldClassification: "PROFESSIONAL",
+          initialStatus: "PENDING_VERIFICATION",
+          customerConfirmable: false,
+          requiresProfessionalReview: true,
+          reviews: [],
+        },
+      ],
+    });
+
+    const current: RequirementDraft = {
+      installationScenario: "OLD_BUILDING_ADDITION",
+      buildingUse: "办公",
+      fieldSources: { buildingUse: "advisor-message:message-1" },
+      missingFields: [
+        "floorCount",
+        "buildingHeightOrFloorHeight",
+        "budgetMax",
+        "externalInstallationAllowed",
+      ],
+      professionalReviewRequired: true,
+    };
+
+    const merged = mergeConfirmedDocumentFieldsIntoRequirement({
+      current,
+      document: built.fields,
+    });
+
+    expect(merged.buildingUse).toBe("住宅");
+    expect(merged.shaftWidthMm).toBeUndefined();
+    expect(merged.fieldSources?._professionalFieldsPending).toBe("1");
+    expect(merged.missingFields).toEqual([
+      "floorCount",
+      "buildingHeightOrFloorHeight",
+      "budgetMax",
+      "externalInstallationAllowed",
+    ]);
+  });
+
+  it("builds the merged requirement from the document alone when no requirement exists yet", () => {
+    const built = buildRequirementDraftFromConfirmedDocumentFields({
+      projectType: "OLD_BUILDING_ADDITION",
+      fileId: "file-2",
+      versionId: "version-2",
+      extractionId: "extraction-2",
+      fields: [
+        documentField({ id: "f-use", fieldKey: "buildingUse", raw: "住宅" }),
+      ],
+    });
+
+    const merged = mergeConfirmedDocumentFieldsIntoRequirement({
+      current: null,
+      document: built.fields,
+    });
+
+    expect(merged.buildingUse).toBe("住宅");
+    expect(merged.missingFields).toEqual([
+      "floorCount",
+      "buildingHeightOrFloorHeight",
+      "budgetMax",
+      "externalInstallationAllowed",
+    ]);
   });
 });

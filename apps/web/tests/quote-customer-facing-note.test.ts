@@ -643,7 +643,7 @@ describe("customer-facing quote note migration and UI boundaries", () => {
   });
 
   it("wires migration 39 and SQL 47-49 into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=42");
+    expect(startPreview).toContain("expected_migration_count=43");
     expect(startPreview).toContain(
       "47-sales-quote-customer-facing-note-save-candidate.sql",
     );

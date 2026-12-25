@@ -1344,7 +1344,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
       page.getByText("补充需求信息").first(),
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "初步推荐历史" }),
+      page.getByRole("heading", { name: "初步推荐" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "提交销售交接" }),
@@ -1412,7 +1412,7 @@ test("mobile file cards and real supplemental upload stay isolated", async ({
     ).toBe(201);
     await page.waitForURL(new RegExp(`/projects/${projectId}$`));
     await expect(
-      page.getByRole("heading", { name: "初步推荐历史" }),
+      page.getByRole("heading", { name: "初步推荐" }),
     ).toBeVisible();
 
     const newRequirement =

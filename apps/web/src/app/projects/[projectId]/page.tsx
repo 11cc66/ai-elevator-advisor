@@ -31,6 +31,7 @@ import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 import {
   loadCustomerSurveyDocumentReview,
 } from "@/modules/mvp/survey-document-review-service";
+import { loadCustomerFieldSurveyProgress } from "@/modules/mvp/survey-field-service";
 import {
   getCustomerSurveyDocumentReviewPresentation,
 } from "@/modules/mvp/survey-document-review-presentation";
@@ -71,6 +72,8 @@ import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility
 import { AppError } from "@/server/http/errors";
 
 import { CreateSalesHandoffForm } from "./project-actions";
+import { DemoSalesAdvisorCard } from "./demo-sales-advisor-card";
+import { demoSurveyTeam } from "@/modules/mvp/demo-survey-team";
 import { QuoteConfirmationForm } from "./quote-confirmation-form";
 import { QuoteResponseForm } from "./quote-response-form";
 import { AdoptedConfigurationSummary } from "@/components/adopted-configuration-summary";
@@ -79,6 +82,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { CustomerProjectTimeline } from "@/components/customer-project-timeline";
 import { ProjectWorkbenchSummary } from "@/components/project-workbench-summary";
 import { SelectionBasisSummary } from "@/components/selection-basis-summary";
+import { CustomerSelectionHighlights } from "@/components/customer-selection-highlights";
 import {
   ExcludedSelectionCandidateCard,
   SelectionComparisonCard,
@@ -204,6 +208,7 @@ export default async function CustomerProjectPage({
                 authSessionId: session.session.id,
                 requestId: newSalesCommandRequestId(),
                 projectId,
+                projectName: project.name,
                 config: commandConfig,
               })
             : await getLatestSalesHandoff(projectId),
@@ -338,6 +343,7 @@ export default async function CustomerProjectPage({
           config: commandConfig,
         })
       : null;
+  const customerFieldSurvey = await loadCustomerFieldSurveyProgress(projectId);
   const checklistUploadHref = getChecklistUploadHref({
     projectId,
     projectStatus: project.status,
@@ -426,40 +432,61 @@ export default async function CustomerProjectPage({
     ? customerNextAction.href
     : actionHref;
 
+  const showDemoAdvisor =
+    !canManageSales &&
+    canCreateHandoff &&
+    project.dataClassification === "DEMO_MOCK" &&
+    project.projectType === "OLD_BUILDING_ADDITION" &&
+    (currentSelectionContext.isActionable || customerSalesProgress?.handoffId != null);
+  const hasCustomerHandoff = customerSalesProgress?.handoffId != null;
+
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
       <Link className="text-sm text-cyan-800" href={projectListHref}>← 返回项目列表</Link>
-      <header className="mt-4 rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-sm text-slate-500">{project.projectCode}</p>
-            <h1 className="mt-2 text-3xl font-semibold">{project.name}</h1>
-            <p className="mt-2 text-slate-600">{project.address}</p>
+      <header className={`mt-4 rounded-2xl border border-slate-200 bg-white p-6 ${showDemoAdvisor ? "grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]" : ""}`}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm text-slate-500">{project.projectCode}</p>
+              <h1 className="mt-2 text-3xl font-semibold">{project.name}</h1>
+              <p className="mt-2 text-slate-600">{project.address}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <StatusBadge label={scenario.label} tone={scenario.tone} />
+              <StatusBadge label={projectRecordStatus} tone="neutral" />
+              <StatusBadge
+                label={classification.label}
+                tone={classification.tone}
+              />
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <StatusBadge label={scenario.label} tone={scenario.tone} />
-            <StatusBadge label={projectRecordStatus} tone="neutral" />
-            <StatusBadge
-              label={classification.label}
-              tone={classification.tone}
-            />
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
+            {scenario.description}
+          </p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            {canUseAdvisor ? (
+              <Link className="admin-button" href={`/projects/${projectId}/advisor`}>AI 需求顾问</Link>
+            ) : null}
+            <Link className="admin-button-secondary" href={`/projects/${projectId}/files`}>项目资料</Link>
+            <Link
+              className="admin-button-secondary"
+              href={`/reports/customer/${projectId}`}
+            >
+              资料核对报告
+            </Link>
           </div>
         </div>
-        <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
-          {scenario.description}
-        </p>
-        <div className="mt-5 flex flex-wrap gap-3">
-          {canUseAdvisor ? (
-            <Link className="admin-button" href={`/projects/${projectId}/advisor`}>AI 需求顾问</Link>
-          ) : null}
-          <Link className="admin-button-secondary" href={`/projects/${projectId}/files`}>项目资料</Link>
-          <Link
-            className="admin-button-secondary"
-            href={`/reports/customer/${projectId}`}
-          >
-            资料核对报告
-          </Link>
-        </div>
+        {showDemoAdvisor ? (
+          <DemoSalesAdvisorCard
+            projectId={projectId}
+            canRequest={project.status !== "ARCHIVED" && currentSelectionContext.isActionable && !hasCustomerHandoff}
+            nextAction={latestCustomerAppointment
+              ? { href: "#survey-appointment", label: canRespondToCurrentAppointment ? "查看并确认勘察时间" : "查看勘察安排" }
+              : hasCustomerHandoff
+                ? { href: "#customer-sales-progress", label: "查看跟进进度" }
+                : null}
+          />
+        ) : null}
       </header>
 
       <div className="mt-6">
@@ -520,7 +547,7 @@ export default async function CustomerProjectPage({
           </article>
 
           <article className="rounded-2xl border border-slate-200 bg-white p-6">
-            <h2 className="text-xl font-semibold">初步推荐历史</h2>
+            <h2 className="text-xl font-semibold">{canManageSales ? "初步推荐历史" : "初步推荐"}</h2>
             {!salesHandoffSelection.isActionable &&
             runs.length > 0 &&
             requirement ? (
@@ -536,7 +563,11 @@ export default async function CustomerProjectPage({
               <p className="mt-4 text-slate-500">尚无选型结果。</p>
             ) : (
               <div className="mt-4 space-y-5">
-                {runs.map((run) => {
+                {(() => {
+                  function renderRun(run: (typeof runs)[number]) {
+                  const activeRun = canManageSales ? salesHandoffSelection.run : currentSelectionContext.run;
+                  const isCurrent = run.id === activeRun?.id;
+                  const compact = !canManageSales;
                   const candidates = [
                     ...run.result.recommendations,
                     ...run.result.alternatives,
@@ -557,14 +588,10 @@ export default async function CustomerProjectPage({
                     unmetCandidates.length +
                     unknownCandidates.length +
                     excludedCandidates.length;
-                  return (
+                  const content = (
                   <section
                     className="rounded-xl bg-slate-50 p-4"
-                    data-selection-current={
-                      run.id === salesHandoffSelection.run?.id
-                        ? "true"
-                        : "false"
-                    }
+                    data-selection-current={isCurrent ? "true" : "false"}
                     data-selection-run-id={run.id}
                     key={run.id}
                   >
@@ -573,12 +600,12 @@ export default async function CustomerProjectPage({
                         <p className="font-semibold">初步匹配结果</p>
                         <StatusBadge
                           label={
-                            run.id === salesHandoffSelection.run?.id
+                            isCurrent
                               ? "当前需求选型"
                               : "历史选型"
                           }
                           tone={
-                            run.id === salesHandoffSelection.run?.id
+                            isCurrent
                               ? "success"
                               : "neutral"
                           }
@@ -590,6 +617,20 @@ export default async function CustomerProjectPage({
                       </div>
                       <span className="text-xs text-slate-500">{run.createdAt.toLocaleString("zh-CN")}</span>
                     </div>
+                    {compact && isCurrent ? (
+                      <CustomerSelectionHighlights result={run.result} />
+                    ) : null}
+                    {compact ? (
+                      <details className="mt-4 rounded-xl border border-slate-200 bg-white px-3 py-2" data-selection-technical-details>
+                        <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-cyan-800">查看全部型号和技术明细</summary>
+                        {renderTechnicalDetails()}
+                      </details>
+                    ) : renderTechnicalDetails()}
+                  </section>
+                  );
+
+                  function renderTechnicalDetails() {
+                    return <>
                     <SelectionBasisSummary run={run} />
                     {shownCandidateCount === 0 ? (
                       <p className="mt-3 text-sm text-slate-600">
@@ -772,9 +813,33 @@ export default async function CustomerProjectPage({
                     <p className="mt-3 text-xs leading-5 text-slate-500">
                       {run.result.riskWarnings.join("；")} 规则版本：{run.rulesVersion}
                     </p>
-                  </section>
+                    </>;
+                  }
+                  return compact && !isCurrent ? (
+                    <details key={run.id} className="rounded-xl border border-slate-200 px-3 py-2" data-selection-history={run.id}>
+                      <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-slate-700">历史选型 · {run.createdAt.toLocaleString("zh-CN")}</summary>
+                      {content}
+                    </details>
+                  ) : content;
+                  }
+
+                  if (canManageSales) return runs.map(renderRun);
+                  const current = currentSelectionContext.run;
+                  const past = runs.filter((run) => run.id !== current?.id);
+                  return (
+                    <>
+                      {current ? renderRun(current) : null}
+                      {past.length > 0 ? (
+                        <details className="rounded-xl border border-slate-200 p-3" data-selection-history-list>
+                          <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-slate-700">
+                            查看历史选型（{past.length}）
+                          </summary>
+                          <div className="mt-2 space-y-2">{past.map(renderRun)}</div>
+                        </details>
+                      ) : null}
+                    </>
                   );
-                })}
+                })()}
               </div>
             )}
           </article>
@@ -1012,6 +1077,61 @@ export default async function CustomerProjectPage({
               ) : null}
             </section>
           ) : null}
+          {customerFieldSurvey ? (
+            <section
+              className="scroll-mt-6 rounded-2xl border border-violet-200 bg-white p-5"
+              data-field-survey-progress
+              data-field-survey-status={customerFieldSurvey.statusLabel}
+              id="field-survey"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">现场勘察</h2>
+                <StatusBadge
+                  label={customerFieldSurvey.statusLabel}
+                  tone={customerFieldSurvey.statusTone}
+                />
+              </div>
+              <p className="mt-2 text-sm text-slate-700">
+                勘察人员：{customerFieldSurvey.surveyorName}
+              </p>
+              {customerFieldSurvey.surveyUnit ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  勘察单位：{customerFieldSurvey.surveyUnit}
+                </p>
+              ) : null}
+              {customerFieldSurvey.arrivedAt ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  {`实际到场：${formatBusinessDateTimeLabel(customerFieldSurvey.arrivedAt)}`}
+                </p>
+              ) : null}
+              {customerFieldSurvey.submittedAt ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  {`提交时间：${formatBusinessDateTimeLabel(customerFieldSurvey.submittedAt)}`}
+                </p>
+              ) : null}
+              <p className="mt-2 text-sm text-slate-700">
+                {customerFieldSurvey.description}
+              </p>
+              {customerFieldSurvey.pendingMaterials ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  需补资料：{customerFieldSurvey.pendingMaterials}
+                </p>
+              ) : null}
+              {customerFieldSurvey.nextStep ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  下一步：{customerFieldSurvey.nextStep}
+                </p>
+              ) : null}
+              {customerFieldSurvey.revisedFromReview ? (
+                <p className="mt-1 text-sm text-amber-900">
+                  审核意见：{customerFieldSurvey.revisedFromReview}
+                </p>
+              ) : null}
+              <p className="mt-2 text-xs leading-5 text-slate-500">
+                现场勘察进度仅说明当前安排与资料审核状态，不构成工程结论或正式报价。
+              </p>
+            </section>
+          ) : null}
           {customerAppointments.length > 0 ? (
             <section
               className="scroll-mt-6 rounded-2xl border border-cyan-200 bg-white p-5"
@@ -1037,6 +1157,9 @@ export default async function CustomerProjectPage({
                       latestCustomerAppointment.proposedAt,
                     )}`}
                   </p>
+                  {showDemoAdvisor ? (
+                    <p className="mt-1 text-sm text-cyan-900">拟安排：{demoSurveyTeam.surveyorLabel}</p>
+                  ) : null}
                   <p className="mt-1 text-xs text-cyan-900">
                     {`提出时间：${formatBusinessDateTimeLabel(
                       latestCustomerAppointment.createdAt,
@@ -1242,7 +1365,7 @@ export default async function CustomerProjectPage({
             </section>
           ) : null}
           {!canManageSales && canCreateHandoff && customerSalesProgress ? (
-            <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <section id="customer-sales-progress" className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">销售交接进度</h2>
                 <StatusBadge

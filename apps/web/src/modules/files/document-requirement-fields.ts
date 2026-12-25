@@ -322,6 +322,43 @@ export function buildRequirementDraftFromConfirmedDocumentFields(input: {
   };
 }
 
+export function mergeConfirmedDocumentFieldsIntoRequirement(input: {
+  current: RequirementDraft | null;
+  document: RequirementDraft;
+}): RequirementDraft {
+  // 以当前需求为基础合并本次确认的普通资料字段：
+  // - 资料未涉及的字段（预算、外装、停站数等）连同来源记录原样保留；
+  // - 客户在核对页明确确认或修正的资料字段覆盖同名旧值；
+  // - 未确认/未修正的资料字段不会出现在 document 里，原值保持不变，
+  //   仍由现有逐项核对流程（待确认字段阻止生成草稿）把关；
+  // - 专业工程字段仍不进入需求值，继续待专业人员核实。
+  const base: Partial<RequirementDraft> = input.current ?? {
+    installationScenario: input.document.installationScenario,
+  };
+  const fieldSources = {
+    ...(base.fieldSources ?? {}),
+    ...(input.document.fieldSources ?? {}),
+  };
+  const fieldProvenance = {
+    ...(base.fieldProvenance ?? {}),
+    ...(input.document.fieldProvenance ?? {}),
+  };
+  const merged: Partial<RequirementDraft> = {
+    ...base,
+    ...input.document,
+    fieldSources,
+    fieldProvenance,
+  };
+  const missingFields = deriveMissingRequirementFields(
+    input.document.installationScenario,
+    merged,
+  );
+  return requirementDraftSchema.parse({
+    ...merged,
+    missingFields,
+    professionalReviewRequired: true,
+  });
+}
 export function applyManualRequirementFieldSources(input: {
   current: RequirementDraft;
   fieldUpdates: Readonly<Record<string, unknown>>;

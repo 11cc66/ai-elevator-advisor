@@ -27,6 +27,7 @@ import {
 } from "@/modules/workbench/presentation";
 
 import { StatusBadge } from "@/components/status-badge";
+import { LogoutButton } from "../admin/logout-button";
 
 export const dynamic = "force-dynamic";
 
@@ -85,19 +86,34 @@ export default async function CustomerProjectsPage({
   });
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-cyan-800">客户工作台</p>
-          <h1 className="mt-2 text-3xl font-semibold">我的项目</h1>
-          <p className="mt-2 text-slate-600">
-            仅显示当前账号拥有项目范围权限的记录。
+    <main className="mx-auto min-h-screen w-full max-w-6xl px-6 pb-10 pt-4">
+      <div className="mb-4 flex justify-end">
+        <LogoutButton className="admin-button-secondary min-h-11" />
+      </div>
+      {filters.active ? null : (
+        <section className="rounded-3xl border border-cyan-200 bg-cyan-50 p-6 sm:p-10" aria-labelledby="customer-welcome">
+          <h1 className="text-3xl font-semibold tracking-tight text-slate-950" id="customer-welcome">
+            欢迎使用电梯选型顾问
+          </h1>
+          <p className="mt-3 max-w-xl leading-7 text-slate-700">
+            想给老楼加装电梯？先说说楼栋情况。顾问会逐项帮你整理需求，核对后就能查看初步方案。
           </p>
-        </div>
-        <div className="flex gap-3">
-          <Link className="admin-button" href="/projects/new">新建项目</Link>
-          <Link className="admin-button-secondary" href="/">返回首页</Link>
-        </div>
+          <div className="mt-5 flex flex-wrap items-center gap-4">
+            <Link className="admin-button" href="/projects/new?guided=1">开始旧楼加装选型</Link>
+            {allProjects.length > 0 ? (
+              <a className="text-sm font-medium text-cyan-900 underline underline-offset-4" href="#my-projects">继续已有项目</a>
+            ) : null}
+          </div>
+          <p className="mt-4 text-sm text-slate-700">先说你知道的情况。不清楚的现场条件，可留待勘察核实。</p>
+        </section>
+      )}
+      <header className="mt-8 flex flex-wrap items-center justify-between gap-4" id="my-projects">
+        {filters.active ? (
+          <h1 className="text-2xl font-semibold">我的项目</h1>
+        ) : (
+          <h2 className="text-2xl font-semibold">我的项目</h2>
+        )}
+        <Link className="text-sm font-medium text-cyan-900 underline underline-offset-4" href="/projects/new">新建项目</Link>
       </header>
 
       <section
@@ -177,7 +193,7 @@ export default async function CustomerProjectsPage({
             className="rounded-2xl border border-dashed border-slate-300 p-8 text-slate-500"
             data-project-list-empty="NO_PROJECTS"
           >
-            还没有项目。请先新建一个 DEMO 需求项目。
+            还没有项目。开始选型后，你可以在这里继续之前的进度。
           </p>
         ) : emptyState === "NO_MATCHES" ? (
           <div

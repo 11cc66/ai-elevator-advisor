@@ -17,6 +17,7 @@ export function StatusBadge({
 }) {
   return (
     <span
+      data-status-badge-tone={tone}
       className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium ${TONE_CLASSES[tone]}`}
     >
       {label}

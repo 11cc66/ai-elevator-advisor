@@ -17,10 +17,13 @@ export const dynamic = "force-dynamic";
 
 export default async function AdvisorPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ guided?: string }>;
 }) {
   const { projectId } = await params;
+  const guided = (await searchParams).guided === "1";
   await requireProjectPageAccess(projectId, PERMISSIONS.ADVISOR_USE);
   const [project, conversations] = await Promise.all([
     getProjectDetails(projectId),
@@ -40,10 +43,10 @@ export default async function AdvisorPage({
         ← 返回项目
       </Link>
       <header className="mt-4">
-        <p className="text-sm font-medium text-cyan-800">AI 智能顾问 · MOCK</p>
-        <h1 className="mt-2 text-3xl font-semibold">{project.name}</h1>
+        <p className="text-sm font-medium text-cyan-800">{guided ? "第 2 步 · 补充楼栋情况" : "AI 智能顾问 · MOCK"}</p>
+        <h1 className="mt-2 text-3xl font-semibold">{guided ? "一起了解这栋楼" : project.name}</h1>
         <p className="mt-2 text-slate-600">
-          采用确定性 Mock 回复，不访问外部模型。所有需求仍需客户确认和专业审核。
+          {guided ? "顾问会根据你已提供的信息继续提问。初步方案仍需现场勘察和专业核实。" : "顾问会记录需求及回复来源，需求仍需客户确认和专业审核。"}
         </p>
       </header>
       <div className="mt-4 flex flex-wrap gap-2">
@@ -57,6 +60,7 @@ export default async function AdvisorPage({
       <section className="mt-7 space-y-5">
         {conversations.length === 0 ? (
           <StartConversationForm
+            guided={guided}
             installationScenario={scenario}
             projectId={projectId}
           />
@@ -72,7 +76,7 @@ export default async function AdvisorPage({
           return (
             <Link
               className="block rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-cyan-300"
-              href={`/projects/${projectId}/advisor/${conversation.id}`}
+              href={`/projects/${projectId}/advisor/${conversation.id}${guided ? "?guided=1" : ""}`}
               key={conversation.id}
             >
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -95,6 +99,7 @@ export default async function AdvisorPage({
         })}
         {conversations.length > 0 ? (
           <StartConversationForm
+            guided={guided}
             installationScenario={scenario}
             projectId={projectId}
           />

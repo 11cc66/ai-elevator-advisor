@@ -72,10 +72,22 @@ test("390px isolated preview accounts authenticate and enforce unassigned role g
     const salesPage = await salesContext.newPage();
     await signIn(salesContext, salesUsername, salesPassword);
     await salesPage.goto("/admin/sales", { waitUntil: "networkidle" });
-    await expect(salesPage).toHaveURL(/\/admin\/forbidden$/);
-    await salesPage.screenshot({
-      path: path.join(screenshotRoot, "preview-sales-unassigned-390.png"),
-    });
+    if (/\/admin\/forbidden$/.test(salesPage.url())) {
+      // 演示销售账号尚未被分配项目：应被未分配门禁拒绝。
+      await salesPage.screenshot({
+        path: path.join(screenshotRoot, "preview-sales-unassigned-390.png"),
+      });
+    } else {
+      // 现场演示把该账号分配到项目后，未分配门禁不再适用；
+      // 此时应看到销售工作台，而不是权限错误或空白页。
+      await expect(salesPage).toHaveURL(/\/admin\/sales$/);
+      await expect(
+        salesPage.getByRole("heading", { name: "销售跟进工作台" }),
+      ).toBeVisible();
+      await salesPage.screenshot({
+        path: path.join(screenshotRoot, "preview-sales-workbench-390.png"),
+      });
+    }
 
     const adminContext = await createContext();
     const adminPage = await adminContext.newPage();

@@ -769,7 +769,7 @@ describe("quote confirmation migration, SQL, and UI boundaries", () => {
   });
 
   it("wires the 41st migration and SQL 50-52 into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=42");
+    expect(startPreview).toContain("expected_migration_count=43");
     expect(startPreview).toContain(
       "50-customer-quote-confirmation-candidate.sql",
     );

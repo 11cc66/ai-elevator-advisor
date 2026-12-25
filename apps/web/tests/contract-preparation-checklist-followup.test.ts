@@ -655,7 +655,7 @@ describe("contract preparation follow-up migration, SQL, and UI boundaries", () 
   });
 
   it("wires the 41st migration and SQL 53-54 into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=42");
+    expect(startPreview).toContain("expected_migration_count=43");
     expect(startPreview).toContain(
       "53-sales-contract-preparation-item-followup-candidate.sql",
     );

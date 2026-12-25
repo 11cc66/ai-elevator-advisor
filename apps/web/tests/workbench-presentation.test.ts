@@ -5,6 +5,7 @@ import {
   buildProjectWorkbench,
   getAdvisorConversationStatusPresentation,
   getAdvisorProviderPresentation,
+  getAdvisorProviderSourcePresentation,
   getCustomerSalesProgressPresentation,
   getMissingFieldLabels,
   getProjectRecordStatusLabel,
@@ -12,6 +13,26 @@ import {
   getSalesHandoffSelectionPresentation,
   getScenarioPresentation,
 } from "../src/modules/workbench/presentation";
+
+import {
+  getDemoAdvisorDisplayName,
+  getProjectCustomerDisplayName,
+} from "../src/modules/mvp/demo-survey-team";
+
+describe("sales project display names", () => {
+  it("uses the same Chinese name as the demo customer-facing advisor card", () => {
+    expect(getDemoAdvisorDisplayName("DEMO_MOCK Preview Sales")).toBe("林嘉");
+    expect(getDemoAdvisorDisplayName("张明")).toBe("张明");
+  });
+
+  it("removes fixture markers only on demo customer records", () => {
+    const fixture = "DEMO_MOCK 退出登录验收客户（DEMO 账户）";
+    expect(getProjectCustomerDisplayName(fixture, true)).toBe("退出登录验收客户");
+    expect(getProjectCustomerDisplayName("DEMO_MOCK Preview Customer", true)).toBe("演示客户");
+    expect(getProjectCustomerDisplayName(fixture, false)).toBe(fixture);
+    expect(getProjectCustomerDisplayName("陈先生", false)).toBe("陈先生");
+  });
+});
 
 const currentRequirement = {
   id: "requirement-current",
@@ -48,6 +69,21 @@ function workbench(
 }
 
 describe("workbench presentation", () => {
+  it("directs staff to their workbench instead of telling them to contact sales", () => {
+    const result = workbench({
+      audience: "staff",
+      salesVisible: true,
+      requirement: currentRequirement,
+      selectionRuns: [currentSelection],
+      salesHandoff: null,
+    });
+    expect(result.nextAction).toMatchObject({
+      label: "查看销售工作台",
+      actionLabel: "打开销售工作台",
+      target: "sales",
+    });
+  });
+
   it("distinguishes current, stale and unconfirmed sales handoff contexts", () => {
     expect(
       getSalesHandoffSelectionPresentation("CURRENT_COMPLETED").label,
@@ -115,6 +151,38 @@ describe("workbench presentation", () => {
     expect(getAdvisorConversationStatusPresentation("ACTIVE").label).toBe(
       "会话进行中",
     );
+  });
+
+  it("distinguishes official, loopback, fallback and disabled advisor sources", () => {
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "REAL_PROVIDER",
+        structuredPayload: { providerSource: "DEEPSEEK_OFFICIAL" },
+      }).key,
+    ).toBe("DEEPSEEK_OFFICIAL");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "REAL_PROVIDER",
+        structuredPayload: { providerSource: "DEEPSEEK_LOOPBACK" },
+      }).label,
+    ).toContain("本机回环替身");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "MOCK",
+        structuredPayload: { providerSource: "MOCK_FALLBACK" },
+      }).key,
+    ).toBe("MOCK_FALLBACK");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "MOCK",
+        structuredPayload: { providerSource: "MOCK" },
+      }).key,
+    ).toBe("MOCK");
+    expect(
+      getAdvisorProviderSourcePresentation({
+        provider: "MOCK",
+      }).label,
+    ).toBe("Mock AI");
   });
 
   it("maps known missing field keys to Chinese labels", () => {

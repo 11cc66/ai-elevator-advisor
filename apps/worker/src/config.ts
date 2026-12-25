@@ -59,6 +59,12 @@ const workerEnvSchema = z.object({
     .min(1)
     .max(100_000_000)
     .default(40_000_000),
+  IMAGE_OCR_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1_000)
+    .max(120_000)
+    .default(30_000),
   PDF_PARSE_TIMEOUT_MS: z.coerce
     .number()
     .int()

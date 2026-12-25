@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -194,7 +195,7 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
   const otherCustomerUsername = `demo_gz_other_${suffix}`;
   const projectName = `DEMO_MOCK 广州旧楼加装首次使用 ${suffix.toUpperCase()}`;
   const projectAddress =
-    "中国广东省广州市越秀区 DEMO_MOCK 首次使用合成地址";
+    "DEMO_MOCK 首次使用合成地址";
   const screenshotRoot = path.resolve(
     process.env.E2E_SCREENSHOT_DIR ??
       "test-results/customer-first-use-guangzhou",
@@ -243,11 +244,12 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
     await page.goto("/login", { waitUntil: "networkidle" });
     await fillLogin(page, customerUsername, customerPassword);
     await expect(page).toHaveURL(/\/projects$/);
+    await expect(page.getByRole("heading", { name: "欢迎使用电梯选型顾问" })).toBeVisible();
     await expect(
       page.locator('[data-project-list-empty="NO_PROJECTS"]'),
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "新建项目" }),
+      page.getByRole("link", { name: "开始旧楼加装选型" }),
     ).toBeVisible();
     await page.screenshot({
       path: path.join(
@@ -257,16 +259,22 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
       fullPage: true,
     });
 
-    await page.getByRole("link", { name: "新建项目" }).click();
-    await expect(page).toHaveURL(/\/projects\/new$/);
+    await page.getByRole("link", { name: "开始旧楼加装选型" }).click();
+    await expect(page).toHaveURL(/\/projects\/new\?guided=1$/);
     await expect(
-      page.getByRole("heading", { name: "新建安装需求" }),
+      page.getByRole("heading", { name: "你想给哪栋楼加装电梯？" }),
     ).toBeVisible();
-    await page.getByLabel("项目名称").fill(projectName);
-    await page.getByLabel("项目地址").fill(projectAddress);
-    await page
-      .getByLabel("安装场景")
-      .selectOption("OLD_BUILDING_ADDITION");
+    await page.getByLabel("楼栋名称").fill(projectName);
+    await page.getByRole("button", { name: /选择所在地区/ }).click();
+    const regionPicker = page.getByRole("dialog");
+    for (const district of ["广东省", "广州市", "越秀区", "北京街道"]) {
+      await regionPicker.getByRole("button", { name: district, exact: true }).click();
+    }
+    await regionPicker.getByRole("button", { name: "确认地区", exact: true }).click();
+    await page.getByLabel("详细地址（选填）").fill(projectAddress);
+    await expect(page.locator('input[name="address"]')).toHaveValue(
+      `广东省 广州市 越秀区 北京街道 ${projectAddress}`,
+    );
     await page.screenshot({
       path: path.join(
         screenshotRoot,
@@ -282,7 +290,7 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
     );
     await page
       .getByRole("button", {
-        name: "创建并开始 AI 顾问",
+        name: "下一步：告诉顾问楼栋情况",
       })
       .click();
     const projectResponse = await projectResponsePromise;
@@ -296,10 +304,10 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
       }
     ).project.id;
     await expect(page).toHaveURL(
-      new RegExp(`/projects/${projectId}/advisor$`),
+      `/projects/${projectId}/advisor?guided=1`,
     );
     await expect(
-      page.getByRole("heading", { name: projectName }),
+      page.getByRole("heading", { name: "一起了解这栋楼" }),
     ).toBeVisible();
     await expect(page.getByText("演示顾问").first()).toBeVisible();
 
@@ -320,8 +328,11 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
       await conversationResponse.text(),
     ).toBe(201);
     await expect(page).toHaveURL(
-      new RegExp(`/projects/${projectId}/advisor/[^/]+$`),
+      new RegExp(`/projects/${projectId}/advisor/[^/?]+[?]guided=1$`),
     );
+
+    await expect(page.getByLabel("补充楼栋情况")).toBeVisible();
+    await expect(page.locator('input[name="floorCount"]')).toBeHidden();
 
     const messageResponsePromise = page.waitForResponse(
       (response) =>
@@ -329,7 +340,7 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
         response.url().endsWith("/messages"),
     );
     await page
-      .getByPlaceholder(/住宅旧楼加装/)
+      .getByLabel("补充楼栋情况")
       .fill(
         "住宅旧楼加装，预算 35–36 万。",
       );
@@ -368,6 +379,7 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
     expect(firstTurn.assistantMessage.content).not.toContain(
       "客户期望的设备与安装总预算范围",
     );
+    await page.getByRole("button", { name: "查看或修改详细资料" }).click();
     await expect(
       page.locator('input[name="budgetMin"]'),
     ).toHaveValue("350000");
@@ -422,7 +434,7 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
         response.url().endsWith("/messages"),
     );
     await page
-      .getByPlaceholder(/住宅旧楼加装/)
+      .getByLabel("补充楼栋情况")
       .fill("8层，层高约3米，外装不允许。");
     await page
       .getByRole("button", { name: "发送", exact: true })
@@ -454,11 +466,13 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
     });
     expect(followUpTurn.requirement.missingFields).toEqual([]);
     expect(followUpTurn.assistantMessage.content).toContain(
-      "需求信息已基本齐全",
+      "我整理好了目前的需求",
     );
     expect(followUpTurn.assistantMessage.content).not.toContain(
       "客户期望的设备与安装总预算范围",
     );
+    await expect(page.getByRole("heading", { name: "第 3 步 · 核对需求" })).toBeVisible();
+    await page.getByRole("button", { name: "查看或修改详细资料" }).click();
     await expect(
       page.locator('input[name="budgetMin"]'),
     ).toHaveValue("350000");
@@ -541,6 +555,16 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
         "当前页面展示的是 DEMO_MOCK 的初步建议，不替代现场勘察、结构评估、正式技术审核或销售报价。",
       ),
     ).toBeVisible();
+    await expect(page.getByText("首推型号", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "其他可比较型号" })).toBeVisible();
+    await expect(page.locator('[data-selection-basis="AVAILABLE"]').first()).toBeHidden();
+    const progress = page.locator("[data-customer-next-action]");
+    await expect(progress.locator('[data-workbench-step-state="COMPLETE"]')).toHaveCount(3);
+    await expect(progress.locator('[data-workbench-step-state="COMPLETE"]').first())
+      .toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(progress.getByRole("heading", { name: "已完成", exact: true })).toHaveCount(0);
+    await expect(progress.getByRole("heading", { name: "待处理", exact: true })).toHaveCount(0);
+    await openCustomerSelectionDetails(page);
     await expect(
       page.locator('[data-selection-basis="AVAILABLE"]').first(),
     ).toBeVisible();
@@ -642,7 +666,12 @@ test("new Guangzhou customer can record an en-dash budget range and complete fir
       page.getByText("已记录 3/4 个阶段"),
     ).toBeVisible();
     await expect(
-      page.getByText("已提交当前销售交接"),
+      page.locator('[data-workbench-step-state="CURRENT"][aria-current="step"]'),
+    ).toContainText("销售跟进");
+    await expect(
+      page.getByText(
+        "已提交摘要：DEMO_MOCK 广州旧楼加装客户已保存并确认需求，已查看初步方案。",
+      ),
     ).toBeVisible();
     await expectExactHandoffBinding(prisma, {
       projectId,

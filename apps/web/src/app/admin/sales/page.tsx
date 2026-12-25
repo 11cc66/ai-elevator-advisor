@@ -25,6 +25,11 @@ import {
   loadSurveyDocumentReview,
 } from "@/modules/mvp/survey-document-review-service";
 import {
+  getSurveyFieldStatusPresentation,
+  listSurveyorCandidates,
+  loadSurveyFieldStatesByHandoff,
+} from "@/modules/mvp/survey-field-service";
+import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
 } from "@/modules/mvp/survey-appointment-presentation";
@@ -33,6 +38,8 @@ import {
   loadSalesQualificationInbox,
   loadSalesReassignmentInbox,
 } from "@/modules/mvp/sales-assignment";
+import { demoSurveyTeam } from "@/modules/mvp/demo-survey-team";
+import { listProjects } from "@/modules/projects/service";
 import { listSalesHandoffs } from "@/modules/mvp/store";
 import {
   buildSalesInitialScreeningSummary,
@@ -64,6 +71,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-form";
 import { SurveyAttendanceForm } from "./survey-attendance-form";
 import { SurveyChecklistManager } from "./survey-checklist-manager";
+import { SurveyDispatchForm } from "./survey-dispatch-form";
 import { SurveyDocumentReviewManager } from "./survey-document-review-manager";
 
 export const dynamic = "force-dynamic";
@@ -189,6 +197,11 @@ export default async function SalesPage() {
           .get(handoff.projectId)
           ?.has(PERMISSIONS.SALES_MANAGE),
       );
+  const demoOldBuildingProjectIds = new Set(
+    (handoffs.length ? await listProjects(actor) : [])
+      .filter((project) => project.dataClassification === "DEMO_MOCK" && project.projectType === "OLD_BUILDING_ADDITION")
+      .map((project) => project.id),
+  );
   const statusCounts = handoffs.reduce<Record<string, number>>(
     (counts, handoff) => {
       counts[handoff.status] = (counts[handoff.status] ?? 0) + 1;
@@ -248,6 +261,10 @@ export default async function SalesPage() {
       )
     : [];
   const attendanceByHandoff = new Map(attendanceEntries);
+  const surveyFieldByHandoff = await loadSurveyFieldStatesByHandoff(
+    handoffs.map((handoff) => handoff.id),
+  );
+  const surveyorCandidates = handoffs.length > 0 ? await listSurveyorCandidates() : [];
   const checklistEntries = commandConfig
     ? await Promise.all(
         handoffs.map(async (handoff) => {
@@ -314,9 +331,8 @@ export default async function SalesPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-sales-workbench>
       <header>
-        <p className="text-sm font-medium text-cyan-800">销售交接</p>
         <h1 className="mt-1 text-3xl font-semibold">销售跟进工作台</h1>
         <p className="mt-2 text-slate-600">仅记录内部跟进，不形成正式报价。</p>
       </header>
@@ -325,7 +341,7 @@ export default async function SalesPage() {
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-cyan-800">管理员操作</p>
+              <p className="text-sm font-medium text-violet-800">管理员操作</p>
               <h2 className="mt-1 text-xl font-semibold">销售资格管理</h2>
               <p className="mt-1 text-sm text-slate-500">
                 销售资格仅用于候选池筛选，不会授予项目访问、销售列表或跟进权限。
@@ -350,10 +366,10 @@ export default async function SalesPage() {
         </section>
       ) : null}
       {canAssignSales ? (
-        <section className="rounded-2xl border border-cyan-200 bg-cyan-50 p-6">
+        <section className="rounded-2xl border border-violet-200 bg-violet-50 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-cyan-900">管理员操作</p>
+              <p className="text-sm font-medium text-violet-900">管理员操作</p>
               <h2 className="mt-1 text-xl font-semibold">销售归属待处理</h2>
             </div>
             <StatusBadge
@@ -405,7 +421,7 @@ export default async function SalesPage() {
                       pending={pending}
                     />
                   ) : (
-                    <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                    <p className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
                       已停止首次分配操作。当前负责人、交接绑定和备注保持不变。
                     </p>
                   )}
@@ -516,28 +532,28 @@ export default async function SalesPage() {
         </div>
       ) : null}
       {quoteResponseState.state === "UNAVAILABLE" ? (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
+        <section className="rounded-2xl border border-slate-200 bg-slate-50 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-amber-900">
+              <p className="text-sm font-medium text-slate-700">
                 客户报价回应
               </p>
-              <h2 className="mt-1 text-xl font-semibold text-amber-950">
+              <h2 className="mt-1 text-xl font-semibold text-slate-700">
                 回应暂不可用
               </h2>
             </div>
             <StatusBadge label="暂不可用" tone="warning" />
           </div>
-          <p className="mt-3 text-sm leading-6 text-amber-900">
+          <p className="mt-3 text-sm leading-6 text-slate-700">
             原有销售交接、跟进记录和报价工作台仍可使用。客户报价回应功能尚未就绪，请稍后刷新页面重试。
           </p>
         </section>
       ) : null}
       {quoteResponses.length > 0 ? (
-        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
+        <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-emerald-900">
+              <p className="text-sm font-medium text-violet-800">
                 客户报价回应
               </p>
               <h2 className="mt-1 text-xl font-semibold">
@@ -565,7 +581,7 @@ export default async function SalesPage() {
                     {response.responseType === "ADJUSTMENT_REQUESTED" &&
                     response.adjustmentNote ? (
                       <p
-                        className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-950"
+                        className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-700"
                         data-sales-quote-response-adjustment-note
                       >
                         客户调整说明：{response.adjustmentNote}
@@ -606,7 +622,7 @@ export default async function SalesPage() {
                       : response.createdAt.toLocaleString("zh-CN")}
                   </span>
                   <Link
-                    className="text-cyan-800 underline underline-offset-4"
+                    className="text-violet-800 underline underline-offset-4"
                     href={`/admin/sales/${encodeURIComponent(response.handoffId)}/quote?projectId=${encodeURIComponent(response.projectId)}&quoteResponseId=${encodeURIComponent(response.responseId)}#customer-quote-response`}
                   >
                     打开对应报价
@@ -618,23 +634,23 @@ export default async function SalesPage() {
         </section>
       ) : null}
       {quoteConfirmationState.state === "UNAVAILABLE" ? (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6">
-          <p className="text-sm font-medium text-amber-900">
+        <section className="rounded-2xl border border-slate-200 bg-slate-50 p-6">
+          <p className="text-sm font-medium text-slate-700">
             客户报价确认
           </p>
-          <h2 className="mt-1 text-xl font-semibold text-amber-950">
+          <h2 className="mt-1 text-xl font-semibold text-slate-700">
             确认与合同准备暂不可用
           </h2>
-          <p className="mt-3 text-sm leading-6 text-amber-900">
+          <p className="mt-3 text-sm leading-6 text-slate-700">
             原有客户报价回应、销售交接和报价工作台仍可使用。请稍后刷新页面重试。
           </p>
         </section>
       ) : null}
       {quoteConfirmations.length > 0 ? (
-        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
+        <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-emerald-900">
+              <p className="text-sm font-medium text-violet-800">
                 客户报价确认
               </p>
               <h2 className="mt-1 text-xl font-semibold">
@@ -724,7 +740,7 @@ export default async function SalesPage() {
                     确认于 {confirmation.createdAt.toLocaleString("zh-CN")}
                   </span>
                   <Link
-                    className="text-cyan-800 underline underline-offset-4"
+                    className="text-violet-800 underline underline-offset-4"
                     href={`/admin/sales/${encodeURIComponent(confirmation.handoffId)}/quote?projectId=${encodeURIComponent(confirmation.projectId)}&quoteConfirmationId=${encodeURIComponent(confirmation.confirmationId)}#contract-preparation`}
                   >
                     {confirmation.contractPreparation
@@ -774,6 +790,13 @@ export default async function SalesPage() {
           const checklistState = checklistByHandoff.get(handoff.id) ?? null;
           const documentReviewState =
             documentReviewByHandoff.get(handoff.id) ?? null;
+          const surveyFieldState =
+            surveyFieldByHandoff.get(handoff.id) ?? null;
+          const surveyFieldPresentation = surveyFieldState
+            ? getSurveyFieldStatusPresentation(
+                surveyFieldState.report?.status ?? null,
+              )
+            : null;
           const canViewAppointments =
             handoff.assignedToId === session.user.id || canAssignSales;
           const fieldProvenanceEntries = Object.entries(
@@ -873,6 +896,11 @@ export default async function SalesPage() {
                 <p className="mt-1 text-sm text-slate-500">
                   {getSalesStatusPresentation(handoff.status).description}
                 </p>
+                {surveyFieldState ? (
+                  <p className="mt-1 text-xs text-slate-600" data-survey-handler={surveyFieldState.surveyorUserId}>
+                    当前处理：勘察人员 {surveyFieldState.surveyorName}（{surveyFieldPresentation?.label}）
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge
@@ -889,23 +917,23 @@ export default async function SalesPage() {
               </div>
             </div>
             {!handoff.selectionActionable || handoffClosed ? (
-              <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+              <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-700">
                 {selectionBlockerReason}
                 暂停本交接的销售状态推进，旧选型和交接记录仅用于历史展示。
               </p>
             ) : null}
             <p className="mt-3 text-sm text-slate-700">{handoff.summary}</p>
-            {handoff.budgetConcern ? <p className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">预算事项：{handoff.budgetConcern}</p> : null}
+            {handoff.budgetConcern ? <p className="mt-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">预算事项：{handoff.budgetConcern}</p> : null}
             <div className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
               {reportAvailable ? (
                 <Link
-                  className="font-medium text-cyan-800 underline underline-offset-4"
+                  className="font-medium text-violet-800 underline underline-offset-4"
                   href={`/reports/sales/${encodeURIComponent(handoff.id)}?projectId=${encodeURIComponent(handoff.projectId)}`}
                 >
                   打开资料核对报告
                 </Link>
               ) : (
-                <p className="text-amber-900">{reportUnavailableReason}</p>
+                <p className="text-slate-700">{reportUnavailableReason}</p>
               )}
             </div>
             {handoff.requirement ? (
@@ -924,7 +952,7 @@ export default async function SalesPage() {
                   预算上限 {handoff.requirement.fields.budgetMax ? `¥${handoff.requirement.fields.budgetMax.toLocaleString("zh-CN")}` : "待确认"}
                 </p>
                 {handoff.requirement.missingFields.length > 0 ? (
-                  <p className="mt-2 text-amber-800">
+                  <p className="mt-2 text-slate-700">
                     待确认：
                     {getMissingFieldLabels(
                       handoff.requirement.missingFields,
@@ -1029,7 +1057,7 @@ export default async function SalesPage() {
                                       provenance.updatedAt,
                                     ).toLocaleString("zh-CN")}
                                   </p>
-                                  <p className="text-amber-800">
+                                  <p className="text-slate-700">
                                     该字段已由本次顾问消息更新，旧 PDF
                                     确认来源不再是当前值来源。
                                   </p>
@@ -1049,7 +1077,7 @@ export default async function SalesPage() {
                                       provenance.updatedAt,
                                     ).toLocaleString("zh-CN")}
                                   </p>
-                                  <p className="text-amber-800">
+                                  <p className="text-slate-700">
                                     该字段已由人工修改，旧文档来源不再作为当前值来源。
                                   </p>
                                 </div>
@@ -1173,12 +1201,17 @@ export default async function SalesPage() {
             ) : null}
             {canViewAppointments ? (
             <section
-              className="mt-4 scroll-mt-6 rounded-xl border border-cyan-200 bg-cyan-50 p-4"
+              className="mt-4 scroll-mt-6 rounded-xl border border-violet-200 bg-violet-50 p-4"
               id={`sales-appointment-${handoff.id}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold">勘察预约</p>
+                  {demoOldBuildingProjectIds.has(handoff.projectId) ? (
+                    <a href={`#sales-follow-up-${handoff.id}`} className="text-sm font-medium text-violet-900 underline underline-offset-4">
+                      先记录客户意向与联系结果
+                    </a>
+                  ) : null}
                   <p className="mt-1 text-xs leading-5 text-slate-600">
                     预约仅记录安排，不代表已经完成勘察或形成工程结论。
                   </p>
@@ -1197,7 +1230,7 @@ export default async function SalesPage() {
                 />
               </div>
               {appointmentsUnavailable ? (
-                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
                   预约暂不可用；销售交接和跟进历史仍可查看。
                 </p>
               ) : latestAppointment ? (
@@ -1205,11 +1238,14 @@ export default async function SalesPage() {
                   <p className="font-medium">
                     {latestAppointment.proposedAt.toLocaleString("zh-CN")}
                   </p>
+                  {demoOldBuildingProjectIds.has(handoff.projectId) ? (
+                    <p className="mt-1 text-sm text-slate-700">拟安排：{demoSurveyTeam.surveyorLabel}</p>
+                  ) : null}
                   <p className="mt-1 text-xs text-slate-500">
                     {appointmentPresentation?.description}
                   </p>
                   {latestAppointment.note ? (
-                    <p className="mt-2 text-xs text-amber-900">
+                    <p className="mt-2 text-xs text-slate-700">
                       客户说明：{latestAppointment.note}
                     </p>
                   ) : null}
@@ -1254,6 +1290,7 @@ export default async function SalesPage() {
                   "RESCHEDULE_REQUESTED" ||
                 latestAppointment.status === "EXPIRED") ? (
                 <SurveyAppointmentProposalForm
+                  demoSurveyorLabel={demoOldBuildingProjectIds.has(handoff.projectId) ? demoSurveyTeam.surveyorLabel : undefined}
                   handoffId={handoff.id}
                   projectId={handoff.projectId}
                 />
@@ -1340,7 +1377,7 @@ export default async function SalesPage() {
                       ) : null
                     ) : documentReviewState?.state === "AVAILABLE" &&
                       documentReviewState.submissions.length > 0 ? (
-                      <div className="mt-3 rounded-lg bg-cyan-50 p-3 text-sm">
+                      <div className="mt-3 rounded-lg bg-violet-50 p-3 text-sm">
                         <p className="font-medium">
                           资料审核：
                           {
@@ -1363,16 +1400,50 @@ export default async function SalesPage() {
                   />
                 ) : null
               ) : null}
+              {latestAppointment?.status === "CONFIRMED" ? (
+                <div className="mt-4" data-survey-dispatch-panel>
+                  {surveyFieldState ? (
+                    <div className="rounded-xl border border-violet-200 bg-white p-4 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold text-violet-950">现场勘察派工</p>
+                        <StatusBadge
+                          label={surveyFieldPresentation?.label ?? "已安排勘察"}
+                          tone={surveyFieldPresentation?.tone ?? "info"}
+                        />
+                      </div>
+                      <p className="mt-2">勘察人员：{surveyFieldState.surveyorName}</p>
+                      {surveyFieldState.note ? (
+                        <p className="mt-1 text-slate-600">派工说明：{surveyFieldState.note}</p>
+                      ) : null}
+                      <p className="mt-1 text-slate-600">
+                        {surveyFieldPresentation?.description}
+                      </p>
+                      {surveyFieldState.latestReview?.comment ? (
+                        <p className="mt-1 text-slate-700">审核意见：{surveyFieldState.latestReview.comment}</p>
+                      ) : null}
+                    </div>
+                  ) : handoff.assignedToId === session.user.id &&
+                    handoff.selectionActionable &&
+                    !handoffClosed ? (
+                    <SurveyDispatchForm
+                      appointmentId={latestAppointment.id}
+                      candidates={surveyorCandidates}
+                      handoffId={handoff.id}
+                      projectId={handoff.projectId}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
             </section>
             ) : null}
             <section
-              className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"
+              className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4"
               data-sales-handoff-review-summary={
                 reviewSummary?.snapshotState ?? "UNAVAILABLE"
               }
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-semibold text-amber-950">
+                <p className="font-semibold text-slate-700">
                   待核对事项
                 </p>
                 <StatusBadge
@@ -1395,7 +1466,7 @@ export default async function SalesPage() {
                 />
               </div>
               {reviewSummary?.snapshotState === "SNAPSHOT_ITEMS" ? (
-                <ul className="mt-3 space-y-1 text-sm text-amber-950">
+                <ul className="mt-3 space-y-1 text-sm text-slate-700">
                   {reviewSummary.items.map((item) => (
                     <li
                       className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white px-3 py-2"
@@ -1426,10 +1497,9 @@ export default async function SalesPage() {
                   核对摘要命令暂不可用；原有交接与跟进仍可查看。
                 </p>
               )}
-              <p className="mt-2 text-xs leading-5 text-slate-500">
-                仅显示公开字段名和核对状态；不包含备注、PDF
-                原文、下载链接或完整差异页权限。
-              </p>
+              {reviewSummary?.snapshotState === "SNAPSHOT_ITEMS" ? (
+                <p className="mt-2 text-xs leading-5 text-slate-500">仅显示已共享的字段和核对状态。</p>
+              ) : null}
             </section>
             {handoff.notes.length > 0 ? (
               <ul className="mt-4 space-y-2 text-sm text-slate-600">
@@ -1462,15 +1532,17 @@ export default async function SalesPage() {
                 </p>
               </div>
             ) : null}
-            <FollowUpForm
-              disabledReason={
-                handoff.selectionActionable && !handoffClosed
-                  ? null
-                  : selectionBlockerReason
-              }
-              handoffId={handoff.id}
-              projectId={handoff.projectId}
-            />
+            <div id={`sales-follow-up-${handoff.id}`}>
+              <FollowUpForm
+                disabledReason={
+                  handoff.selectionActionable && !handoffClosed
+                    ? null
+                    : selectionBlockerReason
+                }
+                handoffId={handoff.id}
+                projectId={handoff.projectId}
+              />
+            </div>
           </section>
           );
         })

@@ -1756,6 +1756,8 @@ function Initialize-IsolatedInstance {
   $otherSalesPassword = [guid]::NewGuid().ToString("N")
   $reviewerUsername = "mvp_preview_reviewer_$suffix"
   $reviewerPassword = [guid]::NewGuid().ToString("N")
+  $surveyorUsername = "mvp_preview_surveyor_$suffix"
+  $surveyorPassword = [guid]::NewGuid().ToString("N")
 
   $ownerUrl =
     "postgresql://elevator_migration_login_v2:$ownerPassword@127.0.0.1:$DatabasePort/$databaseName`?schema=public"
@@ -1858,7 +1860,7 @@ ALTER ROLE "elevator_maintenance_login_v2" PASSWORD '$maintenancePassword';
     -LogName "10-ownership-after-migrations.log" `
     -Variables @(
       "expected_database=$databaseName",
-      "expected_migration_count=42"
+      "expected_migration_count=43"
     )
 
   Write-Step "SYNTHETIC_SEED"
@@ -1877,6 +1879,9 @@ ALTER ROLE "elevator_maintenance_login_v2" PASSWORD '$maintenancePassword';
   $env:DEMO_QUOTE_REVIEWER_USERNAME = $reviewerUsername
   $env:DEMO_QUOTE_REVIEWER_PASSWORD = $reviewerPassword
   $env:DEMO_QUOTE_REVIEWER_NAME = "DEMO_MOCK Preview Reviewer"
+  $env:DEMO_SURVEYOR_USERNAME = $surveyorUsername
+  $env:DEMO_SURVEYOR_PASSWORD = $surveyorPassword
+  $env:DEMO_SURVEYOR_NAME = "DEMO_MOCK Preview Surveyor"
   $env:BETTER_AUTH_SECRET = $betterAuthSecret
   $env:BETTER_AUTH_URL = $baseUrl
   $env:APP_BASE_URL = $baseUrl
@@ -2033,7 +2038,9 @@ SET sales_handoff.contract_evidence_sha256 = '$contractEvidenceHash';
     "59-contract-preparation-review-sheet-read-candidate.sql",
     "60-contract-preparation-review-sheet-read-verification.sql",
     "61-survey-attendance-current-assignee-read-candidate.sql",
-    "62-survey-attendance-current-assignee-read-verification.sql"
+    "62-survey-attendance-current-assignee-read-verification.sql",
+    "63-survey-field-dispatch-candidate.sql",
+    "64-survey-field-dispatch-verification.sql"
   )
   $candidateCounter = 31
   foreach ($file in $candidateFiles) {
@@ -2078,6 +2085,8 @@ ON CONFLICT (key_id) DO UPDATE SET
     "DEMO_SALES_OTHER_PASSWORD=$otherSalesPassword",
     "DEMO_QUOTE_REVIEWER_USERNAME=$reviewerUsername",
     "DEMO_QUOTE_REVIEWER_PASSWORD=$reviewerPassword",
+    "DEMO_SURVEYOR_USERNAME=$surveyorUsername",
+    "DEMO_SURVEYOR_PASSWORD=$surveyorPassword",
     "SALES_HANDOFF_COMMAND_MODE=required",
     "SALES_HANDOFF_CLAIM_KEY_ID=$claimKeyId",
     "SALES_HANDOFF_CLAIM_SECRET_HEX=$claimSecretHex",
@@ -2132,6 +2141,11 @@ ON CONFLICT (key_id) DO UPDATE SET
         role = "PROJECT_REVIEWER_ASSIGNABLE"
         username = $reviewerUsername
         password = $reviewerPassword
+      }
+      surveyor = @{
+        role = "SURVEYOR_ON_DISPATCH"
+        username = $surveyorUsername
+        password = $surveyorPassword
       }
     }
     createdAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -2414,6 +2428,8 @@ function Start-PreviewRunner {
     "MALWARE_SCANNER_TIMEOUT_MS",
     "E2E_QUOTE_REVIEWER_USERNAME",
     "E2E_QUOTE_REVIEWER_PASSWORD",
+    "E2E_SURVEYOR_USERNAME",
+    "E2E_SURVEYOR_PASSWORD",
     "E2E_POSTGRES_BIN",
     "FORCE_COLOR",
     "NO_COLOR"
@@ -2428,6 +2444,8 @@ function Start-PreviewRunner {
   $env:MALWARE_SCANNER_TIMEOUT_MS = "15000"
   $env:E2E_QUOTE_REVIEWER_USERNAME = [string]$InstanceData.accounts.reviewer.username
   $env:E2E_QUOTE_REVIEWER_PASSWORD = [string]$InstanceData.accounts.reviewer.password
+  $env:E2E_SURVEYOR_USERNAME = [string]$InstanceData.accounts.surveyor.username
+  $env:E2E_SURVEYOR_PASSWORD = [string]$InstanceData.accounts.surveyor.password
   $env:E2E_POSTGRES_BIN = $pgBin
   Remove-Item Env:FORCE_COLOR -ErrorAction SilentlyContinue
   Remove-Item Env:NO_COLOR -ErrorAction SilentlyContinue
