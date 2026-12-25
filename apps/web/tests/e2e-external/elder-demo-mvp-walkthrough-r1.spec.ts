@@ -848,6 +848,12 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
           name: "提出勘察预约",
         }),
       });
+    const proposedAtInput = proposalForm.locator('input[name="proposedAt"]');
+    const pastTime = new Date(Date.now() - DAY_MS);
+    pastTime.setSeconds(0, 0);
+    await proposedAtInput.fill(toDateTimeLocalInput(pastTime));
+    await proposalForm.getByRole("button", { name: "提出勘察预约" }).click();
+    await expect(proposalForm.getByText("请选择晚于当前时间的预约时段。")).toBeVisible();
     const proposedAt = new Date(Date.now() + 3 * DAY_MS);
     proposedAt.setSeconds(0, 0);
     await proposalForm

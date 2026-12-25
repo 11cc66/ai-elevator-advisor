@@ -207,6 +207,7 @@ export default async function CustomerProjectPage({
                 authSessionId: session.session.id,
                 requestId: newSalesCommandRequestId(),
                 projectId,
+                projectName: project.name,
                 config: commandConfig,
               })
             : await getLatestSalesHandoff(projectId),

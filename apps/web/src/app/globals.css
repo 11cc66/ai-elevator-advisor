@@ -228,3 +228,15 @@ body:has([data-customer-shell]) {
   background-color: var(--color-slate-100);
   color: var(--color-slate-600);
 }
+
+[data-sales-workbench] [data-status-badge-tone="info"] {
+  border-color: var(--color-violet-200);
+  background-color: var(--color-violet-50);
+  color: var(--color-violet-900);
+}
+
+[data-sales-workbench] :is([data-status-badge-tone="success"], [data-status-badge-tone="warning"]) {
+  border-color: var(--color-slate-200);
+  background-color: var(--color-slate-100);
+  color: var(--color-slate-700);
+}

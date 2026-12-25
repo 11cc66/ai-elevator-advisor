@@ -35,6 +35,11 @@ export function SurveyAppointmentProposalForm({
       setMessage("预约时间格式无效。");
       return;
     }
+    if (proposedAt.getTime() <= Date.now()) {
+      setKind("error");
+      setMessage("请选择晚于当前时间的预约时段。");
+      return;
+    }
     setPending(true);
     setMessage(null);
     try {

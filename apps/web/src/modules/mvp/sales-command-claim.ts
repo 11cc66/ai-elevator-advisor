@@ -6438,6 +6438,13 @@ export function mapSurveyAppointmentProposalRow(
       503,
     );
   }
+  if (row.outcome === "INVALID_ARGUMENT") {
+    throw new AppError(
+      "SURVEY_APPOINTMENT_TIME_INVALID",
+      "预约时间无效，请选择晚于当前时间的预约时段。",
+      400,
+    );
+  }
   if (row.outcome !== "OK") {
     return mapRejectedCommand(row.outcome, null, {
       outcome: row.outcome,

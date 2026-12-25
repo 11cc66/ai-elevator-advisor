@@ -613,6 +613,7 @@ interface WorkbenchSalesHandoff {
 
 export function buildProjectWorkbench(input: {
   projectStatus: string;
+  audience?: "staff";
   requirement: WorkbenchRequirement | null;
   selectionRuns: readonly WorkbenchSelection[];
   salesHandoff: WorkbenchSalesHandoff | null;
@@ -625,6 +626,7 @@ export function buildProjectWorkbench(input: {
   canRequestSalesFollowUp: boolean;
 }): ProjectWorkbench {
   const requirement = input.requirement;
+  const staffView = input.audience === "staff";
   const hasRequirement = Boolean(requirement);
   const hasMissingFields = Boolean(requirement?.missingFields.length);
   const requirementConfirmed =
@@ -771,7 +773,7 @@ export function buildProjectWorkbench(input: {
                   input.salesHandoff?.status ?? "",
                 ).label
               : selectionCompleted
-                ? "可按需提交销售跟进"
+                ? staffView ? "当前方案暂无可处理的交接" : "可按需提交销售跟进"
                 : selectionHasNoMatch
                   ? "先核对匹配条件"
                   : "生成初步方案后可提交跟进",
@@ -942,17 +944,19 @@ export function buildProjectWorkbench(input: {
   } else if (!hasVisibleSalesHandoff) {
     nextAction = {
       id: "request-sales-follow-up",
-      label: "查看方案并按需联系销售",
-      description: "方案仅为初步建议，需要人工跟进预算、现场和专业条件。",
+      label: staffView ? "查看销售工作台" : "查看方案并按需联系销售",
+      description: staffView
+        ? "当前方案暂无可处理的交接。可在工作台查看分配给你的工单。"
+        : "方案仅为初步建议，需要人工跟进预算、现场和专业条件。",
       target: "sales",
-      actionLabel: input.canRequestSalesFollowUp
+      actionLabel: staffView ? "打开销售工作台" : input.canRequestSalesFollowUp
         ? "提交销售跟进"
         : null,
     };
   } else if (input.salesHandoff?.status === "PENDING_FOLLOW_UP") {
     nextAction = {
       id: "wait-for-sales",
-      label: "等待销售人员联系",
+      label: staffView ? "查看待跟进工单" : "等待销售人员联系",
       description: "销售交接已记录，可继续查看方案与后续状态。",
       target: "sales",
       actionLabel: "打开销售工作台",
@@ -960,7 +964,7 @@ export function buildProjectWorkbench(input: {
   } else if (input.salesHandoff?.status === "IN_FOLLOW_UP") {
     nextAction = {
       id: "sales-in-progress",
-      label: "销售正在跟进",
+      label: staffView ? "继续跟进客户" : "销售正在跟进",
       description: "如预算或需求变化，请通过现有需求流程补充。",
       target: "sales",
       actionLabel: "打开销售工作台",
@@ -968,7 +972,7 @@ export function buildProjectWorkbench(input: {
   } else if (input.salesHandoff?.status === "CUSTOMER_RESPONDED") {
     nextAction = {
       id: "sales-response",
-      label: "等待销售处理反馈",
+      label: staffView ? "处理客户反馈" : "等待销售处理反馈",
       description: "客户反馈已记录，方案和价格仍以正式审核结果为准。",
       target: "sales",
       actionLabel: "打开销售工作台",

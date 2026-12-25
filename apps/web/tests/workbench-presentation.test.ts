@@ -69,6 +69,21 @@ function workbench(
 }
 
 describe("workbench presentation", () => {
+  it("directs staff to their workbench instead of telling them to contact sales", () => {
+    const result = workbench({
+      audience: "staff",
+      salesVisible: true,
+      requirement: currentRequirement,
+      selectionRuns: [currentSelection],
+      salesHandoff: null,
+    });
+    expect(result.nextAction).toMatchObject({
+      label: "查看销售工作台",
+      actionLabel: "打开销售工作台",
+      target: "sales",
+    });
+  });
+
   it("distinguishes current, stale and unconfirmed sales handoff contexts", () => {
     expect(
       getSalesHandoffSelectionPresentation("CURRENT_COMPLETED").label,

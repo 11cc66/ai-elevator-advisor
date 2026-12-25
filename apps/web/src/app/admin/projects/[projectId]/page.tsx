@@ -110,6 +110,7 @@ export default async function ProjectDetailPage({
               authSessionId: session.session.id,
               requestId: newSalesCommandRequestId(),
               projectId,
+              projectName: project.name,
               config: commandConfig,
             })
           : await getLatestSalesHandoff(projectId),
@@ -146,6 +147,7 @@ export default async function ProjectDetailPage({
   const isDemo = project.dataClassification === "DEMO_MOCK";
   const workbench = buildProjectWorkbench({
     projectStatus: project.status,
+    audience: "staff",
     requirement,
     selectionRuns,
     salesHandoff,

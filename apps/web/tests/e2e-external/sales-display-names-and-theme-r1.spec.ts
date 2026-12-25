@@ -185,11 +185,13 @@ test("sales sees 林嘉 in the admin bar, a clean customer name and the violet w
     await expect(completed).toHaveCount(3);
     await expect(completed.first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
     expect(await completed.first().getAttribute("class")).toContain("border-violet-200");
-    // 未开始步骤：白灰底
-    const pending = workbench.locator('[data-workbench-step-state="PENDING"]');
-    await expect(pending).toHaveCount(1);
-    expect(await pending.first().getAttribute("class")).toContain("bg-slate-50");
-    expect(await pending.first().getAttribute("class")).toContain("border-slate-200");
+    // 工单已分配，项目详情与工作台显示同一阶段。
+    const followUp = workbench.locator('[data-workbench-step-state="CURRENT"]');
+    await expect(followUp).toHaveCount(1);
+    await expect(followUp).toContainText("销售跟进");
+    await expect(followUp).toHaveClass(/bg-violet-50/);
+    await expect(workbench.getByText("查看待跟进工单", { exact: true })).toBeVisible();
+    await expect(workbench.getByRole("link", { name: "打开销售工作台" })).toHaveAttribute("href", "/admin/sales");
     // 标题与「下一步」区：淡紫
     expect(
       await workbench.getByText("项目进展", { exact: true }).getAttribute("class"),
@@ -199,13 +201,14 @@ test("sales sees 林嘉 in the admin bar, a clean customer name and the violet w
       .locator("xpath=..");
     expect(await nextActionBox.getAttribute("class")).toContain("bg-violet-50");
     expect(await nextActionBox.getAttribute("class")).toContain("border-violet-200");
-    // 进度条：已完成段 violet-700，未开始段 slate-200
+    // 进度条：已完成段 violet-700，当前段 violet-300
     const bars = workbench.locator('[aria-hidden="true"] span');
     await expect(bars).toHaveCount(4);
     expect(await bars.nth(0).getAttribute("class")).toContain("bg-violet-700");
-    expect(await bars.nth(3).getAttribute("class")).toContain("bg-slate-200");
+    expect(await bars.nth(3).getAttribute("class")).toContain("bg-violet-300");
     // 进度区不再出现旧的青色主题
-    expect(await workbench.innerHTML()).not.toContain("cyan");    await page.screenshot({
+    expect(await workbench.innerHTML()).not.toContain("cyan");
+    await page.screenshot({
       path: path.join(screenshotRoot, "sales-theme-02-project-page-1440.png"),
       fullPage: true,
     });

@@ -22,24 +22,69 @@ import {
 import type { SalesHandoffRecord } from "./types";
 import { resolveSalesHandoffSelection } from "../workbench/selection-consistency";
 
-export async function loadControlledCurrentSalesHandoff(input: {
+type SalesReadInput = {
   actorUserId: string;
   authSessionId: string;
   requestId: string;
-  projectId: string;
   config: SalesCommandSigningConfig;
+};
+
+async function* listControlledHandoffPages(input: SalesReadInput, search: string) {
+  const pageSize = 100;
+  let offset = 0;
+  while (true) {
+    const result = await executeSalesListCommand({
+      identity: {
+        actorUserId: input.actorUserId,
+        authSessionId: input.authSessionId,
+        requestId: offset === 0 ? input.requestId : newSalesCommandRequestId(),
+      },
+      search,
+      offset,
+      pageSize,
+      config: input.config,
+    });
+    yield result.handoffs;
+    offset += result.handoffs.length;
+    if (result.handoffs.length === 0 || offset >= result.total) return;
+  }
+}
+
+export async function loadControlledCurrentSalesHandoff(input: SalesReadInput & {
+  projectId: string;
+  projectName: string;
 }): Promise<
   (SalesHandoffCommandReadRecord & {
     reviewSummary: SalesHandoffReviewSummary;
   }) | null
 > {
+  // The list applies the same sales visibility rules as the workbench.
+  // A search match is never sufficient: only rows for the exact project qualify.
+  const search = input.projectName.includes("\\") ? "" : input.projectName;
+  let latest: SalesHandoffCommandReadRecord | undefined;
+  let current: SalesHandoffCommandReadRecord | undefined;
+  for await (const page of listControlledHandoffPages(input, search)) {
+    for (const row of page) {
+      if (row.projectId !== input.projectId) continue;
+      latest ??= row;
+      if (row.contextState === "ACTIONABLE") {
+        current = row;
+        break;
+      }
+    }
+    if (current) break;
+  }
+  const candidate = current ?? latest;
+  if (!candidate) return null;
+
   const handoff = await executeSalesCurrentHandoffReadCommand({
     identity: {
       actorUserId: input.actorUserId,
       authSessionId: input.authSessionId,
-      requestId: input.requestId,
+      requestId: newSalesCommandRequestId(),
     },
     projectId: input.projectId,
+    handoffId: candidate.id,
     config: input.config,
   });
   if (!handoff) {
@@ -97,38 +142,10 @@ export async function loadCustomerQuotePublicationState(input: {
   });
 }
 
-export async function loadControlledSalesHandoffs(input: {
-  actorUserId: string;
-  authSessionId: string;
-  requestId: string;
-  config: SalesCommandSigningConfig;
-}): Promise<SalesHandoffRecord[]> {
+export async function loadControlledSalesHandoffs(input: SalesReadInput): Promise<SalesHandoffRecord[]> {
   const all: SalesHandoffCommandReadRecord[] = [];
-  const pageSize = 100;
-  let offset = 0;
-  let total = Number.POSITIVE_INFINITY;
-  let firstPage = true;
-  while (all.length < total) {
-    const result = await executeSalesListCommand({
-      identity: firstPage
-        ? input
-        : {
-            actorUserId: input.actorUserId,
-            authSessionId: input.authSessionId,
-            requestId: newSalesCommandRequestId(),
-          },
-      search: "",
-      offset,
-      pageSize,
-      config: input.config,
-    });
-    all.push(...result.handoffs);
-    total = result.total;
-    if (result.handoffs.length === 0) {
-      break;
-    }
-    offset += result.handoffs.length;
-    firstPage = false;
+  for await (const page of listControlledHandoffPages(input, "")) {
+    all.push(...page);
   }
 
   return Promise.all(
