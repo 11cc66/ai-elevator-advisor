@@ -100,6 +100,18 @@ async function main(): Promise<void> {
     name: required("DEMO_SALES_OTHER_NAME"),
     password: required("DEMO_SALES_OTHER_PASSWORD"),
   });
+  const surveyorUsername = process.env.DEMO_SURVEYOR_USERNAME?.trim();
+  const surveyorName = process.env.DEMO_SURVEYOR_NAME?.trim();
+  const surveyorPassword = process.env.DEMO_SURVEYOR_PASSWORD?.trim();
+  const surveyorUserId =
+    surveyorUsername && surveyorName && surveyorPassword
+      ? await upsertCredentialUser({
+          username: surveyorUsername,
+          name: surveyorName,
+          password: surveyorPassword,
+        })
+      : null;
+
   const quoteReviewerUsername =
     process.env.DEMO_QUOTE_REVIEWER_USERNAME?.trim();
   const quoteReviewerName = process.env.DEMO_QUOTE_REVIEWER_NAME?.trim();
@@ -145,6 +157,7 @@ async function main(): Promise<void> {
       salesUserId,
       otherSalesUserId,
       quoteReviewerUserId,
+      surveyorUserId,
     }),
   );
 }

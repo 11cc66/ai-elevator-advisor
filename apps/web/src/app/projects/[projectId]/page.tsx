@@ -31,6 +31,7 @@ import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 import {
   loadCustomerSurveyDocumentReview,
 } from "@/modules/mvp/survey-document-review-service";
+import { loadCustomerFieldSurveyProgress } from "@/modules/mvp/survey-field-service";
 import {
   getCustomerSurveyDocumentReviewPresentation,
 } from "@/modules/mvp/survey-document-review-presentation";
@@ -342,6 +343,7 @@ export default async function CustomerProjectPage({
           config: commandConfig,
         })
       : null;
+  const customerFieldSurvey = await loadCustomerFieldSurveyProgress(projectId);
   const checklistUploadHref = getChecklistUploadHref({
     projectId,
     projectStatus: project.status,
@@ -1073,6 +1075,61 @@ export default async function CustomerProjectPage({
                   />
                 </>
               ) : null}
+            </section>
+          ) : null}
+          {customerFieldSurvey ? (
+            <section
+              className="scroll-mt-6 rounded-2xl border border-violet-200 bg-white p-5"
+              data-field-survey-progress
+              data-field-survey-status={customerFieldSurvey.statusLabel}
+              id="field-survey"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">现场勘察</h2>
+                <StatusBadge
+                  label={customerFieldSurvey.statusLabel}
+                  tone={customerFieldSurvey.statusTone}
+                />
+              </div>
+              <p className="mt-2 text-sm text-slate-700">
+                勘察人员：{customerFieldSurvey.surveyorName}
+              </p>
+              {customerFieldSurvey.surveyUnit ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  勘察单位：{customerFieldSurvey.surveyUnit}
+                </p>
+              ) : null}
+              {customerFieldSurvey.arrivedAt ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  {`实际到场：${formatBusinessDateTimeLabel(customerFieldSurvey.arrivedAt)}`}
+                </p>
+              ) : null}
+              {customerFieldSurvey.submittedAt ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  {`提交时间：${formatBusinessDateTimeLabel(customerFieldSurvey.submittedAt)}`}
+                </p>
+              ) : null}
+              <p className="mt-2 text-sm text-slate-700">
+                {customerFieldSurvey.description}
+              </p>
+              {customerFieldSurvey.pendingMaterials ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  需补资料：{customerFieldSurvey.pendingMaterials}
+                </p>
+              ) : null}
+              {customerFieldSurvey.nextStep ? (
+                <p className="mt-1 text-sm text-slate-700">
+                  下一步：{customerFieldSurvey.nextStep}
+                </p>
+              ) : null}
+              {customerFieldSurvey.revisedFromReview ? (
+                <p className="mt-1 text-sm text-amber-900">
+                  审核意见：{customerFieldSurvey.revisedFromReview}
+                </p>
+              ) : null}
+              <p className="mt-2 text-xs leading-5 text-slate-500">
+                现场勘察进度仅说明当前安排与资料审核状态，不构成工程结论或正式报价。
+              </p>
             </section>
           ) : null}
           {customerAppointments.length > 0 ? (

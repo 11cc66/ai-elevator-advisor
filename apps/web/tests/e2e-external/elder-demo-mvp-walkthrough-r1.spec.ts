@@ -893,9 +893,6 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
     await expect(advisorCard.getByRole("link", { name: "查看并确认勘察时间" })).toBeVisible();
     await expect(customerPage.locator("#survey-appointment")).toContainText("周工 · 现场勘察（演示）");
     await expect(customerPage.getByText("DEMO_MOCK 内部意向备注，不向客户展示")).toHaveCount(0);
-    await customerPage
-      .getByRole("button", { name: "确认时间" })
-      .click();
     const appointmentConfirmPromise = customerPage.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -906,7 +903,7 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
           ),
     );
     await customerPage
-      .getByRole("button", { name: "提交确认" })
+      .getByRole("button", { name: "确认时间" })
       .click();
     const appointmentConfirmResponse =
       await appointmentConfirmPromise;

@@ -2171,7 +2171,10 @@ export function signSalesActorClaim(input: {
     | "SURVEY_DOCUMENT_REVIEW_DECIDE"
     | "SURVEY_DOCUMENT_REVIEW_READ"
     | "SURVEY_DOCUMENT_REVIEW_LIST"
-    | "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ";
+    | "CUSTOMER_SURVEY_DOCUMENT_REVIEW_READ"
+    | "SURVEY_DISPATCH_ASSIGN"
+    | "SURVEY_FIELD_REPORT_SUBMIT"
+    | "SURVEY_FIELD_REPORT_REVIEW";
   projectId: string | null;
   objectId: string;
   identity: SalesCommandIdentity;

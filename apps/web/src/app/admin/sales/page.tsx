@@ -25,6 +25,11 @@ import {
   loadSurveyDocumentReview,
 } from "@/modules/mvp/survey-document-review-service";
 import {
+  getSurveyFieldStatusPresentation,
+  listSurveyorCandidates,
+  loadSurveyFieldStatesByHandoff,
+} from "@/modules/mvp/survey-field-service";
+import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
 } from "@/modules/mvp/survey-appointment-presentation";
@@ -66,6 +71,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-form";
 import { SurveyAttendanceForm } from "./survey-attendance-form";
 import { SurveyChecklistManager } from "./survey-checklist-manager";
+import { SurveyDispatchForm } from "./survey-dispatch-form";
 import { SurveyDocumentReviewManager } from "./survey-document-review-manager";
 
 export const dynamic = "force-dynamic";
@@ -255,6 +261,10 @@ export default async function SalesPage() {
       )
     : [];
   const attendanceByHandoff = new Map(attendanceEntries);
+  const surveyFieldByHandoff = await loadSurveyFieldStatesByHandoff(
+    handoffs.map((handoff) => handoff.id),
+  );
+  const surveyorCandidates = handoffs.length > 0 ? await listSurveyorCandidates() : [];
   const checklistEntries = commandConfig
     ? await Promise.all(
         handoffs.map(async (handoff) => {
@@ -780,6 +790,13 @@ export default async function SalesPage() {
           const checklistState = checklistByHandoff.get(handoff.id) ?? null;
           const documentReviewState =
             documentReviewByHandoff.get(handoff.id) ?? null;
+          const surveyFieldState =
+            surveyFieldByHandoff.get(handoff.id) ?? null;
+          const surveyFieldPresentation = surveyFieldState
+            ? getSurveyFieldStatusPresentation(
+                surveyFieldState.report?.status ?? null,
+              )
+            : null;
           const canViewAppointments =
             handoff.assignedToId === session.user.id || canAssignSales;
           const fieldProvenanceEntries = Object.entries(
@@ -879,6 +896,11 @@ export default async function SalesPage() {
                 <p className="mt-1 text-sm text-slate-500">
                   {getSalesStatusPresentation(handoff.status).description}
                 </p>
+                {surveyFieldState ? (
+                  <p className="mt-1 text-xs text-slate-600" data-survey-handler={surveyFieldState.surveyorUserId}>
+                    当前处理：勘察人员 {surveyFieldState.surveyorName}（{surveyFieldPresentation?.label}）
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge
@@ -1377,6 +1399,40 @@ export default async function SalesPage() {
                     projectId={handoff.projectId}
                   />
                 ) : null
+              ) : null}
+              {latestAppointment?.status === "CONFIRMED" ? (
+                <div className="mt-4" data-survey-dispatch-panel>
+                  {surveyFieldState ? (
+                    <div className="rounded-xl border border-violet-200 bg-white p-4 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold text-violet-950">现场勘察派工</p>
+                        <StatusBadge
+                          label={surveyFieldPresentation?.label ?? "已安排勘察"}
+                          tone={surveyFieldPresentation?.tone ?? "info"}
+                        />
+                      </div>
+                      <p className="mt-2">勘察人员：{surveyFieldState.surveyorName}</p>
+                      {surveyFieldState.note ? (
+                        <p className="mt-1 text-slate-600">派工说明：{surveyFieldState.note}</p>
+                      ) : null}
+                      <p className="mt-1 text-slate-600">
+                        {surveyFieldPresentation?.description}
+                      </p>
+                      {surveyFieldState.latestReview?.comment ? (
+                        <p className="mt-1 text-slate-700">审核意见：{surveyFieldState.latestReview.comment}</p>
+                      ) : null}
+                    </div>
+                  ) : handoff.assignedToId === session.user.id &&
+                    handoff.selectionActionable &&
+                    !handoffClosed ? (
+                    <SurveyDispatchForm
+                      appointmentId={latestAppointment.id}
+                      candidates={surveyorCandidates}
+                      handoffId={handoff.id}
+                      projectId={handoff.projectId}
+                    />
+                  ) : null}
+                </div>
               ) : null}
             </section>
             ) : null}

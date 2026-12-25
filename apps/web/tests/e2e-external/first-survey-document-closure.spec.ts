@@ -621,9 +621,6 @@ test("first project survey and document closure stay bound", async ({
     await expect(customerAppointmentSection).toContainText(
       formatBeijingDateTimeLabel(revisedAppointmentAt),
     );
-    await customerAppointmentSection
-      .getByRole("button", { name: "确认时间" })
-      .click();
     const appointmentConfirmPromise = customerPage.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -635,7 +632,7 @@ test("first project survey and document closure stay bound", async ({
           ),
     );
     await customerAppointmentSection
-      .getByRole("button", { name: "提交确认" })
+      .getByRole("button", { name: "确认时间" })
       .click();
     const appointmentConfirmResponse = await appointmentConfirmPromise;
     expect(

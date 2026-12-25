@@ -113,3 +113,18 @@ pnpm exec playwright test --config playwright.external.config.ts tests/e2e-exter
 - 过渡规则（仅 `/projects/**` 客户流程，`/admin/**` 不受影响）：路由切换淡入 220ms + 点击链接先淡出 180ms；引导换步（新消息、步骤标题、摘要变化）仅变化区域淡入 200ms，不重挂输入框、不丢焦点与已填内容；背景保持稳定，无位移/缩放/滑动；`prefers-reduced-motion: reduce` 时全部 `animation: none` 且客户端导航不做淡出等待。
 - 实跑（3640 实例）：`elder-demo-onboarding-transition-r1.spec.ts` `2 passed (21.6s)`（390px 全流程 + 桌面 1280 + 减少动态效果）；`customer-first-use-guangzhou.spec.ts` `1 passed`（引导路径）；`elder-demo-mvp-walkthrough-r1.spec.ts` `1 passed (2.0m)`（非引导流程）。截图 `screenshots\onboarding-transition\`（01–10），连续跳转录屏 `screenshots\onboarding-transition\video\page@5b908aa522cc677d4dea8c5f1e21932e.webm`。
 - 动画恢复（补测）：同一路径只改查询参数（如 `/projects?q=…` 点「清除筛选」）不做整页淡出，交给 Next 直接更新；跨路径淡出后若导航未完成（挂起/中断），1.5s 内自动恢复可见与可点击并重放淡入。`elder-demo-onboarding-animation-recovery-r1.spec.ts` `2 passed (15.9s)`（筛选清除 + 挂起导航恢复）。
+
+## 9. 行业试用：预约确认与独立勘察闭环（本轮）
+
+- 预约确认：客户项目页的「确认时间」一次点击即提交 `CONFIRM`（原两步改为一步）；「请求改期」放到可展开区域，提交前可填改期说明。旧两步断言已同步更新。
+- 独立勘察闭环（新增，受控 SQL 63/64 + Prisma 迁移 43）：
+  - 销售在 `/admin/sales` 的已确认预约下方「派工给勘察人员」（选择账号 + 可选派工说明）→ `POST /api/admin/sales/{handoffId}/survey-dispatch`（`SURVEY_DISPATCH_ASSIGN`，要求 `sales.manage` 且是当前负责销售；同时授予该用户项目范围 `SURVEYOR` 角色）。
+  - 勘察人员登录后从 `/admin/survey-tasks`（「我的勘察任务」）看到派给自己的待办，打开任务页上传现场照片/图纸（复用现有私有上传与识别接口），填写实际到场时间、勘察单位、实测数据、待补资料、下一步安排与内部备注，提交 → `POST /api/survey-tasks/{dispatchId}/report`（`SURVEY_FIELD_REPORT_SUBMIT`，要求 `survey.execute` 且是该任务勘察员）。
+  - 独立审核员（项目范围 `SURVEY_REVIEWER`）在 `/admin/survey-field-reviews` 查看待审现场记录，可「通过」或「退回补充」（退回需填意见）→ `POST /api/admin/survey-field-reviews/{reportId}`（`SURVEY_FIELD_REPORT_REVIEW`，要求 `survey.review`；不能审核自己提交的记录）。
+  - 客户项目页新增「现场勘察」状态块（`#field-survey`，`data-field-survey-progress`）：已安排勘察 → 待资料审核 → 需补资料（带审核意见）→ 资料已核对；销售工作台工单卡片显示「当前处理：勘察人员 X（状态）」。
+  - 新账号：预览脚本新增演示勘察员账号（`instance.local.json` 的 `accounts.surveyor`），派工时自动加入项目；未授权账号读取附件或提交任务返回 403。
+- 实跑（隔离实例 3720 / PostgreSQL 55860，43 条迁移 + SQL 63/64）：
+  - `industry-pilot-field-survey-r1.spec.ts`（390px）：`1 passed (14.1s)`；`--headed` 可见 Chrome 复跑 `1 passed (18.4s)`。覆盖：单次点击确认、派工、勘察员待办与上传（1x1 合成 PNG）、实测数据、提交、客户「待资料审核」、审核员退回 → 客户「需补资料」、勘察员补录 v2 → 审核通过 → 客户「资料已核对」、未授权下载 403 / 未授权提交 403。
+  - 回归：`sales-appointment-and-workbench-r1`、`first-survey-document-closure`、`elder-demo-mvp-walkthrough-r1`：`3 passed (2.3m)`。
+  - Web 单测 1287 passed；仅 `catalog-configuration-migration.test.ts` 因本机 CRLF 检出导致的行尾断言失败（未改动该文件）。`typecheck`、`git diff --check` 通过。
+- 边界：现场记录只作勘察进度与资料完整性审核，不生成工程结论或正式报价；「勘察后选型」「报价确认」「已签合同归档」待下一阶段接入；真实 DeepSeek 官方验收仍为 NOT RUN（本机无 Key）。

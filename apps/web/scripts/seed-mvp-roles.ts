@@ -69,6 +69,16 @@ const roles = [
     ],
   },
   {
+    code: "SURVEYOR",
+    name: "现场勘察人员",
+    permissions: [
+      PERMISSIONS.PROJECT_READ,
+      PERMISSIONS.SURVEY_EXECUTE,
+      PERMISSIONS.FILE_READ,
+      PERMISSIONS.FILE_UPLOAD,
+    ],
+  },
+  {
     code: "PRODUCT_ADMIN",
     name: "产品管理员",
     permissions: [

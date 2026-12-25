@@ -517,7 +517,7 @@ test("three-role Guangzhou project integration", async ({ page }) => {
         response.url().includes("/survey-appointments/") &&
         response.url().endsWith("/responses"),
     );
-    await page.getByRole("button", { name: "提交确认" }).click();
+    await page.getByRole("button", { name: "确认时间" }).click();
     expect((await appointmentResponse).status()).toBe(201);
     await expect(page.getByText("勘察预约已确认。")).toBeVisible();
 

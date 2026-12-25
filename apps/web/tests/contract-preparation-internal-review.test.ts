@@ -910,7 +910,7 @@ describe("contract preparation internal review migration, SQL, and UI boundaries
   });
 
   it("wires migration 42 and SQL 55/56 into the isolated preview", () => {
-    expect(startPreview).toContain("expected_migration_count=42");
+    expect(startPreview).toContain("expected_migration_count=43");
     expect(startPreview).toContain(
       "55-contract-preparation-internal-review-candidate.sql",
     );

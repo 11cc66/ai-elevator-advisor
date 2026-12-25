@@ -37,6 +37,11 @@ export default async function AdminLayout({
     [...actor.projectPermissions.values()].some((permissions) =>
       permissions.has(PERMISSIONS.SURVEY_REVIEW),
     );
+  const canExecuteSurveys =
+    actor.globalPermissions.has(PERMISSIONS.SURVEY_EXECUTE) ||
+    [...actor.projectPermissions.values()].some((permissions) =>
+      permissions.has(PERMISSIONS.SURVEY_EXECUTE),
+    );
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 print:bg-white">
@@ -58,10 +63,18 @@ export default async function AdminLayout({
                 合同准备复核
               </Link>
             ) : null}
+            {canExecuteSurveys ? (
+              <Link href="/admin/survey-tasks">勘察任务</Link>
+            ) : null}
             {canReviewSurveyDocuments ? (
+              <>
+                <Link href="/admin/survey-field-reviews">
+                  现场记录审核
+                </Link>
               <Link href="/admin/survey-document-reviews">
                 勘察资料审核
               </Link>
+              </>
             ) : null}
             <span>{canViewSales ? getDemoAdvisorDisplayName(session.user.name) : session.user.name}</span>
             <LogoutButton />

@@ -281,8 +281,7 @@ test("survey appointment rejects past times, accepts a future time and keeps wor
     });
     const customerAppointment = customerPage.locator("#survey-appointment");
     await expect(customerAppointment).toContainText("待确认");
-    await customerPage.getByRole("button", { name: "确认时间", exact: true }).click();
-    await customerPage.getByRole("button", { name: "提交确认" }).click();
+    await customerPage.getByRole("button", { name: "确认时间" }).click();
     await expect(customerAppointment).toContainText("已确认", {
       timeout: 15_000,
     });
@@ -294,7 +293,7 @@ test("survey appointment rejects past times, accepts a future time and keeps wor
       customerAppointment.getByText("客户已确认该勘察预约时间。"),
     ).toBeVisible();
     await expect(
-      customerPage.getByRole("button", { name: "提交确认" }),
+      customerPage.getByRole("button", { name: "确认时间" }),
     ).toHaveCount(0);
     await customerAppointment.screenshot({
       path: path.join(screenshotRoot, "appointment-04-customer-confirmed-390.png"),

@@ -1341,9 +1341,6 @@ test("revised quote adjustment response, reschedule, attendance, checklist and d
     await expect(customerAppointmentSection).toContainText(
       REVISED_APPOINTMENT_BEIJING_LABEL,
     );
-    await customerAppointmentSection
-      .getByRole("button", { name: "确认时间" })
-      .click();
     const appointmentConfirmPromise = page.waitForResponse(
       (appointmentResponse) =>
         appointmentResponse.request().method() === "POST" &&
@@ -1355,7 +1352,7 @@ test("revised quote adjustment response, reschedule, attendance, checklist and d
           ),
     );
     await customerAppointmentSection
-      .getByRole("button", { name: "提交确认" })
+      .getByRole("button", { name: "确认时间" })
       .click();
     const appointmentConfirmResponse = await appointmentConfirmPromise;
     expect(

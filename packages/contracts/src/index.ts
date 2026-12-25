@@ -1219,6 +1219,104 @@ export const surveyDocumentReviewInputSchema = z
     }
   });
 
+export const surveyDispatchAssignSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    appointmentId: z.string().trim().min(1).max(128),
+    surveyorUserId: z.string().trim().min(1).max(128),
+    note: z
+      .string()
+      .trim()
+      .max(1_000)
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict();
+
+export const surveyFieldMeasurementsSchema = z
+  .object({
+    floorCount: z.number().int().min(1).max(200).nullable().optional(),
+    stopCount: z.number().int().min(1).max(200).nullable().optional(),
+    floorHeightM: z.number().min(1).max(20).nullable().optional(),
+    shaftWidthMm: z.number().int().min(500).max(10_000).nullable().optional(),
+    shaftDepthMm: z.number().int().min(500).max(10_000).nullable().optional(),
+    pitDepthMm: z.number().int().min(0).max(5_000).nullable().optional(),
+    overheadMm: z.number().int().min(0).max(20_000).nullable().optional(),
+    note: z
+      .string()
+      .trim()
+      .max(1_000)
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict();
+
+export const surveyFieldAttachmentSchema = z
+  .object({
+    fileId: z.string().trim().min(1).max(128),
+    fileVersionId: z.string().trim().min(1).max(128),
+    displayName: z.string().trim().min(1).max(255),
+  })
+  .strict();
+
+export const surveyFieldReportSubmitSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    dispatchId: z.string().trim().min(1).max(128),
+    arrivedAt: z
+      .string()
+      .datetime({ offset: true, message: "到场时间必须包含时区" })
+      .transform((value) => new Date(value).toISOString()),
+    surveyUnit: z
+      .string()
+      .trim()
+      .min(1, "请填写勘察单位")
+      .max(120, "勘察单位不能超过 120 个字符"),
+    measurements: surveyFieldMeasurementsSchema,
+    pendingMaterials: z.string().trim().max(2_000).default(""),
+    nextStep: z
+      .string()
+      .trim()
+      .min(1, "请填写下一步安排")
+      .max(500, "下一步安排不能超过 500 个字符"),
+    note: z
+      .string()
+      .trim()
+      .max(2_000)
+      .optional()
+      .transform((value) => value || undefined),
+    attachments: z.array(surveyFieldAttachmentSchema).max(20).default([]),
+  })
+  .strict();
+
+export const surveyFieldReportDecisionSchema = z.enum([
+  "CONFIRMED",
+  "RETURNED",
+]);
+
+export const surveyFieldReportReviewSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    reportId: z.string().trim().min(1).max(128),
+    decision: surveyFieldReportDecisionSchema,
+    comment: z
+      .string()
+      .trim()
+      .max(2_000, "审核意见不能超过 2000 个字符")
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.decision === "RETURNED" && !value.comment) {
+      context.addIssue({
+        code: "custom",
+        path: ["comment"],
+        message: "退回时请填写审核意见",
+      });
+    }
+  });
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -1330,4 +1428,23 @@ export type SurveyDocumentReviewDecision = z.infer<
 >;
 export type SurveyDocumentReviewInput = z.infer<
   typeof surveyDocumentReviewInputSchema
+>;
+
+export type SurveyDispatchAssignInput = z.infer<
+  typeof surveyDispatchAssignSchema
+>;
+export type SurveyFieldMeasurements = z.infer<
+  typeof surveyFieldMeasurementsSchema
+>;
+export type SurveyFieldAttachment = z.infer<
+  typeof surveyFieldAttachmentSchema
+>;
+export type SurveyFieldReportSubmitInput = z.infer<
+  typeof surveyFieldReportSubmitSchema
+>;
+export type SurveyFieldReportDecision = z.infer<
+  typeof surveyFieldReportDecisionSchema
+>;
+export type SurveyFieldReportReviewInput = z.infer<
+  typeof surveyFieldReportReviewSchema
 >;
