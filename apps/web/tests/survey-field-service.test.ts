@@ -50,11 +50,12 @@ describe("survey field service", () => {
       appointmentId: "appointment-1",
       surveyorUserId: "surveyor-1",
     };
-    const withoutNote = buildSurveyDispatchPayload(base);
+    const withoutNote = buildSurveyDispatchPayload({ ...base, note: undefined });
     const withNote = buildSurveyDispatchPayload({ ...base, note: "带说明" });
     const otherSurveyor = buildSurveyDispatchPayload({
       ...base,
       surveyorUserId: "surveyor-2",
+      note: undefined,
     });
     expect(withoutNote).not.toBe(withNote);
     expect(withoutNote).not.toBe(otherSurveyor);
@@ -69,6 +70,7 @@ describe("survey field service", () => {
       surveyUnit: "DEMO_MOCK 勘察组",
       pendingMaterials: "",
       nextStep: "等待审核。",
+      note: undefined,
     };
     const first = buildSurveyFieldReportPayload({
       ...base,
@@ -77,12 +79,12 @@ describe("survey field service", () => {
     });
     const second = buildSurveyFieldReportPayload({
       ...base,
-      measurements: { floorCount: 8, stopCount: 7, floorHeightM: 3.3 },
+      measurements: { floorCount: 8, stopCount: 7, floorHeightM: 3.3, note: undefined },
       attachments: [{ fileId: "file-1", fileVersionId: "version-1", displayName: "photo.png" }],
     });
     const withoutAttachment = buildSurveyFieldReportPayload({
       ...base,
-      measurements: { floorCount: 8, stopCount: 7, floorHeightM: 3.2 },
+      measurements: { floorCount: 8, stopCount: 7, floorHeightM: 3.2, note: undefined },
       attachments: [],
     });
     expect(first).not.toBe(second);
@@ -95,6 +97,7 @@ describe("survey field service", () => {
       projectId: "project-1",
       reportId: "report-1",
       decision: "CONFIRMED",
+      comment: undefined,
     });
     const returned = buildSurveyFieldReviewPayload({
       projectId: "project-1",
