@@ -11,12 +11,14 @@ export function RequirementFromExtractionForm({
   fileId,
   versionId,
   extractionId,
+  guided = false,
 }: {
   disabledReason: string | null;
   projectId: string;
   fileId: string;
   versionId: string;
   extractionId: string;
+  guided?: boolean;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -52,7 +54,11 @@ export function RequirementFromExtractionForm({
           body?.error?.message ?? "需求草稿生成失败。",
         );
       }
-      router.push(body.advisorPath);
+      router.push(
+        guided
+          ? `${body.advisorPath}?guided=1`
+          : body.advisorPath,
+      );
       router.refresh();
     } catch (submitError) {
       setError(

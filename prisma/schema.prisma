@@ -1949,3 +1949,117 @@ model QuotationDraftRevision {
   @@index([draftId, createdAt], map: "quotation_draft_revision_draft_created_idx")
   @@map("quotation_draft_revision")
 }
+
+model SurveyDispatch {
+  id               String   @id @default(cuid())
+  projectId        String
+  handoffId        String
+  appointmentId    String   @unique
+  proposedAt       DateTime @db.Timestamptz(6)
+  surveyorUserId   String
+  assignedByUserId String
+  note             String?  @db.Text
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([id, projectId])
+  @@index([surveyorUserId, createdAt])
+  @@index([projectId, createdAt])
+  @@map("survey_dispatch")
+}
+
+model SurveyFieldReport {
+  id               String   @id @default(cuid())
+  projectId        String
+  handoffId        String
+  appointmentId    String
+  dispatchId       String   @unique
+  surveyorUserId   String
+  surveyUnit       String   @db.VarChar(120)
+  arrivedAt        DateTime @db.Timestamptz(6)
+  measurements     Json
+  note             String?  @db.Text
+  pendingMaterials String   @default("") @db.Text
+  nextStep         String   @db.Text
+  attachments      Json     @default("[]")
+  status           String   @default("SUBMITTED") @db.VarChar(20)
+  version          Int      @default(1)
+  submittedAt      DateTime @default(now()) @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([id, projectId])
+  @@index([projectId, status])
+  @@index([surveyorUserId, createdAt])
+  @@map("survey_field_report")
+}
+
+model SurveyFieldReportReview {
+  id             String   @id @default(cuid())
+  reportId       String
+  projectId      String
+  reviewerUserId String
+  decision       String   @db.VarChar(20)
+  comment        String?  @db.Text
+  reportVersion  Int
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([reportId, createdAt])
+  @@index([projectId, createdAt])
+  @@map("survey_field_report_review")
+}
+
+model SurveyFieldVerification {
+  id               String   @id @default(cuid())
+  projectId        String
+  reportId         String
+  reportVersion    Int
+  fieldKey         String   @db.VarChar(64)
+  valueNumber      Float
+  verifiedByUserId String
+  note             String?  @db.Text
+  batchId          String
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([reportId, reportVersion, fieldKey])
+  @@index([projectId, reportId])
+  @@map("survey_field_verification")
+}
+
+model SurveyRecheckRequest {
+  id                String   @id @default(cuid())
+  projectId         String
+  reportId          String
+  reportVersion     Int
+  requestedByUserId String
+  reason            String   @db.Text
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([reportId, createdAt])
+  @@map("survey_recheck_request")
+}
+
+model SignedContractArchive {
+  id                  String    @id @default(cuid())
+  projectId           String
+  handoffId           String
+  quoteConfirmationId String
+  quotePublicationId  String
+  quoteVersionId      String
+  fileId              String
+  fileVersionId       String
+  displayName         String    @db.VarChar(255)
+  note                String?   @db.Text
+  status              String    @default("DRAFT") @db.VarChar(20)
+  archiveVersion      Int       @default(1)
+  uploadedByUserId    String
+  uploadedAt          DateTime  @default(now()) @db.Timestamptz(6)
+  publishedByUserId   String?
+  publishedAt         DateTime? @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
+
+  @@unique([projectId, quoteConfirmationId, archiveVersion])
+  @@index([handoffId, createdAt])
+  @@map("signed_contract_archive")
+}

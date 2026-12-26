@@ -844,7 +844,7 @@ test("closed handoff keeps legacy appointment history without response actions",
       appointmentSection.getByText("待确认", { exact: true }).first(),
     ).toBeVisible();
     await expect(
-      appointmentSection.getByRole("button", { name: "提交确认" }),
+      appointmentSection.getByRole("button", { name: "确认时间" }),
     ).toHaveCount(0);
     await page.screenshot({
       path: path.join(

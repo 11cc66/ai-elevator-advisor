@@ -26,6 +26,7 @@ export async function POST(
       conversationId,
       userId: actor.userId,
       content: input.content,
+      guidedChoiceId: input.guidedChoiceId,
       expectedRequirementVersion: input.expectedRequirementVersion,
     });
     return NextResponse.json(result, {

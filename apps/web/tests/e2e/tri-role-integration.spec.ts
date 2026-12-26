@@ -278,7 +278,7 @@ test("three-role Guangzhou project integration", async ({ page }) => {
     expect((await selectionResponsePromise).status()).toBe(201);
     await page.goto(`/projects/${projectId}`);
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
-    await expect(page.getByText("初步推荐历史")).toBeVisible();
+    await expect(page.getByText("初步推荐")).toBeVisible();
     await expectNextAction(page, "customer-submit-handoff");
     const handoffLink = page
       .locator('[data-customer-next-action="customer-submit-handoff"]')
@@ -517,7 +517,7 @@ test("three-role Guangzhou project integration", async ({ page }) => {
         response.url().includes("/survey-appointments/") &&
         response.url().endsWith("/responses"),
     );
-    await page.getByRole("button", { name: "提交确认" }).click();
+    await page.getByRole("button", { name: "确认时间" }).click();
     expect((await appointmentResponse).status()).toBe(201);
     await expect(page.getByText("勘察预约已确认。")).toBeVisible();
 

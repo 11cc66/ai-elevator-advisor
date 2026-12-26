@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   executeSalesListCommand: vi.fn(),
+  executeSalesCurrentHandoffReadCommand: vi.fn(),
   executeSalesHandoffReviewSummaryCommand: vi.fn(),
   newSalesCommandRequestId: vi.fn(),
   getLatestRequirement: vi.fn(),
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../src/modules/mvp/sales-command-claim", () => ({
   executeSalesListCommand: mocks.executeSalesListCommand,
-  executeSalesCurrentHandoffReadCommand: vi.fn(),
+  executeSalesCurrentHandoffReadCommand: mocks.executeSalesCurrentHandoffReadCommand,
   executeCustomerSalesHandoffProgressReadCommand: vi.fn(),
   executeSalesHandoffReviewSummaryCommand:
     mocks.executeSalesHandoffReviewSummaryCommand,
@@ -26,7 +27,7 @@ vi.mock("../src/modules/mvp/store", () => ({
   listSelectionRuns: mocks.listSelectionRuns,
 }));
 
-import { loadControlledSalesHandoffs } from "../src/modules/mvp/sales-command-read";
+import { loadControlledCurrentSalesHandoff, loadControlledSalesHandoffs } from "../src/modules/mvp/sales-command-read";
 import { AppError } from "../src/server/http/errors";
 
 const requirement = {
@@ -74,6 +75,51 @@ describe("controlled SalesHandoff reads", () => {
           : requirement,
     );
     mocks.listSelectionRuns.mockResolvedValue([currentRun]);
+  });
+
+  it("reads the authorized project handoff by real ID, preferring the current binding", async () => {
+    const args = {
+      actorUserId: "DEMO-user-sales",
+      authSessionId: "DEMO-session-0001",
+      requestId: "DEMO-request-00000001",
+      projectId: "DEMO-project-1",
+      projectName: "DEMO 项目",
+      config: { keyId: "test-sales-v2-r1", secret: Buffer.alloc(32, 1) },
+    };
+    const current = { id: "current", projectId: args.projectId, contextState: "ACTIONABLE" };
+    mocks.executeSalesListCommand.mockResolvedValueOnce({
+      total: 3,
+      handoffs: [
+        { ...current, id: "unrelated", projectId: "DEMO-project-2" },
+        { ...current, id: "history", contextState: "HISTORICAL" },
+        current,
+      ],
+    });
+    mocks.executeSalesCurrentHandoffReadCommand.mockResolvedValueOnce(current);
+
+    await expect(loadControlledCurrentSalesHandoff(args)).resolves.toMatchObject({ id: "current" });
+    expect(mocks.executeSalesCurrentHandoffReadCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: args.projectId, handoffId: "current" }),
+    );
+    expect(mocks.executeSalesHandoffReviewSummaryCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: args.projectId, handoffId: "current" }),
+    );
+  });
+
+  it("does not read an unrelated handoff when no visible row matches", async () => {
+    mocks.executeSalesListCommand.mockResolvedValueOnce({
+      total: 1,
+      handoffs: [{ id: "unrelated", projectId: "DEMO-project-2", contextState: "ACTIONABLE" }],
+    });
+    await expect(loadControlledCurrentSalesHandoff({
+      actorUserId: "DEMO-sales",
+      authSessionId: "DEMO-session",
+      requestId: "DEMO-request",
+      projectId: "DEMO-project-1",
+      projectName: "DEMO 项目",
+      config: { keyId: "test-sales-v2-r1", secret: Buffer.alloc(32, 1) },
+    })).resolves.toBeNull();
+    expect(mocks.executeSalesCurrentHandoffReadCommand).not.toHaveBeenCalled();
   });
 
   it("uses exact bound IDs even when a historical handoff is newer", async () => {

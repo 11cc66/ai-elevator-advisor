@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -700,6 +701,7 @@ test("public source catalog moves through human review, candidate directory and 
     await customerPage.goto(`/projects/${projectId}`, {
       waitUntil: "networkidle",
     });
+    await openCustomerSelectionDetails(customerPage);
     await expect(
       customerPage.locator('[data-selection-basis="AVAILABLE"]'),
     ).toBeVisible();
@@ -1262,6 +1264,7 @@ test("public catalog edits invalidate human review and historical project prices
     await customerPage.goto(`/projects/${projectId}`, {
       waitUntil: "networkidle",
     });
+    await openCustomerSelectionDetails(customerPage, restoredRun.id);
     const restoredCard = customerPage.locator(
       `[data-selection-run-id="${restoredRun.id}"] [data-selection-group="budget-unknown"] [data-selection-candidate="${productId}"]`,
     );

@@ -47,6 +47,7 @@ describe("MockAIProvider", () => {
       "buildingHeightOrFloorHeight",
       "externalInstallationAllowed",
     ]);
+    expect(first.answerText).toContain("预算 35–36 万元");
     expect(first.answerText).toContain("建筑大约有多少层");
     expect(first.answerText).not.toContain(
       "客户期望的设备与安装总预算范围",
@@ -67,6 +68,9 @@ describe("MockAIProvider", () => {
       externalInstallationAllowed: false,
     });
     expect(second.missingFields).toEqual([]);
+    expect(second.answerText).toContain("建筑共 8 层");
+    expect(second.answerText).toContain("预算 35–36 万元");
+    expect(second.answerText).toContain("现场勘察");
     expect(second.answerText).not.toContain("总预算范围");
   });
 

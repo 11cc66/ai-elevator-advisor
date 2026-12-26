@@ -313,7 +313,7 @@ test("sales handoff pending-review snapshot closes through the UI", async ({
   await page.getByRole("button", { name: "生成初步方案" }).click();
   await page.waitForURL(new RegExp(`/projects/${projectId}$`));
   await expect(
-    page.getByRole("heading", { name: "初步推荐历史" }),
+    page.getByRole("heading", { name: "初步推荐" }),
   ).toBeVisible();
 
   await page.goto(

@@ -53,3 +53,190 @@ body {
     @apply rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900;
   }
 }
+
+/* 客户引导流程：统一 180–240ms 淡入淡出，背景保持稳定，不做位移或缩放。 */
+@keyframes onboarding-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes onboarding-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.onboarding-route-fade {
+  animation: onboarding-fade-in 220ms ease-out both;
+}
+
+.onboarding-route-fade-out {
+  animation: onboarding-fade-out 180ms ease-in both;
+  pointer-events: none;
+}
+
+.onboarding-step-fade {
+  animation: onboarding-fade-in 200ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-route-fade,
+  .onboarding-route-fade-out,
+  .onboarding-step-fade {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+  }
+}
+
+[data-advisor-transcript] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+[data-advisor-transcript] > [data-advisor-message-role] {
+  flex: none;
+  inline-size: fit-content;
+  max-inline-size: min(82%, 34rem);
+  overflow-wrap: anywhere;
+}
+
+[data-advisor-transcript] > [data-advisor-message-role="USER"] {
+  align-self: flex-end;
+}
+
+[data-advisor-message-role="USER"] > [data-advisor-message-sender] {
+  text-align: end;
+}
+
+[data-advisor-message-role="USER"] > [data-advisor-message-bubble] {
+  margin-inline-start: auto;
+}
+
+[data-advisor-message-role="SYSTEM"] > [data-advisor-message-sender] {
+  text-align: center;
+}
+
+[data-advisor-transcript] > [data-advisor-message-role="SYSTEM"] {
+  align-self: center;
+}
+
+/* 客户侧只用石墨灰和一个强调色。状态保留文字，错误保留红色。 */
+body:has([data-customer-shell]) {
+  background: #f6f7f8;
+}
+
+.customer-shell {
+  --customer-accent: #2458c5;
+  --customer-accent-hover: #1b469e;
+  --customer-accent-wash: #f1f5ff;
+  --customer-border: #e1e4e8;
+
+  --color-slate-50: #f6f7f8;
+  --color-slate-100: #eef0f2;
+  --color-slate-200: #e1e4e8;
+  --color-slate-300: #cdd2d9;
+  --color-slate-500: #525a66;
+  --color-slate-600: #454d59;
+  --color-slate-700: #343b45;
+  --color-slate-800: #282e36;
+  --color-slate-900: #1b1f25;
+  --color-slate-950: #15181d;
+
+  --color-cyan-50: #f5f7fa;
+  --color-cyan-100: #e6edfc;
+  --color-cyan-200: #e1e4e8;
+  --color-cyan-300: #b9c9eb;
+  --color-cyan-500: #5275c8;
+  --color-cyan-600: #3263c4;
+  --color-cyan-700: #2458c5;
+  --color-cyan-800: #2458c5;
+  --color-cyan-900: #344258;
+  --color-cyan-950: #202938;
+
+  --color-emerald-50: #f6f7f8;
+  --color-emerald-100: #eef0f2;
+  --color-emerald-200: #e1e4e8;
+  --color-emerald-300: #cdd2d9;
+  --color-emerald-700: #3d4652;
+  --color-emerald-800: #343b45;
+  --color-emerald-900: #343b45;
+  --color-emerald-950: #1b1f25;
+
+  --color-amber-50: #f6f7f8;
+  --color-amber-100: #eef0f2;
+  --color-amber-200: #e1e4e8;
+  --color-amber-300: #cdd2d9;
+  --color-amber-700: #48515d;
+  --color-amber-800: #454d59;
+  --color-amber-900: #343b45;
+  --color-amber-950: #282e36;
+  --color-orange-50: #f6f7f8;
+  --color-orange-200: #e1e4e8;
+  --color-orange-950: #282e36;
+
+  min-height: 100dvh;
+  color: #1b1f25;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  accent-color: var(--customer-accent);
+}
+
+.customer-shell .admin-button {
+  background-color: var(--customer-accent);
+  color: #fff;
+}
+
+.customer-shell .admin-button:hover:not(:disabled) {
+  background-color: var(--customer-accent-hover);
+}
+
+.customer-shell .admin-button-secondary {
+  border-color: var(--customer-border);
+  color: var(--color-slate-700);
+}
+
+.customer-shell .admin-input:focus {
+  border-color: var(--customer-accent);
+}
+
+.customer-shell :is(a, button, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--customer-accent);
+  outline-offset: 2px;
+}
+
+.customer-shell [data-workbench-step-state="CURRENT"] {
+  border-color: var(--color-cyan-300);
+  background-color: var(--customer-accent-wash);
+}
+
+.customer-shell [data-customer-workbench-step][data-workbench-step-state="COMPLETE"] {
+  background-color: #fff;
+  border-color: #b9c9eb;
+  color: var(--color-slate-900);
+}
+
+.customer-shell [data-customer-workbench-step]:is([data-workbench-step-state="PENDING"], [data-workbench-step-state="RESTRICTED"]) {
+  background-color: var(--color-slate-100);
+  color: var(--color-slate-600);
+}
+
+[data-sales-workbench] [data-status-badge-tone="info"] {
+  border-color: var(--color-violet-200);
+  background-color: var(--color-violet-50);
+  color: var(--color-violet-900);
+}
+
+[data-sales-workbench] :is([data-status-badge-tone="success"], [data-status-badge-tone="warning"]) {
+  border-color: var(--color-slate-200);
+  background-color: var(--color-slate-100);
+  color: var(--color-slate-700);
+}

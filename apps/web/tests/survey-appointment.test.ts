@@ -21,6 +21,7 @@ import {
   executeSurveyAppointmentProposalCommand,
   executeSurveyAppointmentResponseCommand,
   isSurveyAppointmentCommandUnavailable,
+  mapSurveyAppointmentProposalRow,
   type SalesCommandIdentity,
   type SalesCommandSigningConfig,
 } from "../src/modules/mvp/sales-command-claim";
@@ -100,6 +101,16 @@ describe("survey appointment contracts and commands", () => {
         canonicalFieldV2("希望下午"),
       ].join("|"),
     );
+  });
+
+  it("explains invalid proposal time instead of showing the generic command error", () => {
+    expect(() => mapSurveyAppointmentProposalRow({
+      outcome: "INVALID_ARGUMENT",
+      appointmentId: null,
+      proposedAt: null,
+      createdAt: null,
+      replayed: false,
+    })).toThrow("预约时间无效，请选择晚于当前时间的预约时段。");
   });
 
   it("maps proposal and response receipts", async () => {

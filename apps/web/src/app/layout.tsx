@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { OnboardingRouteFader } from "@/components/onboarding-route-fader";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -14,7 +16,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN">
-      <body>{children}</body>
+      <body>
+        <OnboardingRouteFader />
+        {children}
+      </body>
     </html>
   );
 }

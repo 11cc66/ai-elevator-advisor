@@ -1,3 +1,4 @@
+import { openCustomerSelectionDetails } from "../support/customer-selection-details";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -492,6 +493,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       new RegExp(`/projects/${projectId}$`),
     );
 
+    await openCustomerSelectionDetails(page, firstRunId);
     const firstRunCard = page.locator(
       `[data-selection-run-id="${firstRunId}"]`,
     );
@@ -1173,6 +1175,8 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
       new RegExp(`/projects/${projectId}$`),
     );
 
+    await openCustomerSelectionDetails(page, secondRunId);
+    await openCustomerSelectionDetails(page, firstRunId);
     const runCards = page.locator("[data-selection-run-id]");
     await expect(runCards).toHaveCount(2);
     const secondRunCard = page.locator(
@@ -1459,6 +1463,7 @@ test("Guangzhou old-building screening separates stops, measurements, and whole-
     await expect(mixedSummaryCard).toContainText("轮椅通行需求");
     await expect(mixedSummaryCard).toContainText("需要");
 
+    await openCustomerSelectionDetails(page, mixedRunId);
     const mixedRunCard = page.locator(
       `[data-selection-run-id="${mixedRunId}"]`,
     );
