@@ -140,11 +140,19 @@ export default async function SurveyFieldReviewListPage() {
                   </div>
                   <StatusBadge
                     label={
-                      report.verifiedFields.length > 0
-                        ? "已专业复核"
-                        : "待专业复核"
+                      !report.isLatest
+                        ? "历史版本"
+                        : report.verifiedFields.length > 0
+                          ? "已专业复核"
+                          : "待专业复核"
                     }
-                    tone={report.verifiedFields.length > 0 ? "success" : "warning"}
+                    tone={
+                      !report.isLatest
+                        ? "neutral"
+                        : report.verifiedFields.length > 0
+                          ? "success"
+                          : "warning"
+                    }
                   />
                 </div>
                 {report.verifiedFields.length > 0 ? (
@@ -157,17 +165,23 @@ export default async function SurveyFieldReviewListPage() {
                     ))}
                   </ul>
                 ) : null}
-                <SurveyVerificationForm
-                  measurements={report.measurements}
-                  projectId={report.projectId}
-                  reportId={report.reportId}
-                  verifiedValues={Object.fromEntries(
-                    report.verifiedFields.map((field) => [
-                      field.fieldKey,
-                      field.valueNumber,
-                    ]),
-                  )}
-                />
+                {report.isLatest ? (
+                  <SurveyVerificationForm
+                    measurements={report.measurements}
+                    projectId={report.projectId}
+                    reportId={report.reportId}
+                    verifiedValues={Object.fromEntries(
+                      report.verifiedFields.map((field) => [
+                        field.fieldKey,
+                        field.valueNumber,
+                      ]),
+                    )}
+                  />
+                ) : (
+                  <p className="mt-3 text-xs text-slate-500">
+                    历史版本现场记录仅供追溯，不再接受专业复核；请以最新版本为准。
+                  </p>
+                )}
               </li>
             ))}
           </ul>

@@ -758,6 +758,7 @@ export async function loadPostSurveyPanelByHandoff(
 
 export interface ConfirmedSurveyReportForVerification {
   reportId: string;
+  isLatest: boolean;
   projectId: string;
   projectName: string;
   reportVersion: number;
@@ -779,21 +780,18 @@ export async function loadConfirmedReportsForVerification(
   if (!globalReview && projectIds.length === 0) {
     return [];
   }
-  const reports = await prisma.surveyFieldReport.findMany({
-    where: {
-      status: "CONFIRMED",
-      ...(globalReview ? {} : { projectId: { in: projectIds } }),
-    },
+  const allReports = await prisma.surveyFieldReport.findMany({
+    where: globalReview ? {} : { projectId: { in: projectIds } },
     orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
   });
   const latestByDispatch = new Map<string, string>();
-  for (const report of reports) {
+  for (const report of allReports) {
     if (!latestByDispatch.has(report.dispatchId)) {
       latestByDispatch.set(report.dispatchId, report.id);
     }
   }
-  const currentReports = reports.filter(
-    (report) => latestByDispatch.get(report.dispatchId) === report.id,
+  const currentReports = allReports.filter(
+    (report) => report.status === "CONFIRMED",
   );
   if (currentReports.length === 0) {
     return [];
@@ -825,6 +823,7 @@ export async function loadConfirmedReportsForVerification(
     }
     result.push({
       reportId: report.id,
+      isLatest: latestByDispatch.get(report.dispatchId) === report.id,
       projectId: report.projectId,
       projectName: projectNameById.get(report.projectId) ?? "未命名项目",
       reportVersion: report.version,

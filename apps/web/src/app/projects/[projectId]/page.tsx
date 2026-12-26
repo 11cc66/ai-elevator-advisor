@@ -419,6 +419,16 @@ export default async function CustomerProjectPage({
   const customerPublishedQuoteChange =
     buildCustomerPublishedQuoteChange(customerPublishedQuote);
   const customerJourneyNext = (() => {
+    if (latestCustomerAppointment?.status === "RESCHEDULE_REQUESTED") {
+      return {
+        owner: "销售",
+        needsCustomer: false,
+        action: "重新安排预约时间",
+        note: "你已请求改期，等待销售提出新的预约时间并重新确认。",
+        href: "#survey-appointment",
+        linkLabel: "查看预约" as string | null,
+      };
+    }
     if (!appointmentConfirmed) {
       return {
         owner: "客户",
@@ -485,8 +495,8 @@ export default async function CustomerProjectPage({
         needsCustomer: true,
         action: "查看并确认已发布的报价",
         note: "确认后由销售归档已签合同并发布。",
-        href: null as string | null,
-        linkLabel: "在下方向下查看报价并确认",
+        href: "#published-quote",
+        linkLabel: "查看并确认报价",
       };
     }
     return {
@@ -1410,6 +1420,14 @@ export default async function CustomerProjectPage({
                     ))}
                   </ul>
                 </details>
+              ) : null}
+              {latestCustomerAppointment?.status === "RESCHEDULE_REQUESTED" ? (
+                <p
+                  className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-2 text-sm text-blue-900"
+                  data-appointment-reschedule-waiting
+                >
+                  你已请求改期，等待销售重新安排时间并提出新的预约（负责人：销售）。
+                </p>
               ) : null}
               <p className="mt-3 text-xs leading-5 text-slate-500">
                 预约仅记录安排，不自动生成勘察结论、工程确认或报价依据。
