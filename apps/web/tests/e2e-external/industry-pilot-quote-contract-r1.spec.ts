@@ -129,12 +129,40 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const quoteResponseId = ((await adjustment.json()) as { responseId: string }).responseId;
     const revision = await salesCtx.request.post(`/api/admin/sales/${newHandoffId}/quote/revisions`, { data: { projectId, handoffId: newHandoffId, quoteResponseId, quotePublicationId: pub1.publicationId } });
     expect(revision.status(), await revision.text()).toBe(201);
-    const v2 = (await revision.json()) as { versionId: string; version: number };
+    // 修订后以调整后的安装费保存为新版本（v2）
+    const revisedLines = [
+      { category: "EQUIPMENT", description: "DEMO_MOCK 设备费", amountYuan: "420000.00" },
+      { category: "INSTALLATION", description: "DEMO_MOCK 安装费（调整后）", amountYuan: "72000.00" },
+      { category: "CIVIL_SHAFT", description: "DEMO_MOCK 井道配合费", amountYuan: "30000.00" },
+      { category: "TAX", description: "DEMO_MOCK 税费", amountYuan: "10000.00" },
+    ];
+    const save2 = await salesCtx.request.post(`/api/admin/sales/${newHandoffId}/quote`, { data: { projectId, handoffId: newHandoffId, scope: "DEMO_MOCK 勘察后报价范围 v2（调整安装费）", lines: revisedLines } });
+    expect(save2.status(), await save2.text()).toBe(201);
+    const v2 = (await save2.json()) as { versionId: string; version: number };
     const submit2 = await salesCtx.request.post(`/api/admin/sales/${newHandoffId}/quote/submit`, { data: { projectId, handoffId: newHandoffId, draftVersionId: v2.versionId } });
     expect(submit2.status(), await submit2.text()).toBe(200);
     const approve2 = await reviewerCtx.request.post(`/api/admin/quote-reviews/${v2.versionId}`, { data: { projectId, versionId: v2.versionId, decision: "APPROVED" } });
     expect(approve2.status(), await approve2.text()).toBe(200);
 
+    // 销售端版本对照：v1 已发布并确认；v2 已审核未发布 → 三态与差异清晰
+    const salesQuotePage = await salesCtx.newPage();
+    salesQuotePage.setDefaultTimeout(25_000);
+    await salesQuotePage.goto(`/admin/sales/${newHandoffId}/quote?projectId=${projectId}`, { waitUntil: "networkidle" });
+    const compare = salesQuotePage.locator("[data-quote-version-compare]");
+    await expect(compare).toBeVisible();
+    await expect(compare.locator('[data-quote-state="editing"]')).toContainText(`v${v2.version}`);
+    await expect(compare.locator('[data-quote-state="published"]')).toContainText(`v${pub1.version}`);
+    await expect(compare.locator('[data-quote-state="confirmed"]')).toContainText(`v${pub1.version}`);
+    const diff = compare.locator("[data-quote-version-diff]");
+    await expect(diff).toBeVisible();
+    await expect(diff).toContainText("报价范围：已变化");
+    await expect(diff).toContainText("安装费");
+    await expect(diff).toContainText("¥72,000.00");
+    await expect(diff).toContainText("差额 +¥12,000.00");
+    await expect(diff).toContainText("总额");
+    await expect(diff).toContainText("¥532,000.00");
+    await salesQuotePage.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-04b-sales-version-compare-390.png"), fullPage: false });
+    await salesQuotePage.close();
     const customerPage = await customerCtx.newPage();
     customerPage.setDefaultTimeout(25_000);
     await customerPage.goto(`/projects/${projectId}`, { waitUntil: "networkidle" });
@@ -156,6 +184,17 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const confirm2Res = await customerCtx.request.post(`/api/projects/${projectId}/quote-confirmations`, { data: { projectId, publicationId: pub2.publicationId } });
     expect(confirm2Res.status(), await confirm2Res.text()).toBe(201);
     const confirmation2 = (await confirm2Res.json()) as { confirmationId: string };
+    const confirmationsForHandoff = await prisma.quotationDraftPublicationConfirmation.findMany({ where: { projectId, handoffId: newHandoffId } });
+    expect(confirmationsForHandoff.some((item) => item.versionId === pub1.versionId)).toBe(true);
+    expect(confirmationsForHandoff.some((item) => item.versionId === pub2.versionId)).toBe(true);
+    const salesQuotePage2 = await salesCtx.newPage();
+    salesQuotePage2.setDefaultTimeout(25_000);
+    await salesQuotePage2.goto(`/admin/sales/${newHandoffId}/quote?projectId=${projectId}`, { waitUntil: "networkidle" });
+    const compare2 = salesQuotePage2.locator("[data-quote-version-compare]");
+    await expect(compare2).toBeVisible();
+    await expect(compare2.locator('[data-quote-state="published"]')).toContainText(`v${pub2.version}`);
+    await expect(compare2.locator('[data-quote-state="confirmed"]')).toContainText(`v${pub2.version}`);
+    await salesQuotePage2.close();
 
     // 6. 已签合同归档：上传 PDF → 归档（草稿）→ 发布 → 客户可看可下载
     const intent = await salesCtx.request.post(`/api/admin/sales/${newHandoffId}/signed-contract/upload-intents?projectId=${encodeURIComponent(projectId)}`, { headers: { "Idempotency-Key": `signed-contract-${suffix}-1` }, data: { displayName: "DEMO_MOCK 已签合同.pdf", originalFilename: "DEMO_MOCK 已签合同.pdf", declaredMimeType: "application/pdf", declaredSizeBytes: PDF_BUFFER.length } });
@@ -220,6 +259,7 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const snapshot = runRow.inputSnapshot as { selectionBasis?: string; surveyReportId?: string; surveyReportVersion?: number; verifiedMeasurements?: unknown[] };
     const verificationCount = await prisma.surveyFieldVerification.count({ where: { reportId, reportVersion: 1 } });
     expect(archiveRow.fileVersionId).toBe(uploaded.fileVersion.id);
+    expect(archiveRow.quoteVersionId).toBe(pub2.versionId);
     expect(archiveRow.quoteConfirmationId).toBe(confirmationRow.id);
     expect(confirmationRow.selectionRunId).toBe(selectionRunId);
     expect(snapshot.selectionBasis).toBe("POST_SURVEY");

@@ -17,7 +17,17 @@ import {
   formatMinorAsYuan,
   getQuoteDraftStatusPresentation,
 } from "@/modules/mvp/quote-draft-presentation";
-import { buildQuoteRevisionDiff } from "@/modules/mvp/quote-revision-diff";
+import {
+  buildQuoteRevisionDiff,
+  buildQuoteVersionChanges,
+} from "@/modules/mvp/quote-revision-diff";
+
+const QUOTE_LINE_LABEL: Record<string, string> = {
+  EQUIPMENT: "设备费",
+  INSTALLATION: "安装费",
+  CIVIL_SHAFT: "井道配合费",
+  TAX: "税费",
+};
 import {
   loadCustomerPublishedQuoteState,
   loadSalesQuoteDraft,
@@ -285,6 +295,43 @@ export default async function QuoteDraftPage({
   const statusPresentation = current
     ? getQuoteDraftStatusPresentation(current.status)
     : null;
+  const allHandoffConfirmations =
+    quoteConfirmationState.state === "AVAILABLE"
+      ? quoteConfirmationState.confirmations.filter(
+          (confirmation) =>
+            confirmation.handoffId === handoffId &&
+            confirmation.projectId === projectId,
+        )
+      : [];
+  const currentConfirmedVersion =
+    allHandoffConfirmations.find(
+      (confirmation) => confirmation.contextState === "CURRENT",
+    ) ??
+    allHandoffConfirmations
+      .slice()
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ??
+    null;
+  const publishedVersionMatchesCurrent =
+    publishedQuote && current ? publishedQuote.version === current.version : false;
+  const publishedVsCurrent =
+    publishedQuote && current && !publishedVersionMatchesCurrent
+      ? buildQuoteVersionChanges({
+          sourceVersion: {
+            version: publishedQuote.version,
+            scope: publishedQuote.scope,
+            totalAmountMinor: publishedQuote.totalAmountMinor,
+            selectedConfiguration: publishedQuote.selectedConfiguration,
+            lines: publishedQuote.lines,
+          },
+          currentVersion: {
+            version: current.version,
+            scope: current.scope,
+            totalAmountMinor: current.totalAmountMinor,
+            selectedConfiguration: current.selectedConfiguration,
+            lines: current.lines,
+          },
+        })
+      : null;
 
   return (
     <div className="space-y-6">
@@ -540,7 +587,124 @@ export default async function QuoteDraftPage({
         </section>
       ) : null}
 
-      {draft?.versions.length ? (
+      <section
+        className="rounded-2xl border border-violet-200 bg-white p-6"
+        data-quote-version-compare
+      >
+        <h2 className="text-lg font-semibold">报价版本对照</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          区分当前编辑版、当前已发布版（客户可见）与客户已确认版；历史版本可在下方「草稿版本历史」查看。
+        </p>
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 p-3 text-sm" data-quote-state="editing">
+            <p className="text-xs font-medium text-slate-500">当前编辑版</p>
+            {current ? (
+              <>
+                <p className="mt-1 font-medium">
+                  v{current.version} ·{" "}
+                  {getQuoteDraftStatusPresentation(current.status).label}
+                </p>
+                <p className="mt-1 text-slate-600">
+                  {formatMinorAsYuan(current.totalAmountMinor)}
+                </p>
+                {publishedVersionMatchesCurrent ? (
+                  <p className="mt-1 text-xs text-slate-500">
+                    该版本即当前已发布给客户的版本。
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <p className="mt-1 text-slate-500">尚无草稿版本。</p>
+            )}
+          </div>
+          <div className="rounded-xl border border-slate-200 p-3 text-sm" data-quote-state="published">
+            <p className="text-xs font-medium text-slate-500">
+              当前已发布版（客户可见）
+            </p>
+            {publishedQuote ? (
+              <>
+                <p className="mt-1 font-medium">v{publishedQuote.version}</p>
+                <p className="mt-1 text-slate-600">
+                  {formatMinorAsYuan(publishedQuote.totalAmountMinor)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  发布于 {publishedQuote.publishedAt.toLocaleString("zh-CN")}
+                </p>
+              </>
+            ) : (
+              <p className="mt-1 text-slate-500">尚未发布报价。</p>
+            )}
+          </div>
+          <div className="rounded-xl border border-slate-200 p-3 text-sm" data-quote-state="confirmed">
+            <p className="text-xs font-medium text-slate-500">客户已确认版</p>
+            {currentConfirmedVersion ? (
+              <>
+                <p className="mt-1 font-medium">
+                  v{currentConfirmedVersion.version}
+                  {currentConfirmedVersion.contextState === "CURRENT"
+                    ? ""
+                    : "（历史确认）"}
+                </p>
+                <p className="mt-1 text-slate-600">
+                  {formatMinorAsYuan(currentConfirmedVersion.totalAmountMinor)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  确认于{" "}
+                  {currentConfirmedVersion.createdAt.toLocaleString("zh-CN")}
+                </p>
+              </>
+            ) : (
+              <p className="mt-1 text-slate-500">客户尚未确认任何报价版本。</p>
+            )}
+          </div>
+        </div>
+        {publishedVsCurrent ? (
+          <div
+            className="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm"
+            data-quote-version-diff
+          >
+            <p className="font-medium text-violet-950">
+              已发布版 v{publishedQuote?.version} → 当前编辑版 v
+              {current?.version} 的差异
+            </p>
+            <p className="mt-1">
+              报价范围：{publishedVsCurrent.scope.changed ? "已变化" : "未变化"}
+            </p>
+            {publishedVsCurrent.scope.changed ? (
+              <p className="mt-1 text-xs leading-5 text-slate-600">
+                已发布：{publishedVsCurrent.scope.source || "（空）"}
+                <br />
+                当前编辑：{publishedVsCurrent.scope.current || "（空）"}
+              </p>
+            ) : null}
+            <ul className="mt-2 space-y-1">
+              {publishedVsCurrent.lineChanges.map((change) => (
+                <li key={change.category}>
+                  {QUOTE_LINE_LABEL[change.category] ?? change.category}：
+                  {change.source
+                    ? formatMinorAsYuan(change.source.amountMinor)
+                    : "无"}{" "}
+                  →{" "}
+                  {change.current
+                    ? formatMinorAsYuan(change.current.amountMinor)
+                    : "无"}
+                  {change.amountDeltaMinor !== null &&
+                  change.amountDeltaMinor !== 0
+                    ? `（差额 ${change.amountDeltaMinor > 0 ? "+" : "-"}${formatMinorAsYuan(Math.abs(change.amountDeltaMinor))}）`
+                    : "（无变化）"}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 font-medium">
+              总额：{formatMinorAsYuan(publishedVsCurrent.total.sourceAmountMinor)}{" "}
+              → {formatMinorAsYuan(publishedVsCurrent.total.currentAmountMinor)}
+              {publishedVsCurrent.total.changed
+                ? `（差额 ${publishedVsCurrent.total.deltaMinor > 0 ? "+" : "-"}${formatMinorAsYuan(Math.abs(publishedVsCurrent.total.deltaMinor))}）`
+                : "（无变化）"}
+            </p>
+          </div>
+        ) : null}
+      </section>      {draft?.versions.length ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="text-lg font-semibold">草稿版本历史</h2>
           <p className="mt-1 text-sm text-slate-500">
@@ -557,7 +721,15 @@ export default async function QuoteDraftPage({
                     v{version.version} ·{" "}
                     {getQuoteDraftStatusPresentation(version.status).label}
                     {version.publication ? " · 已发布" : ""}
-                    {version.id === current?.id ? " · 当前" : " · 历史"}
+                    {publishedQuote && version.version === publishedQuote.version
+                      ? " · 客户可见"
+                      : ""}
+                    {allHandoffConfirmations.some(
+                      (confirmation) => confirmation.versionId === version.id,
+                    )
+                      ? " · 客户已确认"
+                      : ""}
+                    {version.id === current?.id ? " · 当前编辑" : " · 历史"}
                   </span>
                   {version.revision ? (
                     <p className="mt-1 text-xs leading-5 text-slate-500">
