@@ -628,6 +628,7 @@ export async function requestSurveyRecheck(input: {
 export interface PostSurveyPanelState {
   report: SurveyReportState | null;
   latestReportForProject: { reportId: string; version: number; status: string } | null;
+  alreadySelectedForReportVersion: boolean;
   postSurvey: {
     reportId: string;
     reportVersion: number;
@@ -729,7 +730,24 @@ export async function loadPostSurveyPanelByHandoff(
         };
       }
     }
+    const alreadySelectedForReportVersion = Boolean(
+      report &&
+        runs.some((candidate) => {
+          const candidateSnapshot = candidate.inputSnapshot as {
+            selectionBasis?: unknown;
+            surveyReportId?: unknown;
+            surveyReportVersion?: unknown;
+          } | null;
+          return (
+            candidate.projectId === handoff.projectId &&
+            candidateSnapshot?.selectionBasis === "POST_SURVEY" &&
+            candidateSnapshot.surveyReportId === report.reportId &&
+            candidateSnapshot.surveyReportVersion === report.version
+          );
+        }),
+    );
     result.set(handoff.id, {
+      alreadySelectedForReportVersion,
       report,
       latestReportForProject: latestReportByProject.get(handoff.projectId) ?? null,
       postSurvey,

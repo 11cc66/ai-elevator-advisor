@@ -1044,6 +1044,7 @@ export default async function SalesPage() {
                     handoff.selectionActionable &&
                     !handoffClosed ? (
                       <SurveyPostSelectionActions
+                        alreadySelected={postSurveyPanel.alreadySelectedForReportVersion}
                         canRecheck={postSurveyPanel.report.status === "CONFIRMED"}
                         canSelect={
                           postSurveyPanel.report.status === "CONFIRMED" &&

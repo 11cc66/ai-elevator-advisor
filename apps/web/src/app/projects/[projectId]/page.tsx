@@ -351,6 +351,7 @@ export default async function CustomerProjectPage({
     where: { projectId },
   });
   const appointmentConfirmed = latestCustomerAppointment?.status === "CONFIRMED";
+
   const checklistUploadHref = getChecklistUploadHref({
     projectId,
     projectStatus: project.status,
@@ -417,6 +418,86 @@ export default async function CustomerProjectPage({
     customerQuotePublication?.state === "UNAVAILABLE";
   const customerPublishedQuoteChange =
     buildCustomerPublishedQuoteChange(customerPublishedQuote);
+  const customerJourneyNext = (() => {
+    if (!appointmentConfirmed) {
+      return {
+        owner: "客户",
+        needsCustomer: true,
+        action: "确认预约时间",
+        note: "请在「勘察预约」区确认时间或请求改期。",
+        href: "#survey-appointment",
+        linkLabel: null as string | null,
+      };
+    }
+    if (!customerFieldSurvey) {
+      return {
+        owner: "销售",
+        needsCustomer: false,
+        action: "派工勘察",
+        note: "预约已确认，等待销售派工给勘察人员。",
+        href: null as string | null,
+        linkLabel: null as string | null,
+      };
+    }
+    if (customerFieldSurvey.statusLabel === "需补资料") {
+      return {
+        owner: "勘察人员",
+        needsCustomer: false,
+        action: "补测并重新提交现场记录",
+        note: "现场记录被退回，等待勘察人员补充后重提。",
+        href: null as string | null,
+        linkLabel: null as string | null,
+      };
+    }
+    if (customerFieldSurvey.statusLabel !== "资料已核对") {
+      return {
+        owner: "审核员",
+        needsCustomer: false,
+        action: "资料核对与专业复核",
+        note: "现场记录已提交，等待独立审核员核对。",
+        href: null as string | null,
+        linkLabel: null as string | null,
+      };
+    }
+    if (selectionRunCount <= 1) {
+      return {
+        owner: "销售",
+        needsCustomer: false,
+        action: "基于勘察结果重新选型并发布报价",
+        note: "资料已核对，等待销售重新选型并发布报价。",
+        href: null as string | null,
+        linkLabel: null as string | null,
+      };
+    }
+    if (!customerPublishedQuote) {
+      return {
+        owner: "销售",
+        needsCustomer: false,
+        action: "发布报价",
+        note: "勘察后方案已生成，等待销售发布报价。",
+        href: null as string | null,
+        linkLabel: null as string | null,
+      };
+    }
+    if (customerSignedContracts.length === 0) {
+      return {
+        owner: "客户",
+        needsCustomer: true,
+        action: "查看并确认已发布的报价",
+        note: "确认后由销售归档已签合同并发布。",
+        href: null as string | null,
+        linkLabel: "在下方向下查看报价并确认",
+      };
+    }
+    return {
+      owner: "已完成",
+      needsCustomer: false,
+      action: "查看已签合同",
+      note: "已签合同已归档并发布。",
+      href: "#signed-contract",
+      linkLabel: "打开已签合同",
+    };
+  })();
   const customerNextAction = !canManageSales
     ? resolveCustomerProjectNextAction({
         projectId,
@@ -1090,6 +1171,29 @@ export default async function CustomerProjectPage({
             id="journey"
           >
             <h2 className="text-lg font-semibold">办理进度</h2>
+            <div
+              className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
+              data-journey-next
+            >
+              <p>
+                <span className="font-medium">当前轮到：</span>
+                {customerJourneyNext.owner}
+                {customerJourneyNext.needsCustomer ? "（需要你操作）" : ""}
+              </p>
+              <p className="mt-1">
+                下一步：{customerJourneyNext.action} · {customerJourneyNext.note}
+              </p>
+              {customerJourneyNext.href ? (
+                <a
+                  className="mt-1 inline-block text-blue-800 underline underline-offset-4"
+                  href={customerJourneyNext.href}
+                >
+                  {customerJourneyNext.linkLabel ?? "去处理"}
+                </a>
+              ) : customerJourneyNext.linkLabel ? (
+                <p className="mt-1 text-xs text-blue-800">{customerJourneyNext.linkLabel}</p>
+              ) : null}
+            </div>
             <p className="mt-1 text-xs leading-5 text-slate-500">
               按实际记录显示当前阶段：待勘察 → 资料核对 → 方案待确认 → 报价待回应 → 合同已归档。
             </p>

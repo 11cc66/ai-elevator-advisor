@@ -11,12 +11,14 @@ export function SurveyPostSelectionActions({
   reportId,
   canSelect,
   canRecheck,
+  alreadySelected = false,
 }: {
   projectId: string;
   handoffId: string;
   reportId: string;
   canSelect: boolean;
   canRecheck: boolean;
+  alreadySelected?: boolean;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState<"select" | "recheck" | null>(null);
@@ -98,7 +100,7 @@ export function SurveyPostSelectionActions({
 
   return (
     <div className="mt-3 grid gap-2">
-      {canSelect ? (
+      {canSelect && !alreadySelected ? (
         <button
           className="admin-button min-h-11 justify-self-start"
           disabled={pending !== null}
@@ -107,6 +109,10 @@ export function SurveyPostSelectionActions({
         >
           {pending === "select" ? "正在重新选型…" : "基于勘察结果重新选型"}
         </button>
+      ) : canSelect && alreadySelected ? (
+        <p className="text-xs text-slate-500" data-post-survey-already-selected>
+          已基于本报告生成勘察后选型工单，无需重复重新选型；如需调整请先退回补测。
+        </p>
       ) : (
         <p className="text-xs text-slate-500">
           需先由审核员完成「资料核对」并核实实测字段后，才能基于勘察结果重新选型。
