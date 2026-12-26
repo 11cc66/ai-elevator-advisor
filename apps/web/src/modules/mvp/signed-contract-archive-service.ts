@@ -10,9 +10,10 @@ import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
 
 import { loadSalesQuoteConfirmationState } from "./quote-draft-service";
-import type {
-  SalesCommandIdentity,
-  SalesCommandSigningConfig,
+import {
+  newSalesCommandRequestId,
+  type SalesCommandIdentity,
+  type SalesCommandSigningConfig,
 } from "./sales-command-claim";
 import { loadControlledSalesHandoffs } from "./sales-command-read";
 
@@ -126,7 +127,7 @@ async function requireAssignedHandoff(input: {
   const handoffs = await loadControlledSalesHandoffs({
     actorUserId: input.identity.actorUserId,
     authSessionId: input.identity.authSessionId,
-    requestId: input.identity.requestId,
+    requestId: newSalesCommandRequestId(),
     config: input.config,
   });
   const handoff = handoffs.find(
@@ -156,7 +157,11 @@ async function requireCurrentConfirmation(input: {
   confirmationId: string;
 }) {
   const state = await loadSalesQuoteConfirmationState({
-    identity: input.identity,
+    identity: {
+      actorUserId: input.identity.actorUserId,
+      authSessionId: input.identity.authSessionId,
+      requestId: newSalesCommandRequestId(),
+    },
     config: input.config,
   });
   if (state.state !== "AVAILABLE") {
