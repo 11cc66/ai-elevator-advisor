@@ -32,6 +32,8 @@ import {
   loadCustomerSurveyDocumentReview,
 } from "@/modules/mvp/survey-document-review-service";
 import { loadCustomerFieldSurveyProgress } from "@/modules/mvp/survey-field-service";
+import { loadPublishedSignedContractsForCustomer } from "@/modules/mvp/signed-contract-archive-service";
+import { prisma } from "@/server/prisma";
 import {
   getCustomerSurveyDocumentReviewPresentation,
 } from "@/modules/mvp/survey-document-review-presentation";
@@ -344,6 +346,11 @@ export default async function CustomerProjectPage({
         })
       : null;
   const customerFieldSurvey = await loadCustomerFieldSurveyProgress(projectId);
+  const customerSignedContracts = await loadPublishedSignedContractsForCustomer(projectId);
+  const selectionRunCount = await prisma.selectionRun.count({
+    where: { projectId },
+  });
+  const appointmentConfirmed = latestCustomerAppointment?.status === "CONFIRMED";
   const checklistUploadHref = getChecklistUploadHref({
     projectId,
     projectStatus: project.status,
@@ -1077,7 +1084,77 @@ export default async function CustomerProjectPage({
               ) : null}
             </section>
           ) : null}
-          {customerFieldSurvey ? (
+          <section
+            className="rounded-2xl border border-slate-200 bg-white p-5"
+            data-customer-journey
+            id="journey"
+          >
+            <h2 className="text-lg font-semibold">办理进度</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              按实际记录显示当前阶段：待勘察 → 资料核对 → 方案待确认 → 报价待回应 → 合同已归档。
+            </p>
+            <ol className="mt-3 grid gap-2 text-sm">
+              <li data-journey-stage="SURVEY">
+                <span className="font-medium">待勘察：</span>
+                {appointmentConfirmed
+                  ? "预约已确认，等待销售派工与勘察。"
+                  : "等待客户确认预约时间。"}
+              </li>
+              <li data-journey-stage="DOC_REVIEW">
+                <span className="font-medium">资料核对：</span>
+                {customerFieldSurvey
+                  ? `${customerFieldSurvey.statusLabel} · 勘察人员 ${customerFieldSurvey.surveyorName}`
+                  : "尚未派工。"}
+              </li>
+              <li data-journey-stage="PLAN">
+                <span className="font-medium">方案待确认：</span>
+                {selectionRunCount > 1
+                  ? "已基于勘察结果生成勘察后方案，等待报价。"
+                  : "勘察资料核对后可基于实测结果重新选型。"}
+              </li>
+              <li data-journey-stage="QUOTE">
+                <span className="font-medium">报价待回应：</span>
+                {customerPublishedQuote
+                  ? `已发布报价版本 v${customerPublishedQuote.version}，请在下方查看并确认。`
+                  : "等待销售发布报价。"}
+              </li>
+              <li data-journey-stage="CONTRACT">
+                <span className="font-medium">合同已归档：</span>
+                {customerSignedContracts.length > 0
+                  ? "已签合同已归档并发布，可在下方查看。"
+                  : "待销售归档已签合同并发布。"}
+              </li>
+            </ol>
+          </section>
+          {customerSignedContracts.length > 0 ? (
+            <section
+              className="rounded-2xl border border-emerald-200 bg-white p-5"
+              data-customer-signed-contract
+              id="signed-contract"
+            >
+              <h2 className="text-lg font-semibold">已签合同</h2>
+              <ul className="mt-2 grid gap-2 text-sm">
+                {customerSignedContracts.map((archive) => (
+                  <li key={archive.id}>
+                    <a
+                      className="text-violet-800 underline underline-offset-4"
+                      href={`/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(archive.fileId)}/versions/${encodeURIComponent(archive.fileVersionId)}/content`}
+                    >
+                      {archive.displayName}
+                    </a>
+                    <span className="ml-2 text-xs text-slate-500">
+                      {archive.publishedAt
+                        ? `发布时间 ${archive.publishedAt.toLocaleString("zh-CN")}`
+                        : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-slate-500">
+                已签合同按已确认的报价版本归档，仅展示经销售发布给客户的版本。
+              </p>
+            </section>
+          ) : null}          {customerFieldSurvey ? (
             <section
               className="scroll-mt-6 rounded-2xl border border-violet-200 bg-white p-5"
               data-field-survey-progress

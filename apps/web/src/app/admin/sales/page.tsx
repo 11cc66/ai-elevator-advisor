@@ -30,6 +30,11 @@ import {
   loadSurveyFieldStatesByHandoff,
 } from "@/modules/mvp/survey-field-service";
 import {
+  KEY_SURVEY_DIMENSION_FIELDS,
+  SURVEY_VERIFICATION_FIELDS,
+  loadPostSurveyPanelByHandoff,
+} from "@/modules/mvp/post-survey-selection-service";
+import {
   getLatestSurveyAppointment,
   getSurveyAppointmentStatusPresentation,
 } from "@/modules/mvp/survey-appointment-presentation";
@@ -72,6 +77,7 @@ import { SurveyAppointmentProposalForm } from "./survey-appointment-proposal-for
 import { SurveyAttendanceForm } from "./survey-attendance-form";
 import { SurveyChecklistManager } from "./survey-checklist-manager";
 import { SurveyDispatchForm } from "./survey-dispatch-form";
+import { SurveyPostSelectionActions } from "./survey-post-selection-actions";
 import { SurveyDocumentReviewManager } from "./survey-document-review-manager";
 
 export const dynamic = "force-dynamic";
@@ -265,6 +271,13 @@ export default async function SalesPage() {
     handoffs.map((handoff) => handoff.id),
   );
   const surveyorCandidates = handoffs.length > 0 ? await listSurveyorCandidates() : [];
+  const postSurveyPanelsByHandoff = await loadPostSurveyPanelByHandoff(
+    handoffs.map((handoff) => ({
+      id: handoff.id,
+      projectId: handoff.projectId,
+      boundSelectionRunId: handoff.boundSelectionRunId,
+    })),
+  );
   const checklistEntries = commandConfig
     ? await Promise.all(
         handoffs.map(async (handoff) => {
@@ -690,7 +703,16 @@ export default async function SalesPage() {
                       {formatMinorAsYuan(
                         confirmation.totalAmountMinor,
                       )}
-                    </p>
+                    </p>                    {confirmation.contextState === "CURRENT" ? (
+                      <p className="mt-1 text-sm" data-signed-contract-link>
+                        <Link
+                          className="text-violet-800 underline underline-offset-4"
+                          href={`/admin/sales/${encodeURIComponent(confirmation.handoffId)}/signed-contract?projectId=${encodeURIComponent(confirmation.projectId)}&quoteConfirmationId=${encodeURIComponent(confirmation.confirmationId)}`}
+                        >
+                          归档已签合同
+                        </Link>
+                      </p>
+                    ) : null}
                     <p className="mt-1 text-xs leading-5 text-slate-500">
                       {confirmationConfigurationLabel(
                         confirmation.selectedConfiguration,
@@ -792,6 +814,8 @@ export default async function SalesPage() {
             documentReviewByHandoff.get(handoff.id) ?? null;
           const surveyFieldState =
             surveyFieldByHandoff.get(handoff.id) ?? null;
+          const postSurveyPanel =
+            postSurveyPanelsByHandoff.get(handoff.id) ?? null;
           const surveyFieldPresentation = surveyFieldState
             ? getSurveyFieldStatusPresentation(
                 surveyFieldState.report?.status ?? null,
@@ -923,6 +947,117 @@ export default async function SalesPage() {
               </p>
             ) : null}
             <p className="mt-3 text-sm text-slate-700">{handoff.summary}</p>
+            {postSurveyPanel?.report || postSurveyPanel?.postSurvey ? (
+              <section
+                className="mt-4 rounded-xl border border-violet-200 bg-white p-4 text-sm"
+                data-post-survey-panel
+              >
+                {postSurveyPanel.postSurvey ? (
+                  <div data-post-survey-binding>
+                    <p className="font-semibold text-violet-950">
+                      勘察后选型
+                    </p>
+                    <p className="mt-1 text-slate-700">
+                      本工单基于现场记录 v
+                      {postSurveyPanel.postSurvey.reportVersion} 的已核实现场实测值重新生成初步方案。
+                    </p>
+                    {postSurveyPanel.postSurvey.needsReview ? (
+                      <p
+                        className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-900"
+                        data-post-survey-needs-review
+                      >
+                        需复核：{postSurveyPanel.postSurvey.needsReviewReason}
+                      </p>
+                    ) : (
+                      <p className="mt-2 text-emerald-800">
+                        方案与当前已核对的现场记录版本一致。
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+                {postSurveyPanel.report ? (
+                  <div className={postSurveyPanel.postSurvey ? "mt-3 border-t border-slate-200 pt-3" : ""}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-slate-800">
+                        现场记录 v{postSurveyPanel.report.version}
+                      </p>
+                      <StatusBadge
+                        label={
+                          postSurveyPanel.report.status === "CONFIRMED"
+                            ? "资料已核对"
+                            : postSurveyPanel.report.status === "RETURNED"
+                              ? "需补资料"
+                              : "待资料审核"
+                        }
+                        tone={
+                          postSurveyPanel.report.status === "CONFIRMED"
+                            ? "success"
+                            : postSurveyPanel.report.status === "RETURNED"
+                              ? "danger"
+                              : "warning"
+                        }
+                      />
+                    </div>
+                    <p className="mt-1 text-slate-600">
+                      已专业复核 {postSurveyPanel.report.verifiedFields.length} /{" "}
+                      {SURVEY_VERIFICATION_FIELDS.length} 项
+                      {postSurveyPanel.report.latestVerificationByName
+                        ? ` · 最近核实人 ${postSurveyPanel.report.latestVerificationByName}`
+                        : ""}
+                    </p>
+                    {postSurveyPanel.report.verifiedFields.length > 0 ? (
+                      <ul className="mt-2 space-y-1 text-slate-700">
+                        {postSurveyPanel.report.verifiedFields.map((field) => {
+                          const meta = SURVEY_VERIFICATION_FIELDS.find(
+                            (item) => item.key === field.fieldKey,
+                          );
+                          return (
+                            <li key={field.id}>
+                              {meta?.label ?? field.fieldKey}：{field.valueNumber}
+                              {meta?.unit ?? ""}（核实人 {field.verifiedByName}）
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
+                    {postSurveyPanel.report.status === "CONFIRMED" &&
+                    postSurveyPanel.report.missingVerificationFields.length > 0 ? (
+                      <p className="mt-2 text-xs text-slate-500" data-post-survey-pending-fields>
+                        待核实/待补项：
+                        {postSurveyPanel.report.missingVerificationFields
+                          .filter((field) =>
+                            (KEY_SURVEY_DIMENSION_FIELDS as readonly string[]).includes(
+                              field.key,
+                            ),
+                          )
+                          .map((field) => field.label)
+                          .join("、") || "无关键尺寸缺项"}
+                        （其余未核实项不会用于选型）
+                      </p>
+                    ) : null}
+                    {postSurveyPanel.report.pendingRecheck ? (
+                      <p className="mt-2 text-amber-900">
+                        已退回补测：{postSurveyPanel.report.pendingRecheck.reason}
+                      </p>
+                    ) : null}
+                    {handoff.assignedToId === session.user.id &&
+                    handoff.selectionActionable &&
+                    !handoffClosed ? (
+                      <SurveyPostSelectionActions
+                        canRecheck={postSurveyPanel.report.status === "CONFIRMED"}
+                        canSelect={
+                          postSurveyPanel.report.status === "CONFIRMED" &&
+                          postSurveyPanel.report.verifiedFields.length > 0
+                        }
+                        handoffId={handoff.id}
+                        projectId={handoff.projectId}
+                        reportId={postSurveyPanel.report.reportId}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
             {handoff.budgetConcern ? <p className="mt-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">预算事项：{handoff.budgetConcern}</p> : null}
             <div className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
               {reportAvailable ? (

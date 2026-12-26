@@ -6,8 +6,10 @@ import { PERMISSIONS } from "@/modules/access/permissions";
 import { hasPermissionInAnyScope } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
 import { loadPendingSurveyFieldReviews } from "@/modules/mvp/survey-field-service";
+import { loadConfirmedReportsForVerification } from "@/modules/mvp/post-survey-selection-service";
 
 import { SurveyFieldReviewForm } from "./survey-field-review-form";
+import { SurveyVerificationForm } from "./survey-verification-form";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +29,10 @@ export default async function SurveyFieldReviewListPage() {
   if (!hasPermissionInAnyScope(actor, PERMISSIONS.SURVEY_REVIEW)) {
     redirect("/admin/forbidden");
   }
-  const pending = await loadPendingSurveyFieldReviews(actor);
+  const [pending, confirmed] = await Promise.all([
+    loadPendingSurveyFieldReviews(actor),
+    loadConfirmedReportsForVerification(actor),
+  ]);
 
   return (
     <div className="space-y-5" data-survey-field-review-list>
@@ -106,6 +111,68 @@ export default async function SurveyFieldReviewListPage() {
           ))}
         </ul>
       )}
+      <section className="space-y-4">
+        <header>
+          <h2 className="text-xl font-semibold">已核对现场记录 · 专业复核</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            「资料已核对」只代表资料完整；这里逐项核实实测字段并记录核实人与时间，只有已核实的实测值才能作为勘察后选型依据。
+          </p>
+        </header>
+        {confirmed.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
+            当前没有待专业复核的现场记录。
+          </p>
+        ) : (
+          <ul className="grid gap-4">
+            {confirmed.map((report) => (
+              <li
+                className="rounded-2xl border border-slate-200 bg-white p-5"
+                data-survey-verification={report.reportId}
+                key={report.reportId}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-lg font-semibold">{report.projectName}</h3>
+                    <p className="mt-1 text-sm text-slate-600">
+                      现场记录 v{report.reportVersion} · 勘察人员 {report.surveyorName} ·{" "}
+                      {report.surveyUnit} · 已核实 {report.verifiedFields.length} / 7 项
+                    </p>
+                  </div>
+                  <StatusBadge
+                    label={
+                      report.verifiedFields.length > 0
+                        ? "已专业复核"
+                        : "待专业复核"
+                    }
+                    tone={report.verifiedFields.length > 0 ? "success" : "warning"}
+                  />
+                </div>
+                {report.verifiedFields.length > 0 ? (
+                  <ul className="mt-3 space-y-1 text-sm text-slate-700">
+                    {report.verifiedFields.map((field) => (
+                      <li key={field.id}>
+                        {field.fieldKey} = {field.valueNumber} · 核实人 {field.verifiedByName} ·{" "}
+                        {field.createdAt.toLocaleString("zh-CN")}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <SurveyVerificationForm
+                  measurements={report.measurements}
+                  projectId={report.projectId}
+                  reportId={report.reportId}
+                  verifiedValues={Object.fromEntries(
+                    report.verifiedFields.map((field) => [
+                      field.fieldKey,
+                      field.valueNumber,
+                    ]),
+                  )}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

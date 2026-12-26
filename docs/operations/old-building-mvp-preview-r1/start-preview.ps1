@@ -1860,7 +1860,7 @@ ALTER ROLE "elevator_maintenance_login_v2" PASSWORD '$maintenancePassword';
     -LogName "10-ownership-after-migrations.log" `
     -Variables @(
       "expected_database=$databaseName",
-      "expected_migration_count=43"
+      "expected_migration_count=44"
     )
 
   Write-Step "SYNTHETIC_SEED"
@@ -2040,7 +2040,9 @@ SET sales_handoff.contract_evidence_sha256 = '$contractEvidenceHash';
     "61-survey-attendance-current-assignee-read-candidate.sql",
     "62-survey-attendance-current-assignee-read-verification.sql",
     "63-survey-field-dispatch-candidate.sql",
-    "64-survey-field-dispatch-verification.sql"
+    "64-survey-field-dispatch-verification.sql",
+    "65-survey-selection-and-recheck-candidate.sql",
+    "66-survey-selection-and-recheck-verification.sql"
   )
   $candidateCounter = 31
   foreach ($file in $candidateFiles) {

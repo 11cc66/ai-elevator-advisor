@@ -1317,6 +1317,84 @@ export const surveyFieldReportReviewSchema = z
       });
     }
   });
+export const surveyVerificationFieldKeySchema = z.enum([
+  "floorCount",
+  "stopCount",
+  "floorHeightM",
+  "shaftWidthMm",
+  "shaftDepthMm",
+  "pitDepthMm",
+  "overheadMm",
+]);
+
+export const surveyFieldVerificationEntrySchema = z
+  .object({
+    fieldKey: surveyVerificationFieldKeySchema,
+    valueNumber: z.number().positive().max(100_000),
+    note: z
+      .string()
+      .trim()
+      .max(1_000)
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict();
+
+export const surveyFieldVerificationSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    reportId: z.string().trim().min(1).max(128),
+    fields: z
+      .array(surveyFieldVerificationEntrySchema)
+      .min(1, "至少核实一项实测字段")
+      .max(7),
+  })
+  .strict();
+
+export const surveyRecheckRequestSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    reportId: z.string().trim().min(1).max(128),
+    reason: z
+      .string()
+      .trim()
+      .min(1, "请填写需要补测的原因")
+      .max(500),
+  })
+  .strict();
+
+export const postSurveySelectionSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    reportId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+export const signedContractArchiveCreateSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    quoteConfirmationId: z.string().trim().min(1).max(128),
+    fileId: z.string().trim().min(1).max(128),
+    fileVersionId: z.string().trim().min(1).max(128),
+    displayName: z.string().trim().min(1).max(255),
+    note: z
+      .string()
+      .trim()
+      .max(2_000)
+      .optional()
+      .transform((value) => value || undefined),
+  })
+  .strict();
+
+export const signedContractArchivePublishSchema = z
+  .object({
+    projectId: z.string().trim().min(1).max(128),
+    handoffId: z.string().trim().min(1).max(128),
+    archiveId: z.string().trim().min(1).max(128),
+  })
+  .strict();
 export type InstallationScenario = z.infer<
   typeof installationScenarioSchema
 >;
@@ -1447,4 +1525,25 @@ export type SurveyFieldReportDecision = z.infer<
 >;
 export type SurveyFieldReportReviewInput = z.infer<
   typeof surveyFieldReportReviewSchema
+>;
+export type SurveyVerificationFieldKey = z.infer<
+  typeof surveyVerificationFieldKeySchema
+>;
+export type SurveyFieldVerificationEntry = z.infer<
+  typeof surveyFieldVerificationEntrySchema
+>;
+export type SurveyFieldVerificationInput = z.infer<
+  typeof surveyFieldVerificationSchema
+>;
+export type SurveyRecheckRequestInput = z.infer<
+  typeof surveyRecheckRequestSchema
+>;
+export type PostSurveySelectionInput = z.infer<
+  typeof postSurveySelectionSchema
+>;
+export type SignedContractArchiveCreateInput = z.infer<
+  typeof signedContractArchiveCreateSchema
+>;
+export type SignedContractArchivePublishInput = z.infer<
+  typeof signedContractArchivePublishSchema
 >;
