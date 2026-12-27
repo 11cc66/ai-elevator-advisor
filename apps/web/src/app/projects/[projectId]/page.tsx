@@ -1242,25 +1242,29 @@ export default async function CustomerProjectPage({
           </section>
           {customerSignedContracts.length > 0 ? (
             <section
-              className="rounded-2xl border border-emerald-200 bg-white p-5"
+              className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
               data-customer-signed-contract
               id="signed-contract"
             >
               <h2 className="text-lg font-semibold">已签合同</h2>
-              <ul className="mt-2 grid gap-2 text-sm">
+              <ul className="mt-3 divide-y divide-slate-200 text-sm">
                 {customerSignedContracts.map((archive) => (
-                  <li key={archive.id}>
+                  <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={archive.id}>
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <p className="font-medium">{archive.displayName}</p>
+                      {archive.publishedAt ? (
+                        <p className="mt-1 text-xs text-slate-600">
+                          发布时间 {archive.publishedAt.toLocaleString("zh-CN")}
+                        </p>
+                      ) : null}
+                    </div>
                     <a
-                      className="text-violet-800 underline underline-offset-4"
+                      aria-label={`下载合同：${archive.displayName}`}
+                      className="admin-button-secondary inline-flex items-center"
                       href={`/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(archive.fileId)}/versions/${encodeURIComponent(archive.fileVersionId)}/content`}
                     >
-                      {archive.displayName}
+                      下载合同
                     </a>
-                    <span className="ml-2 text-xs text-slate-500">
-                      {archive.publishedAt
-                        ? `发布时间 ${archive.publishedAt.toLocaleString("zh-CN")}`
-                        : ""}
-                    </span>
                   </li>
                 ))}
               </ul>
@@ -1268,7 +1272,8 @@ export default async function CustomerProjectPage({
                 已签合同按已确认的报价版本归档，仅展示经销售发布给客户的版本。
               </p>
             </section>
-          ) : null}          {customerFieldSurvey ? (
+          ) : null}
+          {customerFieldSurvey ? (
             <section
               className="scroll-mt-6 rounded-2xl border border-violet-200 bg-white p-5"
               data-field-survey-progress

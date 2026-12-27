@@ -171,7 +171,7 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     await expect(diff).toContainText("差额 +¥12,000.00");
     await expect(diff).toContainText("总额");
     await expect(diff).toContainText("¥532,000.00");
-    await salesQuotePage.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-04b-sales-version-compare-390.png"), fullPage: false });
+    await compare.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-04b-sales-version-compare-390.png") });
     await salesQuotePage.close();
     const customerPage = await customerCtx.newPage();
     customerPage.setDefaultTimeout(25_000);
@@ -230,12 +230,18 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     await customerPage.reload({ waitUntil: "networkidle" });
     const contractSection = customerPage.locator("[data-customer-signed-contract]");
     await expect(contractSection).toBeVisible();
-    const contractLink = contractSection.getByRole("link", { name: "DEMO_MOCK 已签合同.pdf" });
+    const contractLink = contractSection.getByRole("link", { name: "下载合同：DEMO_MOCK 已签合同.pdf" });
     const href = await contractLink.getAttribute("href");
     expect(href).toBeTruthy();
     const download = await customerCtx.request.get(href!);
     expect(download.status(), await download.text()).toBe(200);
-    await customerPage.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-06-customer-signed-contract-390.png"), fullPage: false });
+    const [browserDownload] = await Promise.all([
+      customerPage.waitForEvent("download"),
+      contractLink.click(),
+    ]);
+    expect(await browserDownload.failure()).toBeNull();
+    expect(fs.readFileSync(await browserDownload.path())).toEqual(PDF_BUFFER);
+    await contractSection.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-06-customer-signed-contract-390.png") });
 
     // 7. 重复提交幂等
     const duplicate = await salesCtx.request.post(`/api/admin/sales/${newHandoffId}/signed-contract`, { data: archivePayload });
