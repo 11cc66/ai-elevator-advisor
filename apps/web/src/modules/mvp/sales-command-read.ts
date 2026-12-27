@@ -29,6 +29,31 @@ type SalesReadInput = {
   config: SalesCommandSigningConfig;
 };
 
+async function loadOptionalHandoffReviewSummary(
+  input: SalesReadInput & { projectId: string; handoffId: string },
+): Promise<SalesHandoffReviewSummary | undefined> {
+  try {
+    return await executeSalesHandoffReviewSummaryCommand({
+      identity: {
+        actorUserId: input.actorUserId,
+        authSessionId: input.authSessionId,
+        requestId: newSalesCommandRequestId(),
+      },
+      projectId: input.projectId,
+      handoffId: input.handoffId,
+      config: input.config,
+    });
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      (error.code === "SALES_HANDOFF_NOT_FOUND" || error.code === "SALES_ACCESS_DENIED")
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 async function* listControlledHandoffPages(input: SalesReadInput, search: string) {
   const pageSize = 100;
   let offset = 0;
@@ -55,7 +80,7 @@ export async function loadControlledCurrentSalesHandoff(input: SalesReadInput & 
   projectName: string;
 }): Promise<
   (SalesHandoffCommandReadRecord & {
-    reviewSummary: SalesHandoffReviewSummary;
+    reviewSummary?: SalesHandoffReviewSummary;
   }) | null
 > {
   // The list applies the same sales visibility rules as the workbench.
@@ -90,15 +115,9 @@ export async function loadControlledCurrentSalesHandoff(input: SalesReadInput & 
   if (!handoff) {
     return null;
   }
-  const reviewSummary = await executeSalesHandoffReviewSummaryCommand({
-    identity: {
-      actorUserId: input.actorUserId,
-      authSessionId: input.authSessionId,
-      requestId: newSalesCommandRequestId(),
-    },
-    projectId: input.projectId,
+  const reviewSummary = await loadOptionalHandoffReviewSummary({
+    ...input,
     handoffId: handoff.id,
-    config: input.config,
   });
   return {
     ...handoff,
@@ -172,29 +191,11 @@ export async function loadControlledSalesHandoffs(input: SalesReadInput): Promis
           boundSelectionRunId: handoff.boundSelectionRunId,
         },
       );
-      let reviewSummary: SalesHandoffReviewSummary | undefined;
-      try {
-        reviewSummary = await executeSalesHandoffReviewSummaryCommand({
-          identity: {
-            actorUserId: input.actorUserId,
-            authSessionId: input.authSessionId,
-            requestId: newSalesCommandRequestId(),
-          },
-          projectId: handoff.projectId,
-          handoffId: handoff.id,
-          config: input.config,
-        });
-      } catch (error) {
-        if (
-          !(error instanceof AppError) ||
-          ![
-            "SALES_HANDOFF_NOT_FOUND",
-            "SALES_ACCESS_DENIED",
-          ].includes(error.code)
-        ) {
-          throw error;
-        }
-      }
+      const reviewSummary = await loadOptionalHandoffReviewSummary({
+        ...input,
+        projectId: handoff.projectId,
+        handoffId: handoff.id,
+      });
       return {
         id: handoff.id,
         projectId: handoff.projectId,

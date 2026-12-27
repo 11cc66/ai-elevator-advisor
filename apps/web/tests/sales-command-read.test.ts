@@ -122,6 +122,23 @@ describe("controlled SalesHandoff reads", () => {
     expect(mocks.executeSalesCurrentHandoffReadCommand).not.toHaveBeenCalled();
   });
 
+  it("keeps an unassigned project accessible when its review summary is unavailable", async () => {
+    const handoff = { id: "DEMO-unassigned", projectId: "DEMO-project-1", contextState: "ACTIONABLE" };
+    mocks.executeSalesListCommand.mockResolvedValueOnce({ total: 1, handoffs: [handoff] });
+    mocks.executeSalesCurrentHandoffReadCommand.mockResolvedValueOnce(handoff);
+    mocks.executeSalesHandoffReviewSummaryCommand.mockRejectedValueOnce(
+      new AppError("SALES_HANDOFF_NOT_FOUND", "销售交接不存在。", 404),
+    );
+    await expect(loadControlledCurrentSalesHandoff({
+      actorUserId: "DEMO-admin",
+      authSessionId: "DEMO-session",
+      requestId: "DEMO-request",
+      projectId: handoff.projectId,
+      projectName: "DEMO 项目",
+      config: { keyId: "test-sales-v2-r1", secret: Buffer.alloc(32, 1) },
+    })).resolves.toEqual({ ...handoff, reviewSummary: undefined });
+  });
+
   it("uses exact bound IDs even when a historical handoff is newer", async () => {
     mocks.executeSalesListCommand.mockResolvedValue({
       total: 2,

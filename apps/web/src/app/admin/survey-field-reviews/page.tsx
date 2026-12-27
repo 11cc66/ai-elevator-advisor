@@ -78,7 +78,21 @@ export default async function SurveyFieldReviewListPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">附件数</dt>
-                  <dd>{review.attachmentCount} 个原始附件</dd>
+                  <dd>
+                    {review.attachments.length} 个原始附件
+                    <ul className="mt-1 space-y-1">
+                      {review.attachments.map((attachment) => (
+                        <li key={attachment.fileVersionId}>
+                          <a
+                            className="break-all text-violet-800 underline underline-offset-4"
+                            href={`/api/projects/${encodeURIComponent(review.projectId)}/files/${encodeURIComponent(attachment.fileId)}/versions/${encodeURIComponent(attachment.fileVersionId)}/content?surveyReportId=${encodeURIComponent(review.reportId)}&surveyReportVersion=${review.version}`}
+                          >
+                            下载原始附件：{attachment.displayName}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </dd>
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-xs text-slate-500">现场实测数据</dt>

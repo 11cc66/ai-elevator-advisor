@@ -4,6 +4,7 @@ import { requireApiActor } from "@/modules/auth/api-session";
 import { prepareFileDownload } from "@/modules/files/download-service";
 import { downloadErrorResponse } from "@/modules/files/download-http";
 import { createVerifiedDownloadStream } from "@/modules/files/download-response-stream";
+import { requireSurveyReportAttachmentAccess } from "@/modules/mvp/survey-field-service";
 import { AppError } from "@/server/http/errors";
 import { getRequestId } from "@/server/http/request-id";
 import {
@@ -47,11 +48,19 @@ export async function GET(
     }
 
     const { actor } = await requireApiActor(request);
-    requireProjectPermission(
-      actor,
-      projectId,
-      PERMISSIONS.FILE_READ,
-    );
+    const params = new URL(request.url).searchParams;
+    const surveyReportId = params.get("surveyReportId");
+    if (surveyReportId !== null) {
+      await requireSurveyReportAttachmentAccess(actor, {
+        projectId,
+        reportId: surveyReportId,
+        reportVersion: Number(params.get("surveyReportVersion")),
+        fileId,
+        versionId,
+      });
+    } else {
+      requireProjectPermission(actor, projectId, PERMISSIONS.FILE_READ);
+    }
     const download = await prepareFileDownload({
       actor,
       projectId,

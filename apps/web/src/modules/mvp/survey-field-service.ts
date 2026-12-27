@@ -7,6 +7,7 @@ import type {
 
 import type { Actor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
+import { requireProjectPermission } from "@/modules/access/policy";
 import { AppError } from "@/server/http/errors";
 import { prisma } from "@/server/prisma";
 
@@ -88,7 +89,7 @@ export interface PendingFieldReportReview {
   nextStep: string;
   pendingMaterials: string;
   measurements: Record<string, unknown>;
-  attachmentCount: number;
+  attachments: SurveyFieldAttachment[];
   reviewCount: number;
 }
 
@@ -571,6 +572,35 @@ function toAttachments(value: unknown): SurveyFieldAttachment[] {
   return attachments;
 }
 
+export async function requireSurveyReportAttachmentAccess(
+  actor: Actor,
+  input: { projectId: string; reportId: string; reportVersion: number; fileId: string; versionId: string },
+): Promise<void> {
+  requireProjectPermission(actor, input.projectId, PERMISSIONS.SURVEY_REVIEW);
+  if (!Number.isInteger(input.reportVersion) || input.reportVersion < 1 || input.reportVersion > 2_147_483_647) {
+    throw new AppError("SURVEY_REPORT_VERSION_REQUIRED", "请从当前勘察报告打开附件。", 400);
+  }
+  const report = await prisma.surveyFieldReport.findFirst({
+    where: {
+      id: input.reportId,
+      projectId: input.projectId,
+      version: input.reportVersion,
+      surveyorUserId: { not: actor.userId },
+      status: { in: ["SUBMITTED", "RETURNED", "CONFIRMED"] },
+    },
+    select: { attachments: true },
+  });
+  if (
+    !report ||
+    !toAttachments(report.attachments).some(
+      (attachment) =>
+        attachment.fileId === input.fileId && attachment.fileVersionId === input.versionId,
+    )
+  ) {
+    throw new AppError("SURVEY_ATTACHMENT_NOT_FOUND", "当前报告未关联该附件版本。", 404);
+  }
+}
+
 function toReportSummary(report: {
   id: string;
   status: string;
@@ -835,7 +865,7 @@ export async function loadPendingSurveyFieldReviews(
     nextStep: report.nextStep,
     pendingMaterials: report.pendingMaterials,
     measurements: toMeasurementsRecord(report.measurements),
-    attachmentCount: toAttachments(report.attachments).length,
+    attachments: toAttachments(report.attachments),
     reviewCount: 0,
   }));
 }
