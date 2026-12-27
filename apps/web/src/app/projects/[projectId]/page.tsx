@@ -713,7 +713,43 @@ export default async function CustomerProjectPage({
                     data-selection-run-id={run.id}
                     key={run.id}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    {run.result.recommendations.length === 0 &&
+                    (excludedCandidates.length > 0 ||
+                      (run.result.overBudgetCandidates ?? []).length > 0) ? (
+                      <div
+                        className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"
+                        data-selection-no-recommendation
+                      >
+                        <p className="font-semibold">本次没有推荐型号</p>
+                        {excludedCandidates.length > 0 ? (
+                          <p>
+                            {excludedCandidates.length} 款因实测尺寸冲突被排除（现场实测尺寸与候选要求不一致）。
+                          </p>
+                        ) : null}
+                        {(run.result.overBudgetCandidates ?? []).length > 0 ? (
+                          <p>
+                            {(run.result.overBudgetCandidates ?? [])
+                              .map((candidate) => {
+                                const price = candidate.product.price;
+                                const low = price?.minimumAmount ?? price?.maximumAmount;
+                                const high = price?.maximumAmount ?? price?.minimumAmount;
+                                const priceText =
+                                  price && low !== undefined
+                                    ? price.priceScope === "WHOLE_ITEM"
+                                      ? `整项参考价 ¥${low.toLocaleString("zh-CN")}${high !== undefined && high !== low ? `–¥${high.toLocaleString("zh-CN")}` : ""}（${price.validityStatus ?? "参考"}）`
+                                      : `参考价 ¥${low.toLocaleString("zh-CN")} 起（非整项口径）`
+                                    : "价格待核实";
+                                return `${candidate.product.modelCode}${candidate.product.configurationCode ? ` ${candidate.product.configurationCode}` : ""}：${priceText}`;
+                              })
+                              .join("；")}
+                            —— 超出参考预算，不作为推荐。
+                          </p>
+                        ) : null}
+                        <p className="mt-1">
+                          下一步：补充现场测量、调整需求条件，或提交销售跟进由顾问协助确认。
+                        </p>
+                      </div>
+                    ) : null}                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-semibold">初步匹配结果</p>
                         <StatusBadge
