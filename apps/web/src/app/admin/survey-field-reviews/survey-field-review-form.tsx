@@ -8,9 +8,11 @@ import { FormFeedback } from "@/components/form-feedback";
 export function SurveyFieldReviewForm({
   projectId,
   reportId,
+  reportVersion,
 }: {
   projectId: string;
   reportId: string;
+  reportVersion: number;
 }) {
   const router = useRouter();
   const [comment, setComment] = useState("");
@@ -39,6 +41,7 @@ export function SurveyFieldReviewForm({
           body: JSON.stringify({
             projectId,
             reportId,
+            expectedReportVersion: reportVersion,
             decision,
             ...(trimmed ? { comment: trimmed } : {}),
           }),

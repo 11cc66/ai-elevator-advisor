@@ -418,8 +418,17 @@ export default async function CustomerProjectPage({
     customerQuotePublication?.state === "UNAVAILABLE";
   const customerPublishedQuoteChange =
     buildCustomerPublishedQuoteChange(customerPublishedQuote);
+  const currentQuoteConfirmation = customerPublishedQuote?.confirmation;
+  const currentSignedContract = currentQuoteConfirmation
+    ? customerSignedContracts.find(
+        (archive) =>
+          archive.quotePublicationId === customerPublishedQuote?.publicationId &&
+          archive.quoteConfirmationId === currentQuoteConfirmation.id &&
+          archive.quoteVersionId === currentQuoteConfirmation.versionId,
+      )
+    : undefined;
   const customerJourneyNext = (() => {
-    if (customerSignedContracts.length > 0) {
+    if (currentSignedContract) {
       return {
         owner: "已完成",
         needsCustomer: false,
@@ -1247,10 +1256,12 @@ export default async function CustomerProjectPage({
                   : "等待销售发布报价。"}
               </li>
               <li data-journey-stage="CONTRACT">
-                <span className="font-medium">合同已归档：</span>
-                {customerSignedContracts.length > 0
-                  ? "已签合同已归档并发布，可在下方查看。"
-                  : "待销售归档已签合同并发布。"}
+                <span className="font-medium">合同归档：</span>
+                {currentSignedContract
+                  ? "当前报价对应的已签合同已归档并发布。"
+                  : customerSignedContracts.length > 0
+                    ? "下方有历史合同，当前报价尚未归档。"
+                    : "待销售归档已签合同并发布。"}
               </li>
             </ol>
           </section>
@@ -1266,6 +1277,9 @@ export default async function CustomerProjectPage({
                   <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={archive.id}>
                     <div className="min-w-0 [overflow-wrap:anywhere]">
                       <p className="font-medium">{archive.displayName}</p>
+                      {archive.quotePublicationId !== customerPublishedQuote?.publicationId ? (
+                        <p className="mt-1 text-xs text-slate-600">历史报价合同</p>
+                      ) : null}
                       {archive.publishedAt ? (
                         <p className="mt-1 text-xs text-slate-600">
                           发布时间 {archive.publishedAt.toLocaleString("zh-CN")}

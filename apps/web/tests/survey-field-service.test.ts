@@ -97,15 +97,24 @@ describe("survey field service", () => {
       projectId: "project-1",
       reportId: "report-1",
       decision: "CONFIRMED",
+      expectedReportVersion: 1,
       comment: undefined,
     });
     const returned = buildSurveyFieldReviewPayload({
       projectId: "project-1",
       reportId: "report-1",
       decision: "RETURNED",
+      expectedReportVersion: 1,
       comment: "请补充井道净深。",
     });
     expect(confirmed).not.toBe(returned);
+    expect(confirmed).not.toBe(buildSurveyFieldReviewPayload({
+      projectId: "project-1",
+      reportId: "report-1",
+      decision: "CONFIRMED",
+      expectedReportVersion: 2,
+      comment: undefined,
+    }));
   });
 
   it("ships failing-closed database commands and verification", () => {

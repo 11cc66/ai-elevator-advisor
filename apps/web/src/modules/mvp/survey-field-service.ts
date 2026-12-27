@@ -111,11 +111,13 @@ export interface CustomerFieldSurveyProgress {
 const SURVEY_FIELD_COMMAND_NAMES = [
   "app_sales_dispatch_survey_v1",
   "app_surveyor_submit_field_report_v1",
-  "app_survey_field_report_review_v1",
+  "app_survey_field_report_review_v2",
 ] as const;
 
 function surveyFieldRejection(outcome: string): AppError {
   switch (outcome) {
+    case "REPORT_VERSION_STALE":
+      return new AppError("SURVEY_FIELD_REPORT_VERSION_STALE", "现场记录已有新版本，请刷新后核对并审核。", 409);
     case "FORBIDDEN":
       return new AppError(
         "SURVEY_FIELD_FORBIDDEN",
@@ -262,6 +264,7 @@ export function buildSurveyFieldReviewPayload(
     canonicalFieldV2("SURVEY_FIELD_REPORT_REVIEW"),
     canonicalFieldV2(input.projectId),
     canonicalFieldV2(input.reportId),
+    canonicalFieldV2(String(input.expectedReportVersion)),
     canonicalFieldV2(input.decision),
     canonicalFieldV2(input.comment ?? null),
   ].join("|");
@@ -463,11 +466,12 @@ export async function reviewSurveyFieldReport(input: {
              status,
              report_version AS "reportVersion",
              replayed
-      FROM sales_command.app_survey_field_report_review_v1(
+      FROM sales_command.app_survey_field_report_review_v2(
         ${JSON.stringify(signed.claim)}::jsonb,
         ${signed.signature}::bytea,
         ${input.data.projectId},
         ${input.data.reportId},
+        ${input.data.expectedReportVersion}::integer,
         ${input.data.decision},
         ${input.data.comment ?? null}::text,
         ${payloadCanonical}
@@ -580,13 +584,12 @@ export async function requireSurveyReportAttachmentAccess(
   if (!Number.isInteger(input.reportVersion) || input.reportVersion < 1 || input.reportVersion > 2_147_483_647) {
     throw new AppError("SURVEY_REPORT_VERSION_REQUIRED", "请从当前勘察报告打开附件。", 400);
   }
-  const report = await prisma.surveyFieldReport.findFirst({
+  const report = await prisma.surveyFieldReportSnapshot.findFirst({
     where: {
-      id: input.reportId,
+      reportId: input.reportId,
       projectId: input.projectId,
       version: input.reportVersion,
       surveyorUserId: { not: actor.userId },
-      status: { in: ["SUBMITTED", "RETURNED", "CONFIRMED"] },
     },
     select: { attachments: true },
   });
@@ -836,6 +839,7 @@ export async function loadPendingSurveyFieldReviews(
   const reports = await prisma.surveyFieldReport.findMany({
     where: {
       status: "SUBMITTED",
+      surveyorUserId: { not: actor.userId },
       ...(globalReview ? {} : { projectId: { in: projectIds } }),
     },
     orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
@@ -868,6 +872,71 @@ export async function loadPendingSurveyFieldReviews(
     attachments: toAttachments(report.attachments),
     reviewCount: 0,
   }));
+}
+
+export async function loadSurveyReportHistory(actor: Actor) {
+  const projectIds = [...actor.projectPermissions.entries()]
+    .filter(([, permissions]) => permissions.has(PERMISSIONS.SURVEY_REVIEW))
+    .map(([projectId]) => projectId);
+  const reports = await prisma.surveyFieldReport.findMany({
+    where: {
+      surveyorUserId: { not: actor.userId },
+      ...(actor.globalPermissions.has(PERMISSIONS.SURVEY_REVIEW)
+        ? {}
+        : { projectId: { in: projectIds } }),
+    },
+    select: { id: true, projectId: true, version: true, status: true },
+    orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+  });
+  if (reports.length === 0) return [];
+  const reportIds = reports.map((report) => report.id);
+  const [snapshots, decisions, projects] = await Promise.all([
+    prisma.surveyFieldReportSnapshot.findMany({ where: { reportId: { in: reportIds } } }),
+    prisma.surveyFieldReportReview.findMany({
+      where: { reportId: { in: reportIds } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    }),
+    prisma.project.findMany({
+      where: { id: { in: [...new Set(reports.map((report) => report.projectId))] } },
+      select: { id: true, name: true },
+    }),
+  ]);
+  const names = await loadUserNames([
+    ...snapshots.map((snapshot) => snapshot.surveyorUserId),
+    ...decisions.map((decision) => decision.reviewerUserId),
+  ]);
+  const projectNames = new Map(projects.map((project) => [project.id, project.name]));
+  return reports.map((report) => {
+    const belongs = (record: { reportId: string; projectId: string }) =>
+      record.reportId === report.id && record.projectId === report.projectId;
+    const reportSnapshots = snapshots.filter(belongs);
+    const reportDecisions = decisions.filter(belongs);
+    const versions = new Set([
+      report.version,
+      ...reportSnapshots.map((snapshot) => snapshot.version),
+      ...reportDecisions.map((decision) => decision.reportVersion),
+    ]);
+    return {
+      ...report,
+      projectName: projectNames.get(report.projectId) ?? "未命名项目",
+      history: [...versions].sort((left, right) => right - left).map((version) => {
+        const snapshot = reportSnapshots.find((entry) => entry.version === version);
+        return {
+          version,
+          snapshot: snapshot ? {
+            ...snapshot,
+            measurements: toMeasurementsRecord(snapshot.measurements),
+            attachments: toAttachments(snapshot.attachments),
+            surveyorName: names.get(snapshot.surveyorUserId) ?? "勘察人员",
+          } : null,
+          decisions: reportDecisions.filter((entry) => entry.reportVersion === version).map((entry) => ({
+            ...entry,
+            reviewerName: names.get(entry.reviewerUserId) ?? "审核员",
+          })),
+        };
+      }),
+    };
+  });
 }
 
 export async function loadCustomerFieldSurveyProgress(

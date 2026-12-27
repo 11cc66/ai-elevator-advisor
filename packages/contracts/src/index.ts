@@ -1299,6 +1299,7 @@ export const surveyFieldReportReviewSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
     reportId: z.string().trim().min(1).max(128),
+    expectedReportVersion: z.number().int().min(1).max(2_147_483_647),
     decision: surveyFieldReportDecisionSchema,
     comment: z
       .string()
@@ -1344,6 +1345,7 @@ export const surveyFieldVerificationSchema = z
   .object({
     projectId: z.string().trim().min(1).max(128),
     reportId: z.string().trim().min(1).max(128),
+    expectedReportVersion: z.number().int().min(1).max(2_147_483_647),
     fields: z
       .array(surveyFieldVerificationEntrySchema)
       .min(1, "至少核实一项实测字段")

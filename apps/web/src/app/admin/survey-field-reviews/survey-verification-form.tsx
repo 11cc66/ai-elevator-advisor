@@ -28,11 +28,13 @@ function valueOf(
 export function SurveyVerificationForm({
   projectId,
   reportId,
+  reportVersion,
   measurements,
   verifiedValues,
 }: {
   projectId: string;
   reportId: string;
+  reportVersion: number;
   measurements: Record<string, unknown>;
   verifiedValues: Record<string, number>;
 }) {
@@ -75,7 +77,7 @@ export function SurveyVerificationForm({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ projectId, reportId, fields }),
+          body: JSON.stringify({ projectId, reportId, expectedReportVersion: reportVersion, fields }),
         },
       );
       const body = (await response.json().catch(() => null)) as

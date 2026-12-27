@@ -2,10 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Actor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
-import { requireSurveyReportAttachmentAccess } from "@/modules/mvp/survey-field-service";
+import {
+  loadSurveyReportHistory,
+  requireSurveyReportAttachmentAccess,
+} from "@/modules/mvp/survey-field-service";
 
-const { findFirst } = vi.hoisted(() => ({ findFirst: vi.fn() }));
-vi.mock("@/server/prisma", () => ({ prisma: { surveyFieldReport: { findFirst } } }));
+const db = vi.hoisted(() => ({
+  surveyFieldReport: { findMany: vi.fn() },
+  surveyFieldReportSnapshot: { findFirst: vi.fn(), findMany: vi.fn() },
+  surveyFieldReportReview: { findMany: vi.fn() },
+  project: { findMany: vi.fn() },
+  user: { findMany: vi.fn() },
+}));
+vi.mock("@/server/prisma", () => ({ prisma: db }));
+const { findFirst } = db.surveyFieldReportSnapshot;
 
 const target = {
   projectId: "demo-project",
@@ -32,7 +42,7 @@ describe("survey report attachment access", () => {
     await expect(requireSurveyReportAttachmentAccess(reviewer, target)).resolves.toBeUndefined();
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        id: target.reportId,
+        reportId: target.reportId,
         projectId: target.projectId,
         version: target.reportVersion,
         surveyorUserId: { not: reviewer.userId },
@@ -54,5 +64,32 @@ describe("survey report attachment access", () => {
       .rejects.toMatchObject({ status: 404 });
     await expect(requireSurveyReportAttachmentAccess(reviewer, target))
       .rejects.toMatchObject({ status: 404 });
+  });
+
+  it("keeps a pre-migration decision visible without inventing missing report contents", async () => {
+    const report = { id: target.reportId, projectId: target.projectId, version: 2, status: "CONFIRMED" };
+    db.surveyFieldReport.findMany.mockResolvedValueOnce([report]);
+    db.surveyFieldReportSnapshot.findMany.mockResolvedValueOnce([{
+      projectId: target.projectId,
+      reportId: target.reportId,
+      version: 2,
+      surveyorUserId: "demo-surveyor",
+      measurements: { shaftWidthMm: 1800 },
+      attachments: [],
+    }]);
+    db.surveyFieldReportReview.findMany.mockResolvedValueOnce([{
+      projectId: target.projectId,
+      reportId: target.reportId,
+      reportVersion: 1,
+      reviewerUserId: reviewer.userId,
+      decision: "RETURNED",
+    }]);
+    db.project.findMany.mockResolvedValueOnce([]);
+    db.user.findMany.mockResolvedValueOnce([]);
+    const [history] = await loadSurveyReportHistory(reviewer);
+    expect(history?.history).toMatchObject([
+      { version: 2, snapshot: { measurements: { shaftWidthMm: 1800 } }, decisions: [] },
+      { version: 1, snapshot: null, decisions: [{ decision: "RETURNED" }] },
+    ]);
   });
 });

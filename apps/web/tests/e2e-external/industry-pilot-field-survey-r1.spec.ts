@@ -310,6 +310,10 @@ test("industry pilot field survey closure: single-click confirm, dispatch, field
     );
     await expect(reviewCard).toBeVisible();
     await expect(reviewCard).toContainText(surveyorName);
+    const staleReviewerPage = await reviewerContext.newPage();
+    await staleReviewerPage.goto("/admin/survey-field-reviews", { waitUntil: "networkidle" });
+    const staleReviewCard = staleReviewerPage.locator(`[data-survey-field-review="${report.id}"]`);
+    await expect(staleReviewCard).toContainText("提交 v1");
     await reviewCard
       .locator("textarea")
       .fill("DEMO_MOCK 请补充井道净深现场记录。");
@@ -356,6 +360,24 @@ test("industry pilot field survey closure: single-click confirm, dispatch, field
     });
     expect(resubmitted.version).toBe(2);
     expect(resubmitted.status).toBe("SUBMITTED");
+    const snapshots = await prisma.surveyFieldReportSnapshot.findMany({
+      where: { projectId, reportId: report.id },
+      orderBy: { version: "asc" },
+    });
+    expect(snapshots.map((snapshot) => snapshot.version)).toEqual([1, 2]);
+    expect(snapshots[0]?.measurements).toEqual(report.measurements);
+    expect(snapshots[0]?.attachments).toEqual(report.attachments);
+    expect(snapshots[1]?.measurements).toEqual(resubmitted.measurements);
+
+    const staleApproval = staleReviewerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/api/admin/survey-field-reviews/${report.id}`),
+    );
+    await staleReviewCard.getByRole("button", { name: "通过", exact: true }).click();
+    expect((await staleApproval).status()).toBe(409);
+    await expect(staleReviewCard.getByText("现场记录已有新版本，请刷新后核对并审核。")).toBeVisible();
+    await staleReviewerPage.close();
 
     // 审核员：通过
     await reviewerPage.reload({ waitUntil: "networkidle" });
