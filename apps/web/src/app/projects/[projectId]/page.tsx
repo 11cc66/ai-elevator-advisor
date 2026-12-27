@@ -1133,27 +1133,13 @@ export default async function CustomerProjectPage({
                   本版报价未指定设备配置：仅供参考，不代表已选定方案或工程适配结论。
                 </p>
               ) : null}
-              {requirement?.fields.budgetMax ? (
-                <p
-                  className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"
-                  data-quote-budget-comparison
-                >
-                  客户预算上限 ¥{requirement?.fields.budgetMax?.toLocaleString("zh-CN")}；本版报价总额{" "}
-                  {formatMinorAsYuan(customerPublishedQuote.totalAmountMinor)}，
-                  {customerPublishedQuote.totalAmountMinor >
-                  (requirement?.fields.budgetMax ?? 0) * 100
-                    ? `超出预算上限 ${formatMinorAsYuan(customerPublishedQuote.totalAmountMinor - (requirement?.fields.budgetMax ?? 0) * 100)}。`
-                    : "未超出预算上限。"}
-                </p>
-              ) : (
-                <p
-                  className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"
-                  data-quote-budget-comparison
-                >
-                  客户未填写预算上限，预算差异暂不可比较。
-                </p>
-              )}
-              {customerPublishedQuoteChange ? (
+              <p
+                className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"
+                data-quote-budget-comparison
+                data-quote-budget-comparison-state="NOT_COMPARABLE"
+              >
+                预算差异暂不可比较：当前报价尚未持久化「绑定需求版本的预算 + 可核验的整项报价范围」依据。报价总额与费用明细见上，不据此判断超预算或符合预算。
+              </p>{customerPublishedQuoteChange ? (
                 <CustomerPublishedQuoteChangeSummary
                   change={customerPublishedQuoteChange.change}
                   currentVersion={customerPublishedQuote.version}
