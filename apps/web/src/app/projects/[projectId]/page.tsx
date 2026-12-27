@@ -1125,6 +1125,34 @@ export default async function CustomerProjectPage({
                   </dd>
                 </div>
               </dl>
+              {customerPublishedQuote.selectedConfiguration === null ? (
+                <p
+                  className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                  data-quote-no-config-notice
+                >
+                  本版报价未指定设备配置：仅供参考，不代表已选定方案或工程适配结论。
+                </p>
+              ) : null}
+              {requirement?.fields.budgetMax ? (
+                <p
+                  className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"
+                  data-quote-budget-comparison
+                >
+                  客户预算上限 ¥{requirement?.fields.budgetMax?.toLocaleString("zh-CN")}；本版报价总额{" "}
+                  {formatMinorAsYuan(customerPublishedQuote.totalAmountMinor)}，
+                  {customerPublishedQuote.totalAmountMinor >
+                  (requirement?.fields.budgetMax ?? 0) * 100
+                    ? `超出预算上限 ${formatMinorAsYuan(customerPublishedQuote.totalAmountMinor - (requirement?.fields.budgetMax ?? 0) * 100)}。`
+                    : "未超出预算上限。"}
+                </p>
+              ) : (
+                <p
+                  className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"
+                  data-quote-budget-comparison
+                >
+                  客户未填写预算上限，预算差异暂不可比较。
+                </p>
+              )}
               {customerPublishedQuoteChange ? (
                 <CustomerPublishedQuoteChangeSummary
                   change={customerPublishedQuoteChange.change}

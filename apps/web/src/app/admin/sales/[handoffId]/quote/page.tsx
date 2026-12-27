@@ -374,7 +374,7 @@ export default async function QuoteDraftPage({
         <AdoptedConfigurationSummary
           configuration={current.selectedConfiguration}
           dataScope="SALES"
-          emptyText="本版尚未指定配置（可选；在下方显式选择后保存新版本）。"
+          emptyText="本版尚未指定配置（可选）；未指定时该报价仅作参考报价，不代表已选定方案或工程适配结论；在下方显式选择后保存新版本。"
         />
       ) : null}
 
