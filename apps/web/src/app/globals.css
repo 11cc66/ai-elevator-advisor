@@ -288,8 +288,4 @@ body:has([data-customer-shell]) {
     max-inline-size: 100%;
     font-size: 1rem;
   }
-
-  .customer-shell [data-advisor-transcript] > [data-advisor-message-role] {
-    max-inline-size: 92%;
-  }
 }

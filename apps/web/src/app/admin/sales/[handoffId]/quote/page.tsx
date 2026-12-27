@@ -450,6 +450,7 @@ export default async function QuoteDraftPage({
           handoffId={handoffId}
           key={draft?.currentVersion?.id ?? "new-quote"}
           projectId={projectId}
+          publishedVersionId={current && currentPublication ? current.id : null}
         />
       </section>
 

@@ -31,10 +31,22 @@ export interface AdvisorChatAttachmentList {
 export async function listAdvisorChatAttachments(
   projectId: string,
 ): Promise<AdvisorChatAttachmentList> {
+  // The conversation attachment area belongs to the customer's own uploads.
+  // Surveyor field photos and sales contract archives are internal uploads and
+  // must not appear here (their recognition status is not customer-actionable).
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { customer: { select: { userId: true } } },
+  });
+  const customerUserId = project?.customer.userId ?? null;
+  if (!customerUserId) {
+    return { attachments: [], totalCount: 0 };
+  }
+  const where = { projectId, createdById: customerUserId };
   const [totalCount, files] = await Promise.all([
-    prisma.file.count({ where: { projectId } }),
+    prisma.file.count({ where }),
     prisma.file.findMany({
-      where: { projectId },
+      where,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: ADVISOR_CHAT_ATTACHMENT_LIMIT,
       select: {

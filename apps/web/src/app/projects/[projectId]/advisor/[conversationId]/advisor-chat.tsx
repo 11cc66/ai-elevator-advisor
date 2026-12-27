@@ -927,54 +927,53 @@ export function AdvisorChat({
               ) : null}
             </section>
           ) : null}
-          <div className="grid gap-2">
+          <div className="flex items-end gap-2">
+            {canUploadFiles ? (
+              <>
+                <input
+                  ref={fileInputRef}
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  className="hidden"
+                  data-advisor-upload-input
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null;
+                    event.target.value = "";
+                    if (file) void uploadAttachment(file);
+                  }}
+                  tabIndex={-1}
+                  type="file"
+                />
+                <button
+                  aria-label="上传资料"
+                  className="admin-button-secondary flex size-11 shrink-0 items-center justify-center rounded-xl text-lg leading-none"
+                  data-advisor-upload-button
+                  onClick={() => fileInputRef.current?.click()}
+                  title="上传资料"
+                  type="button"
+                >
+                  ＋
+                </button>
+              </>
+            ) : null}
             <textarea
               ref={textInputRef}
               aria-label="补充楼栋情况"
-              className="admin-input min-h-20 min-w-0"
+              className="admin-input min-h-20 min-w-0 flex-1"
               disabled={pending}
               maxLength={4_000}
               onChange={(event) => setText(event.target.value)}
               placeholder="例如：住宅旧楼加装，8 层，预算 35–36 万。"
               value={text}
             />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {canUploadFiles ? (
-                <>
-                  <input
-                    ref={fileInputRef}
-                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                    className="hidden"
-                    data-advisor-upload-input
-                    onChange={(event) => {
-                      const file = event.target.files?.[0] ?? null;
-                      event.target.value = "";
-                      if (file) void uploadAttachment(file);
-                    }}
-                    tabIndex={-1}
-                    type="file"
-                  />
-                  <button
-                    className="admin-button-secondary inline-flex items-center gap-1.5"
-                    data-advisor-upload-button
-                    onClick={() => fileInputRef.current?.click()}
-                    type="button"
-                  >
-                    <span aria-hidden="true">＋</span>
-                    上传资料
-                  </button>
-                </>
-              ) : null}
-              <button
-                className="admin-button ml-auto"
-                disabled={pending || !text.trim()}
-                onClick={() => void send()}
-                type="button"
-              >
-                {operation === "sending" ? "顾问正在整理…" : "发送"}
-              </button>
-            </div>
           </div>
+          <button
+            className="admin-button mt-3"
+            disabled={pending || !text.trim()}
+            onClick={() => void send()}
+            type="button"
+          >
+            {operation === "sending" ? "顾问正在整理…" : "发送"}
+          </button>
           <div className="mt-2">
             <FormFeedback
               kind="error"

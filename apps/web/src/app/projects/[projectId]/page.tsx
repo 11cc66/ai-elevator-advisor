@@ -449,13 +449,23 @@ export default async function CustomerProjectPage({
         linkLabel: "查看预约" as string | null,
       };
     }
-    if (!customerFieldSurvey && !appointmentConfirmed) {
+    if (!customerFieldSurvey && latestCustomerAppointment?.status === "PROPOSED") {
       return {
         owner: "客户",
         needsCustomer: true,
         action: "确认预约时间",
         note: "请在「勘察预约」区确认时间或请求改期。",
         href: "#survey-appointment",
+        linkLabel: null as string | null,
+      };
+    }
+    if (!customerFieldSurvey && !appointmentConfirmed) {
+      return {
+        owner: "销售",
+        needsCustomer: false,
+        action: "安排勘察预约",
+        note: "尚未提出勘察预约，等待销售安排上门时间。",
+        href: null as string | null,
         linkLabel: null as string | null,
       };
     }
@@ -1283,7 +1293,9 @@ export default async function CustomerProjectPage({
                   ? "已派工，现场进度见下方。"
                   : appointmentConfirmed
                     ? "预约已确认，等待销售派工与勘察。"
-                    : "等待客户确认预约时间。"}
+                    : latestCustomerAppointment?.status === "PROPOSED"
+                      ? "等待客户确认预约时间。"
+                      : "等待销售提出勘察预约。"}
               </li>
               <li data-journey-stage="DOC_REVIEW">
                 <span className="font-medium">资料核对：</span>
