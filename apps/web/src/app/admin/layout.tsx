@@ -44,13 +44,19 @@ export default async function AdminLayout({
     );
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 print:bg-white">
+    <div className="staff-shell min-h-screen bg-slate-100 text-slate-900 print:bg-white">
       <header className="border-b border-slate-200 bg-white print:hidden">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <Link className="font-semibold" href="/admin">
-            AI 电梯选型顾问 · 开发后台
+        <div className="mx-auto grid max-w-6xl gap-x-6 gap-y-2 px-4 py-3 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto]">
+          <Link className="w-fit self-center font-semibold" href="/admin">
+            AI 电梯选型顾问 · 工作台
           </Link>
-          <nav className="flex flex-wrap items-center gap-5 text-sm text-slate-600">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-sm text-slate-600 lg:justify-end">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {canViewSales ? getDemoAdvisorDisplayName(session.user.name) : session.user.name}
+            </span>
+            <LogoutButton className="min-h-11 text-slate-600 hover:text-slate-950 disabled:opacity-50" />
+          </div>
+          <nav aria-label="工作台导航" className="staff-navigation flex flex-wrap items-center gap-x-1 text-sm text-slate-600 lg:col-span-2">
             {canManageCustomers ? <Link href="/admin/customers">客户</Link> : null}
             <Link href="/admin/projects">项目</Link>
             {canManageCatalog ? <Link href="/admin/products">产品目录</Link> : null}
@@ -76,12 +82,10 @@ export default async function AdminLayout({
               </Link>
               </>
             ) : null}
-            <span>{canViewSales ? getDemoAdvisorDisplayName(session.user.name) : session.user.name}</span>
-            <LogoutButton />
           </nav>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl px-6 py-8 print:max-w-none print:p-0">
+      <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
         {children}
       </main>
     </div>

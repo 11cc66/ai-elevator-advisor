@@ -263,7 +263,7 @@ export function SalesInitialScreeningSummaryPanel({
 
   return (
     <section
-      className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50/50 p-4"
+      className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
       data-screening-requirement-id={summary.requirementId ?? undefined}
       data-screening-selection-run-id={
         summary.selectionRunId ?? undefined
@@ -357,15 +357,13 @@ export function SalesInitialScreeningSummaryPanel({
             </ul>
           </div>
 
-          <div className="mt-4 space-y-3">
-            <div>
-              <p className="text-sm font-semibold text-slate-900">
-                候选初筛依据
-              </p>
-              <p className="mt-1 text-xs leading-5 text-slate-600">
-                理由、预算差额和排除项均来自交接绑定的选型快照；不按当前产品库重算。
-              </p>
-            </div>
+          <details className="mt-4 space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+              候选初筛依据（{summary.candidates.length + summary.excludedCandidates.length} 项）
+            </summary>
+            <p className="text-xs leading-5 text-slate-600">
+              理由、预算差额和排除项均来自交接绑定的选型快照；不按当前产品库重算。
+            </p>
             {comparableCandidates.length > 0 ? (
               <div
                 className="space-y-2"
@@ -417,7 +415,7 @@ export function SalesInitialScreeningSummaryPanel({
                 该绑定选型快照未记录候选结果。
               </p>
             ) : null}
-          </div>
+          </details>
         </>
       )}
 

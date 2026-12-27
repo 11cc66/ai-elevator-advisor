@@ -150,6 +150,16 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     await salesQuotePage.goto(`/admin/sales/${newHandoffId}/quote?projectId=${projectId}`, { waitUntil: "networkidle" });
     const compare = salesQuotePage.locator("[data-quote-version-compare]");
     await expect(compare).toBeVisible();
+    await salesQuotePage.getByRole("link", { name: "查看版本对照" }).click();
+    await expect(salesQuotePage).toHaveURL(/#quote-version-compare$/);
+    for (const width of [390, 768, 1280]) {
+      await salesQuotePage.setViewportSize({ width, height: 844 });
+      expect(await salesQuotePage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (width === 1280) {
+        await compare.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-version-compare-1280.png") });
+      }
+    }
+    await salesQuotePage.setViewportSize({ width: 390, height: 844 });
     await expect(compare.locator('[data-quote-state="editing"]')).toContainText(`v${v2.version}`);
     await expect(compare.locator('[data-quote-state="published"]')).toContainText(`v${pub1.version}`);
     await expect(compare.locator('[data-quote-state="confirmed"]')).toContainText(`v${pub1.version}`);
@@ -266,7 +276,7 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     expect(snapshot.surveyReportId).toBe(reportId);
     expect(snapshot.surveyReportVersion).toBe(1);
     expect(verificationCount).toBe(7);
-    console.log("SIGNED_CONTRACT_CUSTOMER", JSON.stringify({ projectId, username: customerUsername, password: customerPassword }));
+    console.log("SIGNED_CONTRACT_CUSTOMER", JSON.stringify({ projectId, username: customerUsername }));
   } finally {
     await Promise.all([customerCtx.close(), salesCtx.close(), surveyorCtx.close(), reviewerCtx.close(), adminCtx.close(), otherCustomerCtx.close(), otherSalesCtx.close()].map((p) => p.catch(() => undefined)));
     await prisma.$disconnect();

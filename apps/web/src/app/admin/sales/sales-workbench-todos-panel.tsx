@@ -25,14 +25,13 @@ export function SalesWorkbenchTodosPanel({
 
   return (
     <section
-      className="rounded-2xl border border-cyan-200 bg-cyan-50 p-6"
+      className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6"
       data-sales-workbench-todos
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-sm font-medium text-cyan-900">个人队列</p>
-          <h2 className="mt-1 text-xl font-semibold">我的待办</h2>
-          <p className="mt-1 text-sm leading-6 text-cyan-900">
+          <h2 className="text-xl font-semibold">我的待办</h2>
+          <p className="mt-1 text-sm leading-6 text-slate-600">
             仅显示当前由您负责且仍可推进的交接。
           </p>
         </div>
@@ -65,7 +64,7 @@ export function SalesWorkbenchTodosPanel({
 
       {result.todos.length === 0 ? (
         <p
-          className="mt-4 rounded-xl border border-dashed border-cyan-300 bg-white p-4 text-sm text-cyan-950"
+          className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-700"
           data-sales-todos-empty={
             hasUnavailableData ? "PARTIAL" : "CONFIRMED"
           }
@@ -78,15 +77,12 @@ export function SalesWorkbenchTodosPanel({
         <ol className="mt-4 grid gap-3 lg:grid-cols-3">
           {result.todos.map((todo, index) => (
             <li
-              className="rounded-xl border border-cyan-200 bg-white p-4"
+              className="rounded-xl border border-slate-200 bg-white p-4"
               data-sales-workbench-todo={todo.type}
               data-sales-workbench-todo-handoff={todo.handoffId}
               key={todo.id}
             >
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-cyan-800">
-                  待办 {index + 1}
-                </p>
+              <div className="flex items-start">
                 <StatusBadge
                   label={
                     {

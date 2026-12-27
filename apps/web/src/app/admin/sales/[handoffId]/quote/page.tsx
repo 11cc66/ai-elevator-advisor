@@ -351,6 +351,14 @@ export default async function QuoteDraftPage({
             本页面仅用于演示销售内部报价草稿。金额由服务端按分类重新核算，
             不构成正式报价、审核结论或采购依据。
           </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Link className="admin-button-secondary inline-flex items-center" href="#quote-draft-form">
+              前往报价草稿
+            </Link>
+            <Link className="admin-button-secondary inline-flex items-center" href="#quote-version-compare">
+              查看版本对照
+            </Link>
+          </div>
         </div>
         {statusPresentation ? (
           <StatusBadge
@@ -588,8 +596,9 @@ export default async function QuoteDraftPage({
       ) : null}
 
       <section
-        className="rounded-2xl border border-violet-200 bg-white p-6"
+        className="scroll-mt-6 rounded-2xl border border-violet-200 bg-white p-4 sm:p-6"
         data-quote-version-compare
+        id="quote-version-compare"
       >
         <h2 className="text-lg font-semibold">报价版本对照</h2>
         <p className="mt-1 text-sm text-slate-500">
