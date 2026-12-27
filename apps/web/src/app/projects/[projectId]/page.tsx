@@ -419,7 +419,17 @@ export default async function CustomerProjectPage({
   const customerPublishedQuoteChange =
     buildCustomerPublishedQuoteChange(customerPublishedQuote);
   const customerJourneyNext = (() => {
-    if (latestCustomerAppointment?.status === "RESCHEDULE_REQUESTED") {
+    if (customerSignedContracts.length > 0) {
+      return {
+        owner: "已完成",
+        needsCustomer: false,
+        action: "查看已签合同",
+        note: "已签合同已归档并发布。",
+        href: "#signed-contract",
+        linkLabel: "打开已签合同",
+      };
+    }
+    if (!customerFieldSurvey && latestCustomerAppointment?.status === "RESCHEDULE_REQUESTED") {
       return {
         owner: "销售",
         needsCustomer: false,
@@ -429,7 +439,7 @@ export default async function CustomerProjectPage({
         linkLabel: "查看预约" as string | null,
       };
     }
-    if (!appointmentConfirmed) {
+    if (!customerFieldSurvey && !appointmentConfirmed) {
       return {
         owner: "客户",
         needsCustomer: true,
@@ -489,7 +499,7 @@ export default async function CustomerProjectPage({
         linkLabel: null as string | null,
       };
     }
-    if (customerSignedContracts.length === 0) {
+    if (!customerPublishedQuote.confirmation) {
       return {
         owner: "客户",
         needsCustomer: true,
@@ -500,12 +510,12 @@ export default async function CustomerProjectPage({
       };
     }
     return {
-      owner: "已完成",
+      owner: "销售",
       needsCustomer: false,
-      action: "查看已签合同",
-      note: "已签合同已归档并发布。",
-      href: "#signed-contract",
-      linkLabel: "打开已签合同",
+      action: "归档已签合同",
+      note: "你已确认本版报价，等待销售归档并发布。",
+      href: "#published-quote",
+      linkLabel: "查看已确认报价",
     };
   })();
   const customerNextAction = !canManageSales
@@ -1209,10 +1219,12 @@ export default async function CustomerProjectPage({
             </p>
             <ol className="mt-3 grid gap-2 text-sm">
               <li data-journey-stage="SURVEY">
-                <span className="font-medium">待勘察：</span>
-                {appointmentConfirmed
-                  ? "预约已确认，等待销售派工与勘察。"
-                  : "等待客户确认预约时间。"}
+                <span className="font-medium">勘察安排：</span>
+                {customerFieldSurvey
+                  ? "已派工，现场进度见下方。"
+                  : appointmentConfirmed
+                    ? "预约已确认，等待销售派工与勘察。"
+                    : "等待客户确认预约时间。"}
               </li>
               <li data-journey-stage="DOC_REVIEW">
                 <span className="font-medium">资料核对：</span>
@@ -1221,15 +1233,17 @@ export default async function CustomerProjectPage({
                   : "尚未派工。"}
               </li>
               <li data-journey-stage="PLAN">
-                <span className="font-medium">方案待确认：</span>
+                <span className="font-medium">选型方案：</span>
                 {selectionRunCount > 1
-                  ? "已基于勘察结果生成勘察后方案，等待报价。"
+                  ? "已基于勘察结果生成勘察后方案。"
                   : "勘察资料核对后可基于实测结果重新选型。"}
               </li>
               <li data-journey-stage="QUOTE">
-                <span className="font-medium">报价待回应：</span>
+                <span className="font-medium">报价：</span>
                 {customerPublishedQuote
-                  ? `已发布报价版本 v${customerPublishedQuote.version}，请在下方查看并确认。`
+                  ? customerPublishedQuote.confirmation
+                    ? `你已确认报价版本 v${customerPublishedQuote.version}。`
+                    : `已发布报价版本 v${customerPublishedQuote.version}，请查看并确认。`
                   : "等待销售发布报价。"}
               </li>
               <li data-journey-stage="CONTRACT">
