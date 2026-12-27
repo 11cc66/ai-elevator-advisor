@@ -1,3 +1,4 @@
+import { QuoteBoundBudgetSummary } from "@/components/quote-bound-budget-summary";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -1133,13 +1134,12 @@ export default async function CustomerProjectPage({
                   本版报价未指定设备配置：仅供参考，不代表已选定方案或工程适配结论。
                 </p>
               ) : null}
-              <p
-                className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700"
-                data-quote-budget-comparison
-                data-quote-budget-comparison-state="NOT_COMPARABLE"
-              >
-                预算差异暂不可比较：当前报价尚未持久化「绑定需求版本的预算 + 可核验的整项报价范围」依据。报价总额与费用明细见上，不据此判断超预算或符合预算。
-              </p>{customerPublishedQuoteChange ? (
+              <QuoteBoundBudgetSummary
+                budget={customerPublishedQuote.boundRequirement}
+                totalAmountMinor={customerPublishedQuote.totalAmountMinor}
+                currency={customerPublishedQuote.currency}
+              />
+              {customerPublishedQuoteChange ? (
                 <CustomerPublishedQuoteChangeSummary
                   change={customerPublishedQuoteChange.change}
                   currentVersion={customerPublishedQuote.version}

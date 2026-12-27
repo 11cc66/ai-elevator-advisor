@@ -34,7 +34,9 @@ import {
   loadSalesQuoteConfirmationState,
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
-import { listSelectionRuns } from "@/modules/mvp/store";
+import { getRequirementById, listSelectionRuns } from "@/modules/mvp/store";
+import { resolveSalesQuoteBoundBudget } from "@/modules/mvp/quote-bound-budget";
+import { QuoteBoundBudgetSummary } from "@/components/quote-bound-budget-summary";
 import {
   executeSalesCurrentHandoffReadCommand,
   newSalesCommandRequestId,
@@ -163,6 +165,14 @@ export default async function QuoteDraftPage({
     config,
   });
   const current = draft?.currentVersion ?? null;
+  const quoteBoundBudget = draft && draft.projectId === projectId && draft.handoffId === handoffId
+    ? resolveSalesQuoteBoundBudget({
+        projectId,
+        requirementId: draft.requirementId,
+        requirementVersion: draft.requirementVersion,
+        requirement: await getRequirementById({ projectId, requirementId: draft.requirementId }),
+      })
+    : null;
   let selectionBasis: ReturnType<
     typeof buildQuoteSelectionBasis
   > | null = null;
@@ -375,6 +385,14 @@ export default async function QuoteDraftPage({
           configuration={current.selectedConfiguration}
           dataScope="SALES"
           emptyText="本版尚未指定配置（可选）；未指定时该报价仅作参考报价，不代表已选定方案或工程适配结论；在下方显式选择后保存新版本。"
+        />
+      ) : null}
+
+      {current ? (
+        <QuoteBoundBudgetSummary
+          budget={quoteBoundBudget}
+          totalAmountMinor={current.totalAmountMinor}
+          currency={current.currency}
         />
       ) : null}
 

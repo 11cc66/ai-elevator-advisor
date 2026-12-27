@@ -148,6 +148,10 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const salesQuotePage = await salesCtx.newPage();
     salesQuotePage.setDefaultTimeout(25_000);
     await salesQuotePage.goto(`/admin/sales/${newHandoffId}/quote?projectId=${projectId}`, { waitUntil: "networkidle" });
+    const salesBudget = salesQuotePage.locator("[data-quote-budget-comparison]");
+    await expect(salesBudget).toHaveAttribute("data-quote-budget-comparison-state", "NOT_COMPARABLE");
+    await expect(salesBudget).toContainText("500,000");
+    await expect(salesBudget).toContainText("532,000");
     const compare = salesQuotePage.locator("[data-quote-version-compare]");
     await expect(compare).toBeVisible();
     await salesQuotePage.getByRole("link", { name: "查看版本对照" }).click();
@@ -177,6 +181,11 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     customerPage.setDefaultTimeout(25_000);
     await customerPage.goto(`/projects/${projectId}`, { waitUntil: "networkidle" });
     await expect(customerPage.getByText(`报价版本 v${pub1.version}`).first()).toBeVisible();
+    const customerBudget = customerPage.locator("[data-quote-budget-comparison]");
+    await expect(customerBudget).toHaveAttribute("data-quote-budget-comparison-state", "NOT_COMPARABLE");
+    await expect(customerBudget).toContainText("500,000");
+    await expect(customerBudget).toContainText("520,000");
+
     await expect(customerPage.getByText(`报价版本 v${v2.version}`)).toHaveCount(0);
 
     // 5. 手动发布 v2 → 客户见 v2 → 旧标签页确认 v1 被拒

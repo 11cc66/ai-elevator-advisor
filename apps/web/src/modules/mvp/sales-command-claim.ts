@@ -1,3 +1,4 @@
+import { parseQuoteBoundBudget, type QuoteBoundBudget } from "./quote-bound-budget";
 import {
   createHash,
   createHmac,
@@ -851,6 +852,7 @@ export interface CustomerQuoteRevisionSourceVersion {
 }
 
 export interface CustomerPublishedQuote {
+  boundRequirement?: QuoteBoundBudget | null;
   projectId: string;
   publicationId: string;
   version: number;
@@ -7998,6 +8000,7 @@ function parseCustomerPublishedQuote(
   return {
     projectId: value.projectId,
     publicationId: publication.publicationId,
+    boundRequirement: parseQuoteBoundBudget(publication.boundRequirement),
     version: publication.version,
     scope: publication.scope,
     customerFacingNote: parseCustomerFacingNote(
