@@ -835,6 +835,10 @@ export const salesQualificationSchema = z.object({
   salesUserId: z.string().trim().min(1).max(128),
 });
 
+export const surveyorQualificationSchema = z.object({
+  surveyorUserId: z.string().trim().min(1).max(128),
+});
+
 export const projectReviewerRoleSchema = z.enum([
   "QUOTE_REVIEWER",
   "SURVEY_REVIEWER",
@@ -1438,6 +1442,9 @@ export type SalesHandoffReassignInput = z.infer<
 >;
 export type SalesQualificationInput = z.infer<
   typeof salesQualificationSchema
+>;
+export type SurveyorQualificationInput = z.infer<
+  typeof surveyorQualificationSchema
 >;
 export type ProjectReviewerRole = z.infer<
   typeof projectReviewerRoleSchema

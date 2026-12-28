@@ -2048,7 +2048,9 @@ SET sales_handoff.contract_evidence_sha256 = '$contractEvidenceHash';
     "69-customer-quote-bound-budget-candidate.sql",
     "70-customer-quote-bound-budget-verification.sql",
     "71-customer-quote-pending-confirmation-candidate.sql",
-    "72-customer-quote-pending-confirmation-verification.sql"
+    "72-customer-quote-pending-confirmation-verification.sql",
+    "73-surveyor-qualification-candidate.sql",
+    "74-surveyor-qualification-verification.sql"
   )
   $candidateCounter = 31
   foreach ($file in $candidateFiles) {

@@ -164,4 +164,27 @@ describe("survey field service", () => {
     expect(candidateFn).toContain('scope: "GLOBAL"');
     expect(candidateFn).toContain("projectId: null");
   });
+
+  it("ships an idempotent audited admin surveyor qualification grant", () => {
+    const grantSql = fs.readFileSync(
+      path.join(documentRoot, "73-surveyor-qualification-candidate.sql"),
+      "utf8",
+    );
+    const grantVerification = fs.readFileSync(
+      path.join(documentRoot, "74-surveyor-qualification-verification.sql"),
+      "utf8",
+    );
+    expect(grantSql).toContain("app_grant_surveyor_qualification_v1");
+    expect(grantSql).toContain("SURVEYOR_QUALIFIED");
+    expect(grantSql).toContain("project.manage");
+    expect(grantSql).toContain("surveyor.qualification.granted");
+    expect(grantSql).toContain("INVALID_SURVEYOR_USER");
+    expect(grantSql).toContain("actor_claim_consumption_scope_check");
+    expect(grantVerification).toContain(
+      "surveyor qualification command lost authorization or audit guard",
+    );
+    expect(grantVerification).toContain(
+      "SURVEYOR_QUALIFIED must not carry permission rows",
+    );
+  });
 });

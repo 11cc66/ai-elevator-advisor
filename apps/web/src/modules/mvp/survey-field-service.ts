@@ -14,9 +14,11 @@ import { prisma } from "@/server/prisma";
 import {
   canonicalFieldV2,
   canonicalJsonV3,
+  executeSurveyorQualificationCommand,
   signSalesActorClaim,
   type SalesCommandIdentity,
   type SalesCommandSigningConfig,
+  type SurveyorQualificationCommandResult,
 } from "./sales-command-claim";
 
 export type SurveyFieldReportStatus = "SUBMITTED" | "RETURNED" | "CONFIRMED";
@@ -75,6 +77,17 @@ export interface SurveyorCandidate {
   userId: string;
   name: string;
   username: string;
+}
+
+export interface SurveyorQualificationUser {
+  id: string;
+  name: string;
+  username: string;
+}
+
+export interface SurveyorQualificationInbox {
+  qualified: SurveyorQualificationUser[];
+  available: SurveyorQualificationUser[];
 }
 
 export interface PendingFieldReportReview {
@@ -751,6 +764,59 @@ export async function listSurveyorCandidates(): Promise<SurveyorCandidate[]> {
     name: user.name || user.displayUsername || user.username || user.id,
     username: user.displayUsername ?? user.username ?? user.id,
   }));
+}
+
+export async function loadSurveyorQualificationInbox(): Promise<SurveyorQualificationInbox> {
+  const users = await prisma.user.findMany({
+    where: {
+      emailVerified: true,
+      accounts: {
+        some: {
+          providerId: "credential",
+        },
+      },
+    },
+    select: {
+      id: true,
+      name: true,
+      username: true,
+      displayUsername: true,
+      roleAssignments: {
+        where: {
+          role: {
+            code: SURVEYOR_QUALIFICATION_ROLE,
+          },
+        },
+        select: {
+          id: true,
+          scope: true,
+          projectId: true,
+        },
+      },
+    },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+  });
+  const mapUser = (user: (typeof users)[number]): SurveyorQualificationUser => ({
+    id: user.id,
+    name: user.name,
+    username: user.displayUsername ?? user.username ?? user.id,
+  });
+  const hasGlobalQualification = (user: (typeof users)[number]) =>
+    user.roleAssignments.some(
+      (assignment) => assignment.scope === "GLOBAL" && assignment.projectId === null,
+    );
+  return {
+    qualified: users.filter(hasGlobalQualification).map(mapUser),
+    available: users.filter((user) => !hasGlobalQualification(user)).map(mapUser),
+  };
+}
+
+export async function grantSurveyorQualification(input: {
+  identity: SalesCommandIdentity;
+  surveyorUserId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyorQualificationCommandResult> {
+  return executeSurveyorQualificationCommand(input);
 }
 
 export async function loadSurveyorFieldTasks(
