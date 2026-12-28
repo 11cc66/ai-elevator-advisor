@@ -28,6 +28,7 @@ import {
   getSurveyFieldStatusPresentation,
   listSurveyorCandidates,
   loadSurveyFieldStatesByHandoff,
+  loadSurveyorQualificationInbox,
 } from "@/modules/mvp/survey-field-service";
 import {
   KEY_SURVEY_DIMENSION_FIELDS,
@@ -66,6 +67,7 @@ import { buildSalesWorkbenchTodos } from "@/modules/workbench/sales-workbench-to
 import { FollowUpForm } from "./follow-up-form";
 import { SalesAssignmentForm } from "./sales-assignment-form";
 import { SalesQualificationForm } from "./sales-qualification-form";
+import { SurveyorQualificationForm } from "./surveyor-qualification-form";
 import { SalesReassignmentForm } from "./sales-reassignment-form";
 import { SalesWorkbenchTodosPanel } from "./sales-workbench-todos-panel";
 import {
@@ -147,6 +149,9 @@ export default async function SalesPage() {
   );
   const qualificationInbox = canAssignSales
     ? await loadSalesQualificationInbox()
+    : null;
+  const surveyorQualificationInbox = canAssignSales
+    ? await loadSurveyorQualificationInbox()
     : null;
   const assignmentInbox =
     canAssignSales && commandConfig
@@ -372,6 +377,34 @@ export default async function SalesPage() {
             <p className="mt-3 text-xs leading-5 text-slate-500">
               已具备销售资格：
               {qualificationInbox.qualified
+                .map((user) => `${user.name}（${user.username}）`)
+                .join("、")}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+      {canAssignSales ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-6" data-surveyor-qualification-section>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-violet-800">管理员操作</p>
+              <h2 className="mt-1 text-xl font-semibold">勘察资格管理</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                勘察资格仅用于派工候选筛选，不会授予项目访问权限；派工时才授予项目勘察权限。
+              </p>
+            </div>
+            <StatusBadge
+              label={`${surveyorQualificationInbox?.qualified.length ?? 0} 个合格账号`}
+              tone="info"
+            />
+          </div>
+          <SurveyorQualificationForm
+            available={surveyorQualificationInbox?.available ?? []}
+          />
+          {surveyorQualificationInbox?.qualified.length ? (
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              已具备勘察资格：
+              {surveyorQualificationInbox.qualified
                 .map((user) => `${user.name}（${user.username}）`)
                 .join("、")}
             </p>

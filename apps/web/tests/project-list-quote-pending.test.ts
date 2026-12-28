@@ -315,3 +315,80 @@ describe("customer quote pending list SQL and page wiring", () => {
     expect(page).toContain("报价待回应");
   });
 });
+
+describe("customer quote pending confirmation exclusion (SQL 71/72)", () => {
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const readSource = (relativePath: string): string =>
+    readFileSync(path.join(root, relativePath), "utf8").replace(/\r\n/g, "\n");
+  const candidate = readSource(
+    "docs/operations/sales-handoff-persistent-binding-r1/71-customer-quote-pending-confirmation-candidate.sql",
+  );
+  const verification = readSource(
+    "docs/operations/sales-handoff-persistent-binding-r1/72-customer-quote-pending-confirmation-verification.sql",
+  );
+  const previewScript = readSource(
+    "docs/operations/old-building-mvp-preview-r1/start-preview.ps1",
+  );
+  const projectPage = readSource("apps/web/src/app/projects/[projectId]/page.tsx");
+  const quoteDraftForm = readSource(
+    "apps/web/src/app/admin/sales/[handoffId]/quote/quote-draft-form.tsx",
+  );
+  const quotePage = readSource(
+    "apps/web/src/app/admin/sales/[handoffId]/quote/page.tsx",
+  );
+
+  it("keeps the controlled signature and ACL while excluding confirmed publications", () => {
+    expect(candidate).toContain(
+      "CREATE OR REPLACE FUNCTION sales_command.app_list_customer_quote_pending_v1",
+    );
+    expect(candidate).toContain("quotation_draft_publication_response");
+    expect(candidate).toContain("quotation_draft_publication_confirmation");
+    expect(candidate).toContain('conf."publicationId" = latest_pub.publication_id');
+    expect(candidate).toContain('conf."customerUserId" = v_actor');
+    expect(candidate).toContain('resp."customerUserId" = v_actor');
+    expect(candidate).toContain("REVOKE ALL ON FUNCTION");
+    expect(candidate).toContain('TO "elevator_web_runtime_v2";');
+    expect(candidate).not.toMatch(
+      /GRANT\s+(?:SELECT|INSERT|UPDATE|DELETE)[^;]*quotation_draft/i,
+    );
+    expect(candidate).not.toContain("quotation_draft_line");
+    expect(candidate).not.toContain("totalAmountMinor");
+    expect(verification).toContain("quotation_draft_publication_confirmation");
+    expect(verification).toContain("PUBLIC can execute");
+    expect(verification).toContain("quote table privileges leaked");
+    expect(verification).toContain(
+      "CUSTOMER_QUOTE_PENDING_CONFIRMATION_VERIFICATION_PASS",
+    );
+  });
+
+  it("applies SQL 71/72 after 69/70 in the isolated preview order", () => {
+    expect(previewScript.indexOf("70-customer-quote-bound-budget-verification.sql"))
+      .toBeLessThan(previewScript.indexOf("71-customer-quote-pending-confirmation-candidate.sql"));
+    expect(previewScript.indexOf("71-customer-quote-pending-confirmation-candidate.sql"))
+      .toBeLessThan(previewScript.indexOf("72-customer-quote-pending-confirmation-verification.sql"));
+  });
+
+  it("only asks the customer to confirm an appointment that was actually proposed", () => {
+    expect(projectPage).toContain("安排勘察预约");
+    expect(projectPage).toContain("尚未提出勘察预约，等待销售安排上门时间。");
+    expect(projectPage).toContain("等待销售提出勘察预约。");
+    const confirmBranch = projectPage.indexOf('action: "确认预约时间"');
+    expect(confirmBranch).toBeGreaterThan(-1);
+    const proposedGuard = projectPage.lastIndexOf(
+      'latestCustomerAppointment?.status === "PROPOSED"',
+      confirmBranch,
+    );
+    expect(proposedGuard).toBeGreaterThan(-1);
+    expect(proposedGuard).toBeLessThan(confirmBranch);
+  });
+
+  it("labels a locked approved draft as customer-visible only when published", () => {
+    expect(quoteDraftForm).toContain("publishedVersionId?: string | null;");
+    expect(quoteDraftForm).toContain("latest.id === publishedVersionId");
+    expect(quoteDraftForm).toContain("该版本已发布，客户可见。");
+    expect(quoteDraftForm).toContain("客户仍不可见。");
+    expect(quotePage).toContain(
+      "publishedVersionId={current && currentPublication ? current.id : null}",
+    );
+  });
+});

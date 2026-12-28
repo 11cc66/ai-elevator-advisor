@@ -95,9 +95,9 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const reportRes = await surveyorCtx.request.post(`/api/survey-tasks/${dispatchId}/report`, { data: { projectId, dispatchId, arrivedAt: new Date(Date.now() - 3_600_000).toISOString(), surveyUnit: "DEMO_MOCK 广州旧楼加装勘察组", measurements: { floorCount: 8, stopCount: 7, floorHeightM: 3.2, shaftWidthMm: 1800, shaftDepthMm: 1900, pitDepthMm: 1500, overheadMm: 4000 }, pendingMaterials: "", nextStep: "DEMO_MOCK 现场记录已提交，等待审核。", attachments: [] } });
     expect(reportRes.status(), await reportRes.text()).toBe(201);
     const reportId = ((await reportRes.json()) as { reportId: string }).reportId;
-    const reviewRes = await reviewerCtx.request.post(`/api/admin/survey-field-reviews/${reportId}`, { data: { projectId, reportId, decision: "CONFIRMED", comment: "DEMO_MOCK 资料齐全。" } });
+    const reviewRes = await reviewerCtx.request.post(`/api/admin/survey-field-reviews/${reportId}`, { data: { projectId, reportId, expectedReportVersion: 1, decision: "CONFIRMED", comment: "DEMO_MOCK 资料齐全。" } });
     expect(reviewRes.status(), await reviewRes.text()).toBe(201);
-    const verificationRes = await reviewerCtx.request.post(`/api/admin/survey-field-reports/${reportId}/verification`, { data: { projectId, reportId, fields: [{ fieldKey: "floorCount", valueNumber: 8 }, { fieldKey: "stopCount", valueNumber: 7 }, { fieldKey: "floorHeightM", valueNumber: 3.2 }, { fieldKey: "shaftWidthMm", valueNumber: 1800 }, { fieldKey: "shaftDepthMm", valueNumber: 1900 }, { fieldKey: "pitDepthMm", valueNumber: 1500 }, { fieldKey: "overheadMm", valueNumber: 4000 }] } });
+    const verificationRes = await reviewerCtx.request.post(`/api/admin/survey-field-reports/${reportId}/verification`, { data: { projectId, reportId, expectedReportVersion: 1, fields: [{ fieldKey: "floorCount", valueNumber: 8 }, { fieldKey: "stopCount", valueNumber: 7 }, { fieldKey: "floorHeightM", valueNumber: 3.2 }, { fieldKey: "shaftWidthMm", valueNumber: 1800 }, { fieldKey: "shaftDepthMm", valueNumber: 1900 }, { fieldKey: "pitDepthMm", valueNumber: 1500 }, { fieldKey: "overheadMm", valueNumber: 4000 }] } });
     expect(verificationRes.status(), await verificationRes.text()).toBe(201);
     const selectionRes = await salesCtx.request.post(`/api/admin/sales/${handoffId}/survey-selection`, { data: { projectId, handoffId, reportId } });
     expect(selectionRes.status(), await selectionRes.text()).toBe(201);
@@ -148,8 +148,22 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const salesQuotePage = await salesCtx.newPage();
     salesQuotePage.setDefaultTimeout(25_000);
     await salesQuotePage.goto(`/admin/sales/${newHandoffId}/quote?projectId=${projectId}`, { waitUntil: "networkidle" });
+    const salesBudget = salesQuotePage.locator("[data-quote-budget-comparison]");
+    await expect(salesBudget).toHaveAttribute("data-quote-budget-comparison-state", "NOT_COMPARABLE");
+    await expect(salesBudget).toContainText("500,000");
+    await expect(salesBudget).toContainText("532,000");
     const compare = salesQuotePage.locator("[data-quote-version-compare]");
     await expect(compare).toBeVisible();
+    await salesQuotePage.getByRole("link", { name: "查看版本对照" }).click();
+    await expect(salesQuotePage).toHaveURL(/#quote-version-compare$/);
+    for (const width of [390, 768, 1280]) {
+      await salesQuotePage.setViewportSize({ width, height: 844 });
+      expect(await salesQuotePage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (width === 1280) {
+        await compare.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-version-compare-1280.png") });
+      }
+    }
+    await salesQuotePage.setViewportSize({ width: 390, height: 844 });
     await expect(compare.locator('[data-quote-state="editing"]')).toContainText(`v${v2.version}`);
     await expect(compare.locator('[data-quote-state="published"]')).toContainText(`v${pub1.version}`);
     await expect(compare.locator('[data-quote-state="confirmed"]')).toContainText(`v${pub1.version}`);
@@ -161,12 +175,17 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     await expect(diff).toContainText("差额 +¥12,000.00");
     await expect(diff).toContainText("总额");
     await expect(diff).toContainText("¥532,000.00");
-    await salesQuotePage.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-04b-sales-version-compare-390.png"), fullPage: false });
+    await compare.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-04b-sales-version-compare-390.png") });
     await salesQuotePage.close();
     const customerPage = await customerCtx.newPage();
     customerPage.setDefaultTimeout(25_000);
     await customerPage.goto(`/projects/${projectId}`, { waitUntil: "networkidle" });
     await expect(customerPage.getByText(`报价版本 v${pub1.version}`).first()).toBeVisible();
+    const customerBudget = customerPage.locator("[data-quote-budget-comparison]");
+    await expect(customerBudget).toHaveAttribute("data-quote-budget-comparison-state", "NOT_COMPARABLE");
+    await expect(customerBudget).toContainText("500,000");
+    await expect(customerBudget).toContainText("520,000");
+
     await expect(customerPage.getByText(`报价版本 v${v2.version}`)).toHaveCount(0);
 
     // 5. 手动发布 v2 → 客户见 v2 → 旧标签页确认 v1 被拒
@@ -220,12 +239,18 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     await customerPage.reload({ waitUntil: "networkidle" });
     const contractSection = customerPage.locator("[data-customer-signed-contract]");
     await expect(contractSection).toBeVisible();
-    const contractLink = contractSection.getByRole("link", { name: "DEMO_MOCK 已签合同.pdf" });
+    const contractLink = contractSection.getByRole("link", { name: "下载合同：DEMO_MOCK 已签合同.pdf" });
     const href = await contractLink.getAttribute("href");
     expect(href).toBeTruthy();
     const download = await customerCtx.request.get(href!);
     expect(download.status(), await download.text()).toBe(200);
-    await customerPage.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-06-customer-signed-contract-390.png"), fullPage: false });
+    const [browserDownload] = await Promise.all([
+      customerPage.waitForEvent("download"),
+      contractLink.click(),
+    ]);
+    expect(await browserDownload.failure()).toBeNull();
+    expect(fs.readFileSync(await browserDownload.path())).toEqual(PDF_BUFFER);
+    await contractSection.screenshot({ path: path.join(screenshotRoot, "industry-pilot-quote-06-customer-signed-contract-390.png") });
 
     // 7. 重复提交幂等
     const duplicate = await salesCtx.request.post(`/api/admin/sales/${newHandoffId}/signed-contract`, { data: archivePayload });
@@ -266,7 +291,7 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     expect(snapshot.surveyReportId).toBe(reportId);
     expect(snapshot.surveyReportVersion).toBe(1);
     expect(verificationCount).toBe(7);
-    console.log("SIGNED_CONTRACT_CUSTOMER", JSON.stringify({ projectId, username: customerUsername, password: customerPassword }));
+    console.log("SIGNED_CONTRACT_CUSTOMER", JSON.stringify({ projectId, username: customerUsername }));
   } finally {
     await Promise.all([customerCtx.close(), salesCtx.close(), surveyorCtx.close(), reviewerCtx.close(), adminCtx.close(), otherCustomerCtx.close(), otherSalesCtx.close()].map((p) => p.catch(() => undefined)));
     await prisma.$disconnect();

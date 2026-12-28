@@ -337,10 +337,9 @@ export function AdvisorChat({
       const synchronised = acceptServerRequirement(body.requirement, {
         preserveDirty: true,
       });
-      setConflictFields(synchronised.reviewFields);
       if (!guidedChoiceId) setText("");
       setSuccess(
-        synchronised.reviewFields.length > 0
+        synchronised.conflictFields.length > 0
           ? null
           : guidedChoiceId
             ? "已记录选择。"
@@ -959,23 +958,28 @@ export function AdvisorChat({
             <textarea
               ref={textInputRef}
               aria-label="补充楼栋情况"
-              className={`${guided ? "admin-input min-h-20" : "admin-input min-h-28"} min-w-0 flex-1`}
+              className="admin-input min-h-20 min-w-0 flex-1"
               disabled={pending}
               maxLength={4_000}
               onChange={(event) => setText(event.target.value)}
-              placeholder={guided ? "也可以直接补充，比如：住宅楼，8 层，预算 35–36 万。" : "例如：住宅旧楼加装，8层，层高约3米，预算40-50万，外装可以考虑。"}
+              placeholder="例如：住宅旧楼加装，8 层，预算 35–36 万。"
               value={text}
             />
           </div>
+          <button
+            className="admin-button mt-3"
+            disabled={pending || !text.trim()}
+            onClick={() => void send()}
+            type="button"
+          >
+            {operation === "sending" ? "顾问正在整理…" : "发送"}
+          </button>
           <div className="mt-2">
             <FormFeedback
               kind="error"
               message={errorScope === "chat" ? error : null}
             />
           </div>
-          <button className="admin-button mt-3" disabled={pending} onClick={() => void send()} type="button">
-            {operation === "sending" ? "顾问正在整理…" : "发送"}
-          </button>
         </div>
       </section>
 

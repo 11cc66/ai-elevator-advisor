@@ -361,7 +361,7 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
           response.url().endsWith("/messages"),
       );
       await customerPage
-        .getByPlaceholder(/住宅旧楼加装/)
+        .getByRole("textbox", { name: "补充楼栋情况" })
         .fill(content);
       await customerPage
         .getByRole("button", { name: "发送", exact: true })
@@ -434,6 +434,8 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
     await expect(
       customerPage.locator('input[name="budgetMax"]'),
     ).toHaveValue("360000");
+    await expect(customerPage.getByText("以下字段需要你核对", { exact: false })).toHaveCount(0);
+    await expect(customerPage.getByRole("button", { name: "上传资料", exact: true })).toBeVisible();
     await customerPage.screenshot({
       path: path.join(
         screenshotRoot,
@@ -441,6 +443,14 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
       ),
       fullPage: true,
     });
+    for (const width of [390, 768, 1280]) {
+      await customerPage.setViewportSize({ width, height: 844 });
+      expect(await customerPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (width === 1280) {
+        await customerPage.screenshot({ path: path.join(screenshotRoot, "01-ai-budget-range-1280.png") });
+      }
+    }
+    await customerPage.setViewportSize({ width: 390, height: 844 });
 
     const secondTurn = await sendAdvisorMessage(
       "建筑 8 层，实际停 7 站。",
@@ -834,6 +844,13 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
       `#sales-appointment-${handoffId}`,
     );
     await expect(appointmentSection).toBeVisible();
+    const screening = salesPage.locator(`#sales-handoff-${handoffId} [data-sales-screening-summary="AVAILABLE"]`);
+    const candidate = screening.locator("[data-screening-candidate]").first();
+    await expect(candidate).toBeHidden();
+    const screeningToggle = screening.locator("summary", { hasText: "候选初筛依据" });
+    await screeningToggle.click();
+    await expect(candidate).toBeVisible();
+    await screeningToggle.click();
     const followUp = salesPage.locator(`#sales-follow-up-${handoffId}`);
     await followUp.locator('select[name="status"]').selectOption("CUSTOMER_RESPONDED");
     await followUp.getByPlaceholder("联系结果").fill("DEMO_MOCK 客户表示有加装意向，愿意上门勘察");
@@ -879,6 +896,7 @@ test("elder demo MVP walks one Guangzhou old-building project from first use to 
     const appointmentId = (
       (await proposalResponse.json()) as { appointmentId: string }
     ).appointmentId;
+    await expect(appointmentSection).toContainText("当前预约正在等待客户确认");
     await salesPage.screenshot({
       path: path.join(
         screenshotRoot,

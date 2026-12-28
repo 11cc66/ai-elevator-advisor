@@ -59,6 +59,7 @@ model User {
   surveyChecklistItemsReceived  SurveyAttendanceChecklistItem[]     @relation("SurveyChecklistReceivedBy")
   surveyDocumentSubmissions     SurveyDocumentSubmission[]          @relation("SurveyDocumentSubmittedBy")
   surveyDocumentReviews         SurveyDocumentReview[]              @relation("SurveyDocumentReviewedBy")
+  surveyReportSnapshots         SurveyFieldReportSnapshot[]
   quotationDraftsCreated        QuotationDraft[]                    @relation("QuotationDraftCreatedBy")
   quotationDraftVersionsCreated QuotationDraftVersion[]             @relation("QuotationDraftVersionCreatedBy")
   quotationDraftRevisionsCreated QuotationDraftRevision[]           @relation("QuotationRevisionCreatedBy")
@@ -1987,11 +1988,32 @@ model SurveyFieldReport {
   submittedAt      DateTime @default(now()) @db.Timestamptz(6)
   createdAt        DateTime @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+  snapshots        SurveyFieldReportSnapshot[]
 
   @@unique([id, projectId])
   @@index([projectId, status])
   @@index([surveyorUserId, createdAt])
   @@map("survey_field_report")
+}
+
+model SurveyFieldReportSnapshot {
+  projectId       String
+  reportId        String
+  version         Int
+  surveyorUserId  String
+  surveyUnit      String   @db.VarChar(120)
+  arrivedAt       DateTime @db.Timestamptz(6)
+  submittedAt     DateTime @db.Timestamptz(6)
+  measurements    Json
+  note            String?
+  pendingMaterials String
+  nextStep        String
+  attachments     Json
+  report          SurveyFieldReport @relation(fields: [reportId, projectId], references: [id, projectId], onDelete: Restrict, onUpdate: NoAction)
+  surveyor        User @relation(fields: [surveyorUserId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([projectId, reportId, version])
+  @@map("survey_field_report_snapshot")
 }
 
 model SurveyFieldReportReview {

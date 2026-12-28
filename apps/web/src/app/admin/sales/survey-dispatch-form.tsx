@@ -90,25 +90,34 @@ export function SurveyDispatchForm({
           只把客户已确认的这次预约派给一名勘察人员；派工后由该账号在自己的待办里完成现场记录。
         </p>
       </div>
-      <label className="block text-sm">
-        <span className="text-xs font-medium text-slate-700">勘察人员</span>
-        <select
-          className="admin-input mt-1"
-          disabled={pending}
-          name="surveyorUserId"
-          required
-          defaultValue=""
+      {candidates.length === 0 ? (
+        <p
+          className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-800"
+          data-survey-dispatch-empty
         >
-          <option disabled value="">
-            请选择勘察人员
-          </option>
-          {candidates.map((candidate) => (
-            <option key={candidate.userId} value={candidate.userId}>
-              {candidate.name}（{candidate.username}）
+          当前没有具备勘察资格的有效账号，无法派工。请先由管理员为勘察人员授予勘察资格。
+        </p>
+      ) : (
+        <label className="block text-sm">
+          <span className="text-xs font-medium text-slate-700">勘察人员</span>
+          <select
+            className="admin-input mt-1"
+            disabled={pending}
+            name="surveyorUserId"
+            required
+            defaultValue=""
+          >
+            <option disabled value="">
+              请选择勘察人员
             </option>
-          ))}
-        </select>
-      </label>
+            {candidates.map((candidate) => (
+              <option key={candidate.userId} value={candidate.userId}>
+                {candidate.name}（{candidate.username}）
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="block text-sm">
         <span className="text-xs font-medium text-slate-700">派工说明（可选）</span>
         <input
@@ -121,7 +130,7 @@ export function SurveyDispatchForm({
       </label>
       <button
         className="admin-button min-h-11 justify-self-start"
-        disabled={pending}
+        disabled={pending || candidates.length === 0}
         type="submit"
       >
         {pending ? "正在派工…" : "派工给勘察人员"}

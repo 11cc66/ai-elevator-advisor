@@ -34,7 +34,9 @@ import {
   loadSalesQuoteConfirmationState,
   loadSalesQuoteResponseState,
 } from "@/modules/mvp/quote-draft-service";
-import { listSelectionRuns } from "@/modules/mvp/store";
+import { getRequirementById, listSelectionRuns } from "@/modules/mvp/store";
+import { resolveSalesQuoteBoundBudget } from "@/modules/mvp/quote-bound-budget";
+import { QuoteBoundBudgetSummary } from "@/components/quote-bound-budget-summary";
 import {
   executeSalesCurrentHandoffReadCommand,
   newSalesCommandRequestId,
@@ -163,6 +165,14 @@ export default async function QuoteDraftPage({
     config,
   });
   const current = draft?.currentVersion ?? null;
+  const quoteBoundBudget = draft && draft.projectId === projectId && draft.handoffId === handoffId
+    ? resolveSalesQuoteBoundBudget({
+        projectId,
+        requirementId: draft.requirementId,
+        requirementVersion: draft.requirementVersion,
+        requirement: await getRequirementById({ projectId, requirementId: draft.requirementId }),
+      })
+    : null;
   let selectionBasis: ReturnType<
     typeof buildQuoteSelectionBasis
   > | null = null;
@@ -351,6 +361,14 @@ export default async function QuoteDraftPage({
             本页面仅用于演示销售内部报价草稿。金额由服务端按分类重新核算，
             不构成正式报价、审核结论或采购依据。
           </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Link className="admin-button-secondary inline-flex items-center" href="#quote-draft-form">
+              前往报价草稿
+            </Link>
+            <Link className="admin-button-secondary inline-flex items-center" href="#quote-version-compare">
+              查看版本对照
+            </Link>
+          </div>
         </div>
         {statusPresentation ? (
           <StatusBadge
@@ -366,7 +384,15 @@ export default async function QuoteDraftPage({
         <AdoptedConfigurationSummary
           configuration={current.selectedConfiguration}
           dataScope="SALES"
-          emptyText="本版尚未指定配置（可选；在下方显式选择后保存新版本）。"
+          emptyText="本版尚未指定配置（可选）；未指定时该报价仅作参考报价，不代表已选定方案或工程适配结论；在下方显式选择后保存新版本。"
+        />
+      ) : null}
+
+      {current ? (
+        <QuoteBoundBudgetSummary
+          budget={quoteBoundBudget}
+          totalAmountMinor={current.totalAmountMinor}
+          currency={current.currency}
         />
       ) : null}
 
@@ -424,6 +450,7 @@ export default async function QuoteDraftPage({
           handoffId={handoffId}
           key={draft?.currentVersion?.id ?? "new-quote"}
           projectId={projectId}
+          publishedVersionId={current && currentPublication ? current.id : null}
         />
       </section>
 
@@ -588,8 +615,9 @@ export default async function QuoteDraftPage({
       ) : null}
 
       <section
-        className="rounded-2xl border border-violet-200 bg-white p-6"
+        className="scroll-mt-6 rounded-2xl border border-violet-200 bg-white p-4 sm:p-6"
         data-quote-version-compare
+        id="quote-version-compare"
       >
         <h2 className="text-lg font-semibold">报价版本对照</h2>
         <p className="mt-1 text-sm text-slate-500">

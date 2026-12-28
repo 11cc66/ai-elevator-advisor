@@ -60,11 +60,13 @@ export function QuoteDraftForm({
   handoffId,
   draft,
   configurationOptions,
+  publishedVersionId = null,
 }: {
   projectId: string;
   handoffId: string;
   draft: QuoteDraftView | null;
   configurationOptions: QuoteConfigurationOption[];
+  publishedVersionId?: string | null;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState<"save" | "submit" | null>(null);
@@ -223,7 +225,9 @@ export function QuoteDraftForm({
       ) : null}
       {latest?.status === "INTERNAL_REVIEW_APPROVED" ? (
         <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-950">
-          当前版本已通过内部审核并锁定，不能再生成替代草稿。客户仍不可见。
+          {latest.id === publishedVersionId
+            ? "当前版本已通过内部审核并锁定，不能再生成替代草稿。该版本已发布，客户可见。"
+            : "当前版本已通过内部审核并锁定，不能再生成替代草稿。客户仍不可见。"}
         </p>
       ) : null}
       {latest?.revision ? (

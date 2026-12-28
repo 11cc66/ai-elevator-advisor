@@ -184,6 +184,12 @@ export async function saveSurveyFieldVerification(input: {
   if (!report) {
     throw new AppError("SURVEY_FIELD_REPORT_NOT_FOUND", "现场记录不存在。", 404);
   }
+  if (report.surveyorUserId === input.actor.userId) {
+    throw new AppError("SURVEY_FIELD_SELF_REVIEW_FORBIDDEN", "不能复核自己提交的现场记录。", 403);
+  }
+  if (report.version !== input.data.expectedReportVersion) {
+    throw new AppError("SURVEY_FIELD_REPORT_VERSION_STALE", "现场记录已有新版本，请刷新后复核。", 409);
+  }
   if (report.status !== "CONFIRMED") {
     throw new AppError(
       "SURVEY_FIELD_REPORT_NOT_CONFIRMED",

@@ -97,15 +97,24 @@ describe("survey field service", () => {
       projectId: "project-1",
       reportId: "report-1",
       decision: "CONFIRMED",
+      expectedReportVersion: 1,
       comment: undefined,
     });
     const returned = buildSurveyFieldReviewPayload({
       projectId: "project-1",
       reportId: "report-1",
       decision: "RETURNED",
+      expectedReportVersion: 1,
       comment: "请补充井道净深。",
     });
     expect(confirmed).not.toBe(returned);
+    expect(confirmed).not.toBe(buildSurveyFieldReviewPayload({
+      projectId: "project-1",
+      reportId: "report-1",
+      decision: "CONFIRMED",
+      expectedReportVersion: 2,
+      comment: undefined,
+    }));
   });
 
   it("ships failing-closed database commands and verification", () => {
@@ -125,5 +134,57 @@ describe("survey field service", () => {
     expect(sql).toContain("SURVEY_FIELD_REPORT_SUBMIT");
     expect(sql).toContain("SURVEY_FIELD_REPORT_REVIEW");
     expect(sql).toContain("DROP CONSTRAINT actor_claim_consumption_operation_check");
+  });
+
+  it("gates dispatch on a current valid surveyor qualification", () => {
+    expect(sql).toContain("SURVEYOR_QUALIFIED");
+    expect(sql).toContain("INVALID_SURVEYOR_USER");
+    expect(sql).toContain("v_surveyor_qualified IS NOT TRUE");
+    expect(sql).toContain("qualification.scope='GLOBAL'");
+    expect(sql).toContain('qualification."projectId" IS NULL');
+    expect(sql).toContain('u."emailVerified"=true');
+    expect(verification).toContain(
+      "survey dispatch command lost surveyor qualification guard",
+    );
+  });
+
+  it("filters dispatch candidates to qualified active surveyors", () => {
+    const service = fs.readFileSync(
+      path.resolve(process.cwd(), "src/modules/mvp/survey-field-service.ts"),
+      "utf8",
+    );
+    const start = service.indexOf("export async function listSurveyorCandidates");
+    const end = service.indexOf("export async function loadSurveyorFieldTasks");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const candidateFn = service.slice(start, end);
+    expect(candidateFn).toContain("emailVerified: true");
+    expect(candidateFn).toContain('providerId: "credential"');
+    expect(candidateFn).toContain("SURVEYOR_QUALIFICATION_ROLE");
+    expect(candidateFn).toContain('scope: "GLOBAL"');
+    expect(candidateFn).toContain("projectId: null");
+  });
+
+  it("ships an idempotent audited admin surveyor qualification grant", () => {
+    const grantSql = fs.readFileSync(
+      path.join(documentRoot, "73-surveyor-qualification-candidate.sql"),
+      "utf8",
+    );
+    const grantVerification = fs.readFileSync(
+      path.join(documentRoot, "74-surveyor-qualification-verification.sql"),
+      "utf8",
+    );
+    expect(grantSql).toContain("app_grant_surveyor_qualification_v1");
+    expect(grantSql).toContain("SURVEYOR_QUALIFIED");
+    expect(grantSql).toContain("project.manage");
+    expect(grantSql).toContain("surveyor.qualification.granted");
+    expect(grantSql).toContain("INVALID_SURVEYOR_USER");
+    expect(grantSql).toContain("actor_claim_consumption_scope_check");
+    expect(grantVerification).toContain(
+      "surveyor qualification command lost authorization or audit guard",
+    );
+    expect(grantVerification).toContain(
+      "SURVEYOR_QUALIFIED must not carry permission rows",
+    );
   });
 });

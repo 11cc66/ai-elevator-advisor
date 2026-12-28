@@ -5,7 +5,7 @@ import { loadActor } from "@/modules/access/actor";
 import { PERMISSIONS } from "@/modules/access/permissions";
 import { hasPermissionInAnyScope } from "@/modules/access/policy";
 import { requirePageSession } from "@/modules/auth/page-session";
-import { loadPendingSurveyFieldReviews } from "@/modules/mvp/survey-field-service";
+import { loadPendingSurveyFieldReviews, loadSurveyReportHistory } from "@/modules/mvp/survey-field-service";
 import { loadConfirmedReportsForVerification } from "@/modules/mvp/post-survey-selection-service";
 
 import { SurveyFieldReviewForm } from "./survey-field-review-form";
@@ -29,9 +29,10 @@ export default async function SurveyFieldReviewListPage() {
   if (!hasPermissionInAnyScope(actor, PERMISSIONS.SURVEY_REVIEW)) {
     redirect("/admin/forbidden");
   }
-  const [pending, confirmed] = await Promise.all([
+  const [pending, confirmed, history] = await Promise.all([
     loadPendingSurveyFieldReviews(actor),
     loadConfirmedReportsForVerification(actor),
+    loadSurveyReportHistory(actor),
   ]);
 
   return (
@@ -78,7 +79,21 @@ export default async function SurveyFieldReviewListPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">附件数</dt>
-                  <dd>{review.attachmentCount} 个原始附件</dd>
+                  <dd>
+                    {review.attachments.length} 个原始附件
+                    <ul className="mt-1 space-y-1">
+                      {review.attachments.map((attachment) => (
+                        <li key={attachment.fileVersionId}>
+                          <a
+                            className="break-all text-violet-800 underline underline-offset-4"
+                            href={`/api/projects/${encodeURIComponent(review.projectId)}/files/${encodeURIComponent(attachment.fileId)}/versions/${encodeURIComponent(attachment.fileVersionId)}/content?surveyReportId=${encodeURIComponent(review.reportId)}&surveyReportVersion=${review.version}`}
+                          >
+                            下载原始附件：{attachment.displayName}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </dd>
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-xs text-slate-500">现场实测数据</dt>
@@ -106,6 +121,7 @@ export default async function SurveyFieldReviewListPage() {
               <SurveyFieldReviewForm
                 projectId={review.projectId}
                 reportId={review.reportId}
+                reportVersion={review.version}
               />
             </li>
           ))}
@@ -124,7 +140,7 @@ export default async function SurveyFieldReviewListPage() {
           </p>
         ) : (
           <ul className="grid gap-4">
-            {confirmed.map((report) => (
+              {confirmed.map((report) => (
               <li
                 className="rounded-2xl border border-slate-200 bg-white p-5"
                 data-survey-verification={report.reportId}
@@ -170,6 +186,7 @@ export default async function SurveyFieldReviewListPage() {
                     measurements={report.measurements}
                     projectId={report.projectId}
                     reportId={report.reportId}
+                    reportVersion={report.reportVersion}
                     verifiedValues={Object.fromEntries(
                       report.verifiedFields.map((field) => [
                         field.fieldKey,
@@ -186,6 +203,55 @@ export default async function SurveyFieldReviewListPage() {
             ))}
           </ul>
         )}
+      </section>
+      <section className="space-y-3" aria-labelledby="survey-report-history-heading">
+        <h2 className="text-xl font-semibold" id="survey-report-history-heading">勘察报告版本历史</h2>
+        {history.map((report) => (
+          <article className="space-y-2 rounded-xl border border-slate-200 bg-white p-4" data-survey-report-history={report.id} key={report.id}>
+            <h3 className="font-semibold">{report.projectName}</h3>
+            {report.history.map(({ version, snapshot, decisions }) => (
+              <details className="rounded-lg border border-slate-200 p-3" data-survey-history-version={version} key={version}>
+                <summary className="cursor-pointer font-medium">
+                  报告 v{version} · {version === report.version ? "当前版本" : "历史版本"}
+                </summary>
+                {snapshot ? (
+                  <div className="mt-3 space-y-2 break-words text-sm">
+                    <p>勘察人员 {snapshot.surveyorName} · {snapshot.surveyUnit}</p>
+                    <p>到场 {snapshot.arrivedAt.toLocaleString("zh-CN")} · 提交 {snapshot.submittedAt.toLocaleString("zh-CN")}</p>
+                    <ul className="grid gap-1 sm:grid-cols-2">
+                      {MEASUREMENT_LABELS.map(({ key, label, unit }) => {
+                        const value = snapshot.measurements[key];
+                        return <li key={key}>{label}：{typeof value === "number" ? `${value} ${unit}` : "未填写"}</li>;
+                      })}
+                    </ul>
+                    <p>备注：{snapshot.note || "无"}</p>
+                    <p>待补资料：{snapshot.pendingMaterials || "无"}</p>
+                    <p>下一步安排：{snapshot.nextStep}</p>
+                    <ul className="space-y-1">
+                      {snapshot.attachments.map((attachment) => (
+                        <li key={attachment.fileVersionId}>
+                          <a className="break-all text-violet-800 underline"
+                            href={`/api/projects/${encodeURIComponent(report.projectId)}/files/${encodeURIComponent(attachment.fileId)}/versions/${encodeURIComponent(attachment.fileVersionId)}/content?surveyReportId=${encodeURIComponent(report.id)}&surveyReportVersion=${version}`}
+                          >下载原始附件：{attachment.displayName}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-amber-900">此版本正文在启用历史快照前已被覆盖，无法恢复正文及其附件版本关联。</p>
+                )}
+                <ul className="mt-3 space-y-1 text-sm">
+                  {decisions.map((decision) => (
+                    <li key={decision.id}>
+                      {decision.decision === "CONFIRMED" ? "审核通过" : "退回补充"} · {decision.reviewerName} · {decision.createdAt.toLocaleString("zh-CN")}
+                      {decision.comment ? ` · ${decision.comment}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ))}
+          </article>
+        ))}
       </section>
     </div>
   );

@@ -1,3 +1,4 @@
+import { QuoteBoundBudgetSummary } from "@/components/quote-bound-budget-summary";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -418,8 +419,27 @@ export default async function CustomerProjectPage({
     customerQuotePublication?.state === "UNAVAILABLE";
   const customerPublishedQuoteChange =
     buildCustomerPublishedQuoteChange(customerPublishedQuote);
+  const currentQuoteConfirmation = customerPublishedQuote?.confirmation;
+  const currentSignedContract = currentQuoteConfirmation
+    ? customerSignedContracts.find(
+        (archive) =>
+          archive.quotePublicationId === customerPublishedQuote?.publicationId &&
+          archive.quoteConfirmationId === currentQuoteConfirmation.id &&
+          archive.quoteVersionId === currentQuoteConfirmation.versionId,
+      )
+    : undefined;
   const customerJourneyNext = (() => {
-    if (latestCustomerAppointment?.status === "RESCHEDULE_REQUESTED") {
+    if (currentSignedContract) {
+      return {
+        owner: "已完成",
+        needsCustomer: false,
+        action: "查看已签合同",
+        note: "已签合同已归档并发布。",
+        href: "#signed-contract",
+        linkLabel: "打开已签合同",
+      };
+    }
+    if (!customerFieldSurvey && latestCustomerAppointment?.status === "RESCHEDULE_REQUESTED") {
       return {
         owner: "销售",
         needsCustomer: false,
@@ -429,13 +449,23 @@ export default async function CustomerProjectPage({
         linkLabel: "查看预约" as string | null,
       };
     }
-    if (!appointmentConfirmed) {
+    if (!customerFieldSurvey && latestCustomerAppointment?.status === "PROPOSED") {
       return {
         owner: "客户",
         needsCustomer: true,
         action: "确认预约时间",
         note: "请在「勘察预约」区确认时间或请求改期。",
         href: "#survey-appointment",
+        linkLabel: null as string | null,
+      };
+    }
+    if (!customerFieldSurvey && !appointmentConfirmed) {
+      return {
+        owner: "销售",
+        needsCustomer: false,
+        action: "安排勘察预约",
+        note: "尚未提出勘察预约，等待销售安排上门时间。",
+        href: null as string | null,
         linkLabel: null as string | null,
       };
     }
@@ -489,7 +519,7 @@ export default async function CustomerProjectPage({
         linkLabel: null as string | null,
       };
     }
-    if (customerSignedContracts.length === 0) {
+    if (!customerPublishedQuote.confirmation) {
       return {
         owner: "客户",
         needsCustomer: true,
@@ -500,12 +530,12 @@ export default async function CustomerProjectPage({
       };
     }
     return {
-      owner: "已完成",
+      owner: "销售",
       needsCustomer: false,
-      action: "查看已签合同",
-      note: "已签合同已归档并发布。",
-      href: "#signed-contract",
-      linkLabel: "打开已签合同",
+      action: "归档已签合同",
+      note: "你已确认本版报价，等待销售归档并发布。",
+      href: "#published-quote",
+      linkLabel: "查看已确认报价",
     };
   })();
   const customerNextAction = !canManageSales
@@ -693,7 +723,43 @@ export default async function CustomerProjectPage({
                     data-selection-run-id={run.id}
                     key={run.id}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    {run.result.recommendations.length === 0 &&
+                    (excludedCandidates.length > 0 ||
+                      (run.result.overBudgetCandidates ?? []).length > 0) ? (
+                      <div
+                        className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"
+                        data-selection-no-recommendation
+                      >
+                        <p className="font-semibold">本次没有推荐型号</p>
+                        {excludedCandidates.length > 0 ? (
+                          <p>
+                            {excludedCandidates.length} 款因实测尺寸冲突被排除（现场实测尺寸与候选要求不一致）。
+                          </p>
+                        ) : null}
+                        {(run.result.overBudgetCandidates ?? []).length > 0 ? (
+                          <p>
+                            {(run.result.overBudgetCandidates ?? [])
+                              .map((candidate) => {
+                                const price = candidate.product.price;
+                                const low = price?.minimumAmount ?? price?.maximumAmount;
+                                const high = price?.maximumAmount ?? price?.minimumAmount;
+                                const priceText =
+                                  price && low !== undefined
+                                    ? price.priceScope === "WHOLE_ITEM"
+                                      ? `整项参考价 ¥${low.toLocaleString("zh-CN")}${high !== undefined && high !== low ? `–¥${high.toLocaleString("zh-CN")}` : ""}（${price.validityStatus ?? "参考"}）`
+                                      : `参考价 ¥${low.toLocaleString("zh-CN")} 起（非整项口径）`
+                                    : "价格待核实";
+                                return `${candidate.product.modelCode}${candidate.product.configurationCode ? ` ${candidate.product.configurationCode}` : ""}：${priceText}`;
+                              })
+                              .join("；")}
+                            —— 超出参考预算，不作为推荐。
+                          </p>
+                        ) : null}
+                        <p className="mt-1">
+                          下一步：补充现场测量、调整需求条件，或提交销售跟进由顾问协助确认。
+                        </p>
+                      </div>
+                    ) : null}                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-semibold">初步匹配结果</p>
                         <StatusBadge
@@ -1106,6 +1172,19 @@ export default async function CustomerProjectPage({
                   </dd>
                 </div>
               </dl>
+              {customerPublishedQuote.selectedConfiguration === null ? (
+                <p
+                  className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                  data-quote-no-config-notice
+                >
+                  本版报价未指定设备配置：仅供参考，不代表已选定方案或工程适配结论。
+                </p>
+              ) : null}
+              <QuoteBoundBudgetSummary
+                budget={customerPublishedQuote.boundRequirement}
+                totalAmountMinor={customerPublishedQuote.totalAmountMinor}
+                currency={customerPublishedQuote.currency}
+              />
               {customerPublishedQuoteChange ? (
                 <CustomerPublishedQuoteChangeSummary
                   change={customerPublishedQuoteChange.change}
@@ -1209,10 +1288,14 @@ export default async function CustomerProjectPage({
             </p>
             <ol className="mt-3 grid gap-2 text-sm">
               <li data-journey-stage="SURVEY">
-                <span className="font-medium">待勘察：</span>
-                {appointmentConfirmed
-                  ? "预约已确认，等待销售派工与勘察。"
-                  : "等待客户确认预约时间。"}
+                <span className="font-medium">勘察安排：</span>
+                {customerFieldSurvey
+                  ? "已派工，现场进度见下方。"
+                  : appointmentConfirmed
+                    ? "预约已确认，等待销售派工与勘察。"
+                    : latestCustomerAppointment?.status === "PROPOSED"
+                      ? "等待客户确认预约时间。"
+                      : "等待销售提出勘察预约。"}
               </li>
               <li data-journey-stage="DOC_REVIEW">
                 <span className="font-medium">资料核对：</span>
@@ -1221,46 +1304,57 @@ export default async function CustomerProjectPage({
                   : "尚未派工。"}
               </li>
               <li data-journey-stage="PLAN">
-                <span className="font-medium">方案待确认：</span>
+                <span className="font-medium">选型方案：</span>
                 {selectionRunCount > 1
-                  ? "已基于勘察结果生成勘察后方案，等待报价。"
+                  ? "已基于勘察结果生成勘察后方案。"
                   : "勘察资料核对后可基于实测结果重新选型。"}
               </li>
               <li data-journey-stage="QUOTE">
-                <span className="font-medium">报价待回应：</span>
+                <span className="font-medium">报价：</span>
                 {customerPublishedQuote
-                  ? `已发布报价版本 v${customerPublishedQuote.version}，请在下方查看并确认。`
+                  ? customerPublishedQuote.confirmation
+                    ? `你已确认报价版本 v${customerPublishedQuote.version}。`
+                    : `已发布报价版本 v${customerPublishedQuote.version}，请查看并确认。`
                   : "等待销售发布报价。"}
               </li>
               <li data-journey-stage="CONTRACT">
-                <span className="font-medium">合同已归档：</span>
-                {customerSignedContracts.length > 0
-                  ? "已签合同已归档并发布，可在下方查看。"
-                  : "待销售归档已签合同并发布。"}
+                <span className="font-medium">合同归档：</span>
+                {currentSignedContract
+                  ? "当前报价对应的已签合同已归档并发布。"
+                  : customerSignedContracts.length > 0
+                    ? "下方有历史合同，当前报价尚未归档。"
+                    : "待销售归档已签合同并发布。"}
               </li>
             </ol>
           </section>
           {customerSignedContracts.length > 0 ? (
             <section
-              className="rounded-2xl border border-emerald-200 bg-white p-5"
+              className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
               data-customer-signed-contract
               id="signed-contract"
             >
               <h2 className="text-lg font-semibold">已签合同</h2>
-              <ul className="mt-2 grid gap-2 text-sm">
+              <ul className="mt-3 divide-y divide-slate-200 text-sm">
                 {customerSignedContracts.map((archive) => (
-                  <li key={archive.id}>
+                  <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={archive.id}>
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <p className="font-medium">{archive.displayName}</p>
+                      {archive.quotePublicationId !== customerPublishedQuote?.publicationId ? (
+                        <p className="mt-1 text-xs text-slate-600">历史报价合同</p>
+                      ) : null}
+                      {archive.publishedAt ? (
+                        <p className="mt-1 text-xs text-slate-600">
+                          发布时间 {archive.publishedAt.toLocaleString("zh-CN")}
+                        </p>
+                      ) : null}
+                    </div>
                     <a
-                      className="text-violet-800 underline underline-offset-4"
+                      aria-label={`下载合同：${archive.displayName}`}
+                      className="admin-button-secondary inline-flex items-center"
                       href={`/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(archive.fileId)}/versions/${encodeURIComponent(archive.fileVersionId)}/content`}
                     >
-                      {archive.displayName}
+                      下载合同
                     </a>
-                    <span className="ml-2 text-xs text-slate-500">
-                      {archive.publishedAt
-                        ? `发布时间 ${archive.publishedAt.toLocaleString("zh-CN")}`
-                        : ""}
-                    </span>
                   </li>
                 ))}
               </ul>
@@ -1268,7 +1362,8 @@ export default async function CustomerProjectPage({
                 已签合同按已确认的报价版本归档，仅展示经销售发布给客户的版本。
               </p>
             </section>
-          ) : null}          {customerFieldSurvey ? (
+          ) : null}
+          {customerFieldSurvey ? (
             <section
               className="scroll-mt-6 rounded-2xl border border-violet-200 bg-white p-5"
               data-field-survey-progress

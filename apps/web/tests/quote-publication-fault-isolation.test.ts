@@ -149,6 +149,31 @@ describe("quote publication command fault isolation", () => {
     });
   });
 
+  it("parses only the published quote's bound budget, not unrelated fields", async () => {
+    const payload = publishedPayload();
+    mocks.queryRaw.mockResolvedValue([{ outcome: "OK", payload: {
+      ...payload,
+      latestRequirement: { budgetMax: 600_000 },
+      publication: {
+        ...payload.publication,
+        boundRequirement: {
+          requirementId: "DEMO-original",
+          requirementVersion: 2,
+          budgetMinYuan: 350_000,
+          budgetMaxYuan: 360_000,
+        },
+      },
+    } }]);
+    const result = await loadCustomerPublishedQuoteState({ identity, projectId, config });
+    expect(result.quote?.boundRequirement).toEqual({
+      requirementId: "DEMO-original", requirementVersion: 2,
+      budgetMinYuan: 350_000, budgetMaxYuan: 360_000,
+    });
+    mocks.queryRaw.mockResolvedValue([{ outcome: "OK", payload }]);
+    const oldReceipt = await loadCustomerPublishedQuoteState({ identity, projectId, config });
+    expect(oldReceipt.quote?.boundRequirement).toBeNull();
+  });
+
   it("does not hide a missing unrelated sales command", async () => {
     const unrelated = missingCommandError("app_get_sales_handoff_context_v2");
     mocks.queryRaw.mockRejectedValue(unrelated);

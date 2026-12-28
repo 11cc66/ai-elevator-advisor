@@ -1,3 +1,4 @@
+import { parseQuoteBoundBudget, type QuoteBoundBudget } from "./quote-bound-budget";
 import {
   createHash,
   createHmac,
@@ -220,6 +221,12 @@ export interface SalesHandoffReassignCommandResult {
 export interface SalesQualificationCommandResult {
   outcome: "OK";
   salesUserId: string;
+  replayed: boolean;
+}
+
+export interface SurveyorQualificationCommandResult {
+  outcome: "OK";
+  surveyorUserId: string;
   replayed: boolean;
 }
 
@@ -851,6 +858,7 @@ export interface CustomerQuoteRevisionSourceVersion {
 }
 
 export interface CustomerPublishedQuote {
+  boundRequirement?: QuoteBoundBudget | null;
   projectId: string;
   publicationId: string;
   version: number;
@@ -1083,6 +1091,12 @@ interface SalesHandoffReassignCommandRow {
 interface SalesQualificationCommandRow {
   outcome: string;
   salesUserId: string | null;
+  replayed: boolean;
+}
+
+interface SurveyorQualificationCommandRow {
+  outcome: string;
+  surveyorUserId: string | null;
   replayed: boolean;
 }
 
@@ -1863,6 +1877,15 @@ export function buildSalesQualificationPayload(input: {
   ].join("|");
 }
 
+export function buildSurveyorQualificationPayload(input: {
+  surveyorUserId: string;
+}): string {
+  return [
+    canonicalFieldV2("SURVEYOR_QUALIFY"),
+    canonicalFieldV2(input.surveyorUserId),
+  ].join("|");
+}
+
 export function buildProjectReviewerPayload(input: {
   operation: "PROJECT_REVIEWER_ASSIGN" | "PROJECT_REVIEWER_REVOKE";
   projectId: string;
@@ -2136,6 +2159,7 @@ export function signSalesActorClaim(input: {
     | "SALES_ASSIGN"
     | "SALES_HANDOFF_REASSIGN"
     | "SALES_QUALIFY"
+    | "SURVEYOR_QUALIFY"
     | "PROJECT_REVIEWER_ASSIGN"
     | "PROJECT_REVIEWER_REVOKE"
     | "CUSTOMER_HANDOFF_PROGRESS"
@@ -2404,6 +2428,14 @@ function mapRejectedCommand(
     throw new AppError(
       "SALES_ASSIGNMENT_TARGET_INVALID",
       "所选账号不具备有效销售资格。",
+      409,
+      receipt,
+    );
+  }
+  if (outcome === "INVALID_SURVEYOR_USER") {
+    throw new AppError(
+      "SURVEYOR_QUALIFICATION_TARGET_INVALID",
+      "所选账号不是当前有效的可授予勘察资格账号。",
       409,
       receipt,
     );
@@ -4033,6 +4065,65 @@ export async function executeSalesQualificationCommand(input: {
     )
   `;
   return mapSalesQualificationRow(rows[0]);
+}
+
+export function mapSurveyorQualificationRow(
+  row: SurveyorQualificationCommandRow | undefined,
+): SurveyorQualificationCommandResult {
+  if (!row) {
+    throw new AppError(
+      "SALES_COMMAND_RESULT_UNKNOWN",
+      "勘察资格命令没有返回结果。",
+      503,
+    );
+  }
+  if (row.outcome !== "OK") {
+    return mapRejectedCommand(row.outcome, null, {
+      outcome: row.outcome,
+      surveyorUserId: row.surveyorUserId,
+      replayed: row.replayed,
+    });
+  }
+  if (!row.surveyorUserId) {
+    throw new AppError(
+      "SALES_COMMAND_RECEIPT_INVALID",
+      "勘察资格命令成功回执字段不完整。",
+      503,
+    );
+  }
+  return {
+    outcome: "OK",
+    surveyorUserId: row.surveyorUserId,
+    replayed: row.replayed,
+  };
+}
+
+export async function executeSurveyorQualificationCommand(input: {
+  identity: SalesCommandIdentity;
+  surveyorUserId: string;
+  config: SalesCommandSigningConfig;
+}): Promise<SurveyorQualificationCommandResult> {
+  const payloadCanonical = buildSurveyorQualificationPayload(input);
+  const signed = signSalesActorClaim({
+    operation: "SURVEYOR_QUALIFY",
+    projectId: null,
+    objectId: "SURVEYOR_QUALIFY",
+    identity: input.identity,
+    payloadCanonical,
+    config: input.config,
+  });
+  const rows = await prisma.$queryRaw<SurveyorQualificationCommandRow[]>`
+    SELECT outcome,
+           surveyor_user_id AS "surveyorUserId",
+           replayed
+    FROM sales_command.app_grant_surveyor_qualification_v1(
+      ${JSON.stringify(signed.claim)}::jsonb,
+      ${signed.signature}::bytea,
+      ${input.surveyorUserId},
+      ${payloadCanonical}
+    )
+  `;
+  return mapSurveyorQualificationRow(rows[0]);
 }
 
 export async function executeProjectReviewerAssignmentCommand(input: {
@@ -7998,6 +8089,7 @@ function parseCustomerPublishedQuote(
   return {
     projectId: value.projectId,
     publicationId: publication.publicationId,
+    boundRequirement: parseQuoteBoundBudget(publication.boundRequirement),
     version: publication.version,
     scope: publication.scope,
     customerFacingNote: parseCustomerFacingNote(
