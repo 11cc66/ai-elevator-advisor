@@ -108,6 +108,8 @@ export interface CustomerFieldSurveyProgress {
   submittedAt: Date | null;
 }
 
+const SURVEYOR_QUALIFICATION_ROLE = "SURVEYOR_QUALIFIED";
+
 const SURVEY_FIELD_COMMAND_NAMES = [
   "app_sales_dispatch_survey_v1",
   "app_surveyor_submit_field_report_v1",
@@ -164,6 +166,13 @@ function surveyFieldRejection(outcome: string): AppError {
       return new AppError(
         "SURVEY_FIELD_SURVEYOR_NOT_FOUND",
         "所选勘察人员不存在。",
+        400,
+        { outcome },
+      );
+    case "INVALID_SURVEYOR_USER":
+      return new AppError(
+        "SURVEY_FIELD_INVALID_SURVEYOR_USER",
+        "所选账号不是当前有效且具备勘察资格的勘察人员，不能派工。",
         400,
         { outcome },
       );
@@ -723,7 +732,15 @@ export async function loadSurveyFieldStatesByHandoff(
 export async function listSurveyorCandidates(): Promise<SurveyorCandidate[]> {
   const users = await prisma.user.findMany({
     where: {
+      emailVerified: true,
       accounts: { some: { providerId: "credential" } },
+      roleAssignments: {
+        some: {
+          scope: "GLOBAL",
+          projectId: null,
+          role: { code: SURVEYOR_QUALIFICATION_ROLE },
+        },
+      },
     },
     select: { id: true, name: true, username: true, displayUsername: true },
     orderBy: [{ name: "asc" }, { id: "asc" }],

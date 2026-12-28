@@ -127,6 +127,7 @@ DECLARE
   v_latest_id text;
   v_dispatch public."survey_dispatch"%ROWTYPE;
   v_surveyor_id text;
+  v_surveyor_qualified boolean;
   v_role_id text;
   v_id text;
 BEGIN
@@ -297,6 +298,42 @@ BEGIN
         'surveyorUserId',p_surveyor_user_id)
     );
     RETURN QUERY SELECT 'SURVEYOR_NOT_FOUND',NULL::text,NULL::text,false;
+    RETURN;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public."user" AS u
+    WHERE u.id=p_surveyor_user_id
+      AND u."emailVerified"=true
+      AND EXISTS (
+        SELECT 1
+        FROM public."account" AS a
+        WHERE a."userId"=u.id
+          AND a."providerId"='credential'
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM public."user_role" AS qualification
+        JOIN public."role" AS qualification_role
+          ON qualification_role.id=qualification."roleId"
+        WHERE qualification."userId"=u.id
+          AND qualification.scope='GLOBAL'
+          AND qualification."projectId" IS NULL
+          AND qualification_role.code='SURVEYOR_QUALIFIED'
+      )
+  )
+  INTO v_surveyor_qualified;
+  IF v_surveyor_qualified IS NOT TRUE THEN
+    PERFORM sales_security.finalize_sales_actor_claim_v3(
+      v_claim.claim_hash,'REJECTED','SURVEY_DISPATCH_ASSIGN',
+      p_appointment_id,
+      jsonb_build_object(
+        'outcome','INVALID_SURVEYOR_USER','projectId',p_project_id,
+        'handoffId',p_handoff_id,'appointmentId',p_appointment_id,
+        'surveyorUserId',p_surveyor_user_id)
+    );
+    RETURN QUERY SELECT 'INVALID_SURVEYOR_USER',NULL::text,NULL::text,false;
     RETURN;
   END IF;
 

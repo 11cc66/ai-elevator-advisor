@@ -135,4 +135,33 @@ describe("survey field service", () => {
     expect(sql).toContain("SURVEY_FIELD_REPORT_REVIEW");
     expect(sql).toContain("DROP CONSTRAINT actor_claim_consumption_operation_check");
   });
+
+  it("gates dispatch on a current valid surveyor qualification", () => {
+    expect(sql).toContain("SURVEYOR_QUALIFIED");
+    expect(sql).toContain("INVALID_SURVEYOR_USER");
+    expect(sql).toContain("v_surveyor_qualified IS NOT TRUE");
+    expect(sql).toContain("qualification.scope='GLOBAL'");
+    expect(sql).toContain('qualification."projectId" IS NULL');
+    expect(sql).toContain('u."emailVerified"=true');
+    expect(verification).toContain(
+      "survey dispatch command lost surveyor qualification guard",
+    );
+  });
+
+  it("filters dispatch candidates to qualified active surveyors", () => {
+    const service = fs.readFileSync(
+      path.resolve(process.cwd(), "src/modules/mvp/survey-field-service.ts"),
+      "utf8",
+    );
+    const start = service.indexOf("export async function listSurveyorCandidates");
+    const end = service.indexOf("export async function loadSurveyorFieldTasks");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const candidateFn = service.slice(start, end);
+    expect(candidateFn).toContain("emailVerified: true");
+    expect(candidateFn).toContain('providerId: "credential"');
+    expect(candidateFn).toContain("SURVEYOR_QUALIFICATION_ROLE");
+    expect(candidateFn).toContain('scope: "GLOBAL"');
+    expect(candidateFn).toContain("projectId: null");
+  });
 });

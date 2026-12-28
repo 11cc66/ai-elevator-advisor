@@ -53,6 +53,11 @@ const roles = [
     permissions: [],
   },
   {
+    code: "SURVEYOR_QUALIFIED",
+    name: "勘察资格",
+    permissions: [],
+  },
+  {
     code: "QUOTE_REVIEWER",
     name: "报价审核人员",
     permissions: [

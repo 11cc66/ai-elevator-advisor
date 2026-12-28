@@ -68,6 +68,13 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
+  IF position('SURVEYOR_QUALIFIED' IN v_norm) = 0
+     OR position('INVALID_SURVEYOR_USER' IN v_norm) = 0
+     OR position('v_surveyor_qualified IS NOT TRUE' IN v_norm) = 0 THEN
+    RAISE EXCEPTION 'survey dispatch command lost surveyor qualification guard'
+      USING ERRCODE = '42501';
+  END IF;
+
   SELECT pg_get_functiondef(to_regprocedure(
            'sales_command.app_surveyor_submit_field_report_v1(jsonb,bytea,text,text,timestamptz,text,jsonb,text,text,text,jsonb,text)'
          )) INTO v_def;

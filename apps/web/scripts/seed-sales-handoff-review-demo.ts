@@ -150,6 +150,35 @@ async function main(): Promise<void> {
     });
   }
 
+  // The demo surveyor is a qualified field surveyor: a zero-permission global
+  // qualification role makes the account visible in the dispatch candidate list.
+  // Project access is still granted only when a confirmed appointment is dispatched.
+  if (surveyorUserId) {
+    const surveyorQualificationRole = await prisma.role.findUnique({
+      where: { code: "SURVEYOR_QUALIFIED" },
+    });
+    if (!surveyorQualificationRole) {
+      throw new Error("SURVEYOR_QUALIFIED role is missing");
+    }
+    const existingSurveyorQualification = await prisma.userRole.findFirst({
+      where: {
+        userId: surveyorUserId,
+        roleId: surveyorQualificationRole.id,
+        scope: "GLOBAL",
+        projectId: null,
+      },
+    });
+    if (!existingSurveyorQualification) {
+      await prisma.userRole.create({
+        data: {
+          userId: surveyorUserId,
+          roleId: surveyorQualificationRole.id,
+          scope: "GLOBAL",
+        },
+      });
+    }
+  }
+
   console.log(
     JSON.stringify({
       event: "sales_handoff_review_demo_users_seeded",

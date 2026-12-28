@@ -170,6 +170,8 @@ test("industry pilot field survey closure: single-click confirm, dispatch, field
       password: surveyorPassword,
       username: surveyorUsername,
     });
+    // 勘察资格是派工候选与服务器校验的前置条件；项目访问仍在派工时授予。
+    await assignGlobalRole(prisma, surveyorUserId, "SURVEYOR_QUALIFIED");
     const salesPage = await salesContext.newPage();
     salesPage.setDefaultTimeout(25_000);
     await salesPage.goto("/admin/sales", { waitUntil: "networkidle" });
