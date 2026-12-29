@@ -68,6 +68,7 @@ export interface CompleteObjectUploadInput {
   nodeEnvironment?: string;
   leaseMs?: number;
   leaseRenewIntervalMs?: number;
+  fulfillmentInternal?: boolean;
 }
 
 interface PreparedObjectChain {
@@ -248,6 +249,7 @@ async function findIntent(
     intentId: string;
     projectId: string;
     actorId: string;
+    fulfillmentInternal?: boolean;
   },
 ) {
   const intent = await database.fileUploadIntent.findUnique({
@@ -264,7 +266,8 @@ async function findIntent(
   if (
     !intent ||
     intent.projectId !== input.projectId ||
-    intent.uploadedById !== input.actorId
+    intent.uploadedById !== input.actorId ||
+    Boolean(intent.fulfillmentPurpose) !== Boolean(input.fulfillmentInternal)
   ) {
     throw new AppError("UPLOAD_INTENT_NOT_FOUND", "上传意图不存在。", 404);
   }
@@ -289,21 +292,21 @@ async function loadCompletedUpload(
   const version = await database.fileVersion.findUniqueOrThrow({
     where: { id: intent.completedFileVersionId },
   });
-  const extraction = await database.fileExtraction.findFirstOrThrow({
+  const extraction = version.fulfillmentInternal ? null : await database.fileExtraction.findFirstOrThrow({
     where: { fileVersionId: version.id },
     orderBy: { extractionVersion: "desc" },
     select: { id: true },
   });
   return {
     version,
-    extractionId: extraction.id,
+    extractionId: extraction?.id ?? null,
     completionDisposition: "REPLAY" as const,
   };
 }
 
 export interface CompletedObjectUpload {
   version: FileVersion;
-  extractionId: string;
+  extractionId: string | null;
   completionDisposition: "FIRST_COMMIT" | "REPLAY";
 }
 
@@ -1104,6 +1107,7 @@ async function finalizeObjectChain(input: {
     const versionNumber = (latest._max.versionNumber ?? 0) + 1;
     const createdVersion = await tx.fileVersion.create({
       data: {
+        ...(input.intent.fulfillmentPurpose ? { fulfillmentInternal: true } : {}),
         fileId,
         versionNumber,
         originalFilename: input.intent.originalFilename,
@@ -1135,7 +1139,7 @@ async function finalizeObjectChain(input: {
         finalizedAt: now,
       },
     });
-    const extraction = await tx.fileExtraction.create({
+    const extraction = input.intent.fulfillmentPurpose ? null : await tx.fileExtraction.create({
       data: {
         fileVersionId: createdVersion.id,
         extractionVersion: 1,
@@ -1204,7 +1208,7 @@ async function finalizeObjectChain(input: {
       version: await tx.fileVersion.findUniqueOrThrow({
         where: { id: createdVersion.id },
       }),
-      extractionId: extraction.id,
+      extractionId: extraction?.id ?? null,
       completionDisposition: "FIRST_COMMIT" as const,
     };
   }, UPLOAD_TRANSACTION_OPTIONS);
@@ -1572,14 +1576,14 @@ async function recoverObjectUpload(input: {
         where: { id: fileVersion.id },
       });
       const extraction =
-        await input.database.fileExtraction.findFirstOrThrow({
+        version.fulfillmentInternal ? null : await input.database.fileExtraction.findFirstOrThrow({
           where: { fileVersionId: version.id },
           orderBy: { extractionVersion: "desc" },
           select: { id: true },
         });
       return {
         version,
-        extractionId: extraction.id,
+        extractionId: extraction?.id ?? null,
         completionDisposition: "REPLAY" as const,
       };
     }
@@ -1787,7 +1791,7 @@ async function recoverObjectUpload(input: {
   }
 }
 
-export async function completeObjectUpload(
+async function completeObjectUploadWithScope(
   input: CompleteObjectUploadInput,
 ): Promise<CompletedObjectUpload> {
   const database = input.database ?? prisma;
@@ -1823,6 +1827,7 @@ export async function completeObjectUpload(
     intentId: input.intentId,
     projectId: input.projectId,
     actorId: input.actor.userId,
+    fulfillmentInternal: input.fulfillmentInternal,
   });
 
   if (intent.status === "COMPLETED" && intent.completedFileVersionId) {
@@ -1997,4 +2002,14 @@ export async function completeObjectUpload(
     }
     throw error;
   }
+}
+
+export async function completeObjectUpload(input: Omit<CompleteObjectUploadInput, "fulfillmentInternal">) {
+  const result = await completeObjectUploadWithScope(input);
+  if (!result.extractionId) throw new AppError("UPLOAD_RECOGNITION_NOT_AVAILABLE", "项目资料缺少识别记录。", 409);
+  return { ...result, extractionId: result.extractionId };
+}
+
+export function completeFulfillmentObjectUpload(input: Omit<CompleteObjectUploadInput, "fulfillmentInternal">) {
+  return completeObjectUploadWithScope({ ...input, fulfillmentInternal: true });
 }

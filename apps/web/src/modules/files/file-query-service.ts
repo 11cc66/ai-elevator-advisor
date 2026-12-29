@@ -33,7 +33,7 @@ export async function listProjectFiles(projectId: string) {
   }
 
   const files = await prisma.file.findMany({
-    where: { projectId },
+    where: { projectId, fulfillmentInternal: false },
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
@@ -75,6 +75,7 @@ export async function getProjectFileDetails(
     where: {
       id: fileId,
       projectId,
+      fulfillmentInternal: false,
     },
     select: {
       id: true,
@@ -141,6 +142,7 @@ async function verifyVersion(
     where: {
       id: versionId,
       fileId,
+      fulfillmentInternal: false,
       file: {
         projectId,
       },

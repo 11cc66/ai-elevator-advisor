@@ -110,7 +110,8 @@ export const idSchema = z.string().min(1);
 
 export const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 
-export const uploadIntentSchema = z.object({
+// An unsupported purpose must never be silently discarded during an upload.
+export const uploadIntentSchema = z.strictObject({
   displayName: z
     .string()
     .trim()

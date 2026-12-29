@@ -108,6 +108,10 @@ export interface PendingFieldReportReview {
 
 export interface CustomerFieldSurveyProgress {
   dispatchId: string;
+  reportId: string | null;
+  reportVersion: number | null;
+  reportStatus: string | null;
+  verifiedMeasurements: { fieldKey: string; valueNumber: number }[];
   surveyorName: string;
   destinationLabel: string;
   statusLabel: string;
@@ -1043,6 +1047,10 @@ export async function loadCustomerFieldSurveyProgress(
     report ? (report.status as SurveyFieldReportStatus) : null,
   );
   let revisedFromReview: string | null = null;
+  const verifiedMeasurements = report?.status === "CONFIRMED" ? await prisma.surveyFieldVerification.findMany({
+    where: { projectId, reportId: report.id, reportVersion: report.version },
+    select: { fieldKey: true, valueNumber: true },
+  }) : [];
   if (report && report.status === "RETURNED") {
     const latestReview = await prisma.surveyFieldReportReview.findFirst({
       where: { reportId: report.id, projectId },
@@ -1052,6 +1060,10 @@ export async function loadCustomerFieldSurveyProgress(
   }
   return {
     dispatchId: dispatch.id,
+    reportId: report?.id ?? null,
+    reportVersion: report?.version ?? null,
+    reportStatus: report?.status ?? null,
+    verifiedMeasurements,
     surveyorName: surveyorNames.get(dispatch.surveyorUserId) ?? "勘察人员",
     destinationLabel: presentation.label,
     statusLabel: presentation.label,

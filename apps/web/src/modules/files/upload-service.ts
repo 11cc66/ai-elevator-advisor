@@ -14,7 +14,7 @@ import {
   type StorageUploadWriteCapability,
   type WrittenUpload,
 } from "@elevator/file-storage";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type FulfillmentAttachmentPurpose, type PrismaClient } from "@prisma/client";
 import { Readable } from "node:stream";
 
 import type { Actor } from "@/modules/access/actor";
@@ -23,7 +23,7 @@ import { AppError } from "@/server/http/errors";
 import { enqueueFileRecognition } from "@/server/jobs/file-recognition-queue";
 import { logger } from "@/server/logger";
 import { prisma } from "@/server/prisma";
-import { completeObjectUpload } from "./object-upload-service";
+import { completeFulfillmentObjectUpload, completeObjectUpload } from "./object-upload-service";
 import { ObjectUploadLeaseController } from "./object-upload-lease";
 import { makeStorageLifecycleId } from "./object-upload-protocol";
 import {
@@ -51,6 +51,7 @@ interface UploadTarget {
 function requestFingerprint(
   projectId: string,
   input: UploadIntentInput,
+  fulfillment?: FulfillmentUploadScope,
 ): string {
   return createHash("sha256")
     .update(
@@ -63,9 +64,16 @@ function requestFingerprint(
         buildingId: input.buildingId ?? null,
         installationUnitId: input.installationUnitId ?? null,
         existingFileId: input.existingFileId ?? null,
+        ...(fulfillment ? { fulfillment } : {}),
       }),
     )
     .digest("hex");
+}
+
+export interface FulfillmentUploadScope {
+  purpose: FulfillmentAttachmentPurpose;
+  target: string;
+  expectedVersion: number;
 }
 
 async function validateUploadTarget(
@@ -138,11 +146,13 @@ async function validateUploadTarget(
         installationUnitId: true,
         currentVersionId: true,
         createdByUploadIntentId: true,
+        fulfillmentInternal: true,
       },
     });
 
     if (
       !existingFile ||
+      existingFile.fulfillmentInternal ||
       existingFile.customerId !== project.customerId ||
       existingFile.projectId !== projectId ||
       existingFile.buildingId !== buildingId ||
@@ -190,6 +200,7 @@ export async function createUploadIntent(
   _storage: StorageUploadWriteCapability,
   options?: {
     ttlMs?: number;
+    fulfillment?: FulfillmentUploadScope;
   },
 ) {
   const target = await validateUploadTarget(projectId, input);
@@ -205,7 +216,8 @@ export async function createUploadIntent(
     );
   }
 
-  const fingerprint = requestFingerprint(projectId, input);
+  const fulfillment = options?.fulfillment;
+  const fingerprint = requestFingerprint(projectId, input, fulfillment);
   const existing = await prisma.fileUploadIntent.findUnique({
     where: {
       uploadedById_requestKey: {
@@ -251,6 +263,11 @@ export async function createUploadIntent(
         declaredSizeBytes: BigInt(input.declaredSizeBytes),
         stagingKey,
         expiresAt,
+        ...(fulfillment ? {
+          fulfillmentPurpose: fulfillment.purpose,
+          fulfillmentTarget: fulfillment.target,
+          fulfillmentExpectedVersion: fulfillment.expectedVersion,
+        } : {}),
       },
     });
   } catch (error) {
@@ -289,6 +306,7 @@ interface CompleteUploadInput {
   database?: PrismaClient;
   nodeEnvironment?: string;
   leaseMs?: number;
+  fulfillmentInternal?: boolean;
 }
 
 export type RecognitionQueueReceipt =
@@ -302,7 +320,7 @@ export type RecognitionQueueReceipt =
     }
   | {
       status: "NOT_ATTEMPTED";
-      reason: "INTENT_ALREADY_COMPLETED";
+      reason: "INTENT_ALREADY_COMPLETED" | "FULFILLMENT_INTERNAL";
     };
 
 async function dispatchRecognitionQueue(input: {
@@ -355,10 +373,13 @@ async function dispatchRecognitionQueue(input: {
 
 async function recognitionReceiptForCompletion(input: {
   completionDisposition: "FIRST_COMMIT" | "REPLAY";
-  extractionId: string;
+  extractionId: string | null;
   fileVersionId: string;
   requestedByUserId: string;
 }): Promise<RecognitionQueueReceipt> {
+  if (input.extractionId === null) {
+    return { status: "NOT_ATTEMPTED", reason: "FULFILLMENT_INTERNAL" };
+  }
   if (input.completionDisposition === "REPLAY") {
     return {
       status: "NOT_ATTEMPTED",
@@ -379,18 +400,18 @@ async function loadCompletedUploadResult(input: {
   const version = await input.database.fileVersion.findUniqueOrThrow({
     where: { id: input.completedFileVersionId },
   });
-  const extraction = await input.database.fileExtraction.findFirstOrThrow({
+  const extraction = version.fulfillmentInternal ? null : await input.database.fileExtraction.findFirstOrThrow({
     where: { fileVersionId: version.id },
     orderBy: { extractionVersion: "desc" },
     select: { id: true },
   });
   return {
     version,
-    extractionId: extraction.id,
+    extractionId: extraction?.id ?? null,
     completionDisposition: "REPLAY" as const,
     recognitionQueue: {
       status: "NOT_ATTEMPTED",
-      reason: "INTENT_ALREADY_COMPLETED",
+      reason: version.fulfillmentInternal ? "FULFILLMENT_INTERNAL" : "INTENT_ALREADY_COMPLETED",
     } satisfies RecognitionQueueReceipt,
   };
 }
@@ -400,6 +421,7 @@ async function loadCompletedIntentReplay(input: {
   actor: Actor;
   projectId: string;
   intentId: string;
+  fulfillmentInternal?: boolean;
 }) {
   const intent = await input.database.fileUploadIntent.findUnique({
     where: { id: input.intentId },
@@ -408,12 +430,14 @@ async function loadCompletedIntentReplay(input: {
       uploadedById: true,
       status: true,
       completedFileVersionId: true,
+      fulfillmentPurpose: true,
     },
   });
   if (
     !intent ||
     intent.projectId !== input.projectId ||
     intent.uploadedById !== input.actor.userId ||
+    Boolean(intent.fulfillmentPurpose) !== Boolean(input.fulfillmentInternal) ||
     intent.status !== "COMPLETED" ||
     !intent.completedFileVersionId
   ) {
@@ -1394,6 +1418,7 @@ async function finalizeRecoveredLocalUpload(input: {
     const versionNumber = (latest._max.versionNumber ?? 0) + 1;
     const createdVersion = await tx.fileVersion.create({
       data: {
+        ...(input.intent.fulfillmentPurpose ? { fulfillmentInternal: true } : {}),
         fileId,
         versionNumber,
         originalFilename: input.intent.originalFilename,
@@ -1424,7 +1449,7 @@ async function finalizeRecoveredLocalUpload(input: {
         finalizedAt: now,
       },
     });
-    const extraction = await tx.fileExtraction.create({
+    const extraction = input.intent.fulfillmentPurpose ? null : await tx.fileExtraction.create({
       data: {
         fileVersionId: createdVersion.id,
         extractionVersion: 1,
@@ -1493,7 +1518,7 @@ async function finalizeRecoveredLocalUpload(input: {
       version: await tx.fileVersion.findUniqueOrThrow({
         where: { id: createdVersion.id },
       }),
-      extractionId: extraction.id,
+      extractionId: extraction?.id ?? null,
       completionDisposition: "FIRST_COMMIT" as const,
     };
   }, UPLOAD_TRANSACTION_OPTIONS);
@@ -1518,14 +1543,14 @@ async function recoverLocalUpload(input: {
       where: { id: existingVersion.id },
     });
     const extraction =
-      await input.database.fileExtraction.findFirstOrThrow({
+      version.fulfillmentInternal ? null : await input.database.fileExtraction.findFirstOrThrow({
       where: { fileVersionId: version.id },
       orderBy: { extractionVersion: "desc" },
       select: { id: true },
     });
     return {
       version,
-      extractionId: extraction.id,
+      extractionId: extraction?.id ?? null,
       completionDisposition: "REPLAY" as const,
     };
   }
@@ -1855,14 +1880,14 @@ async function loadCompletedLocalUpload(
   const version = await database.fileVersion.findUniqueOrThrow({
     where: { id: intent.completedFileVersionId },
   });
-  const extraction = await database.fileExtraction.findFirstOrThrow({
+  const extraction = version.fulfillmentInternal ? null : await database.fileExtraction.findFirstOrThrow({
     where: { fileVersionId: version.id },
     orderBy: { extractionVersion: "desc" },
     select: { id: true },
   });
   return {
     version,
-    extractionId: extraction.id,
+    extractionId: extraction?.id ?? null,
     completionDisposition: "REPLAY" as const,
   };
 }
@@ -1913,7 +1938,7 @@ async function completeLocalP13Upload(input: {
   malwareScan: MalwareScanResult | null;
 }): Promise<{
   version: Prisma.FileVersionGetPayload<Record<string, never>>;
-  extractionId: string;
+  extractionId: string | null;
   completionDisposition: "FIRST_COMMIT" | "REPLAY";
 }> {
   if (input.intent.status !== "PENDING") {
@@ -2089,7 +2114,7 @@ async function completeLocalP13Upload(input: {
   }
 }
 
-export async function completeUpload(
+async function completeUploadWithScope(
   input: CompleteUploadInput,
 ) {
   const database = input.database ?? prisma;
@@ -2101,13 +2126,15 @@ export async function completeUpload(
     actor: input.actor,
     projectId: input.projectId,
     intentId: input.intentId,
+    fulfillmentInternal: input.fulfillmentInternal,
   });
   if (completedReplay) {
     return completedReplay;
   }
 
   if (input.objectStorage) {
-    const completed = await completeObjectUpload({
+    const complete = input.fulfillmentInternal ? completeFulfillmentObjectUpload : completeObjectUpload;
+    const completed = await complete({
       actor: input.actor,
       projectId: input.projectId,
       intentId: input.intentId,
@@ -2159,7 +2186,8 @@ export async function completeUpload(
   if (
     !intent ||
     intent.projectId !== input.projectId ||
-    intent.uploadedById !== input.actor.userId
+    intent.uploadedById !== input.actor.userId ||
+    Boolean(intent.fulfillmentPurpose) !== Boolean(input.fulfillmentInternal)
   ) {
     throw new AppError(
       "UPLOAD_INTENT_NOT_FOUND",
@@ -2301,6 +2329,10 @@ export async function completeUpload(
       ...completed,
       recognitionQueue,
     };
+  }
+
+  if (intent.fulfillmentPurpose) {
+    throw new AppError("FULFILLMENT_STORAGE_UNAVAILABLE", "内部附件需要受控扫描及存储。", 503);
   }
 
   if (intent.status === "UPLOADING") {
@@ -2638,4 +2670,16 @@ export async function completeUpload(
       500,
     );
   }
+}
+
+export async function completeUpload(input: Omit<CompleteUploadInput, "fulfillmentInternal">) {
+  const result = await completeUploadWithScope(input);
+  if (!result.extractionId) {
+    throw new AppError("UPLOAD_RECOGNITION_NOT_AVAILABLE", "项目资料缺少识别记录。", 409);
+  }
+  return { ...result, extractionId: result.extractionId };
+}
+
+export async function completeFulfillmentUpload(input: Omit<CompleteUploadInput, "fulfillmentInternal">) {
+  return completeUploadWithScope({ ...input, fulfillmentInternal: true });
 }

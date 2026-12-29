@@ -394,6 +394,7 @@ enum FileSecuritySeverity {
 
 model File {
   id                      String             @id @default(cuid())
+  fulfillmentInternal     Boolean            @default(false)
   createdByUploadIntentId String?            @unique
   customerId              String
   projectId               String
@@ -427,6 +428,7 @@ model File {
 
 model FileVersion {
   id                         String                  @id @default(cuid())
+  fulfillmentInternal        Boolean                 @default(false)
   fileId                     String
   versionNumber              Int
   originalFilename           String                  @db.VarChar(255)
@@ -466,6 +468,7 @@ model FileVersion {
   expectedForUploadIntents   FileUploadIntent[]      @relation("IntentExpectedCurrentVersion")
   extractions                FileExtraction[]
   securityEvents             FileSecurityEvent[]
+  fulfillmentAttachment      FulfillmentAttachment?
 
   @@unique([fileId, versionNumber])
   @@unique([id, fileId])
@@ -483,6 +486,14 @@ enum FileUploadIntentStatus {
   COMPLETED
   FAILED
   EXPIRED
+}
+
+enum FulfillmentAttachmentPurpose {
+  CONSTRUCTION_TASK
+  ACCEPTANCE_SUBMISSION
+  ACCEPTANCE_REVIEW
+  DELIVERY
+  MAINTENANCE_TICKET
 }
 
 enum UploadAttemptStatus {
@@ -545,6 +556,9 @@ enum StorageObjectBindingState {
 
 model FileUploadIntent {
   id                           String                 @id @default(cuid())
+  fulfillmentPurpose           FulfillmentAttachmentPurpose?
+  fulfillmentTarget            String?                @db.VarChar(40)
+  fulfillmentExpectedVersion   Int?
   requestKey                   String                 @db.VarChar(100)
   requestFingerprint           String                 @db.Char(64)
   uploadedById                 String
@@ -2059,6 +2073,44 @@ model SurveyRecheckRequest {
 
   @@index([reportId, createdAt])
   @@map("survey_recheck_request")
+}
+
+model ProjectFulfillment {
+  projectId String @id
+  archiveId String @unique
+  ownerId String
+  version Int
+  state Json
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("project_fulfillment")
+}
+
+model FulfillmentEvent {
+  projectId String
+  sequence Int
+  requestId String
+  actorId String
+  action String
+  detail Json
+  publicText String?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  attachments FulfillmentAttachment[]
+
+  @@id([projectId, sequence])
+  @@unique([projectId, requestId])
+  @@map("fulfillment_event")
+}
+
+model FulfillmentAttachment {
+  versionId String @id
+  projectId String
+  eventSequence Int
+  version FileVersion @relation(fields: [versionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  event FulfillmentEvent @relation(fields: [projectId, eventSequence], references: [projectId, sequence], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([projectId, eventSequence])
+  @@map("fulfillment_attachment")
 }
 
 model SignedContractArchive {

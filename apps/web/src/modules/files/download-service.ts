@@ -298,6 +298,7 @@ export async function prepareFileDownload(input: {
   env: WebEnv;
   storage: StorageReadCapability;
   objectStorage?: ObjectStorageReadCapability;
+  fulfillmentInternal?: true;
 }): Promise<PreparedDownload> {
   let configuredObjectStorageProvider: {
     providerKind: string;
@@ -325,6 +326,7 @@ export async function prepareFileDownload(input: {
     where: {
       id: input.fileId,
       projectId: input.projectId,
+      fulfillmentInternal: input.fulfillmentInternal ?? false,
     },
     select: {
       id: true,
@@ -344,6 +346,7 @@ export async function prepareFileDownload(input: {
     where: {
       id: input.versionId,
       fileId: file.id,
+      fulfillmentInternal: input.fulfillmentInternal ?? false,
     },
     include: {
       storageObjectBinding: true,
@@ -367,7 +370,7 @@ export async function prepareFileDownload(input: {
   );
   const policy = evaluateDownloadPolicy({
     nodeEnvironment: input.env.NODE_ENV,
-    fileAccessMode: input.env.FILE_ACCESS_MODE,
+    fileAccessMode: input.fulfillmentInternal ? "enforce" : input.env.FILE_ACCESS_MODE,
     testIdentityVerified,
     hasUnscannedTestAccess,
     uploadStatus: version.uploadStatus,

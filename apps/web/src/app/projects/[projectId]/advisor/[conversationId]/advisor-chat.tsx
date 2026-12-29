@@ -761,6 +761,16 @@ export function AdvisorChat({
             {readyToReview ? "下一步：核对已整理的需求" : "第 2 步 · 和顾问说说楼栋情况"}
           </h2>
         ) : null}
+        {guided && requirement && (
+          <div className="mb-4 rounded-lg bg-slate-50 p-3 text-sm lg:hidden" data-advisor-mobile-summary>
+            <p className="font-medium">已记录的需求 · v{requirement.version}</p>
+            <p className="mt-1 break-words text-slate-700">{guidedSummaryText}</p>
+            <a href="#requirement-actions" onClick={() => { if (!readyToReview || hasUnsavedChanges) setShowFields(true); }}
+              className="mt-1 inline-flex min-h-11 items-center text-cyan-900 underline">
+              {hasUnsavedChanges ? "查看并保存修改" : readyToReview ? "前往核对需求与下一步" : "查看或补充资料"}
+            </a>
+          </div>
+        )}
         <div
           className={guided ? "max-h-[45vh] overflow-y-auto lg:max-h-[58vh]" : undefined}
           data-advisor-transcript
@@ -983,7 +993,7 @@ export function AdvisorChat({
         </div>
       </section>
 
-      <aside className={guided ? "min-w-0 space-y-4" : "space-y-4"}>
+      <aside className={guided ? "min-w-0 space-y-4" : "space-y-4"} id="requirement-actions">
         {guided ? (
           <section
         className={

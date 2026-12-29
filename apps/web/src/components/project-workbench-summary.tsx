@@ -36,12 +36,14 @@ export function ProjectWorkbenchSummary({
   workbench,
   actionHref,
   nextAction = workbench.nextAction,
+  currentOwner,
   mobileTouchTarget = false,
   appearance = "default",
 }: {
   workbench: ProjectWorkbench;
   actionHref: string | null;
   nextAction?: WorkbenchNextAction;
+  currentOwner?: string;
   mobileTouchTarget?: boolean;
   appearance?: "default" | "sales";
 }) {
@@ -115,6 +117,7 @@ export function ProjectWorkbenchSummary({
           <p className={`mt-2 text-sm leading-6 ${salesAppearance ? "text-violet-900" : "text-cyan-900"}`}>
             {displayedAction.description}
           </p>
+          {currentOwner && <p className="mt-2 text-sm text-cyan-900">当前负责方：{currentOwner}</p>}
           {actionHref && displayedAction.actionLabel ? (
             <Link
               className={`admin-button mt-4 inline-block ${salesAppearance ? "!bg-violet-800 hover:!bg-violet-900" : ""} ${

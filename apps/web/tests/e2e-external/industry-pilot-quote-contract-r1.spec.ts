@@ -89,7 +89,13 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const appointmentId = ((await appointment.json()) as { appointmentId: string }).appointmentId;
     const confirmAppt = await customerCtx.request.post(`/api/projects/${projectId}/survey-appointments/${appointmentId}/responses`, { data: { projectId, appointmentId, action: "CONFIRM" } });
     expect(confirmAppt.status()).toBe(201);
-    const dispatchRes = await salesCtx.request.post(`/api/admin/sales/${handoffId}/survey-dispatch`, { data: { projectId, handoffId, appointmentId, surveyorUserId: surveyorId } });
+    const dispatch = () => salesCtx.request.post(`/api/admin/sales/${handoffId}/survey-dispatch`, { data: { projectId, handoffId, appointmentId, surveyorUserId: surveyorId } });
+    const unqualified = await dispatch();
+    expect(unqualified.status(), await unqualified.text()).toBe(400);
+    expect(await unqualified.json()).toMatchObject({ error: { code: "SURVEY_FIELD_INVALID_SURVEYOR_USER" } });
+    const qualification = await adminCtx.request.post("/api/admin/surveyor-qualifications", { data: { surveyorUserId: surveyorId } });
+    expect([200, 201], await qualification.text()).toContain(qualification.status());
+    const dispatchRes = await dispatch();
     expect(dispatchRes.status(), await dispatchRes.text()).toBe(201);
     const dispatchId = ((await dispatchRes.json()) as { dispatchId: string }).dispatchId;
     const reportRes = await surveyorCtx.request.post(`/api/survey-tasks/${dispatchId}/report`, { data: { projectId, dispatchId, arrivedAt: new Date(Date.now() - 3_600_000).toISOString(), surveyUnit: "DEMO_MOCK 广州旧楼加装勘察组", measurements: { floorCount: 8, stopCount: 7, floorHeightM: 3.2, shaftWidthMm: 1800, shaftDepthMm: 1900, pitDepthMm: 1500, overheadMm: 4000 }, pendingMaterials: "", nextStep: "DEMO_MOCK 现场记录已提交，等待审核。", attachments: [] } });
@@ -122,6 +128,28 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const pub1 = (await publish1.json()) as { publicationId: string; versionId: string; version: number };
     const confirm1 = await customerCtx.request.post(`/api/projects/${projectId}/quote-confirmations`, { data: { projectId, publicationId: pub1.publicationId } });
     expect(confirm1.status(), await confirm1.text()).toBe(201);
+    const oldConfirmation: { confirmationId: string } = await confirm1.json();
+    const archiveBase = `/api/admin/sales/${newHandoffId}/signed-contract`;
+    const oldFile = "DEMO_MOCK 历史合同 v1.pdf";
+    const historicalIntent = await salesCtx.request.post(`${archiveBase}/upload-intents?projectId=${encodeURIComponent(projectId)}`, {
+      headers: { "Idempotency-Key": `historical-contract-${suffix}` },
+      data: { displayName: oldFile, originalFilename: oldFile, declaredMimeType: "application/pdf", declaredSizeBytes: PDF_BUFFER.length },
+    });
+    expect(historicalIntent.status(), await historicalIntent.text()).toBe(201);
+    const staged: { uploadIntent: { uploadPath: string } } = await historicalIntent.json();
+    const oldPut = await salesCtx.request.put(staged.uploadIntent.uploadPath, { headers: { "Content-Type": "application/pdf" }, data: PDF_BUFFER });
+    expect(oldPut.status(), await oldPut.text()).toBe(201);
+    const oldUploaded: { fileVersion: { id: string; fileId: string } } = await oldPut.json();
+    const oldArchive = await salesCtx.request.post(archiveBase, { data: {
+      projectId, handoffId: newHandoffId, quoteConfirmationId: oldConfirmation.confirmationId,
+      fileId: oldUploaded.fileVersion.fileId, fileVersionId: oldUploaded.fileVersion.id, displayName: oldFile,
+    } });
+    expect(oldArchive.status(), await oldArchive.text()).toBe(201);
+    const historical: { archive: { id: string } } = await oldArchive.json();
+    const oldPublish = await salesCtx.request.post(`${archiveBase}/${historical.archive.id}/publish`, {
+      data: { projectId, handoffId: newHandoffId, archiveId: historical.archive.id },
+    });
+    expect(oldPublish.status(), await oldPublish.text()).toBe(200);
 
     // 4. 客户要求调整 → 销售修订 v2 → 审核通过但未发布时客户仍见 v1
     const adjustment = await customerCtx.request.post(`/api/projects/${projectId}/quote-responses`, { data: { projectId, publicationId: pub1.publicationId, responseType: "ADJUSTMENT_REQUESTED", adjustmentNote: "DEMO_MOCK 请调整安装费。" } });
@@ -194,6 +222,23 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     const pub2 = (await publish2.json()) as { publicationId: string; versionId: string; version: number };
     await customerPage.reload({ waitUntil: "networkidle" });
     await expect(customerPage.getByText(`报价版本 v${pub2.version}`).first()).toBeVisible();
+    await expect(customerPage.locator('[data-customer-next-action="customer-respond-quote"]')).toBeVisible();
+    await expect(customerPage.locator("[data-verified-survey-data]")).toContainText("1800");
+    await expect(customerPage.locator("#customer-sales-progress")).not.toContainText("等待销售人员开始跟进");
+    await expect(customerPage.locator("[data-journey-stage=CONTRACT]")).toContainText("历史合同");
+    const oldLink = customerPage.getByRole("link", { name: `下载合同：${oldFile}` });
+    const [historicalDownload] = await Promise.all([customerPage.waitForEvent("download"), oldLink.click()]);
+    expect(fs.readFileSync(await historicalDownload.path())).toEqual(PDF_BUFFER);
+    for (const width of [390, 768, 1280]) {
+      await customerPage.setViewportSize({ width, height: 900 });
+      const amount = customerPage.locator('[data-quote-line-row="EQUIPMENT"] [data-quote-line-cell="amount"]');
+      await expect(amount).toBeVisible();
+      expect(await amount.evaluate((element) => element.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+      await amount.scrollIntoViewIfNeeded();
+      await expect(amount).toBeInViewport();
+      await customerPage.screenshot({ path: path.join(screenshotRoot, `r1-current-quote-${width}.png`) });
+    }
+    await customerPage.setViewportSize({ width: 390, height: 844 });
 
     const confirmationCountBefore = await prisma.quotationDraftPublicationConfirmation.count({ where: { projectId } });
     const staleConfirm = await customerCtx.request.post(`/api/projects/${projectId}/quote-confirmations`, { data: { projectId, publicationId: pub1.publicationId } });
@@ -231,12 +276,15 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
 
     // 发布前客户不可见
     await customerPage.reload({ waitUntil: "networkidle" });
-    await expect(customerPage.locator("[data-customer-signed-contract]")).toHaveCount(0);
+    await expect(customerPage.locator('[data-customer-next-action="customer-contract-pending"]')).toBeVisible();
+    await expect(customerPage.getByRole("link", { name: "下载合同：DEMO_MOCK 已签合同.pdf" })).toHaveCount(0);
+    await expect(oldLink).toBeVisible();
 
     const publishArchive = await salesCtx.request.post(`/api/admin/sales/${newHandoffId}/signed-contract/${archiveId}/publish`, { data: { projectId, handoffId: newHandoffId, archiveId } });
     expect(publishArchive.status(), await publishArchive.text()).toBe(200);
 
     await customerPage.reload({ waitUntil: "networkidle" });
+    await expect(customerPage.locator('[data-customer-next-action="customer-fulfillment"]')).toBeVisible();
     const contractSection = customerPage.locator("[data-customer-signed-contract]");
     await expect(contractSection).toBeVisible();
     const contractLink = contractSection.getByRole("link", { name: "下载合同：DEMO_MOCK 已签合同.pdf" });
@@ -257,7 +305,7 @@ test("industry pilot quote revision, stale confirmation rejection and signed con
     expect([200, 201]).toContain(duplicate.status());
     const dupBody = (await duplicate.json()) as { replayed?: boolean; archive?: { id: string } };
     expect(dupBody.archive?.id).toBe(archiveId);
-    expect(await prisma.signedContractArchive.count({ where: { projectId } })).toBe(1);
+    expect(await prisma.signedContractArchive.count({ where: { projectId } })).toBe(2);
 
     // 8. 其他客户读取被拒；非负责销售写入被拒；跨项目附件绑定被拒
     const otherCustomer = await otherCustomerCtx.request.get(href!);

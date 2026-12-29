@@ -59,6 +59,7 @@ export default async function AdminLayout({
           <nav aria-label="工作台导航" className="staff-navigation flex flex-wrap items-center gap-x-1 text-sm text-slate-600 lg:col-span-2">
             {canManageCustomers ? <Link href="/admin/customers">客户</Link> : null}
             <Link href="/admin/projects">项目</Link>
+            <Link href="/fulfillment">工程与维保</Link>
             {canManageCatalog ? <Link href="/admin/products">产品目录</Link> : null}
             {canViewSales ? <Link href="/admin/sales">销售跟进</Link> : null}
             {canReviewQuotes ? (
