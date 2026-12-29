@@ -291,7 +291,7 @@ test("fulfillment from archived contract through customer service closure", asyn
       const first = await findAttachment("DEMO_MOCK-acceptance-v1.png");
       expect(first.version.uploadIntent.fulfillmentTarget).toBe("1");
       await reviewer.goto(route);
-      await reviewer.locator("details").filter({ hasText: "· submit" }).first().locator("summary").click();
+      await reviewer.locator('details[data-fulfillment-event="submit"]').first().locator("summary").click();
       const [download] = await Promise.all([reviewer.waitForEvent("download"),
         reviewer.getByText("下载内部附件 DEMO_MOCK-acceptance-v1.png").click()]);
       expect(fs.readFileSync(await download.path())).toEqual(PNG_BUFFER);
@@ -329,7 +329,7 @@ test("fulfillment from archived contract through customer service closure", asyn
       expect(await reviewDownload.body()).toEqual(PNG_V2);
       expect((await customerCtx.request.get(attachmentPath(delivery.versionId))).status()).toBe(403);
       await sales.goto(route);
-      const deliveryDetails = sales.locator("details").filter({ hasText: "· deliver" });
+      const deliveryDetails = sales.locator('details[data-fulfillment-event="deliver"]');
       await deliveryDetails.locator("summary").click();
       const publish = deliveryDetails.locator("form").filter({ hasText: "发布指定附件版本" });
       await publish.locator('[name="text"]').fill("DEMO_MOCK 交付凭证已公开");
@@ -378,6 +378,11 @@ test("fulfillment from archived contract through customer service closure", asyn
       attachmentsEnabled ? "DEMO_MOCK-service-internal.png" : undefined);
     await save(customer, "确认结果并关闭");
     await shot(customer, "04-customer-service-closed");
+    await customer.goto(`/projects/${projectId}`);
+    const projectJourney = customer.locator('[data-customer-next-action="customer-fulfillment"]');
+    await expect(projectJourney).toContainText("售后服务开放");
+    await expect(projectJourney.getByRole("link", { name: "进入工程履约与售后" })).toHaveAttribute("href", route);
+    await expect(customer.getByRole("heading", { name: "内部记录与审核历史" })).toHaveCount(0);
     expect(await prisma.fulfillmentEvent.count({ where: { projectId, action: "submit" } })).toBe(2);
     expect(await prisma.fulfillmentEvent.count({ where: { projectId, action: "review" } })).toBe(2);
     expect(await prisma.fulfillmentEvent.count({ where: { projectId, action: "pause" } })).toBe(1);

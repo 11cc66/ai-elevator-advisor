@@ -488,26 +488,16 @@ test("mobile customer project experience preserves context and action clarity", 
         page.getByText("DEMO_MOCK 旧楼加装电梯设备及配套控制系统"),
       ).toBeVisible();
       const quoteLinesScroll = page.locator("[data-quote-lines-scroll]");
-      await expect(quoteLinesScroll).toHaveCSS("overflow-x", "auto");
       const amountCell = page.locator(
         '[data-quote-line-row="EQUIPMENT"] [data-quote-line-cell="amount"]',
       );
-      const scrollBefore = await quoteLinesScroll.evaluate((element) => ({
+      const metrics = await quoteLinesScroll.evaluate((element) => ({
         clientWidth: element.clientWidth,
         scrollLeft: element.scrollLeft,
         scrollWidth: element.scrollWidth,
       }));
-      expect(scrollBefore.scrollWidth).toBeGreaterThan(
-        scrollBefore.clientWidth,
-      );
-      expect(scrollBefore.scrollLeft).toBe(0);
-      await quoteLinesScroll.evaluate((element) => {
-        element.scrollLeft = element.scrollWidth;
-      });
-      const scrollAfter = await quoteLinesScroll.evaluate((element) => ({
-        scrollLeft: element.scrollLeft,
-      }));
-      expect(scrollAfter.scrollLeft).toBeGreaterThan(0);
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+      expect(metrics.scrollLeft).toBe(0);
       const scrollBox = await quoteLinesScroll.boundingBox();
       const amountBox = await amountCell.boundingBox();
       expect(scrollBox).not.toBeNull();

@@ -9,8 +9,22 @@ import { AppError } from "@/server/http/errors";
 import { applyAction, qualified, stages, stateSchema, type Action, type State } from "./model";
 import type { FulfillmentUploadScope } from "@/modules/files/upload-service";
 import { fulfillmentAttachmentsEnabled } from "./attachment-mode";
+import { describeFulfillment } from "./presentation";
 
 const contextDenied = () => new AppError("FULFILLMENT_FORBIDDEN", "当前账号无权处理此项目或任务。", 403);
+
+export async function loadCustomerFulfillmentSummary(actor: Actor, projectId: string, archiveId: string) {
+  if (!canAccessProject(actor, projectId, PERMISSIONS.PROJECT_READ)) return null;
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, dataClassification: "DEMO_MOCK", customer: { userId: actor.userId } },
+    select: { id: true },
+  });
+  if (!project) return null;
+  const row = await prisma.projectFulfillment.findFirst({ where: { projectId, archiveId }, select: { state: true } });
+  if (!row) return null;
+  const state = stateSchema.parse(row.state);
+  return describeFulfillment(state, state.tickets.filter((ticket) => ticket.requesterId === actor.userId));
+}
 const conflict = () => new AppError("FULFILLMENT_VERSION_CONFLICT", "项目已经更新，请刷新后重试。", 409);
 const managerKinds = new Set(["plan","assign","advance","pause","resume","delay","reviewer","deliver","dispatch","publish","withdrawAttachment"]);
 

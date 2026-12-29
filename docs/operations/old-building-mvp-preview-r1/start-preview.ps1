@@ -1690,6 +1690,30 @@ function Initialize-IsolatedInstance {
   if (-not (Test-Path -LiteralPath $ops)) {
     throw "OPERATIONS_SQL_DIRECTORY_NOT_FOUND:$ops"
   }
+  $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  $pnpm = Get-Command pnpm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $node -or -not $pnpm) {
+    throw "PREVIEW_NODE_OR_PNPM_NOT_FOUND: Open a shell with the existing Node 24 and pnpm.cmd available, then rerun Start."
+  }
+  $nodeMajor = & $node.Source -p "Number(process.versions.node.split('.')[0])"
+  if ($LASTEXITCODE -ne 0 -or ($nodeMajor -as [int]) -lt 24) {
+    throw "PREVIEW_NODE_VERSION_UNSUPPORTED: Use Node 24 or newer."
+  }
+  $requiredShims = @(
+    (Join-Path $repoRoot "node_modules\.bin\prisma.cmd"),
+    (Join-Path $webRoot "node_modules\.bin\tsx.cmd"),
+    (Join-Path $webRoot "node_modules\.bin\next.cmd"),
+    (Join-Path $webRoot "node_modules\.bin\playwright.cmd")
+  )
+  foreach ($shim in $requiredShims) {
+    if (-not (Test-Path -LiteralPath $shim -PathType Leaf)) {
+      throw "PREVIEW_DEPENDENCIES_MISSING:$shim. Run pnpm install --frozen-lockfile in this worktree, then rerun Start."
+    }
+  }
+  & $psql --version
+  if ($LASTEXITCODE -ne 0) {
+    throw "PREVIEW_PSQL_NOT_RUNNABLE: Check the PostgreSQL bin path supplied to the preview launcher."
+  }
 
   $existingListeners = @()
   foreach ($port in @($DatabasePort, $WebPort)) {

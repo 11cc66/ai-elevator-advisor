@@ -34,7 +34,6 @@ import {
 } from "@/modules/mvp/survey-document-review-service";
 import { loadCustomerFieldSurveyProgress } from "@/modules/mvp/survey-field-service";
 import { loadPublishedSignedContractsForCustomer } from "@/modules/mvp/signed-contract-archive-service";
-import { prisma } from "@/server/prisma";
 import {
   getCustomerSurveyDocumentReviewPresentation,
 } from "@/modules/mvp/survey-document-review-presentation";
@@ -69,6 +68,9 @@ import {
   isCustomerAppointmentRespondable,
   resolveCustomerProjectNextAction,
 } from "@/modules/workbench/customer-next-actions";
+import { resolveCustomerJourney, selectionMatchesSurvey } from "@/modules/workbench/customer-journey";
+import { loadCustomerFulfillmentSummary } from "@/modules/fulfillment/service";
+import { SURVEY_VERIFICATION_FIELDS } from "@/modules/mvp/post-survey-selection-service";
 import { buildCustomerProjectTimeline } from "@/modules/workbench/customer-project-timeline";
 import { resolveSalesHandoffSelection } from "@/modules/workbench/selection-consistency";
 import { loadVisibleWorkbenchSalesHandoff } from "@/modules/workbench/visibility";
@@ -286,6 +288,7 @@ export default async function CustomerProjectPage({
       : [];
   const latestCustomerAppointment =
     getLatestSurveyAppointment(customerAppointments);
+  const appointmentConfirmed = latestCustomerAppointment?.status === "CONFIRMED";
   const latestCustomerAppointmentPresentation =
     latestCustomerAppointment
       ? getSurveyAppointmentStatusPresentation(
@@ -348,10 +351,6 @@ export default async function CustomerProjectPage({
       : null;
   const customerFieldSurvey = await loadCustomerFieldSurveyProgress(projectId);
   const customerSignedContracts = await loadPublishedSignedContractsForCustomer(projectId);
-  const selectionRunCount = await prisma.selectionRun.count({
-    where: { projectId },
-  });
-  const appointmentConfirmed = latestCustomerAppointment?.status === "CONFIRMED";
 
   const checklistUploadHref = getChecklistUploadHref({
     projectId,
@@ -417,9 +416,16 @@ export default async function CustomerProjectPage({
       : null;
   const customerQuoteUnavailable =
     customerQuotePublication?.state === "UNAVAILABLE";
+  const currentTime = new Date();
+  const customerQuoteExpired = customerPublishedQuote
+    ? !(customerPublishedQuote.validUntil.getTime() > currentTime.getTime())
+    : false;
   const customerPublishedQuoteChange =
     buildCustomerPublishedQuoteChange(customerPublishedQuote);
-  const currentQuoteConfirmation = customerPublishedQuote?.confirmation;
+  const boundQuoteRequirement = customerPublishedQuote?.boundRequirement;
+  const quoteMatchesCurrentRequirement = !boundQuoteRequirement ||
+    (boundQuoteRequirement.requirementId === requirement?.id && boundQuoteRequirement.requirementVersion === requirement?.version);
+  const currentQuoteConfirmation = quoteMatchesCurrentRequirement ? customerPublishedQuote?.confirmation : null;
   const currentSignedContract = currentQuoteConfirmation
     ? customerSignedContracts.find(
         (archive) =>
@@ -428,116 +434,6 @@ export default async function CustomerProjectPage({
           archive.quoteVersionId === currentQuoteConfirmation.versionId,
       )
     : undefined;
-  const customerJourneyNext = (() => {
-    if (currentSignedContract) {
-      return {
-        owner: "已完成",
-        needsCustomer: false,
-        action: "查看已签合同",
-        note: "已签合同已归档并发布。",
-        href: "#signed-contract",
-        linkLabel: "打开已签合同",
-      };
-    }
-    if (!customerFieldSurvey && latestCustomerAppointment?.status === "RESCHEDULE_REQUESTED") {
-      return {
-        owner: "销售",
-        needsCustomer: false,
-        action: "重新安排预约时间",
-        note: "你已请求改期，等待销售提出新的预约时间并重新确认。",
-        href: "#survey-appointment",
-        linkLabel: "查看预约" as string | null,
-      };
-    }
-    if (!customerFieldSurvey && latestCustomerAppointment?.status === "PROPOSED") {
-      return {
-        owner: "客户",
-        needsCustomer: true,
-        action: "确认预约时间",
-        note: "请在「勘察预约」区确认时间或请求改期。",
-        href: "#survey-appointment",
-        linkLabel: null as string | null,
-      };
-    }
-    if (!customerFieldSurvey && !appointmentConfirmed) {
-      return {
-        owner: "销售",
-        needsCustomer: false,
-        action: "安排勘察预约",
-        note: "尚未提出勘察预约，等待销售安排上门时间。",
-        href: null as string | null,
-        linkLabel: null as string | null,
-      };
-    }
-    if (!customerFieldSurvey) {
-      return {
-        owner: "销售",
-        needsCustomer: false,
-        action: "派工勘察",
-        note: "预约已确认，等待销售派工给勘察人员。",
-        href: null as string | null,
-        linkLabel: null as string | null,
-      };
-    }
-    if (customerFieldSurvey.statusLabel === "需补资料") {
-      return {
-        owner: "勘察人员",
-        needsCustomer: false,
-        action: "补测并重新提交现场记录",
-        note: "现场记录被退回，等待勘察人员补充后重提。",
-        href: null as string | null,
-        linkLabel: null as string | null,
-      };
-    }
-    if (customerFieldSurvey.statusLabel !== "资料已核对") {
-      return {
-        owner: "审核员",
-        needsCustomer: false,
-        action: "资料核对与专业复核",
-        note: "现场记录已提交，等待独立审核员核对。",
-        href: null as string | null,
-        linkLabel: null as string | null,
-      };
-    }
-    if (selectionRunCount <= 1) {
-      return {
-        owner: "销售",
-        needsCustomer: false,
-        action: "基于勘察结果重新选型并发布报价",
-        note: "资料已核对，等待销售重新选型并发布报价。",
-        href: null as string | null,
-        linkLabel: null as string | null,
-      };
-    }
-    if (!customerPublishedQuote) {
-      return {
-        owner: "销售",
-        needsCustomer: false,
-        action: "发布报价",
-        note: "勘察后方案已生成，等待销售发布报价。",
-        href: null as string | null,
-        linkLabel: null as string | null,
-      };
-    }
-    if (!customerPublishedQuote.confirmation) {
-      return {
-        owner: "客户",
-        needsCustomer: true,
-        action: "查看并确认已发布的报价",
-        note: "确认后由销售归档已签合同并发布。",
-        href: "#published-quote",
-        linkLabel: "查看并确认报价",
-      };
-    }
-    return {
-      owner: "销售",
-      needsCustomer: false,
-      action: "归档已签合同",
-      note: "你已确认本版报价，等待销售归档并发布。",
-      href: "#published-quote",
-      linkLabel: "查看已确认报价",
-    };
-  })();
   const customerNextAction = !canManageSales
     ? resolveCustomerProjectNextAction({
         projectId,
@@ -546,7 +442,8 @@ export default async function CustomerProjectPage({
         selectionRuns: runs,
         currentHandoff: customerSalesProgress,
         handoffProgressLoaded: canCreateHandoff,
-        quote: customerQuotePublication ?? { state: "UNAVAILABLE" },
+        quote: !quoteMatchesCurrentRequirement ? { state: "NOT_PUBLISHED" } :
+          customerQuotePublication ?? { state: "UNAVAILABLE" },
         latestAppointment: latestCustomerAppointment,
         checklist: customerChecklistState,
         canUseAdvisor,
@@ -555,10 +452,33 @@ export default async function CustomerProjectPage({
         canRespondToAppointment,
       })
     : null;
-  const displayedNextAction = customerNextAction ?? workbench.nextAction;
-  const displayedActionHref = customerNextAction
-    ? customerNextAction.href
-    : actionHref;
+  const hasPostSurveySelection = selectionMatchesSurvey(currentSelectionContext.run, requirement, customerFieldSurvey);
+  const fulfillmentSummary = currentSignedContract && !canManageSales
+    ? await loadCustomerFulfillmentSummary(actor, projectId, currentSignedContract.id)
+    : null;
+  const customerJourney = customerNextAction ? resolveCustomerJourney({
+    projectId, archived: project.status === "ARCHIVED", fallback: customerNextAction,
+    appointmentStatus: latestCustomerAppointment?.status,
+    hasCurrentHandoff: Boolean(customerSalesProgress?.handoffId),
+    survey: customerFieldSurvey,
+    postSurveySelection: hasPostSurveySelection,
+    quote: customerPublishedQuote && quoteMatchesCurrentRequirement ? {
+      validUntil: customerPublishedQuote.validUntil, confirmed: Boolean(currentQuoteConfirmation),
+      responsePending: customerPublishedQuote.response?.responseType === "ADJUSTMENT_REQUESTED" &&
+        customerPublishedQuote.response.handlingState === "PENDING",
+    } : null,
+    canConfirmQuote: canRespondToQuote,
+    currentContract: Boolean(currentSignedContract),
+    fulfillment: fulfillmentSummary,
+    now: currentTime,
+  }) : null;
+  const displayedNextAction = customerJourney?.action ?? workbench.nextAction;
+  const displayedActionHref = customerJourney ? customerJourney.action.href : actionHref;
+  const downstream = Boolean(customerFieldSurvey || latestCustomerAppointment || (customerPublishedQuote && quoteMatchesCurrentRequirement));
+  const displayedWorkbench = customerJourney && downstream ? {
+    ...workbench, steps: workbench.steps.map((step) =>
+      step.id === "sales" ? { ...step, title: customerJourney.stage, detail: customerJourney.action.description } : step),
+  } : workbench;
 
   const showDemoAdvisor =
     !canManageSales &&
@@ -622,7 +542,8 @@ export default async function CustomerProjectPage({
           actionHref={displayedActionHref}
           mobileTouchTarget={!canManageSales}
           nextAction={displayedNextAction}
-          workbench={workbench}
+          currentOwner={customerJourney?.owner}
+          workbench={displayedWorkbench}
         />
       </div>
 
@@ -632,7 +553,7 @@ export default async function CustomerProjectPage({
         <section className="min-w-0 space-y-6">
           <article className="rounded-2xl border border-slate-200 bg-white p-6">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">需求摘要</h2>
+              <h2 className="text-xl font-semibold">客户原始需求</h2>
               {requirement ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-slate-100 px-3 py-1 text-xs">
@@ -645,6 +566,7 @@ export default async function CustomerProjectPage({
                 </div>
               ) : null}
             </div>
+            <p className="mt-2 text-sm text-slate-600">按客户提交的需求版本显示。现场专业复核数据见下方。</p>
             {!requirement ? (
               <p className="mt-4 text-slate-500">尚未建立需求，请先从 AI 顾问开始。</p>
             ) : (
@@ -1033,12 +955,12 @@ export default async function CustomerProjectPage({
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge
                     label={
-                      customerPublishedQuote.validUntil.getTime() < Date.now()
+                      customerQuoteExpired
                         ? "已过期"
                         : "当前有效"
                     }
                     tone={
-                      customerPublishedQuote.validUntil.getTime() < Date.now()
+                      customerQuoteExpired
                         ? "warning"
                         : "success"
                     }
@@ -1080,11 +1002,11 @@ export default async function CustomerProjectPage({
                 />
               ) : null}
               <div
-                className="mt-4 min-w-0 max-w-full overflow-x-auto rounded-xl border border-slate-200"
+                className="mt-4 min-w-0 max-w-full rounded-xl border border-slate-200"
                 data-quote-lines-scroll
               >
-                <table className="w-full min-w-[34rem] text-left text-sm lg:min-w-0">
-                  <thead className="bg-slate-50 text-slate-600">
+                <table className="w-full text-left text-sm max-lg:block">
+                  <thead className="bg-slate-50 text-slate-600 max-lg:sr-only">
                     <tr>
                       <th
                         className="px-3 py-2 font-medium"
@@ -1106,15 +1028,15 @@ export default async function CustomerProjectPage({
                       </th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="max-lg:block">
                     {customerPublishedQuote.lines.map((line) => (
                       <tr
-                        className="border-t border-slate-200"
+                        className="border-t border-slate-200 max-lg:grid max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:items-start max-lg:first:border-t-0"
                         data-quote-line-row={line.category}
                         key={line.category}
                       >
                         <td
-                          className="px-3 py-2"
+                          className="px-3 py-2 max-lg:font-semibold"
                           data-quote-line-cell="category"
                         >
                           {
@@ -1127,13 +1049,13 @@ export default async function CustomerProjectPage({
                           }
                         </td>
                         <td
-                          className="px-3 py-2"
+                          className="break-words px-3 py-2 max-lg:col-span-2 max-lg:row-start-2 max-lg:pt-0"
                           data-quote-line-cell="description"
                         >
                           {line.description}
                         </td>
                         <td
-                          className="px-3 py-2 text-right"
+                          className="px-3 py-2 text-right tabular-nums max-lg:col-start-2 max-lg:row-start-1 max-lg:font-semibold"
                           data-quote-line-cell="amount"
                         >
                           {formatMinorAsYuan(line.amountMinor)}
@@ -1215,14 +1137,14 @@ export default async function CustomerProjectPage({
                   customerPublishedQuote.validUntil,
                 )}。本页不展示内部备注、审核意见或未发布版本。`}
               </p>
-              {canRespondToQuote ? (
+              {!quoteMatchesCurrentRequirement && (
+                <p className="mt-2 text-sm text-amber-900">历史报价对应旧需求版本。当前需求需重新核对报价。</p>
+              )}
+              {canRespondToQuote && quoteMatchesCurrentRequirement ? (
                 <>
                   <QuoteResponseForm
                     currentResponse={customerPublishedQuote.response}
-                    expired={
-                      customerPublishedQuote.validUntil.getTime() <
-                      Date.now()
-                    }
+                    expired={customerQuoteExpired}
                     key={`response-${customerPublishedQuote.publicationId}`}
                     projectId={projectId}
                     publicationId={
@@ -1233,10 +1155,7 @@ export default async function CustomerProjectPage({
                     currentConfirmation={
                       customerPublishedQuote.confirmation ?? null
                     }
-                    expired={
-                      customerPublishedQuote.validUntil.getTime() <
-                      Date.now()
-                    }
+                    expired={customerQuoteExpired}
                     key={`confirmation-${customerPublishedQuote.publicationId}`}
                     projectId={projectId}
                     publicationId={
@@ -1260,32 +1179,11 @@ export default async function CustomerProjectPage({
             id="journey"
           >
             <h2 className="text-lg font-semibold">办理进度</h2>
-            <div
-              className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
-              data-journey-next
-            >
-              <p>
-                <span className="font-medium">当前轮到：</span>
-                {customerJourneyNext.owner}
-                {customerJourneyNext.needsCustomer ? "（需要你操作）" : ""}
+            {customerJourney ? (
+              <p className="mt-2 text-sm text-slate-700" data-journey-next>
+                当前阶段：{customerJourney.stage} · 负责方：{customerJourney.owner}
               </p>
-              <p className="mt-1">
-                下一步：{customerJourneyNext.action} · {customerJourneyNext.note}
-              </p>
-              {customerJourneyNext.href ? (
-                <a
-                  className="mt-1 inline-block text-blue-800 underline underline-offset-4"
-                  href={customerJourneyNext.href}
-                >
-                  {customerJourneyNext.linkLabel ?? "去处理"}
-                </a>
-              ) : customerJourneyNext.linkLabel ? (
-                <p className="mt-1 text-xs text-blue-800">{customerJourneyNext.linkLabel}</p>
-              ) : null}
-            </div>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              按实际记录显示当前阶段：待勘察 → 资料核对 → 方案待确认 → 报价待回应 → 合同已归档。
-            </p>
+            ) : null}
             <ol className="mt-3 grid gap-2 text-sm">
               <li data-journey-stage="SURVEY">
                 <span className="font-medium">勘察安排：</span>
@@ -1305,7 +1203,7 @@ export default async function CustomerProjectPage({
               </li>
               <li data-journey-stage="PLAN">
                 <span className="font-medium">选型方案：</span>
-                {selectionRunCount > 1
+                {hasPostSurveySelection
                   ? "已基于勘察结果生成勘察后方案。"
                   : "勘察资料核对后可基于实测结果重新选型。"}
               </li>
@@ -1314,7 +1212,7 @@ export default async function CustomerProjectPage({
                 {customerPublishedQuote
                   ? customerPublishedQuote.confirmation
                     ? `你已确认报价版本 v${customerPublishedQuote.version}。`
-                    : `已发布报价版本 v${customerPublishedQuote.version}，请查看并确认。`
+                    : `已发布报价版本 v${customerPublishedQuote.version}。`
                   : "等待销售发布报价。"}
               </li>
               <li data-journey-stage="CONTRACT">
@@ -1342,7 +1240,7 @@ export default async function CustomerProjectPage({
                   <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={archive.id}>
                     <div className="min-w-0 [overflow-wrap:anywhere]">
                       <p className="font-medium">{archive.displayName}</p>
-                      {archive.quotePublicationId !== customerPublishedQuote?.publicationId ? (
+                      {archive.id !== currentSignedContract?.id ? (
                         <p className="mt-1 text-xs text-slate-600">历史报价合同</p>
                       ) : null}
                       {archive.publishedAt ? (
@@ -1364,6 +1262,23 @@ export default async function CustomerProjectPage({
               <p className="mt-2 text-xs text-slate-500">
                 已签合同按已确认的报价版本归档，仅展示经销售发布给客户的版本。
               </p>
+            </section>
+          ) : null}
+          {customerFieldSurvey ? (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5" data-verified-survey-data>
+              <h2 className="text-lg font-semibold">最新已核实勘察数据</h2>
+              {customerFieldSurvey.verifiedMeasurements.length ? (
+                <>
+                  <p className="mt-2 text-sm text-slate-600">来源：现场勘察报告 v{customerFieldSurvey.reportVersion} · 专业复核</p>
+                  <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                    {SURVEY_VERIFICATION_FIELDS.map((field) => {
+                      const measurement = customerFieldSurvey.verifiedMeasurements.find((item) => item.fieldKey === field.key);
+                      return <div key={field.key}><dt className="text-slate-600">{field.label}</dt>
+                        <dd>{measurement ? `${measurement.valueNumber} ${field.unit}` : "待核实"}</dd></div>;
+                    })}
+                  </dl>
+                </>
+              ) : <p className="mt-2 text-sm text-slate-600">当前报告尚无可展示的专业复核数据。</p>}
             </section>
           ) : null}
           {customerFieldSurvey ? (
@@ -1403,12 +1318,12 @@ export default async function CustomerProjectPage({
               </p>
               {customerFieldSurvey.pendingMaterials ? (
                 <p className="mt-1 text-sm text-slate-700">
-                  需补资料：{customerFieldSurvey.pendingMaterials}
+                  报告提交时记录的待补资料：{customerFieldSurvey.pendingMaterials}
                 </p>
               ) : null}
               {customerFieldSurvey.nextStep ? (
                 <p className="mt-1 text-sm text-slate-700">
-                  下一步：{customerFieldSurvey.nextStep}
+                  报告 v{customerFieldSurvey.reportVersion} 提交时记录：{customerFieldSurvey.nextStep}
                 </p>
               ) : null}
               {customerFieldSurvey.revisedFromReview ? (
@@ -1664,8 +1579,8 @@ export default async function CustomerProjectPage({
           {!canManageSales && canCreateHandoff && customerSalesProgress ? (
             <section id="customer-sales-progress" className="scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-semibold">销售交接进度</h2>
-                <StatusBadge
+                <h2 className="text-lg font-semibold">{downstream ? "历史销售交接" : "销售交接进度"}</h2>
+                {!downstream && <StatusBadge
                   label={
                     getCustomerSalesProgressPresentation(
                       customerSalesProgress.progressState,
@@ -1676,15 +1591,15 @@ export default async function CustomerProjectPage({
                       customerSalesProgress.progressState,
                     ).tone
                   }
-                />
+                />}
               </div>
-              <p className="mt-3 text-sm leading-6 text-slate-700">
+              {!downstream && <p className="mt-3 text-sm leading-6 text-slate-700">
                 {
                   getCustomerSalesProgressPresentation(
                     customerSalesProgress.progressState,
                   ).description
                 }
-              </p>
+              </p>}
               {customerSalesProgress.summary ? (
                 <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm leading-6 text-slate-700">
                   已提交摘要：{customerSalesProgress.summary}

@@ -4,6 +4,8 @@ import { loadActor } from "@/modules/access/actor";
 import { requirePageSession } from "@/modules/auth/page-session";
 import { stages, duties } from "@/modules/fulfillment/model";
 import { fulfillmentAttachmentsEnabled } from "@/modules/fulfillment/attachment-mode";
+import { describeFulfillment, presentFulfillmentEvent } from "@/modules/fulfillment/presentation";
+import { formatBusinessDateTimeLabel } from "@/modules/time/business-time";
 import { readFulfillment } from "@/modules/fulfillment/service";
 import { prisma } from "@/server/prisma";
 import { AppError } from "@/server/http/errors";
@@ -30,6 +32,7 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
   const downloadHref = (versionId: string) =>
     `/api/projects/${encodeURIComponent(projectId)}/fulfillment/attachments?versionId=${encodeURIComponent(versionId)}`;
   const task = state?.tasks[String(state.stage)];
+  const progress = state ? describeFulfillment(state, view.tickets) : null;
   const candidates = state && (view.manager || view.admin) ? await prisma.user.findMany({
     where: { emailVerified: true, customerProfile: { is: null }, accounts: { some: { providerId: "credential" } } },
     select: { id: true, name: true }, orderBy: { name: "asc" },
@@ -62,12 +65,24 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
       ) : (
         <>
           <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-            <h2 className="text-lg font-semibold">{state.status === "施工中" ? stages[state.stage] : state.status}</h2>
+            <h2 className="text-lg font-semibold">{progress?.stage}</h2>
             <p>工序已完成 {Object.values(state.tasks).filter((entry) => entry.completedOn).length} / {stages.length - 1} 项</p>
-            <p>当前负责角色：{state.status === "待验收" ? "独立审核员" : state.status === "已交付" ? "维保人员" : task ? "工程人员" : "履约负责人"}</p>
+            <p>当前负责角色：{progress?.owner}</p>
+            <p data-fulfillment-next>下一步：{progress?.next}</p>
             <p className="break-words">确认的配置：{state.basis.configuration}</p>
             {state.plan ? <p>计划 {state.plan.start} 至 {state.plan.end}</p> : null}
             {state.equipment ? <p>设备 {state.equipment.serial} · 登记交付 {state.equipment.deliveredOn}</p> : null}
+            <ol aria-label="施工工序清单" className="grid gap-2 pt-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              {stages.slice(1).map((name, index) => {
+                const stage = index + 1;
+                const completion = state.tasks[String(stage)]?.completedOn;
+                return <li key={name} className="rounded-lg bg-slate-50 p-2">
+                  <strong>{name}</strong><span className="block text-slate-700">
+                    {completion ? `已完成 · ${completion}` : stage === state.stage ? "当前待完成" : "待完成"}
+                  </span>
+                </li>;
+              })}
+            </ol>
           </section>
 
           {(view.customer || view.manager) && (
@@ -160,13 +175,16 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
           {view.internalEvents.length > 0 && (
             <section className="space-y-2">
               <h2 className="text-lg font-semibold">内部记录与审核历史</h2>
-              {view.internalEvents.map((entry) => (
-                <details className="rounded-xl border bg-white p-3" key={entry.sequence}>
-                  <summary className="cursor-pointer">记录 #{entry.sequence} · {entry.action}</summary>
-                  <pre className="my-2 whitespace-pre-wrap break-all text-xs">
-                    {JSON.stringify(entry.detail, (key, value: unknown) =>
-                      ["files", "attachmentVersionId", "reviewerId"].includes(key) ? undefined : value, 2)}
-                  </pre>
+              {view.internalEvents.map((entry) => {
+                const record = presentFulfillmentEvent(entry.action, entry.detail);
+                return (
+                <details className="rounded-xl border bg-white p-3" data-fulfillment-event={entry.action} key={entry.sequence}>
+                  <summary className="cursor-pointer">
+                    {record.title} · <time className="text-sm text-slate-600">{formatBusinessDateTimeLabel(entry.createdAt)}</time>
+                  </summary>
+                  {[...record.notes, ...record.dates].map((item, index) => (
+                    <p key={index} className="my-2 whitespace-pre-wrap break-words text-sm">{item}</p>
+                  ))}
                   {view.attachments.filter((file) => file.eventSequence === entry.sequence).map((file) => (
                     <div className="my-2 space-y-2" key={file.versionId}>
                       <a className="inline-flex min-h-11 items-center break-all text-cyan-800 underline" href={downloadHref(file.versionId)}>
@@ -183,7 +201,7 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
                     <FulfillmentForm {...base} kind="publish" label="发布客户可见说明"
                       fixed={{ sequence: entry.sequence }} fields={[{ name: "text", label: "公开说明（请核对内部内容）", kind: "textarea" }]} />}
                 </details>
-              ))}
+              ); })}
             </section>
           )}
         </>
