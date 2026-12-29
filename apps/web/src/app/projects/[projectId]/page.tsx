@@ -460,6 +460,8 @@ export default async function CustomerProjectPage({
     projectId, archived: project.status === "ARCHIVED", fallback: customerNextAction,
     appointmentStatus: latestCustomerAppointment?.status,
     hasCurrentHandoff: Boolean(customerSalesProgress?.handoffId),
+    canArrangeAppointment: customerAppointmentState?.state === "AVAILABLE" &&
+      ["WAITING_FOLLOW_UP", "IN_FOLLOW_UP", "CUSTOMER_RESPONDED"].some((state) => state === customerSalesProgress?.progressState),
     survey: customerFieldSurvey,
     postSurveySelection: hasPostSurveySelection,
     quote: customerPublishedQuote && quoteMatchesCurrentRequirement ? {

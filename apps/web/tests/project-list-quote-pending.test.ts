@@ -31,6 +31,7 @@ import {
   readOptionalQuotePendingSigningConfig,
 } from "../src/modules/projects/quote-pending";
 import { AppError } from "../src/server/http/errors";
+import { resolveCustomerJourney } from "../src/modules/workbench/customer-journey";
 
 const identity: SalesCommandIdentity = {
   actorUserId: "DEMO-customer-user",
@@ -329,7 +330,6 @@ describe("customer quote pending confirmation exclusion (SQL 71/72)", () => {
   const previewScript = readSource(
     "docs/operations/old-building-mvp-preview-r1/start-preview.ps1",
   );
-  const projectPage = readSource("apps/web/src/app/projects/[projectId]/page.tsx");
   const quoteDraftForm = readSource(
     "apps/web/src/app/admin/sales/[handoffId]/quote/quote-draft-form.tsx",
   );
@@ -369,17 +369,22 @@ describe("customer quote pending confirmation exclusion (SQL 71/72)", () => {
   });
 
   it("only asks the customer to confirm an appointment that was actually proposed", () => {
-    expect(projectPage).toContain("安排勘察预约");
-    expect(projectPage).toContain("尚未提出勘察预约，等待销售安排上门时间。");
-    expect(projectPage).toContain("等待销售提出勘察预约。");
-    const confirmBranch = projectPage.indexOf('action: "确认预约时间"');
-    expect(confirmBranch).toBeGreaterThan(-1);
-    const proposedGuard = projectPage.lastIndexOf(
-      'latestCustomerAppointment?.status === "PROPOSED"',
-      confirmBranch,
-    );
-    expect(proposedGuard).toBeGreaterThan(-1);
-    expect(proposedGuard).toBeLessThan(confirmBranch);
+    const input: Parameters<typeof resolveCustomerJourney>[0] = {
+      projectId: "demo", archived: false, hasCurrentHandoff: true, canArrangeAppointment: true,
+      survey: null, postSurveySelection: false, quote: null, canConfirmQuote: false,
+      currentContract: false, fulfillment: null,
+      fallback: { id: "customer-confirm-appointment", label: "确认勘察预约", description: "",
+        target: "project", actionLabel: "查看并回应预约", href: "#survey-appointment" },
+    };
+    expect(resolveCustomerJourney(input)).toMatchObject({
+      owner: "销售", action: { label: "安排勘察预约", href: null },
+    });
+    expect(resolveCustomerJourney({ ...input, appointmentStatus: "PROPOSED" })).toMatchObject({
+      owner: "客户", action: { id: "customer-confirm-appointment", href: "#survey-appointment" },
+    });
+    expect(resolveCustomerJourney({ ...input, appointmentStatus: "CONFIRMED" })).toMatchObject({
+      owner: "销售", action: { id: "customer-survey-dispatch" },
+    });
   });
 
   it("labels a locked approved draft as customer-visible only when published", () => {

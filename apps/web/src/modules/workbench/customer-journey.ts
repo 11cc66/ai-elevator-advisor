@@ -21,6 +21,7 @@ export function resolveCustomerJourney(input: {
   fallback: CustomerProjectNextAction;
   appointmentStatus?: string;
   hasCurrentHandoff: boolean;
+  canArrangeAppointment?: boolean;
   survey: { reportStatus: string | null; verifiedMeasurements: readonly unknown[] } | null;
   postSurveySelection: boolean;
   quote: { validUntil: Date; confirmed: boolean; responsePending: boolean } | null;
@@ -67,6 +68,9 @@ export function resolveCustomerJourney(input: {
   }
   if (input.appointmentStatus === "CONFIRMED") return create("customer-survey-dispatch", "等待勘察派工", "销售", "安排勘察人员", "预约已确认。", "#survey-appointment", "查看预约");
   if (input.appointmentStatus === "PROPOSED") return { stage: "勘察预约", owner: input.fallback.id === "customer-confirm-appointment" ? "客户" : "销售", action: input.fallback };
+  if (input.canArrangeAppointment && !input.appointmentStatus) {
+    return create("customer-survey-arrange", "等待勘察预约", "销售", "安排勘察预约", "尚未提出勘察预约，等待销售安排上门时间。");
+  }
   return { stage: input.hasCurrentHandoff ? "销售跟进" : "需求与初步方案",
     owner: input.hasCurrentHandoff ? "销售" : "客户", action: input.fallback };
 }
