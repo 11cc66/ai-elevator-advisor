@@ -77,6 +77,25 @@ describe("Phase 2 contracts", () => {
     }
   });
 
+  it("rejects unsupported attachment scope on a project upload intent", () => {
+    const declaration = {
+      displayName: "DEMO_MOCK 施工照片",
+      originalFilename: "demo.png",
+      declaredMimeType: "image/png",
+      declaredSizeBytes: 128,
+    };
+
+    expect(uploadIntentSchema.safeParse(declaration).success).toBe(true);
+    for (const scope of [
+      { purpose: "FULFILLMENT" },
+      { visibility: "INTERNAL" },
+      { taskId: "task-demo" },
+      { reportVersion: 2 },
+    ]) {
+      expect(uploadIntentSchema.safeParse({ ...declaration, ...scope }).success).toBe(false);
+    }
+  });
+
   it("requires structured requirement values to remain explicit", () => {
     const parsed = requirementDraftSchema.parse({
       installationScenario: "OLD_BUILDING_ADDITION",
