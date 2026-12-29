@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -32,7 +33,7 @@ vi.mock("@/server/logger", () => ({
 }));
 
 import type { Actor } from "../src/modules/access/actor";
-import { completeUpload } from "../src/modules/files/upload-service";
+import { completeFulfillmentUpload, completeUpload } from "../src/modules/files/upload-service";
 import { sharedObjectUploadPrismaHarness as harness } from "./helpers/object-upload-prisma-harness";
 
 const PDF_BYTES = Buffer.from(
@@ -128,6 +129,36 @@ describe("completeUpload local P1-3 recovery service", () => {
         (row) => row.intentId === "intent-1",
       ),
     ).toHaveLength(1);
+  });
+
+  it("recovers a private local version without creating recognition records", async () => {
+    const intent = harness.intents.get("intent-1");
+    if (!intent) throw new Error("Expected the seeded upload intent");
+    intent.fulfillmentPurpose = "CONSTRUCTION_TASK";
+    const storage = new LocalPrivateStorage(root);
+    const complete = () => completeFulfillmentUpload({
+      actor, projectId: "project-1", intentId: "intent-1", requestId: "internal-local-recovery",
+      requestContentLength: PDF_BYTES.byteLength, requestMimeType: "application/pdf",
+      source: Readable.from([PDF_BYTES]), storage, nodeEnvironment: "test", leaseMs: 500,
+      malwareScanner: {
+        engine: "COMMAND",
+        scan: async () => ({
+          verdict: "CLEAN", engine: "COMMAND", detectionName: null,
+          scannedSizeBytes: BigInt(PDF_BYTES.length), scannedChecksumSha256: createHash("sha256").update(PDF_BYTES).digest("hex"),
+          scannedAt: new Date().toISOString(), durationMs: 1,
+        }),
+      },
+    });
+    harness.nextCommitResponseLoss = "LOCAL_CANONICAL";
+    await expect(complete()).rejects.toMatchObject({ code: "UPLOAD_RECOVERY_LEASE_ACTIVE" });
+    expect(harness.currentState().fileVersions).toHaveLength(0);
+    harness.expireCurrentLease("intent-1");
+    const result = await complete();
+    expect(result.version).toMatchObject({ fulfillmentInternal: true, storageBackend: "LEGACY_LOCAL" });
+    expect(result.recognitionQueue).toMatchObject({ status: "NOT_ATTEMPTED", reason: "FULFILLMENT_INTERNAL" });
+    expect(await complete()).toMatchObject({ version: { id: result.version.id }, extractionId: null });
+    expect(harness.currentState().fileVersions).toHaveLength(1);
+    expect(harness.extractions.size).toBe(0);
   });
 
   it("does not leave a false chain when staging reservation fails before commit", async () => {

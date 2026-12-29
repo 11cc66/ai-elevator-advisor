@@ -20,6 +20,14 @@ const PDF_BUFFER = Buffer.from(
   "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
   "utf8",
 );
+const PNG_BUFFER = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/2uoAAAAASUVORK5CYII=",
+  "base64",
+);
+const PNG_V2 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
 
 test("fulfillment from archived contract through customer service closure", async ({
   browser,
@@ -28,6 +36,7 @@ test("fulfillment from archived contract through customer service closure", asyn
   const ownerDatabaseUrl = requiredEnv("E2E_DATABASE_OWNER_URL");
   await verifyIsolatedTarget(ownerDatabaseUrl);
   const baseURL = requiredEnv("E2E_EXTERNAL_BASE_URL");
+  const attachmentsEnabled = process.env.E2E_FULFILLMENT_ATTACHMENTS === "true";
   const customerPassword = requiredEnv("E2E_CUSTOMER_PASSWORD");
   const adminUsername = requiredEnv("E2E_ADMIN_USERNAME");
   const adminPassword = requiredEnv("E2E_ADMIN_PASSWORD");
@@ -163,7 +172,7 @@ test("fulfillment from archived contract through customer service closure", asyn
     const maintainerUser = await prisma.user.findUniqueOrThrow({ where: { username: otherSalesUsername }, select: { id: true } });
     const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
     const end = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date(Date.now() + 10 * DAY_MS));
-    async function save(page: typeof sales, label: string, values: Record<string, string> = {}) {
+    async function save(page: typeof sales, label: string, values: Record<string, string> = {}, attachment?: string) {
       await page.goto(route, { waitUntil: "networkidle" });
       const button = page.getByRole("button", { name: label, exact: true });
       const form = page.locator("form").filter({ has: button });
@@ -172,6 +181,9 @@ test("fulfillment from archived contract through customer service closure", asyn
         if (await select.count()) await select.selectOption(value);
         else await form.locator(`[name="${field}"]`).fill(value);
       }
+      if (attachment) await form.locator("input[type=file]").setInputFiles({
+        name: attachment, mimeType: "image/png", buffer: attachment.includes("-v2.") ? PNG_V2 : PNG_BUFFER,
+      });
       const [reply] = await Promise.all([
         page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/fulfillment")),
         button.click(),
@@ -189,6 +201,11 @@ test("fulfillment from archived contract through customer service closure", asyn
       await save(admin, "登记项目资格", { person, duty });
     }
     const endpoint = `/api/projects/${projectId}/fulfillment`;
+    const attachmentPath = (id: string) => `${endpoint}/attachments?versionId=${id}`;
+    const findAttachment = (name: string) => prisma.fulfillmentAttachment.findFirstOrThrow({
+      where: { projectId, version: { sanitizedFilename: name } },
+      include: { version: { include: { uploadIntent: true } } },
+    });
     const current = () => prisma.projectFulfillment.findUniqueOrThrow({ where: { projectId } });
     const from = (await current()).version;
     const plan = { expectedVersion: from, requestId: crypto.randomUUID(), action: { kind: "plan", start: today, end, description: "DEMO_MOCK 安装施工计划" } };
@@ -209,29 +226,156 @@ test("fulfillment from archived contract through customer service closure", asyn
     expect((await current()).version).toBe(planVersion + 1);
     await save(sales, "恢复施工", { note: "DEMO_MOCK 场地可用" });
     await save(sales, "指定独立审核员", { person: reviewerUser.id });
+    let staleIntentPath: string | undefined;
     for (const stage of ["施工准备", "土建及井道施工", "设备到场", "安装施工", "调试", "资料核对"]) {
       await save(sales, "进入" + stage);
       await save(sales, "分配当前工序", { person: surveyorId });
-      await save(engineer, "保存现场记录", { note: "DEMO_MOCK " + stage + "已登记", completedOn: today });
+      if (attachmentsEnabled && stage === "安装施工") {
+        const key = crypto.randomUUID();
+        const declaration = {
+          kind: "work", expectedVersion: (await current()).version,
+          file: { displayName: "DEMO_MOCK-unbound.png", originalFilename: "DEMO_MOCK-unbound.png",
+            declaredMimeType: "image/png", declaredSizeBytes: PNG_BUFFER.length },
+        };
+        const intentPath = `${endpoint}/attachments`;
+        const createIntent = () => surveyorCtx.request.post(intentPath, {
+          headers: { "Idempotency-Key": key }, data: declaration,
+        });
+        const [first, second] = await Promise.all([createIntent(), createIntent()]);
+        expect(first.status(), await first.text()).toBe(201);
+        expect(second.status(), await second.text()).toBe(201);
+        const metadata: { uploadIntent: { id: string; uploadPath: string } } = await first.json();
+        expect(await second.json()).toEqual(metadata);
+        const intentId = metadata.uploadIntent.id;
+        const change = await surveyorCtx.request.post(intentPath, {
+          headers: { "Idempotency-Key": key }, data: { ...declaration, file: { ...declaration.file, displayName: "DEMO_MOCK other" } },
+        });
+        expect(change.status()).toBe(409);
+        expect((await otherSalesCtx.request.post(intentPath, {
+          headers: { "Idempotency-Key": crypto.randomUUID() }, data: declaration,
+        })).status()).toBe(403);
+        const putOptions = { headers: { "Content-Type": "image/png" }, data: PNG_BUFFER };
+        const unbound = await surveyorCtx.request.put(metadata.uploadIntent.uploadPath, putOptions);
+        expect(unbound.status(), await unbound.text()).toBe(201);
+        const unboundData: { fileVersion: { id: string } } = await unbound.json();
+        const replay = await surveyorCtx.request.put(metadata.uploadIntent.uploadPath, putOptions);
+        expect(replay.status()).toBe(201);
+        expect(await replay.json()).toEqual(unboundData);
+        expect((await customerCtx.request.get(attachmentPath(unboundData.fileVersion.id))).status()).toBe(403);
+        expect((await surveyorCtx.request.get(attachmentPath(unboundData.fileVersion.id))).status()).toBe(403);
+        const source = await prisma.fileUploadIntent.findUniqueOrThrow({ where: { id: intentId } });
+        expect(source.completedFileVersionId).toBe(unboundData.fileVersion.id);
+        expect(await prisma.fileExtraction.count({ where: { fileVersionId: unboundData.fileVersion.id } })).toBe(0);
+        await expect(prisma.fileUploadIntent.update({ where: { id: intentId },
+          data: { fulfillmentTarget: "5" } })).rejects.toThrow(/immutable/);
+        await expect(prisma.fileVersion.update({ where: { id: unboundData.fileVersion.id },
+          data: { fulfillmentInternal: false } })).rejects.toThrow(/immutable/);
+        const stale = await surveyorCtx.request.post(intentPath, {
+          headers: { "Idempotency-Key": crypto.randomUUID() }, data: declaration,
+        });
+        expect(stale.status()).toBe(201);
+        staleIntentPath = ((await stale.json()) as { uploadIntent: { uploadPath: string } }).uploadIntent.uploadPath;
+      }
+      await save(engineer, "保存现场记录", { note: "DEMO_MOCK " + stage + "已登记", completedOn: today },
+        attachmentsEnabled && stage === "安装施工" ? "DEMO_MOCK-construction.png" : undefined);
       if (stage === "安装施工") await shot(engineer, "01-engineer-installation");
     }
-    await save(engineer, "提交验收资料", { note: "DEMO_MOCK 验收报告第 1 版" });
+    if (staleIntentPath) {
+      expect((await surveyorCtx.request.put(staleIntentPath, {
+        headers: { "Content-Type": "image/png" }, data: PNG_BUFFER,
+      })).status()).toBe(409);
+    }
+    await save(engineer, "提交验收资料", { note: "DEMO_MOCK 验收报告第 1 版" },
+      attachmentsEnabled ? "DEMO_MOCK-acceptance-v1.png" : undefined);
+    if (attachmentsEnabled) {
+      const first = await findAttachment("DEMO_MOCK-acceptance-v1.png");
+      expect(first.version.uploadIntent.fulfillmentTarget).toBe("1");
+      await reviewer.goto(route);
+      await reviewer.locator("details").filter({ hasText: "· submit" }).first().locator("summary").click();
+      const [download] = await Promise.all([reviewer.waitForEvent("download"),
+        reviewer.getByText("下载内部附件 DEMO_MOCK-acceptance-v1.png").click()]);
+      expect(fs.readFileSync(await download.path())).toEqual(PNG_BUFFER);
+      expect((await customerCtx.request.get(attachmentPath(first.versionId))).status()).toBe(403);
+      expect((await otherSalesCtx.request.get(attachmentPath(first.versionId))).status()).toBe(403);
+      const ordinary = `/api/projects/${projectId}/files/${first.version.fileId}`;
+      expect((await customerCtx.request.get(`${ordinary}/versions/${first.versionId}/content`)).status()).toBe(404);
+      expect((await customerCtx.request.get(`${ordinary}/versions/${first.versionId}/extractions`)).status()).toBe(404);
+      expect((await customerCtx.request.get(attachmentPath(uploaded.fileVersion.id))).status()).toBe(403);
+      expect((await reviewerCtx.request.get(attachmentPath(first.versionId).replace(projectId, "other-project"))).status()).toBe(403);
+      expect((await customerCtx.request.post(`/api/projects/${projectId}/files/upload-intents`, {
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        data: { displayName: "DEMO_MOCK append", originalFilename: "demo.png",
+          declaredMimeType: "image/png", declaredSizeBytes: PNG_BUFFER.length, existingFileId: first.version.fileId },
+      })).status()).toBe(400);
+    }
     const beforeReview = (await current()).version;
     expect((await surveyorCtx.request.post(endpoint, {
       data: { expectedVersion: beforeReview, requestId: crypto.randomUUID(), action: { kind: "review", approve: true, note: "DEMO_MOCK 自审", files: [] } },
     })).status()).toBe(403);
     await save(reviewer, "退回整改", { note: "DEMO_MOCK 补核对交付清单" });
     await save(engineer, "保存现场记录", { note: "DEMO_MOCK 已补核对", completedOn: today });
-    await save(engineer, "提交验收资料", { note: "DEMO_MOCK 验收报告第 2 版" });
+    await save(engineer, "提交验收资料", { note: "DEMO_MOCK 验收报告第 2 版" },
+      attachmentsEnabled ? "DEMO_MOCK-acceptance-v2.png" : undefined);
     await save(reviewer, "登记内部验收通过", { note: "DEMO_MOCK 内部交付材料已核对" });
     await shot(reviewer, "02-review-history");
-    await save(sales, "登记交付并建立设备档案", { person: maintainerUser.id, serial: "DEMO-MOCK-DEVICE-01", date: today, note: "DEMO_MOCK 外部交付凭证编号 DEMO-01" });
+    await save(sales, "登记交付并建立设备档案", { person: maintainerUser.id, serial: "DEMO-MOCK-DEVICE-01", date: today, note: "DEMO_MOCK 外部交付凭证编号 DEMO-01" },
+      attachmentsEnabled ? "DEMO_MOCK-delivery.png" : undefined);
+    if (attachmentsEnabled) {
+      const delivery = await findAttachment("DEMO_MOCK-delivery.png");
+      const second = await findAttachment("DEMO_MOCK-acceptance-v2.png");
+      expect(second.version.uploadIntent.fulfillmentTarget).toBe("2");
+      const reviewDownload = await reviewerCtx.request.get(attachmentPath(second.versionId));
+      expect(reviewDownload.status()).toBe(200);
+      expect(await reviewDownload.body()).toEqual(PNG_V2);
+      expect((await customerCtx.request.get(attachmentPath(delivery.versionId))).status()).toBe(403);
+      await sales.goto(route);
+      const deliveryDetails = sales.locator("details").filter({ hasText: "· deliver" });
+      await deliveryDetails.locator("summary").click();
+      const publish = deliveryDetails.locator("form").filter({ hasText: "发布指定附件版本" });
+      await publish.locator('[name="text"]').fill("DEMO_MOCK 交付凭证已公开");
+      const [reply] = await Promise.all([
+        sales.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/fulfillment")),
+        publish.getByRole("button", { name: "发布指定附件版本" }).click(),
+      ]);
+      expect(reply.status(), await reply.text()).toBe(200);
+      await customer.goto(route);
+      const [served] = await Promise.all([customer.waitForEvent("download"),
+        customer.getByRole("link", { name: "下载已发布附件 1" }).click()]);
+      expect(fs.readFileSync(await served.path())).toEqual(PNG_BUFFER);
+      expect(served.suggestedFilename()).toBe("published-attachment.png");
+      expect((await customerCtx.request.get(attachmentPath(second.versionId))).status()).toBe(403);
+      expect(await customer.getByText("DEMO_MOCK-delivery.png").count()).toBe(0);
+      for (const width of [390, 1280]) {
+        await customer.setViewportSize({ width, height: 844 });
+        expect(await customer.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await shot(customer, `attachment-customer-${width}`);
+      }
+      const publishedVersion = (await current()).version;
+      const withdrawal = {
+        requestId: crypto.randomUUID(), expectedVersion: publishedVersion,
+        action: { kind: "withdrawAttachment", attachmentVersionId: delivery.versionId },
+      };
+      const concurrentWithdrawals = await Promise.all([withdrawal, { ...withdrawal, requestId: crypto.randomUUID() }]
+        .map((data) => salesCtx.request.post(endpoint, { data })));
+      expect(concurrentWithdrawals.map((result) => result.status()).sort()).toEqual([200, 409]);
+      expect((await customerCtx.request.get(attachmentPath(delivery.versionId))).status()).toBe(403);
+      const republish = {
+        requestId: crypto.randomUUID(), expectedVersion: (await current()).version,
+        action: { kind: "publish", sequence: delivery.eventSequence, attachmentVersionId: delivery.versionId,
+          text: "DEMO_MOCK 复核后重新公开同一版本" },
+      };
+      const concurrentPublications = await Promise.all([republish, { ...republish, requestId: crypto.randomUUID() }]
+        .map((data) => salesCtx.request.post(endpoint, { data })));
+      expect(concurrentPublications.map((result) => result.status()).sort()).toEqual([200, 409]);
+    }
     await shot(customer, "03-customer-delivery");
-    await save(customer, "提交服务请求", { type: "维保", note: "DEMO_MOCK 请求例行维保" });
+    await save(customer, "提交服务请求", { type: "维保", note: "DEMO_MOCK 请求例行维保" },
+      attachmentsEnabled ? "DEMO_MOCK-service-customer.png" : undefined);
     await save(sales, "分配维保人员", { person: maintainerUser.id });
     await save(maintainer, "受理工单");
     await save(maintainer, "登记到场", { date: today, note: "DEMO_MOCK 到场" });
-    await save(maintainer, "提交处理结果", { nextDate: end, note: "DEMO_MOCK 已登记处理结果及下次计划" });
+    await save(maintainer, "提交处理结果", { nextDate: end, note: "DEMO_MOCK 已登记处理结果及下次计划" },
+      attachmentsEnabled ? "DEMO_MOCK-service-internal.png" : undefined);
     await save(customer, "确认结果并关闭");
     await shot(customer, "04-customer-service-closed");
     expect(await prisma.fulfillmentEvent.count({ where: { projectId, action: "submit" } })).toBe(2);
@@ -239,6 +383,15 @@ test("fulfillment from archived contract through customer service closure", asyn
     expect(await prisma.fulfillmentEvent.count({ where: { projectId, action: "pause" } })).toBe(1);
     const final = await current();
     expect(final.state).toMatchObject({ status: "已交付", reportVersion: 2, tickets: [{ status: "已关闭" }] });
+    if (attachmentsEnabled) {
+      const links = await prisma.fulfillmentAttachment.findMany({ where: { projectId }, select: { versionId: true } });
+      expect(links).toHaveLength(5);
+      expect(await prisma.fileExtraction.count({ where: { fileVersionId: { in: links.map((link) => link.versionId) } } })).toBe(0);
+      const original = await prisma.fileVersion.findFirstOrThrow({ where: {
+        file: { projectId }, sanitizedFilename: "DEMO_MOCK-service-customer.png",
+      } });
+      expect(original.fulfillmentInternal).toBe(false);
+    }
     fs.writeFileSync(path.join(screenshotRoot, "fulfillment-project.json"), JSON.stringify({ projectId, customerUsername, version: final.version }, null, 2));
     console.log("FULFILLMENT_PROJECT", projectId, customerUsername);
   } finally {

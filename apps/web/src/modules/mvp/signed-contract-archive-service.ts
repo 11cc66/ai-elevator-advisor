@@ -218,13 +218,14 @@ export async function createSignedContractArchive(input: {
   });
   const [file, version] = await Promise.all([
     prisma.file.findFirst({
-      where: { id: input.data.fileId, projectId: input.data.projectId },
+      where: { id: input.data.fileId, projectId: input.data.projectId, fulfillmentInternal: false },
     }),
     prisma.fileVersion.findFirst({
       where: {
         id: input.data.fileVersionId,
         fileId: input.data.fileId,
         uploadStatus: "UPLOADED",
+        fulfillmentInternal: false,
       },
     }),
   ]);

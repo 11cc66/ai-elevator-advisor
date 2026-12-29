@@ -39,11 +39,12 @@ describe("advisor chat attachment scope", () => {
     const result = await listAdvisorChatAttachments("project-1");
 
     expect(mocks.fileCount).toHaveBeenCalledWith({
-      where: { projectId: "project-1", createdById: "customer-user-1" },
+      where: { projectId: "project-1", createdById: "customer-user-1", fulfillmentInternal: false },
     });
     expect(mocks.fileFindMany.mock.calls[0]![0].where).toEqual({
       projectId: "project-1",
       createdById: "customer-user-1",
+      fulfillmentInternal: false,
     });
     expect(result.totalCount).toBe(1);
     expect(result.attachments).toHaveLength(1);

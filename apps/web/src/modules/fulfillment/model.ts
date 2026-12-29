@@ -48,7 +48,8 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("arrive"), ticketId: id, date: day, note: info }),
   z.object({ kind: z.literal("resolve"), ticketId: id, nextDate: day, note: info, files }),
   z.object({ kind: z.literal("close"), ticketId: id }),
-  z.object({ kind: z.literal("publish"), sequence: z.number().int().positive(), text: info }),
+  z.object({ kind: z.literal("publish"), sequence: z.number().int().positive(), text: info, attachmentVersionId: id.optional() }),
+  z.object({ kind: z.literal("withdrawAttachment"), attachmentVersionId: id }),
 ]);
 export const commandSchema = z.object({ expectedVersion: z.number().int().nonnegative(), requestId: z.uuid(), action: actionSchema });
 export type Action = z.infer<typeof actionSchema>;
@@ -128,6 +129,7 @@ export function applyAction(s: State, action: Exclude<Action, { kind: "start" }>
         assigneeId: null, status: "待受理", arrivedOn: null, nextDate: null, result: null });
       break;
     case "publish":
+    case "withdrawAttachment":
       break;
     default: {
       const item = s.tickets.find((ticket) => ticket.id === action.ticketId);

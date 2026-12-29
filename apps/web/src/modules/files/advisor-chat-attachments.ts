@@ -42,7 +42,7 @@ export async function listAdvisorChatAttachments(
   if (!customerUserId) {
     return { attachments: [], totalCount: 0 };
   }
-  const where = { projectId, createdById: customerUserId };
+  const where = { projectId, createdById: customerUserId, fulfillmentInternal: false };
   const [totalCount, files] = await Promise.all([
     prisma.file.count({ where }),
     prisma.file.findMany({

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import type { Action } from "@/modules/fulfillment/model";
-import { createUploadIntent, putUpload } from "@/modules/files/web-upload-client";
+import { createUploadIntent, declaredMimeType, fileFingerprint, putUpload, responseError, type UploadIntentResponse } from "@/modules/files/web-upload-client";
 
 export type Field = {
   name: string;
@@ -21,6 +21,7 @@ export function FulfillmentForm({ projectId, version, label, kind, fields = [], 
   const busy = useRef(false);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const attached = useRef(new Map<File, string>());
+  const internalDraft = useRef(new Map<string, { key: string; uploadPath?: string; versionId?: string }>());
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   return (
@@ -43,15 +44,47 @@ export function FulfillmentForm({ projectId, version, label, kind, fields = [], 
             if (selected.length > 12) throw new Error("每次最多上传 12 个附件。");
             const versions: string[] = [];
             for (const file of selected) {
-              let version = attached.current.get(file);
-              if (!version) {
+              if (kind !== "request") {
+                const fingerprint = `${version}:${await fileFingerprint(file)}`;
+                const draft = internalDraft.current.get(fingerprint) ?? { key: crypto.randomUUID() };
+                internalDraft.current.set(fingerprint, draft);
+                const mimeType = declaredMimeType(file);
+                if (!draft.uploadPath) {
+                  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/fulfillment/attachments`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "Idempotency-Key": draft.key },
+                    body: JSON.stringify({
+                      kind, expectedVersion: version, ticketId: fixed.ticketId,
+                      file: {
+                        displayName: file.name, originalFilename: file.name,
+                        declaredMimeType: mimeType, declaredSizeBytes: file.size,
+                      },
+                    }),
+                  });
+                  if (response.status !== 201) throw await responseError(response);
+                  const result: UploadIntentResponse = await response.json();
+                  draft.uploadPath = result.uploadIntent.uploadPath;
+                }
+                if (!draft.versionId) {
+                  const response = await fetch(draft.uploadPath, {
+                    method: "PUT", headers: { "Content-Type": mimeType }, body: file,
+                  });
+                  if (response.status !== 201) throw await responseError(response);
+                  const result: { fileVersion: { id: string } } = await response.json();
+                  draft.versionId = result.fileVersion.id;
+                }
+                versions.push(draft.versionId);
+                continue;
+              }
+              let uploadedVersion = attached.current.get(file);
+              if (!uploadedVersion) {
                 const mimeType = file.type;
                 const intent = await createUploadIntent({ projectId, idempotencyKey: crypto.randomUUID(), file, mimeType });
                 const uploaded = await putUpload({ uploadPath: intent.uploadPath, file, mimeType });
-                version = uploaded.fileVersion.id;
-                attached.current.set(file, version);
+                uploadedVersion = uploaded.fileVersion.id;
+                attached.current.set(file, uploadedVersion);
               }
-              versions.push(version);
+              versions.push(uploadedVersion);
             }
             action[field.name] = versions;
           }

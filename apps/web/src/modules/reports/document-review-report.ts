@@ -291,7 +291,7 @@ async function loadSourceChain(
 
   const [versions, extractions, fields] = await Promise.all([
     prisma.fileVersion.findMany({
-      where: { id: { in: [...versionIds] } },
+      where: { id: { in: [...versionIds] }, fulfillmentInternal: false },
       select: {
         id: true,
         fileId: true,

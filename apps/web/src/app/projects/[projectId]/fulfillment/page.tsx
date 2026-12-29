@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { loadActor } from "@/modules/access/actor";
 import { requirePageSession } from "@/modules/auth/page-session";
 import { stages, duties } from "@/modules/fulfillment/model";
+import { fulfillmentAttachmentsEnabled } from "@/modules/fulfillment/attachment-mode";
 import { readFulfillment } from "@/modules/fulfillment/service";
 import { prisma } from "@/server/prisma";
 import { AppError } from "@/server/http/errors";
@@ -12,6 +13,7 @@ export const dynamic = "force-dynamic";
 
 const note: Field = { name: "note", label: "记录或说明", kind: "textarea" };
 const attachments: Field = { name: "files", label: "项目附件（PDF、JPEG、PNG）", kind: "files", optional: true };
+const internalAttachments: Field = { ...attachments, label: "内部附件（PDF、JPEG、PNG）" };
 const labels = { ENGINEER: "工程人员", REVIEWER: "验收审核员", MAINTAINER: "维保人员" };
 
 export default async function FulfillmentPage({ params }: { params: Promise<{ projectId: string }> }) {
@@ -24,6 +26,9 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
   });
   const state = view.state;
   const base = { projectId, version: view.version };
+  const internalFields = fulfillmentAttachmentsEnabled() ? [internalAttachments] : [];
+  const downloadHref = (versionId: string) =>
+    `/api/projects/${encodeURIComponent(projectId)}/fulfillment/attachments?versionId=${encodeURIComponent(versionId)}`;
   const task = state?.tasks[String(state.stage)];
   const candidates = state && (view.manager || view.admin) ? await prisma.user.findMany({
     where: { emailVerified: true, customerProfile: { is: null }, accounts: { some: { providerId: "credential" } } },
@@ -76,6 +81,15 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
                   </li>)}
                 </ol>
               ) : <p>暂无已发布工程记录。</p>}
+              {view.customer && view.attachments.length > 0 && (
+                <ul className="space-y-2">
+                  {view.attachments.map((file, index) => <li key={file.versionId}>
+                    <a className="inline-flex min-h-11 items-center text-cyan-800 underline" href={downloadHref(file.versionId)}>
+                      下载已发布附件 {index + 1}
+                    </a>
+                  </li>)}
+                </ul>
+              )}
             </section>
           )}
 
@@ -99,19 +113,19 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
               {state.status === "暂停" && <FulfillmentForm {...base} kind="resume" label="恢复施工" fields={[note]} />}
               {(active || state.status === "暂停") && state.plan && <FulfillmentForm {...base} kind="delay" label="登记延期" fields={[{ name: "end", label: "新完工日期", kind: "date" }, note]} />}
               {state.status === "待交付" && <FulfillmentForm {...base} kind="deliver" label="登记交付并建立设备档案"
-                fields={[people("MAINTAINER"), { name: "serial", label: "设备识别号" }, { name: "date", label: "交付日", kind: "date" }, { ...note, label: "合成外部交付凭证编号及登记说明" }]} />}
+                fields={[people("MAINTAINER"), { name: "serial", label: "设备识别号" }, { name: "date", label: "交付日", kind: "date" }, { ...note, label: "合成外部交付凭证编号及登记说明" }, ...internalFields]} />}
             </section>
           ) : null}
 
           {canWork && <FulfillmentForm {...base} kind="work" label="保存现场记录" fields={[note,
-            { name: "completedOn", label: "实际完成日（未完成可留空）", kind: "date", optional: true }]} />}
+            { name: "completedOn", label: "实际完成日（未完成可留空）", kind: "date", optional: true }, ...internalFields]} />}
           {ownTask && task.completedOn && state.stage === stages.length - 1 && (active || state.status === "退回整改") &&
-            <FulfillmentForm {...base} kind="submit" label="提交验收资料" fields={[note]} />}
+            <FulfillmentForm {...base} kind="submit" label="提交验收资料" fields={[note, ...internalFields]} />}
           {state.status === "待验收" && state.reviewerId === actor.userId && (
             <section className="grid gap-3 sm:grid-cols-2">
               <h2 className="text-lg font-semibold sm:col-span-2">验收报告 v{state.reportVersion}</h2>
-              <FulfillmentForm {...base} kind="review" label="登记内部验收通过" fields={[note]} fixed={{ approve: true }} />
-              <FulfillmentForm {...base} kind="review" label="退回整改" fields={[note]} fixed={{ approve: false }} />
+              <FulfillmentForm {...base} kind="review" label="登记内部验收通过" fields={[note, ...internalFields]} fixed={{ approve: true }} />
+              <FulfillmentForm {...base} kind="review" label="退回整改" fields={[note, ...internalFields]} fixed={{ approve: false }} />
             </section>
           )}
 
@@ -135,7 +149,7 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
                     {view.manager && ticket.status === "待受理" && <FulfillmentForm {...base} kind="dispatch" label="分配维保人员" fields={[people("MAINTAINER")]} fixed={fixed} />}
                     {assigned && ticket.status === "已派单" && <FulfillmentForm {...base} kind="accept" label="受理工单" fixed={fixed} />}
                     {assigned && ticket.status === "处理中" && !ticket.arrivedOn && <FulfillmentForm {...base} kind="arrive" label="登记到场" fields={[{ name: "date", label: "到场日期", kind: "date" }, note]} fixed={fixed} />}
-                    {assigned && ticket.status === "处理中" && ticket.arrivedOn && <FulfillmentForm {...base} kind="resolve" label="提交处理结果" fields={[{ ...note, label: "处理结果（客户可见）" }, { name: "nextDate", label: "下次维保日期", kind: "date" }]} fixed={fixed} />}
+                    {assigned && ticket.status === "处理中" && ticket.arrivedOn && <FulfillmentForm {...base} kind="resolve" label="提交处理结果" fields={[{ ...note, label: "处理结果（客户可见）" }, { name: "nextDate", label: "下次维保日期", kind: "date" }, ...internalFields]} fixed={fixed} />}
                     {view.customer && ticket.status === "待客户确认" && <FulfillmentForm {...base} kind="close" label="确认结果并关闭" fixed={fixed} />}
                   </article>
                 );
@@ -149,7 +163,22 @@ export default async function FulfillmentPage({ params }: { params: Promise<{ pr
               {view.internalEvents.map((entry) => (
                 <details className="rounded-xl border bg-white p-3" key={entry.sequence}>
                   <summary className="cursor-pointer">记录 #{entry.sequence} · {entry.action}</summary>
-                  <pre className="my-2 whitespace-pre-wrap break-all text-xs">{JSON.stringify(entry.detail, null, 2)}</pre>
+                  <pre className="my-2 whitespace-pre-wrap break-all text-xs">
+                    {JSON.stringify(entry.detail, (key, value: unknown) =>
+                      ["files", "attachmentVersionId", "reviewerId"].includes(key) ? undefined : value, 2)}
+                  </pre>
+                  {view.attachments.filter((file) => file.eventSequence === entry.sequence).map((file) => (
+                    <div className="my-2 space-y-2" key={file.versionId}>
+                      <a className="inline-flex min-h-11 items-center break-all text-cyan-800 underline" href={downloadHref(file.versionId)}>
+                        下载内部附件 {file.label}
+                      </a>
+                      {view.manager && (file.published ? <FulfillmentForm {...base} kind="withdrawAttachment"
+                        label="撤回附件公开" fixed={{ attachmentVersionId: file.versionId }} /> :
+                        <FulfillmentForm {...base} kind="publish" label="发布指定附件版本"
+                          fixed={{ sequence: entry.sequence, attachmentVersionId: file.versionId }}
+                          fields={[{ name: "text", label: "客户可见说明", kind: "textarea" }]} />)}
+                    </div>
+                  ))}
                   {view.manager && ["work", "review", "deliver", "delay", "pause", "resume"].includes(entry.action) &&
                     <FulfillmentForm {...base} kind="publish" label="发布客户可见说明"
                       fixed={{ sequence: entry.sequence }} fields={[{ name: "text", label: "公开说明（请核对内部内容）", kind: "textarea" }]} />}

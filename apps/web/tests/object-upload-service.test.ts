@@ -30,6 +30,7 @@ vi.mock("@/modules/audit/log", () => ({
 
 import type { Actor } from "../src/modules/access/actor";
 import {
+  completeFulfillmentObjectUpload,
   completeObjectUpload,
   type CompleteObjectUploadInput,
 } from "../src/modules/files/object-upload-service";
@@ -595,6 +596,29 @@ describe("completeObjectUpload service fault injection", () => {
     expect(state.binding).toMatchObject({
       state: "VERIFIED",
     });
+  });
+
+  it("recovers an internal upload after provider response loss without scheduling recognition", async () => {
+    const intent = harness.intents.get("intent-1");
+    if (!intent) throw new Error("Expected the seeded upload intent");
+    intent.fulfillmentPurpose = "ACCEPTANCE_SUBMISSION";
+    const adapter = new StrictObjectStorageAdapter();
+    adapter.dropWriteResponseOnce = true;
+    const complete = () => completeFulfillmentObjectUpload({
+      actor, projectId: "project-1", intentId: "intent-1", requestId: "internal-recovery",
+      requestContentLength: PDF_BYTES.byteLength, requestMimeType: "application/pdf",
+      source: Readable.from([PDF_BYTES]), objectStorage: adapter, nodeEnvironment: "test",
+      malwareScanner: cleanScanner(),
+    });
+    await expect(upload(adapter)).rejects.toMatchObject({ code: "UPLOAD_INTENT_NOT_FOUND" });
+    const result = await complete();
+    const replay = await complete();
+    expect(result.version.fulfillmentInternal).toBe(true);
+    expect(result.extractionId).toBeNull();
+    expect(replay).toMatchObject({ version: { id: result.version.id }, extractionId: null, completionDisposition: "REPLAY" });
+    expect(adapter.writeCount).toBe(1);
+    expect(adapter.discoveryCount).toBe(1);
+    expect(harness.extractions.size).toBe(0);
   });
 
   it("rejects a served-version mismatch during first-write readback", async () => {

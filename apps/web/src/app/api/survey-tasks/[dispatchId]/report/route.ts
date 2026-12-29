@@ -40,7 +40,7 @@ export async function POST(
       const fileIds = [...new Set(input.attachments.map((item) => item.fileId))];
       const [files, versions] = await Promise.all([
         prisma.file.findMany({
-          where: { id: { in: fileIds }, projectId: input.projectId },
+          where: { id: { in: fileIds }, projectId: input.projectId, fulfillmentInternal: false },
           select: { id: true },
         }),
         prisma.fileVersion.findMany({
@@ -49,6 +49,7 @@ export async function POST(
               in: [...new Set(input.attachments.map((item) => item.fileVersionId))],
             },
             fileId: { in: fileIds },
+            fulfillmentInternal: false,
           },
           select: { id: true, fileId: true },
         }),
