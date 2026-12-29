@@ -1334,6 +1334,9 @@ export default async function CustomerProjectPage({
               id="signed-contract"
             >
               <h2 className="text-lg font-semibold">已签合同</h2>
+              <Link className="mt-2 inline-flex text-sm text-cyan-800 underline" href={`/projects/${projectId}/fulfillment`}>
+                工程履约与售后维保
+              </Link>
               <ul className="mt-3 divide-y divide-slate-200 text-sm">
                 {customerSignedContracts.map((archive) => (
                   <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={archive.id}>

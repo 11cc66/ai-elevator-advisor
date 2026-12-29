@@ -82,6 +82,9 @@ export default async function SignedContractArchivePage({
       </p>
       <header>
         <h1 className="text-2xl font-semibold">归档已签合同</h1>
+        <Link className="mt-2 inline-flex text-sm text-cyan-800 underline" href={`/projects/${projectId}/fulfillment`}>
+          打开工程履约
+        </Link>
         <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">
           仅当前负责销售可以归档与发布。归档精确绑定项目、客户已确认的报价版本与文件版本；
           发布后客户才可在自己的项目页查看。

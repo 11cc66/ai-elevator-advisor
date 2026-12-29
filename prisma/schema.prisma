@@ -2061,6 +2061,32 @@ model SurveyRecheckRequest {
   @@map("survey_recheck_request")
 }
 
+model ProjectFulfillment {
+  projectId String @id
+  archiveId String @unique
+  ownerId String
+  version Int
+  state Json
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("project_fulfillment")
+}
+
+model FulfillmentEvent {
+  projectId String
+  sequence Int
+  requestId String
+  actorId String
+  action String
+  detail Json
+  publicText String?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([projectId, sequence])
+  @@unique([projectId, requestId])
+  @@map("fulfillment_event")
+}
+
 model SignedContractArchive {
   id                  String    @id @default(cuid())
   projectId           String
